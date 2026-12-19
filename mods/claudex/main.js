@@ -413,6 +413,9 @@ export default class Claudex extends View {
     if (this.part === "launcher") {
       if (checking()) { this.lost = true; return; }
       this.launcherFocus = focused();
+      // Open where the tab we came from is (like a new Claude or zsh tab): claudex-open passes its cwd as `from`,
+      // the palette leaves focus on the previous terminal for a moment.
+      this.launcherFrom = { cwd: norm(P.from || this.launcherFocus?.cwd), space: P.from ? null : this.launcherFocus?.space };
       this.excludedTabs = new Set();
       this.launcher = this.captureLauncher();
       cx.timer.after(250, (cx) => this.launch(cx));
@@ -434,7 +437,10 @@ export default class Claudex extends View {
       }
       if (this.part === "main") {
         clearLegacy(cx);
-        this.spaceFolder = norm(P.folder || space.folder || home());
+        // Open where this space's terminals are now (focused one first), not where the space was made.
+        const ps = panes(), inSpace = new Set((space.tabs ?? []).map((t) => t.id));
+        const here = (ps.find((p) => p.focused && inSpace.has(p.tab) && p.cwd) || ps.find((p) => inSpace.has(p.tab) && p.cwd))?.cwd;
+        this.spaceFolder = norm(P.folder || here || space.folder || home());
         this.live = { folder: this.spaceFolder };
         live.set(space.id, this.live);
         try { this.owned = JSON.parse(localStorage.getItem("claudex.panes")) || {}; } catch { this.owned = {}; }
@@ -1148,7 +1154,10 @@ print(json.dumps([words, directory if os.path.isdir(directory) else "", missing,
     // barIn's fallback can also match a second launcher on its own.
     if (other && (live.get(sp.id)?.bar || panes().some((p) => p.tab === other.tab && p.pane !== other.pane)))
       run("tab.select", { id: other.tab });
-    else run("tab.new", { space: sp.id, mod: MOD, name: TAB_NAME, props: { space: sp.id, folder: norm(sp.folder) } });
+    else {
+      const from = this.launcherFrom, folder = from?.cwd && (!from.space || from.space === sp.id) ? from.cwd : norm(sp.folder);
+      run("tab.new", { space: sp.id, mod: MOD, name: TAB_NAME, props: { space: sp.id, folder } });
+    }
     if (current()) run("tab.close", { id: id.tab });
   }
 

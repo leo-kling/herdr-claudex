@@ -118,3 +118,24 @@ test("+ passes the space folder to the main copy, which keeps it when the space 
   await h.drain();
   assert.equal(main.folder(), "/home/max");
 });
+
+test("+ opens Claudex in the folder of the tab it was opened from, like a new Claude or zsh tab", async () => {
+  const h = host();
+  h.focus = { space: "s", pane: "t1", tab: "other", cwd: "/home/max/Dev/babytrack/" };
+  h.init({});
+  h.tick(250);
+  assert.equal(h.calls.find(([cmd]) => cmd === "tab.new")[1].props.folder, "/home/max/Dev/babytrack");
+});
+
+test("claudex-open's folder wins over the focus, and a focus in another space is ignored", async () => {
+  let h = host();
+  h.focus = { space: "s", pane: "lp", tab: "launch", cwd: null };
+  h.init({ from: "/home/max/Dev/app" });
+  h.tick(250);
+  assert.equal(h.calls.find(([cmd]) => cmd === "tab.new")[1].props.folder, "/home/max/Dev/app");
+  h = host();
+  h.focus = { space: "elsewhere", pane: "t9", tab: "x", cwd: "/tmp/other" };
+  h.init({});
+  h.tick(250);
+  assert.equal(h.calls.find(([cmd]) => cmd === "tab.new")[1].props.folder, "/project");
+});
