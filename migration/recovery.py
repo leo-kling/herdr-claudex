@@ -155,7 +155,8 @@ def linked_source(home, info, files):
             or not re.fullmatch("generation-[a-f0-9]{32}", generation.name)):
         raise ValueError(f"Unproven mod target: {target}")
     record = read_record(generation / "record.json")
-    if (record["home"] != journal.identity(home) or record["data"] != journal.identity(home / "data/claudex")
+    if (not journal.same_identity(record["home"], journal.identity(home))
+            or not journal.same_identity(record["data"], journal.identity(home / "data/claudex"))
             or record["source"] != str(source) or record["generation"] != generation.name
             or not record["revision"].startswith(info["commit"]) or record["files"] != files
             or inventory(payload) != files):
@@ -308,7 +309,8 @@ def prepare(home, api, request, retry, *, plan, rollback):
     active = os.path.lexists(marker)
     if active:
         record = read_record(marker)
-        if (record["home"] != journal.identity(home) or record["data"] != journal.identity(data)
+        if (not journal.same_identity(record["home"], journal.identity(home))
+                or not journal.same_identity(record["data"], journal.identity(data))
                 or not re.fullmatch("generation-[a-zA-Z0-9_-]+", record["generation"])):
             raise ValueError(f"Installation identity changed: {marker}")
         generation = root / record["generation"]

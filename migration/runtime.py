@@ -170,7 +170,7 @@ def project_dir(root, *, lookup=False):
 
 def journal_path(root, record, *, lookup=False):
     path = project_dir(root, lookup=lookup)
-    if path != Path(record["journal"]) or journal.identity(root) != record["identity"]:
+    if path != Path(record["journal"]) or not journal.same_identity(record["identity"], journal.identity(root)):
         raise ValueError(f"Project binding changed: {root}")
     return path
 
@@ -187,7 +187,7 @@ def migrate(app, root, *, undo=False, creating=False):
         return
     if not active:
         raise BlockingIOError(f"Previous metadata at {old}. Finish the home upgrade first.")
-    if active["home"] != journal.identity(app):
+    if not journal.same_identity(active["home"], journal.identity(app)):
         raise ValueError("Wrong migration home")
     if not re.fullmatch("generation-[0-9a-f]{32}", active["generation"]):
         raise ValueError("Invalid project generation")

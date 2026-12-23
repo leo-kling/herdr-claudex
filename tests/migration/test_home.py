@@ -6,6 +6,7 @@ import stat
 import pytest
 
 from migration import home
+from migration.home import journal
 
 
 def transaction(lab, *, actions=None, **options):
@@ -257,3 +258,10 @@ def test_gate_registry_and_unlabelled_cwd(lab):
     info["terminals"] = [{"address": "t8", "state": "live", "cwd": str(lab.work), "argv": ["bash", "-i"]}]
     with pytest.raises(BlockingIOError):
         home.gate(lab.app, project=None, probe=lambda: info)
+
+
+def test_saved_identity_survives_a_renumbered_device(tmp_path):
+    now = journal.identity(tmp_path)
+    assert journal.same_identity(dict(now, dev=now["dev"] + 1), now)
+    assert not journal.same_identity(dict(now, ino=now["ino"] + 1), now)
+    assert not journal.same_identity(None, now)

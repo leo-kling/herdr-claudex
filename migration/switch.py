@@ -378,7 +378,7 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
         raise ValueError("Missing preparation. Run migration/upgrade.py --plan then --resume first.")
     selected = recovery.read_record(marker) if marker.exists() else pointer
     name = selected["generation"]
-    if not re.fullmatch("generation-[0-9a-f]{32}", name) or selected["home"] != journal.identity(app):
+    if not re.fullmatch("generation-[0-9a-f]{32}", name) or not journal.same_identity(selected["home"], journal.identity(app)):
         raise ValueError("Invalid upgrade identity")
     generation = state / name
     record = recovery.read_record(generation / "record.json")
@@ -389,12 +389,12 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
     if os.path.lexists(old) == os.path.lexists(new):
         raise ValueError("Expected exactly one installation directory")
     data = old if old.exists() else new
-    if journal.identity(data) != record["data"]:
+    if not journal.same_identity(record["data"], journal.identity(data)):
         raise ValueError("Installation identity changed")
     api["installation_locks"](data, maintenance=True)
     fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     fcntl.flock(fd, fcntl.LOCK_EX)
-    if (journal.identity(data) != record["data"] or runtime.read(current) != pointer
+    if (not journal.same_identity(record["data"], journal.identity(data)) or runtime.read(current) != pointer
             or runtime.read(marker) != (record if selected == record else None)):
         raise ValueError("Concurrent maintenance detected")
     if recovery.inventory(generation / "payload") != record["files"]:
@@ -427,7 +427,7 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
             (generation / "projects").mkdir(mode=0o700)
         saved = dict(version=1, actions=actions, session=session, home=journal.identity(app), core=core)
         runtime.save(config, saved)
-    if saved["home"] != journal.identity(app):
+    if not journal.same_identity(saved["home"], journal.identity(app)):
         raise ValueError("Wrong application home")
     actions = saved["actions"]
     transaction = runtime.read(log / "journal.json")

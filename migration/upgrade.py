@@ -123,7 +123,7 @@ def main():
         request = recovery.read_record(HERE / "request.json")
     home = (args.home or Path(request.get("home") or os.getenv("HERDR_APP_HOME") or
                               Path.home() / ".config/herdr-app")).absolute()
-    if request and (str(home) != request["home"] or journal.identity(home) != request["identity"]):
+    if request and (str(home) != request["home"] or not journal.same_identity(request["identity"], journal.identity(home))):
         raise ValueError("Recovery helper belongs to another home")
     if args.target:
         if STAGED or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", args.target):

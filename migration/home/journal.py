@@ -68,6 +68,12 @@ def identity(path):
     return {"dev": info.st_dev, "ino": info.st_ino}
 
 
+def same_identity(saved, current):
+    """Compare an identity read from disk. macOS can renumber a volume's device
+    on reboot, so only the inode of the already known path is stable."""
+    return isinstance(saved, dict) and saved.get("ino") == current["ino"]
+
+
 def _read(path):
     if not os.path.lexists(path):
         return None
@@ -78,7 +84,8 @@ def _read(path):
 
 def _validate(record, binding, actions):
     for key, value in binding.items():
-        if encode(record.get(key)) != encode(value):
+        saved = record.get(key)
+        if not (same_identity(saved, value) if key == "identity" else encode(saved) == encode(value)):
             raise ValueError(f"Journal {key} mismatch for {binding['root']}")
     steps = record.get("steps")
     if (not isinstance(steps, list) or not isinstance(record.get("id"), str)
