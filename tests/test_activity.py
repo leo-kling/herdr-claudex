@@ -335,8 +335,7 @@ def test_fake_hc_updates_state_in_place_cleans_orphans_and_exits_cleanly(tmp_pat
 
         # Closing stdin removes both helpers and the flag directory.
         flag_dir = flags["t3"].parent
-        proc.stdin.close()
-        out, err = proc.communicate(timeout=5)
+        out, err = proc.communicate(timeout=5)  # closes stdin
         assert proc.returncode == 0
         assert out == ""
         assert err == ""
@@ -455,10 +454,9 @@ def test_fake_hc_does_not_block_on_slow_hc(tmp_path):
     start = time.monotonic()
     proc.stdin.write(json.dumps(event("t2", "finished")) + "\n")
     proc.stdin.flush()
-    proc.stdin.close()
     elapsed_write = time.monotonic() - start
     assert elapsed_write < 0.3
-    out, err = proc.communicate(timeout=5)
+    out, err = proc.communicate(timeout=5)  # closes stdin
     assert proc.returncode == 0
     assert out == ""
     assert err == ""
