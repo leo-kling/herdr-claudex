@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.70] - 2026-12-23
+
+- Keep integration and lead decisions project-specific (acf65d6)
+- Separate integration levels from lead decision presets (999e6bf)
+
 ## [0.1.69] - 2026-12-23
 
 - Install the issues skill across migrations and make copy updates retryable (014e28c)
