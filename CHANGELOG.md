@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.73] - 2026-12-23
+
+- Retry the project check while an install holds the lock (d693fd3)
+
 ## [0.1.72] - 2026-12-23
 
 - Tell the lead not to wait on dev rows (ca5c868)
