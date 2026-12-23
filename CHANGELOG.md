@@ -2,6 +2,15 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.69] - 2026-12-23
+
+- Install the issues skill across migrations and make copy updates retryable (014e28c)
+- Check the GitHub command and both Claude skills in the distribution (f05e0d2)
+- Let a pasted issue link and a named issue be handled (2138538)
+- Teach Director leads to triage GitHub issues and announce verified fixes (015d2b0)
+- Respect skip timing and prior resolutions in GitHub issue triage (4bd3e7a)
+- Add director-github for issue triage and duplicate-checked replies (ce81df6)
+
 ## [0.1.68] - 2026-12-23
 
 - Show a working lead only once in Herdr’s Agents list (279fc82)
