@@ -125,6 +125,7 @@ fields into the current project and reports conflicting edits. A final expected-
                   "opencode": { "mode": "yolo", "command": "" }
                 },
                 "lead_as_dev": true,
+                "spread_load": false,
                 "multi_account": { "enabled": true, "ack_at": "2026-12-17T13:20:00Z" } }
     }
   }
@@ -242,6 +243,32 @@ unpaused `todo` tickets assigned to a dev with no `waiting_on` and no live dev o
 **waiting for a dev slot**. Imported, unsent requests keep **not sent**. This hint is computed
 from current capacity. The lead records the refusal in a comment and rechecks ready tickets
 when a dev exits. Neither the hint nor the comment authorizes work.
+
+### Spread load across providers
+
+Settings → Devs → **Spread load across providers** writes `projects[<root>].dev.spread_load` in `state.json`.
+Only the boolean `true` enables it. It is off by default, per project only: there is no global or
+`config.json` default. Unticking the box removes the key.
+
+It applies when `director-dev start` or `run` launches a new dev without `--engine`, `--model`, `--effort`
+or `--account`. The last three belong to one engine, so any of them keeps the default engine.
+
+- Candidates are the allowed engines that are installed and have full support, plus the default engine.
+  It never widens what is allowed. A candidate whose settings do not resolve for the request (for example
+  `--mode auto` unsupported or unavailable) is skipped. If none resolves, the default's error is reported.
+- Each candidate's **used** value is the highest percent among the windows that
+  `director-status --profile <engine> --account <dir|default>` reports for the account that dev would run on.
+- **Score** = used + 10 per live dev on that engine, in every project, on any account. Unknown usage,
+  including a failed or timed out lookup (5 s), counts as 50 and never fails the launch.
+- An engine at 95 % used or more is skipped unless all are. The lowest score wins. A tie goes to the
+  default engine, then `codex`, `claude`, `agy`.
+- Usage is read before `dev-number.lock`, the choice and the dev count under it, so starts launched together
+  in one project count each other. Starts launched at the same moment in different projects may not.
+- A live dev of the same name keeps its engine: it is reused, with no new choice.
+- One line on stderr gives the pick, for example
+  `Spread load: claude (44% used, 0 devs running); codex 90% used`. `--dry-run` shows the same pick.
+
+It switches providers, never accounts: each engine keeps the account its settings give it.
 
 ### Engine review for devs
 
@@ -454,6 +481,7 @@ the bare full engines when available. Check other commands locally. An unavailab
 still be previewed, but starting a new session on it exits 2.
 
 Use `--engine <key>` with `start` or `run`. A `start --dry-run` without `--cwd` previews the current directory.
+Without `--engine`, **Spread load across providers** may pick another allowed engine than the default.
 Basic engines keep all base arguments. In `yolo` mode append the known auto-approval flags once.
 In `safe` mode append nothing, even when the base command already requests auto-approval.
 

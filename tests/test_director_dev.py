@@ -2920,3 +2920,219 @@ def test_new_catalog_values_pass_through_dry_run(settings, monkeypatch, capsys, 
     args = _dev_argv(shlex.split(capsys.readouterr().out), engine)
     assert "next-model" in args
     assert ('model_reasoning_effort="deep-v2"' if engine == "codex" else "deep-v2") in args
+
+
+# ---------------------------------------------------------------- spread load
+
+
+@pytest.fixture
+def spread(started, settings, monkeypatch, caplog):
+    """A project with Spread load on; director-status answers from `usage` (engine -> percent or exception)."""
+    caplog.set_level("INFO")
+    usage, asked, installed = {}, [], {"codex", "claude"}
+    monkeypatch.setattr(cd.shutil, "which",
+                        lambda name, path=None: f"/bin/{name}" if Path(name).name in installed else None)
+
+    def setup(dev=None, states=(None, ("idle", 0)), config=None, **used):
+        usage.update(used)
+        settings.write(config=config or {},
+                       state={"projects": {settings.root: {"dev": {"spread_load": True, **(dev or {})}}}})
+        hc = started(list(states))
+        run = cd.subprocess.run
+
+        def dispatch(argv, **kwargs):
+            if argv[:2] != ["python3", str(_PATH.with_name("director-status"))]:
+                return run(argv, **kwargs)
+            assert argv[2] == "--profile" and argv[4] == "--account" and kwargs["timeout"] > 0
+            asked.append((argv[3], argv[5]))
+            value = usage.get(argv[3])
+            if isinstance(value, Exception):
+                raise value
+            if isinstance(value, str):
+                return subprocess.CompletedProcess(argv, 0, value, "")
+            limits = None if value is None else [{"label": "week", "percent": 1},
+                                                 {"label": "5h", "percent": value}]
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"engine": argv[3], "limits": limits}), "")
+
+        monkeypatch.setattr(cd.subprocess, "run", dispatch)
+        return hc
+
+    def engine(*args, name="next"):
+        """The engine a new start would run, from its dry run."""
+        assert cd.main(["start", name, "--cwd", settings.root, "--dry-run", *args]) == 0
+
+    return types.SimpleNamespace(setup=setup, engine=engine, usage=usage, asked=asked, installed=installed,
+                                 root=settings.root)
+
+
+def engine_peer(root, number, engine):
+    info = peer(root, number)
+    info["labels"]["director.engine"] = engine
+    return info
+
+
+def _picked(capsys):
+    out = capsys.readouterr().out
+    return next(e for e in ("codex", "claude", "agy", "opencode") if f"director.engine={e}" in out)
+
+
+@pytest.mark.parametrize("value", [None, False, "true", 1, {}])
+def test_spread_load_needs_true(spread, settings, capsys, caplog, value):
+    spread.setup(codex=90, claude=1)
+    settings.write(config={"roles": {"spread_load": True}, "dev": {"spread_load": True}},
+                   state={"dev": {"spread_load": True},
+                          "projects": {settings.root: {"dev": {"spread_load": value}}}})
+    spread.engine()
+    assert _picked(capsys) == "codex" and not spread.asked and "Spread load" not in caplog.text
+
+
+@pytest.mark.parametrize("used,devs,expected", [
+    ({"codex": 90, "claude": 44}, [], "claude"),
+    ({"codex": 44, "claude": 44}, [], "codex"),                       # a tie keeps the default
+    ({"codex": 30, "claude": 44}, ["codex", "codex"], "claude"),      # 30 + 20 > 44
+    ({"codex": 30, "claude": 44}, ["codex"], "codex"),                # 40 < 44
+    ({"codex": 51, "claude": None}, [], "claude"),                    # unknown counts as 50
+    ({"codex": 49, "claude": None}, [], "codex"),
+    ({"codex": 95, "claude": 90}, ["claude"] * 5, "claude"),          # 95 or more is skipped
+    ({"codex": 99, "claude": 96}, [], "claude"),                      # unless all are
+    ({"codex": OSError("gone"), "claude": 20}, [], "claude"),
+    ({"codex": subprocess.TimeoutExpired("director-status", 5), "claude": 60}, [], "codex"),
+    ({"codex": "not json", "claude": 60}, [], "codex"),
+    ({"codex": "[]", "claude": '{"limits": [1]}'}, [], "codex"),
+])
+def test_spread_load_pick(spread, capsys, used, devs, expected):
+    """Plan used + 10 per live dev of any project. A failed lookup never fails the start."""
+    hc = spread.setup(**used)
+    hc.peers = {f"dr-p{n}": engine_peer("/other" if n % 2 else spread.root, n + 1, engine)
+                for n, engine in enumerate(devs)}
+    spread.engine()
+    assert _picked(capsys) == expected
+
+
+def test_spread_load_line_and_launch(spread, capsys, caplog):
+    hc = spread.setup(codex=90, claude=44)
+    hc.peers = {"dr-a": engine_peer("/other", 1, "codex")}
+    spread.engine()
+    line = "Spread load: claude (44% used, 0 devs running); codex 90% used, 1 dev running"
+    assert line in caplog.text and _picked(capsys) == "claude" and not hc.sent("run")
+    caplog.clear()
+    hc.states = [None, ("idle", 0)]
+    assert cd.main(["start", "next", "--cwd", spread.root]) == 0
+    assert line in caplog.text and "director.engine=claude" in hc.sent("run")[0]
+
+
+def test_spread_load_run(spread, settings, tmp_path):
+    hc = spread.setup(codex=90, claude=10, states=[None, ("idle", 0), ("idle", 0), ("working", 1), ("idle", 1)])
+    assert cd.main(["run", "next", "--cwd", spread.root, "--file", _brief(tmp_path)]) == 0
+    assert "director.engine=claude" in hc.sent("run")[0]
+
+
+@pytest.mark.parametrize("args", [["--engine", "codex"], ["--model", "m"], ["--effort", "low"],
+                                  ["--account", "default"]])
+def test_spread_load_leaves_explicit_choices(spread, capsys, args):
+    spread.setup(codex=99, claude=1)
+    spread.engine(*args)
+    assert _picked(capsys) == "codex" and not spread.asked
+
+
+def test_spread_load_candidates(spread, settings, capsys, caplog):
+    """Allowed, installed, full support, plus the default; unresolved settings are skipped."""
+    spread.setup(codex=90, claude=1, agy=2, dev={"engines": ["agy", "opencode"]},
+                 config={"engines": {"opencode": {"command": "opencode"}}})
+    spread.engine()  # claude is not allowed, agy is not installed, opencode has basic support
+    assert _picked(capsys) == "codex" and [e for e, _ in spread.asked] == ["codex"]
+    spread.installed.add("agy")
+    spread.engine()
+    assert _picked(capsys) == "agy"
+    # A basic default stays a candidate.
+    spread.installed.add("opencode")
+    spread.asked.clear()
+    spread.setup(dev={"engine": "opencode", "engines": ["claude"]}, claude=60,
+                 config={"engines": {"opencode": {"command": "opencode"}}})
+    caplog.clear()
+    assert cd.main(["start", "next", "--cwd", spread.root, "--dry-run"]) == 0
+    assert "Spread load: opencode (usage unknown, 0 devs running)" in caplog.text
+
+
+@pytest.mark.parametrize("default,expected", [("agy", "codex"), ("codex", "codex")])
+def test_spread_load_skips_unsupported_mode(spread, capsys, monkeypatch, default, expected):
+    spread.installed.add("agy")
+    monkeypatch.setattr(cd, "auto_error", lambda spec, cwd: "no" if spec.engine == "claude" else "")
+    spread.setup(codex=80, claude=1, agy=1, dev={"engine": default, "engines": ["agy", "claude", "codex"]})
+    spread.engine("--mode", "auto")
+    assert _picked(capsys) == expected
+
+
+def test_spread_load_reports_why_nothing_resolves(spread, caplog, monkeypatch):
+    monkeypatch.setattr(cd, "auto_error", lambda spec, cwd: "no")
+    spread.setup()
+    assert cd.main(["start", "next", "--cwd", spread.root, "--mode", "auto"]) == 2
+    assert "--mode auto unavailable" in caplog.text and not spread.asked
+
+
+def test_spread_load_reads_each_engines_account(spread, settings, capsys, caplog):
+    """The lookup follows the dev's account; only the picked engine's warnings show."""
+    work = settings.tmp / "claude-work"
+    work.mkdir()
+    spread.setup(codex=10, claude=80, dev={
+        "multi_account": {"enabled": True, "ack_at": "now"},
+        "agents": {"claude": {"account": str(work)}, "codex": {"account": str(settings.tmp / "absent")}}})
+    spread.engine()
+    assert spread.asked == [("codex", "default"), ("claude", str(work))]
+    assert caplog.text.count("is not a folder") == 1
+    caplog.clear()
+    spread.usage.update(codex=90, claude=1)
+    spread.engine()
+    assert _picked(capsys) and "is not a folder" not in caplog.text
+
+
+def test_spread_load_reuse_keeps_the_live_engine(spread, caplog):
+    hc = spread.setup(codex=90, claude=10, states=[None, ("idle", 0)])
+    assert cd.start("fix", spread.root).fresh
+    hc.peers = {"dr-fix": {"name": "dr-fix", "cwd": hc.cwd, "labels": hc.labels.copy(), "state": "live",
+                           "status": {"state": "idle"}, "address": "t9"}}
+    spread.usage.update(codex=1, claude=99)
+    caplog.clear()
+    assert not cd.start("fix", spread.root).fresh
+    assert "Spread load" not in caplog.text and len(hc.sent("run")) == 1
+
+
+def test_spread_load_parallel_starts_spread(spread, monkeypatch, installed_runtime):
+    """The pick counts the devs under the slot lock, so simultaneous starts do not all pick one engine."""
+    hc = spread.setup(codex=20, claude=21, states=[None])
+    start = Barrier(2)
+    run = cd.subprocess.run
+
+    def dispatch(argv, **kwargs):
+        result = run(argv, **kwargs)
+        if argv[:2] == ["hc", "run"]:
+            hc.peers[hc.name] = {"name": hc.name, "cwd": hc.cwd, "labels": hc.labels.copy(),
+                                 "state": "live", "status": {"state": "idle"}, "address": "t-" + hc.name}
+        return result
+
+    def launch(name):
+        start.wait(timeout=5)
+        return cd.main(["start", name, "--cwd", spread.root])
+
+    monkeypatch.setattr(cd.subprocess, "run", dispatch)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(launch, ["alpha", "beta"])) == [0, 0]
+    assert sorted(t["labels"]["director.engine"] for t in hc.peers.values()) == ["claude", "codex"]
+
+
+def test_plan_used_reads_director_status(tmp_path, monkeypatch):
+    """The real sibling CLI, on a disposable account folder: the highest current window, None when unknown."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "app"))
+    account = tmp_path / "work"
+    day = account / "sessions/2026/12/23"
+    day.mkdir(parents=True)
+    (tmp_path / ".codex").mkdir()
+    limits = {"primary": {"used_percent": 12, "window_minutes": 300},
+              "secondary": {"used_percent": 63.5, "window_minutes": 10080},
+              "old": {"used_percent": 99, "window_minutes": 60, "resets_at": 1}}  # past its reset: empty again
+    (day / "rollout-x.jsonl").write_text(json.dumps(
+        {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": limits}}) + "\n")
+    assert cd.plan_used(_spec("codex", account=str(account))) == 63.5
+    assert cd.plan_used(_spec("codex")) is None

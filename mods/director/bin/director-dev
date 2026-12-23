@@ -46,13 +46,20 @@ Use a slug of 1-29 lowercase letters, digits, underscores or hyphens, without ou
 Pass the full slug, even when it begins with dr-. For example, dr-x names the terminal dr-dr-x.
 start and run exit 2 for disallowed engines, accounts or unsupported options, including on --dry-run.
 New launches exit 75 when all dev slots are taken. Retry when a dev exits.
-start --dry-run defaults to the current directory when --cwd is omitted. It previews Dev #1 without querying hc.
+start --dry-run defaults to the current directory when --cwd is omitted. It previews Dev #1 without querying hc
+(with Spread load on, hc is read to count the live devs).
+
+Spread load (dev.spread_load: true, per project only) picks the engine of a new dev when --engine, --model,
+--effort and --account are all absent: the allowed, installed full-support engines and the default, the lowest
+plan usage (director-status --profile, unknown = 50) + 10 per live dev on that engine. An engine at 95 % or more
+is skipped unless all are. A tie goes to the default. It never changes accounts.
 
 Settings (precedence: permitted flags > state.json projects[<root>] > config.json > defaults), in
 $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
     integration  project lead.integration only. Missing or invalid values mean ask.
     decisions    project lead.decisions only. Unset keys are off after legacy conversion.
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
+    spread_load     state dev.spread_load (per project only), only true enables it.
     engine  state dev.engine > config roles.dev > codex. The default is always allowed. dev.engines lists
             other permitted keys. Without it, "Lead can also be dev" (dev.lead_as_dev,
             on by default) also permits the lead engine (state lead.engine > config roles.lead
@@ -169,6 +176,11 @@ YOLO_FLAGS = {"codex": [CODEX_YOLO], "claude": [CLAUDE_YOLO], "agy": [AGY_YOLO],
 ACCOUNT_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CLAUDE_ACCEPT = re.compile(r"^\s*(?:2\.\s*)?yes, i accept\s*$", re.I | re.M)
+# Spread load: score = plan % used + SPREAD_PER_DEV per live dev on the engine.
+SPREAD_UNKNOWN = 50
+SPREAD_FULL = 95
+SPREAD_PER_DEV = 10
+USAGE_TIMEOUT_S = 5.0
 
 
 def canon(key: object) -> str:
@@ -2068,11 +2080,105 @@ def choose_number(dev: DevTerminal, peers: list[dict], items: list[dict]) -> int
     return number
 
 
-def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate: str = "") -> tuple[DevTerminal, dict]:
-    """Called under number_lock. Verify the launch before publishing its number on tickets."""
+def plan_used(spec: DevSpec) -> float | None:
+    """The highest percent among the current usage windows of the account the dev would run on, None if unknown."""
+    cli = Path(__file__).resolve().with_name("director-status")
+    try:
+        out = subprocess.run(["python3", str(cli), "--profile", spec.engine, "--account", spec.account or "default"],
+                             capture_output=True, text=True, check=True, timeout=USAGE_TIMEOUT_S).stdout
+        limits = json.loads(out)["limits"]
+        return max((w["percent"] for w in limits if type(w.get("percent")) in (int, float)), default=None)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
+        return None
+
+
+@dataclass
+class SpreadOption:
+    """An engine a new dev can spread to, resolved and measured before number_lock."""
+    spec: DevSpec
+    used: float | None
+    warnings: list[logging.LogRecord]  # shown only if this engine is picked
+
+
+def spread_options(root: str, cwd: str, mode: str) -> dict[str, SpreadOption]:
+    """With Spread load on, the engines a new dev can run on; {} when off.
+
+    Looked up before number_lock: auto mode checks and usage lookups can take seconds."""
+    settings = DevSettings(root)
+    if settings.dev.get("spread_load") is not True:
+        return {}
+    # A stable order breaks the last tie: the default first, then the full engines.
+    keys = [settings.default, *(k for k in FULL_ENGINES if k in settings.allowed and k != settings.default)]
+    options = {}
+    for key in keys:
+        held: list[logging.LogRecord] = []
+
+        def hold(record, records=held):
+            records.append(record)
+            return False
+
+        log.addFilter(hold)
+        try:
+            # The default is resolved as without --engine, keeping the checks of that path.
+            spec = resolve_spec(root, "" if key == settings.default else key, mode=mode, cwd=cwd)
+        except (ValueError, OSError):
+            continue
+        finally:
+            log.removeFilter(hold)
+        if key == settings.default or spec.installed:
+            options[key] = SpreadOption(spec, plan_used(spec), held)
+    return options
+
+
+def spread_pick(options: dict[str, SpreadOption], devs: list[dict]) -> tuple[str, str]:
+    """The engine with the most room, and the line that says why. Ties keep the order of options."""
+    running = dict.fromkeys(options, 0)
+    for info in devs:
+        key = canon(info["labels"].get("director.engine"))
+        if key in running:
+            running[key] += 1
+
+    def score(key):
+        used = options[key].used
+        return (SPREAD_UNKNOWN if used is None else used) + SPREAD_PER_DEV * running[key]
+
+    def usage(key):
+        return "usage unknown" if options[key].used is None else f"{options[key].used:g}% used"
+
+    def count(key):
+        return f"{running[key]} dev{'' if running[key] == 1 else 's'} running"
+
+    room = [k for k, o in options.items() if o.used is None or o.used < SPREAD_FULL]
+    picked = min(room or options, key=score)
+    others = "".join(f"; {k} {usage(k)}" + (f", {count(k)}" if running[k] else "") for k in options if k != picked)
+    return picked, f"Spread load: {picked} ({usage(picked)}, {count(picked)}){others}"
+
+
+def spread_spec(name: str, cwd: str, root: str, mode: str, options: dict[str, SpreadOption],
+                devs: list[dict]) -> DevSpec:
+    """Choose with the live devs at hand. A live dev of this name keeps its engine: it is reused, not spread."""
+    term = term_name(name)
+    live = next((d for d in devs if d.get("name") == term and d["labels"].get("director.project") == root), None)
+    if live:
+        picked = canon(live["labels"].get("director.engine"))
+        if picked not in options:
+            return resolve_spec(root, picked if picked in DevSettings(root).allowed else "", mode=mode, cwd=cwd)
+    else:
+        picked, why = spread_pick(options, devs)
+        log.info("%s", why)
+    for record in options[picked].warnings:
+        log.handle(record)
+    return options[picked].spec
+
+
+def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate: str = "",
+               devs: list[dict] | None = None) -> tuple[DevTerminal, dict]:
+    """Called under number_lock. Verify the launch before publishing its number on tickets.
+
+    devs, when given, are the live devs of every project, read under this lock."""
     dev = DevTerminal(name, root)
     old = dev.lookup(include_dead=True)
-    peers = list_devs(root)
+    peers = list_devs(root) if devs is None else [d for d in devs if d["labels"]["director.project"] == root]
     reuse = old and old.get("state") == "live"
     items = check_dispatch(dev, mandate, None if reuse else len(peers))
     if not reuse:
@@ -2117,12 +2223,25 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
     """Return a verified terminal, or a redacted command preview for --dry-run."""
     cwd = str(Path(cwd).resolve())
     root = project_root(cwd)
-    spec = resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
+    # A model, effort or account belongs to one engine: they keep the default.
+    options = spread_options(root, cwd, mode) if not engine and (model, effort, account) == (None, None, None) else {}
+    # With no usable option, resolving the default reports why.
+    spec = None if options else resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
     if dry_run:
         assigned_tickets(DevTerminal(name, root))
+        if options:
+            try:
+                devs = list_devs()
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                devs = []  # a preview outside Herdr still works
+            spec = spread_spec(name, cwd, root, mode, options, devs)
         return preview(run_args(name, cwd, spec, task, root))
     with number_lock(root):
-        dev, info = launch_dev(name, cwd, task, root, spec, mandate)
+        # Picked under the slot lock, so the next start counts this dev. All projects share a plan.
+        devs = list_devs() if options else None
+        if options:
+            spec = spread_spec(name, cwd, root, mode, options, devs)
+        dev, info = launch_dev(name, cwd, task, root, spec, mandate, devs)
     label_project(root)
     term = dev.display()
     if not dev.fresh:

@@ -2580,6 +2580,31 @@ test("Settings validates, saves and clears the project dev limit without restart
   }
 });
 
+test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
+  const h = host();
+  const other = { dev: { max_concurrent: 7 } };
+  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { spread_load: "yes" } }, "/other": other } });
+  await h.main();
+  for (const [before, after] of [[false, true], [true, false], [false, false]]) {
+    const popup = h.init({ ...space, part: "settings" });
+    await h.drain();
+    popup.renderSettings(ui);
+    assert.ok(h.labels.includes("Spread load across providers"));
+    assert.equal(h.controls["s-dev-spread-load"].checked, before);
+    h.controls["s-dev-spread-load"].on_change(after, h.cx);
+    h.now++;
+    h.clicks["s-save"]({}, h.cx);
+    await h.drain();
+    assert.ok(!popup.error, popup.error);
+    const projects = JSON.parse(h.files[state]).projects;
+    assert.deepEqual(projects["/other"], other);
+    if (after) assert.equal(projects["/project"].dev.spread_load, true);
+    else assert.notEqual(projects["/project"].dev.spread_load, true);
+    assert.equal(h.shared["director.restart"], undefined);
+    await popup.close(h.cx);
+  }
+});
+
 test("Board and List show slot waits only for ready dev tickets, until exit or a limit change", async () => {
   const h = host();
   const limit = max_concurrent => {
