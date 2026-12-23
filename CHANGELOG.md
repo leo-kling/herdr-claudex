@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.68] - 2026-12-23
+
+- Show a working lead only once in Herdr’s Agents list (279fc82)
+- Show Tech lead and Dev team icons on ticket assignments (0c3d223)
+
 ## [0.1.67] - 2026-12-23
 
 - Keep migrated projects working after macOS renumbers the volume (a40fd3d)
