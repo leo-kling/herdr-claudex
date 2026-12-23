@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.67] - 2026-12-23
+
+- Keep migrated projects working after macOS renumbers the volume (a40fd3d)
+
 ## [0.1.66] - 2026-12-22
 
 - docs: move the video link into the header links (c2ee73a)
