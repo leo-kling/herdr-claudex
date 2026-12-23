@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.75] - 2026-12-23
+
+- Settings hides duplicate Claude models and labels saved or pinned versions as fixed (cbc85f9)
+- Add links to GitHub, the issue form and the MIT license at the bottom of the Changelog (58aea18)
+
 ## [0.1.74] - 2026-12-23
 
 - Say that the Director layout option only adds the Director icon (66d6d77)
