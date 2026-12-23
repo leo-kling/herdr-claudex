@@ -1484,7 +1484,8 @@ percentages used (`5h`, `wk`). Both forms keep the reported percentage and avail
 Sources: Claude = the snapshot `director-statusline` writes (`$XDG_CACHE_HOME/director/claude/<terminal>.json`, the
 statusline JSON Claude Code pipes to it) + the transcript it points to (context, last Skill used); Codex = the
 rollout file of the session (`~/.codex/sessions/**/rollout-*.jsonl`: `turn_context`, `token_count` with
-`rate_limits`), matched by account and cwd. Prefer an explicit `codex resume ID` or a terminal session ID
+`rate_limits`), matched by account and cwd. A Claude terminal's `limits` are its account's (see "Claude plan
+limits" below). Prefer an explicit `codex resume ID` or a terminal session ID
 verified against rollout metadata. Otherwise require a single plausible rollout updated since launch
 (with 120 seconds of slack). Missing or ambiguous matches leave the session ID and rollout fields unknown.
 Status cache and snapshot writes use private, unique files in the destination directory and atomic replacement.
@@ -1579,9 +1580,25 @@ What a role would run on before any of its sessions exists (the Devs banner with
 `{"engine": "codex", "account": {dir, label, default}, "limits": [{label, percent, resets_at}] | null}`, exit 0.
 `account` = resolved DIR (omitted, missing or `default` uses `~/.claude` / `~/.codex`), labelled as in Status. `limits` = the account's last known usage:
 Codex uses the most recently modified rollout with usable limits across all date folders in `<home>/sessions`,
-caching results by file identity, size and modification time. Claude uses the newest `director-statusline`
-snapshot whose `transcript_path` lies in DIR. A window whose `resets_at` has passed reads 0 % with
-`resets_at` null. Unknown engine: every field null.
+caching results by file identity, size and modification time. Claude's are DIR's plan limits (below). A window
+whose `resets_at` has passed reads 0 % with `resets_at` null. Unknown engine: every field null.
+
+### Claude plan limits
+
+Limits are facts of an account (its config folder), not of a session: the profile and every Claude terminal whose
+account is known report the same ones, `5h` first, then `week`, then the others. Claude Code leaves windows out of
+some sessions' statusline (an idle one whose 5h window expired) and each rewrite replaces the terminal's snapshot,
+so per window the value with the latest `resets_at`, then the highest percent, is taken among:
+
+- the snapshots written in the last 8 days whose `transcript_path` is in that folder (what precedes `projects/`,
+  so accounts sharing a symlinked `projects` stay apart);
+- what earlier calls saw, kept per folder in `$XDG_CACHE_HOME/director/claude-limits.json`
+  (`{"<folder>": {"<label>": {percent, resets_at, seen}}}`) and forgotten 8 days after it was last seen.
+
+A passed reset reads 0 %; the window does not disappear before those 8 days. A terminal whose account is unknown
+shows only its own snapshot. Limitations: signing in to another account in the same folder keeps the previous
+one's higher values or later resets until they reset (up to 7 days); so does a percent that drops inside one
+window (a reset granted early, a plan upgrade).
 
 `--profile agy` (`--account` ignored): its one account and the limits of `agy usage --json`: each
 `command.data.groups[].buckets[]` gives `{label: window (weekly → "week", daily → "day", hourly → "1h"),

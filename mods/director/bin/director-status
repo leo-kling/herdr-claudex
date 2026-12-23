@@ -6,7 +6,8 @@
     director-status models --engine claude|codex|agy [--account DIR|default] [--refresh] [--details] [--json]
 
 Never fails: an unknown terminal or an unreadable file gives `null` fields, never an error, and the exit code is 0.
-Read-only on every file it looks at, except its own cache (`$XDG_CACHE_HOME/director/status-cache.json`).
+Read-only on every file it looks at, except its own caches (`$XDG_CACHE_HOME/director/status-cache.json`,
+`claude-limits.json`, and agy's below).
 
 Sources
 - The terminal: `hc get <t> --json` (cwd, created_ms, labels, status.state, pid) and its process tree (/proc or ps).
@@ -89,6 +90,8 @@ TAIL_CHUNK = 256 * 1024
 SNAPSHOT_SLACK_S = 10  # a snapshot older than the terminal (minus this) belongs to an earlier terminal
 PROC_SLACK_S = 2  # a snapshot older than the running Claude process (minus this) belongs to an earlier session
 ROLLOUT_SLACK_S = 120  # a Codex session that started up to this before hc saw the terminal is still its own
+LIMITS_MAX_AGE_S = 8 * 86400  # a Claude plan window not reported for this long is forgotten (the longest is 7 days)
+LIMITS_SEEN_STEP_S = 3600  # an unchanged window seen again is only saved this often
 STANDARD_WINDOW = 200_000
 LONG_WINDOW = 1_000_000
 ENGINE_BY_APP = {"claude-code": "claude", "claude": "claude", "codex": "codex", "antigravity": "agy", "agy": "agy"}
@@ -1042,7 +1045,8 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
     cost = _dict(snap.get("cost")).get("total_cost_usd")
     st["cost_usd"] = round(_num(cost), 4) if _num(cost) is not None else None
 
-    st["limits"] = _claude_limits(snap)
+    limits = account_limits(config, snap) if config else _claude_limits(snap)
+    st["limits"] = _fresh(limits, _now()) if limits else None
     st["skill"] = tr.get("skill")
     return st
 
@@ -1973,13 +1977,64 @@ def _claude_limits(snap):
     return limits or None
 
 
-def _newest_claude_limits(config: Path) -> list[dict] | None:
-    """rate_limits of the newest director-statusline snapshot whose transcript lives in this config folder."""
-    for _, path, _, _ in _by_mtime((cache_root() / "claude").glob("*.json")):
-        limits = _claude_limits(_account_snapshot(path, config))
-        if limits:
-            return limits
-    return None
+def _snapshot_config(snap: dict) -> str | None:
+    """The config folder a snapshot belongs to: what precedes `projects/` in its transcript path. Resolved there, so
+    accounts that share a symlinked `projects` folder stay apart."""
+    path = snap.get("transcript_path")
+    if not isinstance(path, str) or "\0" in path:
+        return None
+    folder, found, _ = os.path.expanduser(path).rpartition("/projects/")
+    return os.path.realpath(folder) if found and os.path.isabs(folder) else None
+
+
+@lru_cache(maxsize=1)
+def _recent_limits(folder: Path) -> list[tuple[str, float, list[dict]]]:
+    """(config folder, last write, limits) of the recent snapshots: one scan per status batch, old files unread."""
+    since = time.time() - LIMITS_MAX_AGE_S
+    out = []
+    for mtime_ns, path, _, _ in _by_mtime(folder.glob("*.json")):
+        if mtime_ns / 1e9 < since:
+            break
+        snap = _read_json(path)
+        config, limits = _snapshot_config(snap), _claude_limits(snap)
+        if config and limits:
+            out.append((config, mtime_ns / 1e9, limits))
+    return out
+
+
+def account_limits(config: Path, own: dict | None = None) -> list[dict] | None:
+    """The plan limits of one account folder. Claude Code leaves windows out of some sessions' statusline (an idle one
+    whose 5h window expired), so per window: the latest reset, then the highest percent, among the account's recent
+    snapshots, `own` (a terminal's snapshot) and what earlier calls saw (`claude-limits.json`: a terminal overwrites
+    its snapshot, which may be the only one that had the window)."""
+    since = time.time() - LIMITS_MAX_AGE_S
+    account = os.path.realpath(config)
+    memory = _read_json(cache_root() / "claude-limits.json")
+    known = _dict(memory.get(account))
+    readings = [(seen, limits) for folder, seen, limits in _recent_limits(cache_root() / "claude") if folder == account]
+    saved = _num(_dict(own).get("saved_at"))
+    mine = _claude_limits(own or {})
+    if mine and saved is not None:
+        readings.append((saved, mine))
+    for label, entry in known.items():
+        entry = _dict(entry)
+        percent, seen = _num(entry.get("percent")), _num(entry.get("seen"))
+        if percent is not None and seen is not None:
+            readings.append((seen, [{"label": label, "percent": percent, "resets_at": _int(entry.get("resets_at"))}]))
+    best: dict[str, tuple] = {}
+    for seen, limits in readings:
+        for limit in limits if seen >= since else []:
+            rank = (limit["resets_at"] or 0, limit["percent"], seen)
+            if limit["label"] not in best or rank > best[limit["label"]][0]:
+                best[limit["label"]] = (rank, limit)
+    keep = {label: {"percent": l["percent"], "resets_at": l["resets_at"], "seen": int(rank[2])}
+            for label, (rank, l) in best.items()}
+    if keep.keys() != known.keys() or any(
+            (v["percent"], v["resets_at"]) != (_dict(known[k]).get("percent"), _dict(known[k]).get("resets_at"))
+            or v["seen"] - (_num(_dict(known[k]).get("seen")) or 0) >= LIMITS_SEEN_STEP_S for k, v in keep.items()):
+        _write_cache("claude-limits.json", {**memory, account: keep})
+    order = {"5h": 0, "week": 1}
+    return [best[k][1] for k in sorted(best, key=lambda k: (order.get(k, 2), k))] or None
 
 
 def profile_of(engine: str, account: str, cache: Cache | None) -> dict:
@@ -1991,7 +2046,7 @@ def profile_of(engine: str, account: str, cache: Cache | None) -> dict:
             return {"engine": engine, "engine_name": basic_names()[engine], "account": None, "limits": None}
         return {"engine": None, "account": None, "limits": None}
     directory = _profile_directory(engine, account)
-    limits = _newest_claude_limits(directory) if engine == "claude" else _newest_codex_limits(directory, cache)
+    limits = account_limits(directory) if engine == "claude" else _newest_codex_limits(directory, cache)
     return {"engine": engine, "account": account_of(engine, directory, cache),
             "limits": _fresh(limits, _now()) if limits else None}
 
@@ -2005,6 +2060,7 @@ def main(argv: list[str]) -> int:
         return 0
     _last_session.cache_clear()
     _catalog.cache_clear()
+    _recent_limits.cache_clear()
     if argv[:1] == ["defaults"]:
         import argparse
         parser = argparse.ArgumentParser(prog="director-status defaults", allow_abbrev=False)

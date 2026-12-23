@@ -25,6 +25,7 @@ cs = _load("director_status", "director-status")
 sl = _load("director_statusline", "director-statusline")
 
 NOW_MS = int(time.time() * 1000)
+RESET_5H, RESET_WEEK = NOW_MS // 1000 + 3600, NOW_MS // 1000 + 4 * 86400  # still to come
 
 
 def _jsonl(path: Path, entries) -> Path:
@@ -159,8 +160,8 @@ def test_claude_with_snapshot(env):
         "context_window": {"context_window_size": 1_000_000, "used_percentage": 9.2,
                            "current_usage": {"input_tokens": 2000, "cache_read_input_tokens": 90000,
                                              "cache_creation_input_tokens": 0, "output_tokens": 50}},
-        "rate_limits": {"five_hour": {"used_percentage": 17, "resets_at": 1797500000},
-                        "seven_day": {"used_percentage": 26.04, "resets_at": 1797900000}},
+        "rate_limits": {"five_hour": {"used_percentage": 17, "resets_at": RESET_5H},
+                        "seven_day": {"used_percentage": 26.04, "resets_at": RESET_WEEK}},
     }))
     st = _run_status("t1")["t1"]
     assert st["engine"] == "claude" and st["session_id"] == "s-1"
@@ -169,8 +170,8 @@ def test_claude_with_snapshot(env):
     assert st["context"] == {"used": 92000, "window": 1_000_000, "percent": 9.2}
     assert st["cost_usd"] == 1.6 and st["effort"] == "high"
     assert st["mode"] == "yolo"  # from the transcript's permission-mode, argv has no flag
-    assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": 1797500000},
-                            {"label": "week", "percent": 26.0, "resets_at": 1797900000}]
+    assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": RESET_5H},
+                            {"label": "week", "percent": 26.0, "resets_at": RESET_WEEK}]
     assert st["skill"] == "director"  # /model is a built-in, not a skill
     assert st["state"] == "working" and isinstance(st["updated_at"], int)
 
@@ -347,6 +348,81 @@ def test_claude_snapshot_of_an_earlier_session_in_the_same_terminal(env):
     assert st["session_id"] == "old" and st["limits"][0]["label"] == "5h"
 
 
+def _limits_snapshot(env, addr, config: Path, age_s=0.0, **windows):
+    """A statusline snapshot of the account in `config`, written `age_s` ago; windows: name=(percent, resets_at)."""
+    folder = env["cache"] / "director" / "claude"
+    folder.mkdir(parents=True, exist_ok=True)
+    path, at = folder / f"{addr}.json", time.time() - age_s
+    path.write_text(json.dumps({"transcript_path": str(config / "projects" / "-work" / "s.jsonl"), "saved_at": at,
+                                "rate_limits": {k: {"used_percentage": p, "resets_at": r}
+                                                for k, (p, r) in windows.items()}}))
+    os.utime(path, (at, at))
+    cs._recent_limits.cache_clear()
+
+
+def _windows(limits):
+    return [(l["label"], l["percent"], l["resets_at"]) for l in limits or []]
+
+
+def test_claude_limits_keep_the_best_value_of_each_window(env):
+    """An idle session's later week-only, lower snapshot neither hides the 5h window nor lowers the week."""
+    config = env["home"] / ".claude"
+    now = int(time.time())
+    soon, later = now + 3600, now + 86400
+    _limits_snapshot(env, "t1", config, age_s=60, five_hour=(12, soon), seven_day=(40, later))
+    _limits_snapshot(env, "t9", config, seven_day=(33, later))
+    want = [("5h", 12.0, soon), ("week", 40.0, later)]
+    assert _windows(_run_status("--profile", "claude")["limits"]) == want
+    _claude_term(env, addr="t9", argv=["claude"])
+    assert _windows(_run_status("t9")["t9"]["limits"]) == want
+    # a new window (later reset) replaces a higher percent of the previous one
+    _limits_snapshot(env, "t3", config, five_hour=(1, soon + 18000), seven_day=(2, later + 604800))
+    assert _windows(_run_status("--profile", "claude")["limits"]) == [("5h", 1.0, soon + 18000),
+                                                                      ("week", 2.0, later + 604800)]
+
+
+def test_claude_limits_remember_a_window_its_only_snapshot_dropped(env):
+    """One terminal, one file: the window it stops reporting stays, at 0 % once reset, until it is too old."""
+    config = env["home"] / ".claude"
+    now = int(time.time())
+    _limits_snapshot(env, "t1", config, five_hour=(70, now - 5), seven_day=(40, now + 86400))
+    assert _windows(cs.profile_of("claude", "", None)["limits"])[0] == ("5h", 0.0, None)
+    _limits_snapshot(env, "t1", config, seven_day=(41, now + 86400))
+    assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("5h", 0.0, None), ("week", 41.0, now + 86400)]
+    memory = env["cache"] / "director" / "claude-limits.json"
+    saved = memory.stat().st_mtime_ns
+    cs.profile_of("claude", "", None)
+    assert memory.stat().st_mtime_ns == saved  # nothing new: not rewritten
+    data = json.loads(memory.read_text())
+    data[str(config.resolve())]["5h"]["seen"] = now - cs.LIMITS_MAX_AGE_S - 60
+    memory.write_text(json.dumps(data))
+    assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("week", 41.0, now + 86400)]
+    assert "5h" not in json.loads(memory.read_text())[str(config.resolve())]
+
+
+def test_claude_limits_ignore_old_snapshots(env):
+    config = env["home"] / ".claude"
+    _limits_snapshot(env, "t1", config, age_s=cs.LIMITS_MAX_AGE_S + 60, five_hour=(70, int(time.time()) + 3600))
+    assert cs.profile_of("claude", "", None)["limits"] is None
+    _claude_term(env, argv=["claude"])
+    env["terms"]["t1"]["created_ms"] = 0
+    assert _run_status("t1")["t1"]["limits"] is None
+
+
+def test_claude_limits_never_mix_accounts(env):
+    """Per config folder, also when two accounts share one `projects` folder through a symlink."""
+    default, work = env["home"] / ".claude", env["home"] / ".claude-work"
+    (default / "projects").mkdir(parents=True)
+    work.mkdir()
+    (work / "projects").symlink_to(default / "projects")
+    later = int(time.time()) + 3600
+    _limits_snapshot(env, "t1", default, five_hour=(10, later))
+    _limits_snapshot(env, "t2", work, seven_day=(90, later))
+    for _ in range(2):  # from the snapshots, then from memory
+        assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("5h", 10.0, later)]
+        assert _windows(cs.profile_of("claude", str(work), None)["limits"]) == [("week", 90.0, later)]
+
+
 # ---------------------------------------------------------------- Codex
 
 
@@ -429,7 +505,7 @@ def test_codex_token_count_and_limits(env):
         _token_count(10, 0, 1, 10, primary={"used_percent": 1, "window_minutes": 300, "resets_at": 1}),
         _turn(effort="high"),
         _token_count(108837, 102006, 738, 16669,
-                     primary={"used_percent": 17.0, "window_minutes": 300, "resets_at": 1797500000},
+                     primary={"used_percent": 17.0, "window_minutes": 300, "resets_at": RESET_5H},
                      secondary={"used_percent": 29.04, "window_minutes": 10080, "resets_at": 1797971899}),
         _token_count(0, 0, 0, 0, info=False),  # rate-limit only event without info: info stays the last one
     ])
@@ -437,7 +513,7 @@ def test_codex_token_count_and_limits(env):
     assert st["effort"] == "high" and st["mode"] == "yolo"
     assert st["context"] == {"used": 16669, "window": 258400, "percent": 6.5}
     assert st["tokens"] == {"input": 108837, "output": 738, "cached": 102006, "total": 109575}
-    assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": 1797500000},
+    assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": RESET_5H},
                             {"label": "week", "percent": 29.0, "resets_at": 1797971899}]
     assert st["skill"] is None and st["cost_usd"] is None and st["state"] == "idle"
 
@@ -862,7 +938,7 @@ def test_profile_codex_newest_rollout_limits_and_expired_window(env):
 
 
 def test_profile_claude_uses_a_snapshot_of_that_account_only(env):
-    """--profile claude --account DIR: limits from the newest snapshot whose transcript lives in DIR."""
+    """--profile claude --account DIR: limits from the snapshots whose transcript lives in DIR."""
     personal = env["home"] / ".claude-personal"
     (personal / "projects").mkdir(parents=True)
     snap_dir = env["cache"] / "director" / "claude"
