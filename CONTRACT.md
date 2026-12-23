@@ -457,8 +457,10 @@ The mod checks the project before enabling layout, restart and delivery. The CLI
 use the same installed `migration/runtime.py`. Each migrated root has a binding in the private
 generation and a separate journal in the common Git directory or non-Git root. The home lock
 precedes the project directory lock. An exclusive installer or active maintenance blocks first
-use immediately. Commands wait up to three seconds for the project lock and recheck the binding
-and metadata after acquisition. A busy root is deferred independently.
+use immediately. The installer reloads the mod before releasing the lock, so an open pane retries
+that one refusal every two seconds for up to five minutes, until it closes or its folder changes.
+Commands wait up to three seconds for the project lock and recheck the binding and metadata after
+acquisition. A busy root is deferred independently.
 
 On first creation after an upgrade, check tracked metadata and legacy refs and register an
 empty journal for rollback. Record existing `director/*` branches so rollback leaves them in

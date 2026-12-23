@@ -4583,3 +4583,87 @@ test("Settings picker follows presets and hex, accepts keyboard adjustments and 
   assert.equal(h.files[state], undefined);
   await popup.close(h.cx);
 });
+
+// install.sh reloads the mod while it still holds the home lock, so the first project check can lose that race.
+const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
+function gated(answer) {
+  const h = host();
+  h.files["/app/data/director/install.json"] = JSON.stringify({ schema: 3 });
+  h.gates = 0;
+  h.exec = (cmd, args) => args[1]?.endsWith("migration/runtime.py") ? answer(++h.gates, args.at(-1), h) : undefined;
+  return h;
+}
+const verified = { code: 0, stdout: JSON.stringify({ root: "/main", git: true }) };
+
+test("every pane waits out an installation, says so, then shows its normal view", async () => {
+  for (const part of ["main", "files", "board", "editor", "inbox", "settings", "away", "head"]) {
+    const waiting = [];
+    const h = gated((n) => n < 4 ? { code: 1, stderr: installing + "\n" } : verified);
+    let view;
+    h.cx.sleep = async (ms) => { h.now += ms; waiting.push(view.waiting); };
+    view = h.init({ ...space, part, slot: "feed" });
+    // Only the panes' first load matters here: the views' own dependencies are not all faked.
+    const stubbed = ["files", "editor", "inbox"].includes(part);
+    if (stubbed) view.initPart = () => { view.opened = true; };
+    await h.drain();
+    assert.equal(h.gates, 4, part);
+    assert.deepEqual(waiting, Array(3).fill("Director: waiting for installation or maintenance to finish…"), part);
+    assert.ok(!view.waiting && !view.unavailable && !view.projectBlocked, part);
+    if (stubbed) assert.ok(view.opened, part);
+    if (["main", "head", "settings", "away"].includes(part)) assert.equal(view.ready, true, part);
+  }
+});
+
+test("the wait is bounded and leaves the error, and other errors show at once", async () => {
+  for (const part of ["main", "files"]) {
+    let h = gated(() => ({ code: 1, stderr: installing }));
+    const start = h.now;
+    let view = h.init({ ...space, part });
+    await h.drain();
+    assert.equal(view.unavailable, installing);
+    assert.ok(!view.waiting && !view.ready && !view.sub);
+    assert.equal(h.now - start, 300000);
+    for (const stderr of ["Director: project unavailable. Director maintenance in progress. Resume it before opening projects.",
+      "Director: project unavailable. Project binding changed: /project"]) {
+      h = gated(() => ({ code: 1, stderr }));
+      view = h.init({ ...space, part });
+      await h.drain();
+      assert.equal(h.gates, 1);
+      assert.equal(view.unavailable, stderr);
+    }
+  }
+});
+
+test("a retry that fails to run replaces the waiting message with its error", async () => {
+  const h = gated((n) => { if (n > 1) throw new Error("timed out"); return { code: 1, stderr: installing }; });
+  const view = h.init({ ...space, part: "files" });
+  await h.drain();
+  assert.equal(view.unavailable, "timed out");
+  assert.ok(!view.waiting);
+});
+
+test("waiting stops when the pane closes, and follows a project change", async () => {
+  for (const part of ["main", "files"]) {
+    const h = gated(() => ({ code: 1, stderr: installing }));
+    let view;
+    h.cx.sleep = async () => view.close(h.cx);
+    view = h.init({ ...space, part });
+    await h.drain();
+    assert.equal(h.gates, 1, part);
+    assert.ok(!view.ready && !view.sub, part);
+  }
+  for (const part of ["files", "head"]) {
+    const folders = [];
+    const h = gated((n, folder) => (folders.push(folder), folder === "/project" ? { code: 1, stderr: installing } : verified));
+    let view;
+    // The space's lead moves to another project while the pane waits for the first one.
+    h.cx.sleep = async () => { view.panelFolder = () => "/other"; };
+    view = h.init({ ...space, part, slot: "feed" });
+    if (part === "files") view.initPart = () => { view.opened = true; };
+    await h.drain();
+    if (part === "head") { h.tick(500); await h.drain(); }
+    assert.deepEqual(folders, ["/project", "/other"], part);
+    assert.ok(!view.waiting && !view.unavailable && !view.projectBlocked, part);
+    assert.ok(part === "files" ? view.opened : view.projectFolder === "/other", part);
+  }
+});

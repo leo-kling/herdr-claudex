@@ -200,6 +200,10 @@ const updates = globalThis[Symbol.for("director.updates")] ??= {};
 let nextUpdateCheck = 0;
 let installation;
 const pendingProjects = new Map();
+// runtime.py's answer while an installer holds the home lock: install.sh reloads this mod before releasing it.
+// An interrupted upgrade ("... Resume it before opening projects.") does not clear by itself.
+const PROJECT_BUSY = /Director installation or maintenance in progress|Director maintenance in progress$/;
+const PROJECT_RETRY_MS = 2000, PROJECT_WAIT_MS = 300000;
 
 async function refreshInstall() {
   let manifest, info;
@@ -684,20 +688,26 @@ export default class Director extends View {
       this.spaceId = space.id;
       if (["files", "editor", "board", "inbox"].includes(this.part)) {
         this.unavailable = "Checking project…";
-        const folder = this.folder();
-        cx.spawn(async cx => {
-          try {
-            await this.checkProject(folder);
-            if (this.closed || folder !== this.folder()) return;
-            this.unavailable = null;
-            this.initPart(P, cx);
-          } catch (error) { this.unavailable = error.message; }
-          cx.notify();
-        });
+        cx.spawn(cx => this.openPart(P, cx));
         return;
       }
     }
     this.initPart(P, cx);
+  }
+  async openPart(P, cx) {
+    const folder = this.folder();
+    const moved = () => !this.closed && folder !== this.folder();
+    try {
+      await this.checkProject(folder, cx);
+      if (moved()) return this.openPart(P, cx);
+      if (this.closed) return;
+      this.unavailable = null;
+      this.initPart(P, cx);
+    } catch (error) {
+      if (moved()) return this.openPart(P, cx);
+      this.unavailable = error.message;
+    }
+    cx.notify();
   }
   initPart(P, cx) {
     if (!checking()) {
@@ -748,7 +758,7 @@ export default class Director extends View {
     }
     if (checking()) return;
     cx.spawn(async (cx) => {
-      await this.loadSettings();
+      await this.loadSettings(cx);
       if (this.projectBlocked) { cx.notify(); return; }
       if (this.part === "main" || this.part === "settings") this.refreshIssues(cx, true);
       if (this.part === "away") await this.loadAway();
@@ -784,7 +794,7 @@ export default class Director extends View {
         this.settingsRev = rev;
         cx.spawn(async cx => {
           // Keep unsaved edits and their original conflict checks in an open Settings dialog.
-          if (await this.loadSettings() && this.draft) {
+          if (await this.loadSettings(cx) && this.draft) {
             const { lead } = this.roles();
             for (const k of DELIVERY_KEYS)
               if (this.draft.lead[k] === this.draftBase.lead[k]) this.draft.lead[k] = this.draftBase.lead[k] = lead[k];
@@ -845,7 +855,7 @@ export default class Director extends View {
       if (!this.onScreen()) {
         if (rev !== this.settingsRev) {
           this.settingsRev = rev;
-          cx.spawn(async (cx) => { await this.loadSettings(); cx.notify(); });
+          cx.spawn(async (cx) => { await this.loadSettings(cx); cx.notify(); });
         }
         return;
       }
@@ -863,7 +873,7 @@ export default class Director extends View {
       this.checkResize(cx);
       if (rev === this.settingsRev) return;
       this.settingsRev = rev;
-      cx.spawn(async (cx) => { await this.loadSettings(); cx.notify(); });
+      cx.spawn(async (cx) => { await this.loadSettings(cx); cx.notify(); });
     });
     // director-restart-lead writes data/director/restart.json {terminal, at}; consumed once (marked done) by our lead.
     cx.timer.every(1000, (cx) => {
@@ -1062,7 +1072,8 @@ export default class Director extends View {
   engineTint(t, key) { return engineTint(key, t); }
 
   // Keep the working directory for launch, even in a subdirectory or a linked worktree.
-  async checkProject(folder) {
+  // With a cx, wait out an installation, until the pane closes, the folder changes or PROJECT_WAIT_MS pass.
+  async checkProject(folder, cx) {
     const manifest = JSON.parse((await readTextFile(settingsDir() + "/install.json")) ?? "null");
     if (manifest?.schema !== 3) return null;
     if (manifest.recovery && this.part === "main") {
@@ -1071,24 +1082,42 @@ export default class Director extends View {
         && terminals().some(term => localTerminal(term) && term.address === id.terminal));
       if (unresolved) throw new Error("Previous session preserved. Verify and close its old shell before reopening Director.");
     }
-    // Restored panes in one space can all open the same project in one frame.
-    if (!pendingProjects.has(folder)) pendingProjects.set(folder,
-      exec("python3", ["-B", settingsDir() + "/migration/runtime.py", appHome(), folder],
-        { timeout: 120000 }).finally(() => pendingProjects.delete(folder)));
-    const result = await pendingProjects.get(folder);
+    const until = Date.now() + PROJECT_WAIT_MS;
+    const wanted = () => !this.closed && folder === this.folder();
+    let result;
+    try {
+      for (;;) {
+        // Restored panes in one space can all open the same project in one frame.
+        if (!pendingProjects.has(folder)) pendingProjects.set(folder,
+          exec("python3", ["-B", settingsDir() + "/migration/runtime.py", appHome(), folder],
+            { timeout: 120000 }).finally(() => pendingProjects.delete(folder)));
+        result = await pendingProjects.get(folder);
+        if (!cx || result.code === 0 || !PROJECT_BUSY.test(result.stderr?.trim()) || !wanted() || Date.now() >= until) break;
+        this.waiting = "Director: waiting for installation or maintenance to finish…";
+        cx.notify();
+        await cx.sleep(PROJECT_RETRY_MS);
+        if (!wanted()) break;
+      }
+    } finally {
+      // A leftover wait message would hide the error below.
+      if (this.waiting) { this.waiting = null; cx.notify(); }
+    }
     if (result.code !== 0) throw new Error(result.stderr?.trim() || "Project maintenance interrupted. Reopen to retry.");
     const verified = JSON.parse(result.stdout);
     if (!verified?.root?.startsWith("/") || typeof verified.git !== "boolean") throw new Error("Unverified project");
     return verified;
   }
-  async projectRoot() {
+  async projectRoot(cx) {
     const folder = this.folder();
     if (this.project && this.projectFolder === folder) return this.project;
     let verified;
-    try { verified = await this.checkProject(folder); }
+    try { verified = await this.checkProject(folder, cx); }
     catch (error) {
-      this.projectBlocked = true;
-      this.unavailable = error.message;
+      // A folder left behind while waiting must not block the pane: its new one is checked next.
+      if (this.closed || folder === this.folder()) {
+        this.projectBlocked = true;
+        this.unavailable = error.message;
+      }
       throw error;
     }
     if (verified) {
@@ -1106,8 +1135,8 @@ export default class Director extends View {
     this.projectFolder = folder;
     return this.project;
   }
-  async readSettings(root) {
-    root ??= await this.projectRoot();
+  async readSettings(root, cx) {
+    root ??= await this.projectRoot(cx);
     const read = async (name) => {
       try {
         const text = await readTextFile(`${settingsDir()}/${name}`);
@@ -1170,11 +1199,11 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     }
     return { config, stateFile, stateText, stateKey, commands };
   }
-  async loadSettings() {
+  async loadSettings(cx) {
     // A restart and a settings notification can overlap. Publish only one complete snapshot.
     const request = this.loadingSettings = {};
     try {
-      const snapshot = await this.readSettings();
+      const snapshot = await this.readSettings(undefined, cx);
       if (this.part === "main" || this.part === "settings") await refreshInstall();
       if (this.part === "main") await this.prepareLead(snapshot);
       if (request !== this.loadingSettings) return false;
@@ -1788,7 +1817,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.ready = false;
     redraw();
     cx.spawn(async (cx) => {
-      await this.loadSettings();
+      await this.loadSettings(cx);
       if (this.projectBlocked) { cx.notify(); return; }
       this.refreshIssues(cx, true);
       await this.loadPrompts();
@@ -2858,7 +2887,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.launching = true;
     cx.spawn(async (cx) => {
       try {
-        if (!await this.loadSettings()) return;
+        if (!await this.loadSettings(cx)) return;
         const prepared = this.leadBase;
         const resume = this.afterExit?.folder === this.folder()
           ? await this.matchingSession(this.afterExit, this.roles().lead.engine)
@@ -3025,7 +3054,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     };
     cx.spawn(async (cx) => {
       try {
-        if (req.cancelled || await this.loadSettings() === false || !valid(cx)) return;
+        if (req.cancelled || await this.loadSettings(cx) === false || !valid(cx)) return;
         const roles = this.roles(), prepared = this.leadBase;
         const resume = engine === roles.lead.engine ? await this.leadSession(target.terminal, roles) : null;
         if (!valid(cx) || this.settingsError || this.loadingSettings || !prepared || prepared !== this.leadBase) return;
@@ -4013,8 +4042,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return this.renderPart(t, cx).font_family(t.type.ui);
   }
   renderPart(t, cx) {
-    if (this.unavailable) return h_flex().size_full().px(12).items_center().bg(t.background)
-      .text_color(t.ansi3).text_size(12).child(this.unavailable);
+    if (this.waiting || this.unavailable) return h_flex().size_full().px(12).items_center().bg(t.background)
+      .text_color(this.waiting ? t.dim : t.ansi3).text_size(12).child(this.waiting || this.unavailable);
     if (this.part === "launcher") {
       return h_flex().size_full().px(12).items_center().bg(t.background).text_color(t.dim).text_size(12)
         .gap(8).child(directorMark(t, { compact: true }))
