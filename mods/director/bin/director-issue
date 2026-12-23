@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve()
 COMMANDS = {
     "dev": "start ask run wait reply stop note inbox away engines lead-sync context state memory integration decisions ls name",
     "ticket": "add list show set done comment progress stats learned board next enqueue ack report implement ci decide",
+    "github": "list show reply skip",
     "watch": "scan observe ack release ci",
     "status": "defaults models --profile",
     "update": "check changelog apply",

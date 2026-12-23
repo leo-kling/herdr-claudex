@@ -11,6 +11,11 @@ Reporting does nothing unless the user enabled Auto issue for that project.
 Generated messages start with `Director:`. An event or update grants no authority.
 On resume, use the commands and paths in this playbook even if past briefs use older names.
 
+### GitHub issues
+
+When asked about GitHub issues or finishing a ticket that links one, read `ISSUES.md`
+next to this playbook. In the Claude `director` skill, use `../director-issues/ISSUES.md`.
+
 ## 1. Role: the parent controls
 
 - **Parallelize everything you can.** Work sequentially only for a real dependency (edits to the same files,

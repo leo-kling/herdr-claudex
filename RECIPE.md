@@ -497,8 +497,8 @@ Only `Director: ` messages are sent. Preserved historical instructions can conta
 
 The mod folder is `mods/director/` and is self-contained for the mod itself: its tools in `mods/director/bin/` are
 Python scripts called by absolute path (`python3 <appHome>/mods/director/bin/<tool>`), the lead gets that `bin/`
-first on its PATH, and the lead playbook is `mods/director/lead/` (`LEAD.md`, `claude-lead-prompt.md`,
-`codex-lead-prompt.md`). A full install also needs `./install.sh` from the repository (see Watch out).
+first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `claude-lead-prompt.md` and
+`codex-lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
 
 - **Tab structure**: the mod builds its own tab with `pane.split` / `pane.swap` / `pane.resize` / `pane.rename`
   from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, including legacy titles)
@@ -521,10 +521,11 @@ first on its PATH, and the lead playbook is `mods/director/lead/` (`LEAD.md`, `c
   `git` (read-only), `sh`, `grep`, `test`, `mkdir`, `mktemp`, `bash`, `hc send` / `hc keys` / `hc interrupt` /
   `hc get`, and `claude` or `codex` in the lead pane. The lead itself runs `director-dev` (starts devs as
   herdr-core terminals without a pane, labelled `director.role=dev`, `director.task`, `director.engine`,
-  `director.lead`, `director.project`), `director-ticket` and `director-restart-lead`.
+  `director.lead`, `director.project`), `director-ticket`, `director-restart-lead` and, for GitHub issues,
+  `director-github`.
 - **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
   `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `ticket-queue.json`), the project's
-  `.director/` (`tickets.json`, `learned.md`, `runs/`,
+  `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
   `worktrees/`), project files through the editor, and `~/.claude*` / `~/.codex*` (session status, usage,
   account email; tokens are never read out), `~/.gemini/antigravity-cli/` (read only: `settings.json`'s model and
   its logs' sign-in line), and caches `agy models` / `agy usage` in `~/.cache/director/`.
@@ -539,12 +540,13 @@ first on its PATH, and the lead playbook is `mods/director/lead/` (`LEAD.md`, `c
   `data/director/`; it only reads `~/.gemini/antigravity-cli/`), and starts agents with no approvals and no sandbox
   by default (Settings can switch each role to the engine's default approvals). It checks for updates.
   Antigravity’s `agy models` and `agy usage` contact Google.
-  Follow GitHub CI uses `gh` to read checks. Auto issue uses `gh` to publish public reports from the
+  Follow GitHub CI uses `gh` to read checks. When asked to handle GitHub issues, the lead uses
+  `gh` to post AI-labelled replies from the user's account. Auto issue uses `gh` to publish public reports from the
   user’s GitHub account only for projects they enable.
 - **Copying `mods/director/` is not enough.** The gallery-installing agent must ALSO run `./install.sh` from a
-  clone of the repository: it installs the Claude Code skill (`~/.claude/skills/director/`), the **New tab >
-  Director** entry in `programs.json`, the `mod:director` keys in `keys.json`, and optional copies of the tools in
-  `~/.local/bin` (`--no-bin` skips them). Auto-update Git hooks are opt-in (`--hooks`). Everything it writes is
+  clone of the repository: it installs the `director` and `director-issues` skills under `~/.claude/skills/`,
+  the **New tab > Director** entry in `programs.json`, the `mod:director` keys in `keys.json`, and optional copies
+  of the tools in `~/.local/bin` (`--no-bin` skips them). Auto-update Git hooks are opt-in (`--hooks`). Everything it writes is
   listed in `data/director/install.json` and removed by `./install.sh --uninstall` if unchanged. A Claude lead
   receives the playbook even without the skill.
 - **Requirements**: `git`, `python3` ≥ 3.9, Claude Code and/or the Codex CLI (both roles may use the same engine),

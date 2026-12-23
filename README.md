@@ -74,8 +74,8 @@ cd herdr-director
 ```
 
 Before making any changes, the installer checks for Herdr and `hc` and verifies the Git and Python versions.
-It adds the Director tab to Herdr's **New tab** menu, installs the `director` skill for Claude Code and copies
-the command-line tools to `~/.local/bin`.
+It adds the Director tab to Herdr's **New tab** menu, installs the `director` and `director-issues` skills
+for Claude Code and copies the command-line tools to `~/.local/bin`.
 Run `./install.sh --help` for the options.
 
 ### 2. Open the tab
@@ -261,6 +261,17 @@ PR moves to another SHA, the ticket closes or 24 hours pass. Save the new SHA af
 has stopped or cannot reach the checks. Click **CI failed** to open the failing check on GitHub.
 The editor links each failure. The lead also gets a reminder to verify the failure and resume
 the authorized work. **Show done** keeps the last result visible after closure.
+
+#### Handle GitHub issues
+
+Sign in to GitHub CLI (`gh`) and ask the lead to “Handle issue #42” or “Triage all GitHub issues”.
+You can also paste an issue link. The lead checks the discussion and existing tickets, investigates
+bugs, answers questions and puts feature requests in the backlog unless you ask for implementation.
+
+Asking the lead to handle issues lets it reply from your GitHub account and update labels,
+assignees and milestones. Replies identify Director as AI. Fix announcements link the commit
+once it's on the default branch and, for projects with releases, available in a release.
+The lead runs one pass and reports what it posted and what still needs attention.
 
 #### I'm away
 
@@ -607,10 +618,10 @@ git pull --ff-only && ./install.sh
 <summary>Install locations, backups and automatic updates</summary>
 
 The installer adds the Herdr extension, the **New tab** entry, editor shortcuts and the lead's instructions.
-It installs the `director` skill for Claude Code and copies the command-line tools to `~/.local/bin`.
+It installs the `director` and `director-issues` skills for Claude Code and copies the tools to `~/.local/bin`.
 Use `--no-bin` to skip those copies. Director runs its own copies from the extension folder.
 
-The installer links the skill into extra Claude accounts it detects or finds in `accounts.claude`
+The installer links both skills into extra Claude accounts it detects or finds in `accounts.claude`
 in `config.json`. Launching a Claude lead or dev on another account also adds a missing link there.
 Director only retargets links it owns. It skips occupied Director command and skill names even with
 `--backup`. Resolve the conflict before using that command or skill.
@@ -642,7 +653,7 @@ Your settings, tickets, backups and edited files stay.
 
 **Director is missing from New tab.**
 Search for **Director** in Herdr's command palette. If you installed Director from the Herdr gallery, also run
-`./install.sh` from a clone of this repository. It adds the menu entry, the editor shortcuts and the Claude Code skill.
+`./install.sh` from a clone of this repository. It adds the menu entry, the editor shortcuts and the Claude Code skills.
 
 **The installer says Claude Code or Codex is missing.**
 One tool is enough. Select it for both roles in **Settings** and click **Save**. With Codex alone, the first

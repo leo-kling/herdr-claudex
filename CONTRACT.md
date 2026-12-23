@@ -5,8 +5,8 @@ instructions) agrees on what is below. Change a contract here first, then every 
 
 ## Runtime and migration
 
-The ten commands in `mods/director/bin` run from the mod or the shell. Claude uses the
-`director` skill. The only message prefix is `Director: `. Only explicit user actions carry
+The commands in `mods/director/bin` run from the mod or the shell. Claude uses the
+`director` and `director-issues` skills. The only message prefix is `Director: `. Only explicit user actions carry
 authority. See [the runtime contract](docs/MIGRATION.md#runtime-contract) for labels, stores
 and launch identity. The installer publishes schema 3 and the project gate under
 `data/director/migration`. The gate runs before project use, including headless requests.
@@ -268,7 +268,8 @@ before contacting Herdr. There is no automatic retry with another profile.
 ## Install: `install.sh` and its manifest `data/director/install.json`
 
 `install.sh` puts `mods/director` → `$HERDR_APP_HOME/mods/director`, `mods/director/lead` → `data/director/lead`,
-`skill/director/SKILL.md` and `lead/LEAD.md` → `$CLAUDE_SKILLS/director/`,
+`skill/director/SKILL.md` and `mods/director/lead/LEAD.md` → `$CLAUDE_SKILLS/director/`,
+`skill/director-issues/SKILL.md` and `mods/director/lead/ISSUES.md` → `$CLAUDE_SKILLS/director-issues/`,
 and (unless `--no-bin`) `mods/director/bin/director-*`
 → `$DIRECTOR_BIN` (default `~/.local/bin`: a convenience for the user's shell; the mod runs its tools from its own
 folder). `--link` symlinks instead of copying. It merges one `programs.director` entry into `programs.json` and a
@@ -276,13 +277,14 @@ folder). `--link` symlinks instead of copying. It merges one `programs.director`
 `--menu`. For a Herdr home other than `~/.config/herdr-app`, it appends `--home` and the absolute home path
 as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
 
-- Both modes link `skills/director` in detected extra Claude account folders
+- Both modes link `skills/director` and `skills/director-issues` in detected extra Claude account folders
   and those configured under `accounts.claude`. Only create absent links or retarget unchanged
   manifest-owned links. Never adopt an existing foreign link, even when the target matches.
-- Skip and report foreign `director-*` shell commands and the occupied `director` skill, including
-  with `--backup` or a pre-manifest install. A foreign Director command inside the bundled mod
-  stops the install before replacement because the lead uses that directory first on PATH.
-  `--check` verifies all ten bundled tools.
+- Skip and report foreign `director-*` shell commands and foreign or edited skills, even with
+  `--backup` or a pre-manifest install. Skip each affected skill as a unit (both files and account links).
+  A foreign Director command inside the bundled mod stops the install before replacement because
+  the lead uses that directory first on PATH.
+  `--check` verifies all bundled tools, both skill entry points and both playbooks.
 - **Before any change** it checks `herdr-app`, `hc`, `git`, `python3` ≥ 3.9, runs `herdr-app check`, reads both
   JSON files (invalid JSON or a non-object stops it), and plans every path. Destinations that overlap the checkout
   are refused. One engine is enough for both roles in Settings. If neither Claude Code nor Codex is found,
@@ -302,7 +304,7 @@ as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
   a regular file containing only an empty JSON object (`{}` with optional whitespace), as left by older
   uninstallers. Reinstalls preserve this record for regular files. The installer updates symlink targets
   but never marks a symlinked file as created or deletes the link or its target.
-- `--uninstall` removes the listed unchanged paths, the unchanged JSON entries, the empty managed `skills/director` folder, the
+- `--uninstall` removes the listed unchanged paths, the unchanged JSON entries, empty managed skill folders, the
   manifest and this checkout's hooks. It deletes a regular `programs.json` or `keys.json` only if the resulting
   object is empty and the manifest records `created: true` for that file. Older manifests without `created`
   leave those files in place. It keeps `config.json`, `state.json`, tickets, backups, changed files
@@ -597,6 +599,56 @@ every known key resolved to a boolean. `all` is true only when every key is on. 
 accept `-h` and `--help` before reading settings, accounts or stdin or contacting Herdr.
 Help exits 0 and invalid options exit 2. JSON and statusline output guarantees apply to valid data requests.
 
+## Project GitHub issues: `director-github`
+
+Use `ISSUES.md` alongside `LEAD.md` for the lead's procedure. The command uses the signed-in
+GitHub CLI (`gh`). Default to the current directory's repository from `gh repo view`.
+An issue URL selects its own repository.
+
+```text
+director-github list  [--all] [--json] [--repo OWNER/NAME]
+director-github show  <number|issue-url> [--json] [--repo OWNER/NAME]
+director-github reply <number|issue-url> --stage ack|question|answer|fixed --file BODY.md
+                      [--commit SHA] [--close completed|not-planned] [--force] [--dry-run] [--repo OWNER/NAME]
+director-github skip  <number|issue-url> [--repo OWNER/NAME]
+```
+
+`list` paginates all open issues and those closed in the last 30 days, excluding PRs.
+Text shows one line per issue. JSON returns `repo` and an `issues` array. Each issue has
+`number`, `url`, `title`, `author`, `state`, `status`, `reason`, `last_activity`, `labels` and
+`tickets` (each with `id` and `status`). A ticket links to an issue by URL in its detail
+or a comment. `show --json` returns one issue with its `body` and `comments`.
+
+`reply` joins three parts with blank lines. It adds an AI disclosure naming Director and the
+current GitHub login before the body and `<!-- director:issue-reply stage=<stage> -->` after it.
+Supply only the body in the file.
+Only markers from the current login or an OWNER, MEMBER or COLLABORATOR count. Fresh activity
+means a comment without a trusted marker or an issue body edit by a non-maintainer, non-bot
+after the last trusted marker or local skip. `skip` records the latest activity in
+`<main checkout>/.director/github.json` locally. Never commit it.
+
+Each issue has one status. Only the first three appear without `--all`.
+
+| Status | Condition |
+|---|---|
+| `followup` | Fresh activity since a reply or skip. |
+| `announce` | Open or closed, at least one linked ticket remains after excluding canceled tickets and all are done with no later `fixed` or `answer` marker. Also covers issues opened by a non-maintainer and closed as completed within 30 days without a maintainer comment. |
+| `new` | Open, no marker or skip, and no non-bot comment or the latest one is from a non-maintainer. |
+| `skipped` | Skipped with no fresh activity. |
+| `waiting` | Everything else. |
+
+`reply` checks fresh data under a local lock. Without fresh activity after a trusted marker,
+allow only `ack` or `question` to advance to `answer` or `fixed`, and `answer` to `fixed`.
+Only an explicit user request permits `--force` to override this guard. `fixed` requires
+`--commit SHA` reachable from the default branch on GitHub. Append a commit link if the
+body omits the short SHA. Only `answer` and `fixed` accept `--close`. `--dry-run` checks the
+same guards and prints the exact comment and actions without making changes.
+
+After posting, add `🤖 Director (AI)` (create with color `8250df` if missing). For `question`,
+also apply the existing `question` label if available. Missing label rights produce a warning.
+Report a failed close separately so the comment is never reposted. Exit 0 on success,
+1 on error (including invalid input or missing GitHub access), 4 on guard refusal with no post.
+
 ## Auto issue
 
 Settings saves consent in `data/director/auto-issue.json` under `projects[<main checkout>]`.
@@ -659,7 +711,7 @@ keeps the pick (`account`), the mod and `director-dev` apply it.
   (`env -u CLAUDE_CONFIG_DIR mise claude` → `env CLAUDE_CONFIG_DIR='<dir>' mise claude`). Without `env`, leading
   `VAR=value` words are treated the same way. `director-dev` also turns leading `VAR=value` words of any base
   command into `env VAR=value` with `$VAR` and `~` expanded (`hc run` has no shell).
-- **Claude skills**. Launch (including resume, excluding dry runs) links the installed skill
+- **Claude skills**. Launch (including resume, excluding dry runs) links both installed skills
   into the extra account with the same ownership checks. Read the primary paths and record
   new links in `install.json` under the data directory lock. Older installs without a file list
   can use `~/.claude/skills/director`. A link failure does not stop the engine.

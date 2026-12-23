@@ -125,21 +125,27 @@ def test_extra_claude_skills_on_install_and_lead_launch(clone, flags):
         "claude": ["~/.claude-work", str(custom), "~/missing"], "codex": [str(c.home)]}}))
     c.install("--backup", *flags)
     dest = work / "skills/director"
+    issues = work / "skills/director-issues"
+    assert issues.readlink() == c.skills / "director-issues"
+    assert (custom / "skills/director-issues").readlink() == c.skills / "director-issues"
     assert dest.is_symlink() and dest.readlink() == c.skills / "director"
     assert (dest / "SKILL.md").is_file() and (dest / "LEAD.md").is_file()
     assert not (c.home / "missing").exists()
     for action in ("start", "resume"):
         dest.unlink()
+        issues.unlink()
         for folder in (work, custom):
             c.run(c.tools / "director-dev", "_lead", action, c.data, c.repo, "claude",
                   HC_TERMINAL_ID="t1", CLAUDE_CONFIG_DIR=str(folder))
         assert dest.readlink() == c.skills / "director"
+        assert issues.readlink() == c.skills / "director-issues"
         assert not existing.is_symlink() and (existing / "mine").read_text() == "keep"
     moved = c.home / "moved skills"
     c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools), CLAUDE_SKILLS=str(moved))
     assert dest.readlink() == moved / "director"
+    assert issues.readlink() == moved / "director-issues"
     c.install("--uninstall")
-    assert not dest.is_symlink() and (existing / "mine").read_text() == "keep"
+    assert not dest.is_symlink() and not issues.is_symlink() and (existing / "mine").read_text() == "keep"
 
 
 # Contributor README check
@@ -835,7 +841,8 @@ def test_uninstall_keeps_a_changed_menu_entry(clone):
     assert "left in place" in result.stdout
 
 
-TOOLS = ("accounts", "dev", "issue", "open", "restart-lead", "status", "statusline", "ticket", "update", "watch")
+TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
+         "ticket", "update", "watch")
 
 
 @pytest.mark.parametrize("flags", [[], ["--link"]])
@@ -855,20 +862,66 @@ def test_director_commands_install_rerun_and_remove(clone, flags):
             assert os.access(tool, os.X_OK)
             assert tool.read_bytes() == (c.repo / "mods/director/bin" / tool.name).read_bytes()
             assert str(c.tools / tool.name) in paths
-    assert list(c.skills.iterdir()) == [c.skills / "director"]
-    assert "name: director\n" in (c.skills / "director/SKILL.md").read_text()
-    assert (c.skills / "director/LEAD.md").read_bytes() == (c.repo / "mods/director/lead/LEAD.md").read_bytes()
+    books = {"director": "LEAD.md", "director-issues": "ISSUES.md"}
+    assert {p.name for p in c.skills.iterdir()} == set(books)
+    for name, book in books.items():
+        skill = c.skills / name / "SKILL.md"
+        source = c.repo / "mods/director/lead" / book
+        assert f"name: {name}\n" in skill.read_text()
+        assert skill.read_bytes() == (c.repo / "skill" / name / "SKILL.md").read_bytes()
+        assert skill.is_symlink() == (c.skills / name / book).is_symlink() == bool(flags)
+        for folder in (c.skills / name, c.data / "lead", c.app / "mods/director/lead"):
+            assert (folder / book).read_bytes() == source.read_bytes()
     c.install("--uninstall")
     assert not any(c.tools.iterdir()) and not any(c.skills.iterdir())
 
 
-def test_check_validates_bundled_commands(clone):
-    for name in ("director-dev", "director-ticket", "director-issue"):
-        path = clone.repo / "mods/director/bin" / name
+def test_check_validates_bundled_commands_and_skills(clone):
+    for name in ("mods/director/bin/director-dev", "mods/director/bin/director-ticket",
+                 "mods/director/bin/director-issue", "mods/director/bin/director-github",
+                 "skill/director-issues/SKILL.md", "mods/director/lead/ISSUES.md"):
+        path = clone.repo / name
         path.rename(path.with_suffix(".missing"))
         result = clone.install("--check", check=False)
         assert result.returncode and name in result.stderr
         path.with_suffix(".missing").rename(path)
+
+
+@pytest.mark.parametrize("flags", [[], ["--link"]])
+@pytest.mark.parametrize("conflict", ["foreign", "edited"])
+@pytest.mark.parametrize("name,doc,other", [("director-issues", "ISSUES.md", "director"),
+                                            ("director", "LEAD.md", "director-issues")])
+def test_skill_conflict_is_isolated(clone, flags, conflict, name, doc, other):
+    c = clone
+    primary = c.skills / name
+    skill = primary / "SKILL.md"
+    book = primary / doc
+    if conflict == "foreign":
+        primary.mkdir(parents=True)
+    else:
+        c.install(*flags)
+        book.unlink()
+        (c.repo / "skill" / name / "SKILL.md").write_text("update")
+    book.write_text("my notes")
+    account = c.home / ".claude-team"
+    account.mkdir()
+    (account / ".credentials.json").touch()
+    result = c.install("--backup", *flags)
+    assert str(primary) in result.stderr and book.read_text() == "my notes"
+    if conflict == "foreign":
+        assert not skill.exists()
+    elif not flags:
+        assert skill.read_text() != "update"
+    usable = account / "skills" / other
+    assert usable.readlink() == c.skills / other
+    assert not os.path.lexists(account / "skills" / name)
+    usable.unlink()
+    c.run(c.tools / "director-dev", "_lead", "start", c.data, c.repo, "claude",
+          HC_TERMINAL_ID="t1", CLAUDE_CONFIG_DIR=str(account))
+    assert usable.readlink() == c.skills / other
+    assert not os.path.lexists(account / "skills" / name)
+    c.install("--uninstall")
+    assert book.read_text() == "my notes" and not skill.exists()
 
 
 def test_foreign_command_inside_the_mod_is_not_overwritten(clone):
@@ -935,6 +988,8 @@ def test_account_link_ownership_and_discovery(clone, flags):
     launch(other)
     new = late / "skills/director"
     edited = other / "skills/director"
+    new_issues = late / "skills/director-issues"
+    assert new_issues.readlink() == c.skills / "director-issues"
     assert new.readlink() == edited.readlink() == c.skills / "director"
     edited.unlink()
     edited.symlink_to(c.home / "foreign")
@@ -942,10 +997,12 @@ def test_account_link_ownership_and_discovery(clone, flags):
     assert edited.readlink() == c.home / "foreign"
     moved = c.home / "second skills"
     c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools), CLAUDE_SKILLS=str(moved))
+    assert new_issues.readlink() == moved / "director-issues"
     assert new.readlink() == moved / "director" and edited.readlink() == c.home / "foreign"
     assert foreign.readlink() == c.skills / "director"
     c.install("--uninstall")
     assert foreign.is_symlink() and edited.is_symlink() and not new.is_symlink()
+    assert not new_issues.is_symlink()
 
 
 def patch_installer(c, match, replacement):

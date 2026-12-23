@@ -401,6 +401,21 @@ def _resolve_account(engine: str, saved: str, account: str | None, multi: bool, 
     return saved
 
 
+CLAUDE_PLAYBOOKS = {"director": "LEAD.md", "director-issues": "ISSUES.md"}
+
+
+def unchanged_skill_file(path: Path, owned: dict) -> bool:
+    """Match install.sh's fingerprints before sharing a primary skill with another account."""
+    if path.is_symlink():
+        fp = {"kind": "link", "target": os.readlink(path)}
+    elif path.is_file():
+        digest = hashlib.sha256(path.read_bytes()).hexdigest() + ("+x" if path.stat().st_mode & 0o111 else "")
+        fp = {"kind": "file", "digest": digest}
+    else:
+        return False
+    return owned.get(str(path), {}).get("fp") == fp
+
+
 def link_claude_skill(dest: Path, target: Path, owned: dict) -> dict | None:
     """Shared by install and launch. Even a matching foreign link must stay unowned."""
     dest.parent.mkdir(exist_ok=True)
@@ -426,7 +441,7 @@ def link_claude_skill(dest: Path, target: Path, owned: dict) -> dict | None:
 
 
 def ensure_claude_skill(data: Path, account: str) -> None:
-    """Link the installed skill on first launch of an extra account, including custom skill roots."""
+    """Link the installed skills on first launch of an extra account, including custom skill roots."""
     if not account or not Path(account).is_absolute():
         return
     folder = None
@@ -451,15 +466,26 @@ def ensure_claude_skill(data: Path, account: str) -> None:
         sources = {e["label"]: Path(path).parent for path, e in owned.items()
                    if isinstance(e.get("label"), str) and Path(path).is_absolute()}
         parent = (account_dir / "skills").resolve()
-        source = sources.get("skills/director/SKILL.md")
-        if source is None and not isinstance(files, list):
-            source = Path.home() / ".claude/skills/director"
-        if not source or source.is_symlink() or not source.is_dir() or parent == source.parent.resolve():
-            return
-        dest = parent / "director"
-        entry = link_claude_skill(dest, source, owned)
-        if entry and owned.get(str(dest)) != entry and folder and isinstance(files, list):
-            owned[str(dest)] = entry
+        changed = False
+        for name, book in CLAUDE_PLAYBOOKS.items():
+            source = sources.get(f"skills/{name}/SKILL.md")
+            if name == "director" and not isinstance(files, list):
+                source = Path.home() / ".claude/skills/director"
+            dest = parent / name
+            try:
+                if not source or source.is_symlink() or not source.is_dir() or parent == source.parent.resolve():
+                    continue
+                if isinstance(files, list) and not all(
+                        unchanged_skill_file(source / file, owned) for file in ("SKILL.md", book)):
+                    continue
+                entry = link_claude_skill(dest, source, owned)
+            except (OSError, RuntimeError) as exc:
+                log.warning("Cannot link %s: %s", dest, exc)
+                continue
+            if entry and owned.get(str(dest)) != entry:
+                owned[str(dest)] = entry
+                changed = True
+        if changed and folder and isinstance(files, list):
             manifest["files"] = list(owned.values())
             folder.write("install.json", json.dumps(manifest, indent=2) + "\n")
     except (OSError, ValueError, RuntimeError) as exc:
