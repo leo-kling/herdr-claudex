@@ -106,11 +106,22 @@ const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers t
 const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
 // In order of autonomy: the index is the permission rank.
 const INTEGRATIONS = [
-  { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request." },
-  { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges reviewed work locally when checks pass, then asks before pushing." },
-  { value: "push", label: "Auto push", icon: "push", color: "attention", tip: "The lead merges reviewed work and pushes the branch when checks pass." },
+  { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request.",
+    branchTip: "The lead keeps reviewed work on a local feature branch per ticket. It never prompts for a push and pushes only on request.",
+    prTip: "When you ask for a push, it also opens the PR/MR." },
+  { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges reviewed work locally when checks pass, then asks before pushing.",
+    branchTip: "The lead puts each ticket's reviewed work on a feature branch and asks before pushing it.",
+    prTip: "With the push, it opens the PR/MR." },
+  { value: "push", label: "Auto push", icon: "push", color: "attention", tip: "The lead merges reviewed work and pushes the branch when checks pass.",
+    branchTip: "The lead puts each ticket's reviewed work on a feature branch and pushes it when checks pass.",
+    prTip: "It also opens the PR/MR." },
 ];
 const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
+// lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
+const DELIVERY_KEYS = ["integration", "branches", "merge_requests"];
+const integrationTip = (level, lead) => !lead.branches ? level.tip
+  : lead.merge_requests ? `${level.branchTip} ${level.prTip}` : level.branchTip;
+const integrationName = (level, lead) => level.label + (!lead.branches ? "" : lead.merge_requests ? " + PR" : " + Branches");
 const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repository changes and sensitive actions.";
 const DECISION_PRESETS = [
   { label: "Cautious", tip: "Turn off every decision.", enabled: () => false },
@@ -773,8 +784,11 @@ export default class Director extends View {
         this.settingsRev = rev;
         cx.spawn(async cx => {
           // Keep unsaved edits and their original conflict checks in an open Settings dialog.
-          if (await this.loadSettings() && this.draft && this.draft.lead.integration === this.draftBase.lead.integration)
-            this.draft.lead.integration = this.draftBase.lead.integration = this.roles().lead.integration;
+          if (await this.loadSettings() && this.draft) {
+            const { lead } = this.roles();
+            for (const k of DELIVERY_KEYS)
+              if (this.draft.lead[k] === this.draftBase.lead[k]) this.draft.lead[k] = this.draftBase.lead[k] = lead[k];
+          }
           cx.notify();
         });
       });
@@ -1196,6 +1210,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     const def = snapshot.config.roles || {};
     const lead = { engine: def.lead || "claude", model: "", effort: "", mode: "yolo", account: "", ...saved.lead };
     if (!INTEGRATIONS.some(i => i.value === lead.integration)) lead.integration = "ask";
+    for (const k of ["branches", "merge_requests"]) if (lead[k] !== true) delete lead[k];
     const dev = { engine: def.dev || "codex", lead_as_dev: true, ...saved.dev };
     if (!dev.max_concurrent) delete dev.max_concurrent;
     if (dev.spread_load !== false) delete dev.spread_load;
@@ -1269,8 +1284,8 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       const next = { ...project[name] };
       const fields = barEdit ? Object.keys(edit)
         : name === "dev" ? ["engine"] : ["engine", "model", "effort", "account", "mode"];
-      // Integration stays with the project's lead when Swap exchanges the engines.
-      if (name === "lead" && this.part === "settings") fields.push("integration", "watch", "follow_ci");
+      // Integration and branches stay with the project's lead when Swap exchanges the engines.
+      if (name === "lead" && this.part === "settings") fields.push(...DELIVERY_KEYS, "watch", "follow_ci");
       const devSettings = name === "dev" && this.part === "settings";
       if (devSettings) fields.push("engines", "multi_account", "max_concurrent", "spread_load");
       for (const k of fields) {
@@ -3245,8 +3260,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!this.awayFields) return this.awayError ? root : root.child(hint("Loading tickets…"));
     const { lead, dev } = this.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
     const policy = card(t).gap(8)
-      .child(div().font_semibold().child(`Integration · ${integration.label}`))
-      .child(hint(integration.tip))
+      .child(div().font_semibold().child(`Integration · ${integrationName(integration, lead)}`))
+      .child(hint(integrationTip(integration, lead)))
       .child(hint(DECISIONS_HINT))
       .when(lead.watch === false, el => el.child(div().text_color(t.ansi3)
         .child("Wake on events is off. Only the return reminder will wake the lead automatically.")));
@@ -4110,21 +4125,39 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const icon = directorIcon(t, current?.icon ?? "shield", t[current?.color ?? "muted"]);
     if (!current) return this.actionButton(t, "director-integration", compact ? "" : "Integration",
       this.settingsError || "Loading settings…", null, "ghost", icon);
-    const label = `Integration · ${current.label} ▾`;
+    const label = `Integration · ${integrationName(current, roles.lead)} ▾`;
+    const tip = integrationTip(current, roles.lead);
     const trigger = toggle => popoverTrigger(t, this, "director-integration",
-      compact ? label + "\n" + current.tip : current.tip, toggle, icon, compact ? null : label);
+      compact ? label + "\n" + tip : tip, toggle, icon, compact ? null : label);
     const folder = this.folder();
     return this.barPopover(t, "director-integrations", trigger, (panel, close) => {
       panel.child(sectionLabel(t, "Integration").p(8));
-      for (const { value, label, tip } of INTEGRATIONS) {
-        const selected = current.value === value;
+      for (const level of INTEGRATIONS) {
+        const { value, label } = level, selected = current.value === value;
+        const tip = integrationTip(level, roles.lead);
         panel.child(this.actionButton(t, `director-integration-${value}`, selected ? `✓ ${label}` : label, tip, cx => {
           close(cx);
           if (!selected) this.saveBarEdit(cx, folder, roles, { integration: value });
         }, "ghost").justify_start().when(selected, el => el.bg(t.tile).text_color(t.action)));
       }
+      panel.child(this.branchChoices(t, "director", roles.lead,
+        (cx, edit) => this.saveBarEdit(cx, folder, roles, edit)).p(8).border_t_1().border_color(t.stroke));
       return panel;
     });
+  }
+
+  // The Branches and PR/MR checkboxes, in the bar's Integration menu and in Settings.
+  branchChoices(t, prefix, lead, change) {
+    const option = (key, id, label, tip, disabled = false) => div().id(`${prefix}-${id}-row`).tooltip(tip)
+      .when(disabled, el => el.opacity(0.6))
+      .child(this.devCheckbox(t, `${prefix}-${id}`, label, !disabled && lead[key] === true,
+        (value, cx) => change(cx, { [key]: value || undefined }), disabled));
+    return v_flex().gap(8)
+      .child(option("branches", "branches", "Branches",
+        "Reviewed work goes to a feature branch per ticket. The lead never commits to, merges into or pushes the base branch."))
+      .child(option("merge_requests", "merge-requests", "Open PR/MR", lead.branches
+        ? "When the branch is pushed, also open its pull or merge request. The lead never merges it on its own."
+        : "Turn on Branches first.", !lead.branches));
   }
 
   decisionsMenu(t, roles, compact) {
@@ -5315,9 +5348,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         lead.engine === e, () => this.chooseEngine(lead, e))))), "lead", lead, lead.engine)
       .child(sectionLabel(t, "Integration").pt(8).border_t_1().border_color(t.stroke))
       .child(note("Command permissions and integration are independent."))
-      .child(h_flex().flex_wrap().gap(4).children(INTEGRATIONS.map(({ value, label, tip }) =>
-        choice(`s-lead-integration-${value}`, label, lead.integration === value, () => { lead.integration = value; }, tip, value === "push"))))
-      .child(note(INTEGRATIONS.find(i => i.value === lead.integration).tip))
+      .child(h_flex().flex_wrap().gap(4).children(INTEGRATIONS.map(level =>
+        choice(`s-lead-integration-${level.value}`, level.label, lead.integration === level.value,
+          () => { lead.integration = level.value; }, integrationTip(level, lead), level.value === "push"))))
+      .child(note(integrationTip(INTEGRATIONS.find(i => i.value === lead.integration), lead)))
+      .child(this.branchChoices(t, "s-lead", lead, (_cx, edit) => Object.assign(lead, edit)))
       .child(note(DECISIONS_HINT).text_color(t.foreground))
       .child(sectionLabel(t, "Automation").pt(8).border_t_1().border_color(t.stroke))
       .child(toggle(t, "s-lead-watch", "Wake on events", lead.watch !== false,

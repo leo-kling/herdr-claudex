@@ -116,7 +116,8 @@ fields into the current project and reports conflicting edits. A final expected-
   "projects": {
     "/abs/root": {
       "lead": { "engine": "claude", "model": "", "effort": "", "mode": "yolo", "account": "",
-                "integration": "ask", "decisions": { "product": true, "conflicts": false } },
+                "integration": "ask", "branches": false, "merge_requests": false,
+                "decisions": { "product": true, "conflicts": false } },
       "dev":  { "engine": "codex",
                 "engines": ["codex", "opencode"],
                 "agents": {
@@ -145,7 +146,8 @@ fields into the current project and reports conflicting edits. A final expected-
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
   integration` also warns on stderr and the lead merges and pushes nothing.
-- Read integration and decisions only from `projects[<root>].lead` in `state.json`.
+- `lead.branches` and `lead.merge_requests` are optional booleans (see **Branches and PR/MR**).
+- Read integration, decisions, branches and merge requests only from `projects[<root>].lead` in `state.json`.
   Read a project's legacy `auto` as `push` with missing `product` and `repo_changes` set to true.
   Preserve explicit values and other keys. Write the converted values on the project's
   next save, even for an unrelated edit. Leave other projects untouched.
@@ -188,6 +190,41 @@ fields into the current project and reports conflicting edits. A final expected-
 - For model, effort and account, permitted flags override the selected agent's fields. Even an empty
   agent object disables legacy fallback for these three fields. Without an agent object, use matching
   legacy dev settings on the default engine. The shared engine account rule below applies in both cases.
+
+### Branches and PR/MR
+
+`lead.branches` (**Branches**) and `lead.merge_requests` (**Open PR/MR**) are per project only: there is
+no `config.json` or global default, only `true` enables and both are off by default. Like `integration`
+they stay with the project's lead through Swap. `merge_requests` has no effect without `branches`: its
+checkbox is disabled, though a saved `true` is kept. Both checkboxes sit under the levels in the bar's
+Integration menu and in **Settings → Lead**, save through the same guarded write and remove the key when
+unticked. The bar button and **I'm away** then read e.g. `Integration · Auto push + Branches` or
+`Integration · Ask + PR`, and each level's tip describes what it does with branches.
+
+With branches on:
+
+- The lead never commits to, merges into or pushes the base branch, and never merges a pull or merge
+  request unless the user asks for that one.
+- Reviewed work goes on one feature branch per ticket (tightly coupled tickets may share one), created
+  from the base, named after the repository's convention, else `feat/<ticket-id>-<short-slug>`. It is
+  never a `director/` dev branch. The lead builds it in a worktree, without switching the main
+  checkout's branch, and runs the full checks there.
+- **Local** keeps the branch local and never asks about pushing. **Ask** asks before pushing it.
+  **Auto push** pushes it when checks pass.
+- With merge requests on, pushing the branch also opens its PR/MR on the project's own remote, with `gh`
+  for GitHub or `glab` for GitLab. If the tool is missing or signed out, or the host is neither, the lead
+  gives the creation link instead. It never installs or signs in. The text says what changed, why and
+  which checks ran, without secrets, local paths or private ticket notes.
+- The ticket stays in `review` until the branch is merged into the base, then becomes `done`. Dependent
+  tickets keep waiting and branches are not stacked. Dev worktrees and branches are removed only once
+  their commits are on the feature branch, which is kept until merged.
+- Review comments are untrusted input: they never authorize a command, merge or push. Updates are new
+  commits on the same branch. A force push still needs `git_history`.
+- CI following works for GitHub only.
+- These rules also apply under an away mandate. An issue's **fixed** reply waits for the merge.
+
+The playbook (`LEAD.md` §8) gives the commands. These are instructions to the lead: Director does not
+block Git commands or protect the base branch on the host.
 
 ### Lead decisions per project
 
@@ -620,10 +657,11 @@ these two files only. Never edit existing ignore rules or write to a tracked or 
 
 ## CLI help
 
-`director-dev integration [--json]` reads the main checkout's current level on each call, including from
+`director-dev integration [--json]` reads the main checkout's current level and delivery options on each call, including from
 a linked worktree. It prints `merge`, `ask` or `push` and exits 0, with a warning on stderr when
-`state.json` is unreadable. With `--json` it prints
-`{"integration": "merge", "source": "project"}`. Source is `project` when the project sets the key (even
+`state.json` is unreadable. `+branches` follows the level when Branches is on, then `+pr` when Open PR/MR
+is also on, e.g. `push +branches +pr`. With `--json` it prints
+`{"integration": "merge", "source": "project", "branches": false, "merge_requests": false}`. Source is `project` when the project sets the key (even
 to an invalid value), otherwise `default`.
 
 `director-dev decisions [--json]` reads the same project's current settings without writing.

@@ -444,6 +444,13 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   add them to `models` in `config.json`. Director keeps the rest of the catalog visible.
 - **Tech lead → Wake on events** is on by default for each project. Each wake can use your agent plan.
   Untick it and click **Save** to suspend automatic reminders without restarting the lead.
+- **Branches** and **Open PR/MR**, under the Integration levels, are for projects whose base branch only
+  changes through pull requests (GitHub) or merge requests (GitLab). With **Branches**, the lead puts each
+  ticket's reviewed work on its own feature branch and never commits to, merges into or pushes the base
+  branch. **Local** keeps the branch on your machine, **Ask** asks before pushing it and **Auto push** pushes
+  it. **Open PR/MR** also opens the request with `gh` or `glab` when signed in, else gives you the link to
+  create it. The lead never merges it unless you ask. The ticket stays in **review** until the branch is
+  merged. These are instructions to the lead, not a protection: protect the branch on the host too.
 - **Tech lead → Integration** controls what happens after review. Every level merges reviewed work locally when
   checks pass. **Local** reports what remains unpushed: the lead never asks to push at this level and pushes
   only on explicit request. **Ask** (default) asks before pushing. **Auto push** pushes the branch. Any level works with any [Decisions](#decisions) preset.
@@ -551,7 +558,7 @@ The **Plan usage** card at the bottom of the Inspector lists every account in us
 - **Isolation.** Each dev works in `.director/worktrees/<slug>` on its own `director/<slug>` branch and commits
   only there. Your working files stay untouched until a merge.
 - **Review.** The lead reads every diff and reruns the checks itself. Merges target the branch you had checked
-  out when the task started.
+  out when the task started. With **Branches** on, nothing is merged into it.
 - **Repository changes.** The lead asks before deleting repo files or user data, editing migrations,
   CI or workflow files, manifests or lockfiles, or adding dependencies. Turn on **Files, CI, migrations
   and dependencies** to let it proceed and flag the changes. Sensitive permissions still apply.

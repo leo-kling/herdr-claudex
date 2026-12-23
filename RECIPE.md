@@ -362,6 +362,9 @@ work locally when checks pass. **Local** reports what remains unpushed and never
 explicit push request still applies. **Ask** (default) asks before pushing. **Auto push** (waiting color)
 also pushes the branch after merging. Hover for each description. Show the selected description
 below the choices. The hint and **I'm away** point to **Decisions** for delegated actions.
+Below the levels, the **Branches** and **Open PR/MR** checkboxes deliver reviewed work on feature branches
+instead of merging it. **Open PR/MR** is disabled until **Branches** is ticked. The bar's Integration menu
+has the same two checkboxes, and its button adds **+ Branches** or **+ PR**.
 **Save** records `merge`, `ask` or `push` in `state.json` under `projects[<root>].lead.integration`.
 See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
 each integration without restarting. **⇄ Swap** keeps it with the lead.

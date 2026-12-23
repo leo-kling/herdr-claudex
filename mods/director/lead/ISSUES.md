@@ -25,7 +25,8 @@ Run `director-dev decisions` as in **Decisions** in `LEAD.md`. If a required key
 put the draft and proposed action on the Board and wait for approval. Continue independent
 work. Follow §8 of `LEAD.md` for delivery. At `merge`, report unpushed fixes without
 asking to push. At `ask`, ask before pushing. A request to handle an issue alone never
-authorizes a push.
+authorizes a push. With `+branches`, deliver the fix on its feature branch, never on the
+default branch.
 
 ## Triage each issue
 
@@ -59,7 +60,9 @@ in a Markdown file. The tool adds the AI disclosure and tracking marker. Keep se
 local paths, private project details and ticket internals out of every reply.
 
 For a fix, verify the fixing commit is on the default branch **on GitHub**. If the project
-ships releases, verify a published release contains it too. Until then, report what waits
+ships releases, verify a published release contains it too. With `+branches`, that means
+after its PR/MR is merged, using the SHA on the default branch (a squash or rebase merge
+changes it). Until then, report what waits
 to the user. A done ticket or a closed issue alone proves neither.
 
 Lead with the result. Link the short SHA to the full commit and the version to its release

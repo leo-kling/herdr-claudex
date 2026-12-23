@@ -2970,6 +2970,68 @@ test("an unsaved Settings choice retains conflict protection after a bar change"
   assert.deepEqual(JSON.parse(h.files[state]).projects["/project"], { lead: { integration: "merge" } });
 });
 
+test("Branches and PR/MR save from the bar and Settings, for this project only", async () => {
+  const h = host();
+  const lead = { engine: "claude", integration: "push", extra: 7, merge_requests: "yes" };
+  const other = { lead: { branches: true } };
+  h.files[state] = JSON.stringify({ projects: { "/project": { lead }, "/other": other } });
+  const { view } = await h.main();
+  view.restartLead = () => assert.fail("Branches restarted the lead");
+  const settings = h.init({ ...space, part: "settings" });
+  await h.drain();
+  const render = () => {
+    h.labels.length = 0;
+    view.renderBar(ui, h.cx);
+    return h.labels;
+  };
+  const saved = () => JSON.parse(h.files[state]).projects;
+  const open = () => { h.controls["director-integrations"].on_open_change(true, h.cx); render(); };
+  const check = async (id, value) => {
+    h.controls[id].on_change(value, h.cx);
+    h.now++;
+    await h.drain();
+    render();
+  };
+  assert.ok(render().includes("Integration · Auto push ▾"));
+  open();
+  assert.equal(h.controls["director-branches"].checked, false);
+  assert.equal(h.controls["director-merge-requests"].disabled, true);
+  h.controls["director-merge-requests"].on_change(true, h.cx);
+  await h.drain();
+  assert.equal(saved()["/project"].lead.merge_requests, "yes", "a disabled checkbox changes nothing");
+
+  await check("director-branches", true);
+  assert.equal(saved()["/project"].lead.branches, true);
+  assert.ok(h.labels.includes("Integration · Auto push + Branches ▾"));
+  assert.match(h.tips["director-integration"], /feature branch and pushes it/);
+  assert.match(h.tips["director-integration-merge"], /local feature branch/);
+  assert.equal(h.controls["director-merge-requests"].disabled, false);
+  await check("director-merge-requests", true);
+  assert.deepEqual(saved()["/project"].lead, { ...lead, branches: true, merge_requests: true });
+  assert.ok(h.labels.includes("Integration · Auto push + PR ▾"));
+  assert.match(h.tips["director-integration"], /opens the PR\/MR/);
+
+  // The open Settings dialog follows, then saves its own change.
+  h.tick(500, 2);
+  await h.drain();
+  settings.renderSettings(ui);
+  assert.equal(h.controls["s-lead-branches"].checked, true);
+  assert.equal(h.controls["s-lead-merge-requests"].checked, true);
+  h.controls["s-lead-branches"].on_change(false, h.cx);
+  settings.renderSettings(ui);
+  assert.equal(h.controls["s-lead-merge-requests"].checked, false);
+  assert.equal(h.controls["s-lead-merge-requests"].disabled, true);
+  h.now++;
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.ok(!settings.error, settings.error);
+  assert.equal(saved()["/project"].lead.branches, undefined);
+  assert.equal(saved()["/project"].lead.merge_requests, true, "kept, without effect until Branches is back");
+  assert.equal(saved()["/project"].lead.extra, 7);
+  assert.deepEqual(saved()["/other"], other);
+  assert.equal(h.shared["director.restart"], undefined);
+});
+
 test("a failed Integration write leaves the bar and revision unchanged and shows the error", async () => {
   const h = host();
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";

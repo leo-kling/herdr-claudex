@@ -182,7 +182,29 @@ def test_integration(settings, monkeypatch, capsys, lead, roles, level, source):
     assert cd.main(["integration"]) == 0
     assert capsys.readouterr().out == level + "\n"
     assert cd.main(["integration", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"integration": level, "source": source}
+    assert json.loads(capsys.readouterr().out) == {"integration": level, "source": source,
+                                                   "branches": False, "merge_requests": False}
+
+
+@pytest.mark.parametrize("lead, branches, merge_requests, text", [
+    ({"branches": True}, True, False, "ask +branches"),
+    ({"branches": True, "merge_requests": True, "integration": "push"}, True, True, "push +branches +pr"),
+    ({"merge_requests": True, "integration": "merge"}, False, False, "merge"),
+    ({"branches": False, "merge_requests": True}, False, False, "ask"),
+    ({"branches": "true", "merge_requests": True}, False, False, "ask"),
+    ({"branches": True, "merge_requests": 1}, True, False, "ask +branches"),
+])
+def test_integration_branches(settings, monkeypatch, capsys, lead, branches, merge_requests, text):
+    """Only the project's true enables each option, and PR/MR only with branches."""
+    monkeypatch.chdir(settings.tmp)
+    on = {"lead": {"branches": True, "merge_requests": True}}
+    settings.write(config={"roles": on}, state={"defaults": on,
+                                                "projects": {str(settings.tmp.resolve()): {"lead": lead}}})
+    assert cd.main(["integration"]) == 0
+    assert capsys.readouterr().out == text + "\n"
+    assert cd.main(["integration", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["branches"], result["merge_requests"]) == (branches, merge_requests)
 
 
 @pytest.fixture
@@ -201,7 +223,8 @@ def main_checkout(settings, monkeypatch):
 def test_integration_from_dev_worktree(settings, main_checkout, capsys, caplog):
     """Read the main checkout's latest setting, even under a linked dev worktree."""
     assert cd.main(["integration", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"integration": "ask", "source": "default"}
+    assert json.loads(capsys.readouterr().out) == {"integration": "ask", "source": "default",
+                                                   "branches": False, "merge_requests": False}
     settings.write(config={"roles": {"integration": "push"}})
     assert cd.main(["integration"]) == 0
     assert capsys.readouterr().out == "ask\n"
@@ -253,14 +276,14 @@ def test_decisions(settings, monkeypatch, capsys, lead, enabled, source):
 def test_global_lead_settings_grant_nothing(settings):
     settings.write(state={"defaults": {"lead": {"integration": "auto", "decisions": {"public": True}}},
                           "projects": {"/project": {"lead": {}}}})
-    assert cd.integration("/project") == ("ask", "default")
+    assert cd.integration("/project")["integration"] == "ask"
     assert cd.decisions("/project") == (dict.fromkeys(DECISIONS, False), "default")
 
 
 @pytest.mark.parametrize("projects", [None, {"/broken": []}, {"/broken": {"lead": "invalid"}}])
 def test_unreadable_project_grants_nothing(settings, projects):
     settings.write(state={"projects": projects})
-    assert cd.integration("/broken") == ("ask", "default")
+    assert cd.integration("/broken")["integration"] == "ask"
     assert not any(cd.decisions("/broken")[0].values())
 
 

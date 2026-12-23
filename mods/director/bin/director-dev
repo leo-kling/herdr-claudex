@@ -21,7 +21,7 @@ is the source of truth for settings, commands and labels.
     director-dev context [--engine KEY] [--json] (read the shared lead context)
     director-dev state (--show | --file F) [--engine KEY] (read or replace the handoff)
     director-dev memory add FACT | rm FACT | show (shared project preferences)
-    director-dev integration [--json]        (lead integration level: merge, ask or push)
+    director-dev integration [--json]        (lead integration level: merge, ask or push; +branches, +pr)
     director-dev decisions [--json]          (what the lead decides alone in this project)
     director-dev ls    [--all]               (devs of the current repository; --all: every project)
     director-dev name  <name>                (prints the terminal name: dr-..., <= 32 chars)
@@ -60,6 +60,8 @@ $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
     integration  project lead.integration only. merge (Local) merges locally and never asks to push, ask
             also merges locally and asks before pushing, push (Auto push) merges and pushes. Missing or
             invalid values mean ask. Unreadable settings print ask with a warning: integrate nothing.
+            lead.branches delivers on feature branches, never the base: printed as +branches.
+            lead.merge_requests also opens the PR/MR: printed as +pr, only with branches. Only true enables.
     decisions    project lead.decisions only. Unset keys are off after legacy conversion.
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
     spread_load     state dev.spread_load (per project only), only false disables it.
@@ -246,11 +248,14 @@ def _project_lead(root: str) -> dict:
     return lead if isinstance(lead, dict) else {}
 
 
-def integration(root: str) -> tuple[str, str]:
+def integration(root: str) -> dict:
+    """The level and the delivery options of one settings read. PR/MR needs branches."""
     if _load_json(STATE) is None:
         log.warning("director-dev: unreadable %s. Merge and push nothing until it is repaired.", STATE)
     lead = _project_lead(root)
-    return _integration(lead), "project" if "integration" in lead else "default"
+    branches = lead.get("branches") is True
+    return {"integration": _integration(lead), "source": "project" if "integration" in lead else "default",
+            "branches": branches, "merge_requests": branches and lead.get("merge_requests") is True}
 
 
 def _integration(lead: dict) -> str:
@@ -2873,7 +2878,7 @@ def parser() -> argparse.ArgumentParser:
     actions.add_parser("show")
     for action in ("add", "rm"):
         actions.add_parser(action).add_argument("fact", help="one line, matched exactly after trimming")
-    sub.add_parser("integration", description="Print the lead's integration level (merge, ask or push).").add_argument(
+    sub.add_parser("integration", description="Print the lead's integration level (merge, ask or push), then +branches and +pr when on.").add_argument(
         "--json", action="store_true", help="include the source (project or default) as JSON")
     sub.add_parser("decisions", description="Print what the lead decides alone in this project.").add_argument(
         "--json", action="store_true", help="print effective decisions, all and source as JSON")
@@ -2955,8 +2960,9 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                 edit_context(root, a, entry)
             return 0
         if a.cmd == "integration":
-            level, source = integration(project_root(os.getcwd()))
-            print(json.dumps({"integration": level, "source": source}) if a.json else level)
+            found = integration(project_root(os.getcwd()))
+            words = [found["integration"], "+branches" * found["branches"], "+pr" * found["merge_requests"]]
+            print(json.dumps(found) if a.json else " ".join(filter(None, words)))
             return 0
         if a.cmd == "decisions":
             effective, source = decisions(project_root(os.getcwd()))
