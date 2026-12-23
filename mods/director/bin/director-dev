@@ -21,7 +21,7 @@ is the source of truth for settings, commands and labels.
     director-dev context [--engine KEY] [--json] (read the shared lead context)
     director-dev state (--show | --file F) [--engine KEY] (read or replace the handoff)
     director-dev memory add FACT | rm FACT | show (shared project preferences)
-    director-dev integration [--json]        (lead integration level: ask, merge or push)
+    director-dev integration [--json]        (lead integration level: merge, ask or push)
     director-dev decisions [--json]          (what the lead decides alone in this project)
     director-dev ls    [--all]               (devs of the current repository; --all: every project)
     director-dev name  <name>                (prints the terminal name: dr-..., <= 32 chars)
@@ -57,7 +57,9 @@ With the default engine as the only candidate there is nothing to choose: no usa
 
 Settings (precedence: permitted flags > state.json projects[<root>] > config.json > defaults), in
 $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
-    integration  project lead.integration only. Missing or invalid values mean ask.
+    integration  project lead.integration only. merge (Local) merges locally and never asks to push, ask
+            also merges locally and asks before pushing, push (Auto push) merges and pushes. Missing or
+            invalid values mean ask. Unreadable settings print ask with a warning: integrate nothing.
     decisions    project lead.decisions only. Unset keys are off after legacy conversion.
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
     spread_load     state dev.spread_load (per project only), only false disables it.
@@ -245,6 +247,8 @@ def _project_lead(root: str) -> dict:
 
 
 def integration(root: str) -> tuple[str, str]:
+    if _load_json(STATE) is None:
+        log.warning("director-dev: unreadable %s. Merge and push nothing until it is repaired.", STATE)
     lead = _project_lead(root)
     return _integration(lead), "project" if "integration" in lead else "default"
 
@@ -2869,7 +2873,7 @@ def parser() -> argparse.ArgumentParser:
     actions.add_parser("show")
     for action in ("add", "rm"):
         actions.add_parser(action).add_argument("fact", help="one line, matched exactly after trimming")
-    sub.add_parser("integration", description="Print the lead's integration level (ask, merge or push).").add_argument(
+    sub.add_parser("integration", description="Print the lead's integration level (merge, ask or push).").add_argument(
         "--json", action="store_true", help="include the source (project or default) as JSON")
     sub.add_parser("decisions", description="Print what the lead decides alone in this project.").add_argument(
         "--json", action="store_true", help="print effective decisions, all and source as JSON")

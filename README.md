@@ -23,11 +23,11 @@ The invoice export is ready for review.*
   when you want evidence before committing to a change.
 - **Product decisions in context.** Should an empty invoice export still include column headers?
   Answer on the ticket’s [decision card](#to-decide) or delegate **Product choices** in [Decisions](#decisions).
-  Merge approval is separate.
+  Integration is a separate setting.
 - **Review in the same workspace.** Watch a dev’s terminal, inspect changed files and line counts in the
   Inspector, and open a file in the editor. The lead reviews diffs, reruns checks and can [follow GitHub CI](#follow-github-ci).
-- **Control over merges and pushes.** Choose **Ask** before each merge, **Local** for local merges or
-  **Push** to also push reviewed work. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
+- **Control over pushes.** Reviewed work is merged locally. Choose **Local** to never be asked about
+  pushing, **Ask** to approve each push or **Auto push**. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
 - **Continuity across engines.** Switch leads with a [shared handoff](#what-carries-over-when-you-switch-leads)
   and project memory. Director checks that the lead has read the current playbook and shows
   [plan usage](#usage-limits) per account.
@@ -104,11 +104,12 @@ The lead opens a ticket, creates a worktree and starts a dev. A **Dev 01** card 
 Click it to watch the dev work and **← Devs** to return to the list. When the dev finishes, its card shows
 **in review**. Click it to see the branch's changes in **Inspector → Files**.
 
-### 4. Approve the merge
+### 4. Read the result
 
-The lead reviews the work, reruns the checks and reports back. Ask for changes or approve the merge.
+The lead reviews the work, reruns the checks, merges it locally and reports back. Ask for changes, or say
+when to push. To check a change before it is merged, say so.
 
-> Merge the README change locally. Don't push.
+> Don't merge the README change until I've read it.
 
 ## A short tour
 
@@ -207,7 +208,7 @@ Follow each ticket from the backlog through review.
 | `todo` | Ready to start. |
 | `doing` | A dev or the lead is working on it. |
 | `blocked` | Waiting for you or an external dependency. Needs a comment that says why. |
-| `review` | Ready for review and any required approval. |
+| `review` | Ready for review, or waiting for something before it can be closed. |
 | `done` / `canceled` | Closed. Shown with **Show done**. |
 
 In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo` and notify the lead without opening the editor.
@@ -287,9 +288,9 @@ Click **Start** and keep the Director tab open. You can hide it. The bar shows t
 and ticket count. Click it to review the mandate or **Stop** early. Director keeps the mandate
 in Herdr's private data for this project. New tickets stay outside it. Pauses and waits still apply.
 
-The lead follows your current **Integration** setting. **Ask** puts merge requests on the Board.
-**Local** merges reviewed work after checks pass and reports what remains unpushed.
-**Push** also pushes that work automatically. [Decisions](#decisions) apply only within the selected work.
+The lead follows your current **Integration** setting. Every level merges reviewed work locally after
+checks pass. **Local** reports what remains unpushed. **Ask** puts the push question on the Board.
+**Auto push** pushes that work. [Decisions](#decisions) apply only within the selected work.
 Investigations stay report-only while you're away.
 Required approvals wait under **To decide** while unrelated tickets continue.
 The lead follows these rules through its playbook. Away mode keeps the agents' usual tool permissions.
@@ -355,7 +356,7 @@ away mandates and integration permissions still apply.
   The original choice stays in the history. Code stays unchanged until the follow-up is done.
   A new ticket stays outside any active away mandate.
 
-Existing projects with `integration: "auto"` keep **Push** with **Product choices** and
+Existing projects with `integration: "auto"` keep **Auto push** with **Product choices** and
 **Files, CI, migrations and dependencies** enabled unless you explicitly disabled them.
 Saving settings preserves those choices. Changing integration leaves decisions alone.
 
@@ -443,10 +444,9 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   add them to `models` in `config.json`. Director keeps the rest of the catalog visible.
 - **Tech lead → Wake on events** is on by default for each project. Each wake can use your agent plan.
   Untick it and click **Save** to suspend automatic reminders without restarting the lead.
-- **Tech lead → Integration** controls what happens after review. **Ask** (default) waits for your approval before
-  each merge. **Local** merges reviewed work when checks pass and reports what remains unpushed.
-  The lead never asks to push at this level and pushes only on explicit request. **Push** merges and
-  pushes the branch. Any level works with any [Decisions](#decisions) preset.
+- **Tech lead → Integration** controls what happens after review. Every level merges reviewed work locally when
+  checks pass. **Local** reports what remains unpushed: the lead never asks to push at this level and pushes
+  only on explicit request. **Ask** (default) asks before pushing. **Auto push** pushes the branch. Any level works with any [Decisions](#decisions) preset.
   Click **Save** to apply the choice. The **Integration** menu in the bar changes the same setting immediately.
   The lead reads it before each integration without restarting.
 - Under **Dev team**, tick the agents the lead may start for this project and pick a default. Claude Code, Codex and

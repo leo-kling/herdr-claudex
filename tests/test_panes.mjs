@@ -2683,13 +2683,15 @@ test("the Integration menu saves only this project's level and refreshes open di
     view.renderBar(theme, h.cx);
     return h.labels;
   };
-  const levels = { ask: "Ask", merge: "Local", push: "Push" };
+  const levels = { merge: "Local", ask: "Ask", push: "Auto push" };
   for (const value of ["merge", "push", "ask"]) {
     const current = project.lead.integration ?? "ask";
     assert.ok(render().includes(`Integration · ${levels[current]} ▾`));
     h.controls["director-integrations"].on_open_change(true, h.cx);
     const labels = [...render()];
     settings.renderSettings(theme);
+    assert.deepEqual(labels.filter(s => Object.values(levels).includes(s.replace("✓ ", ""))).map(s => s.replace("✓ ", "")),
+      Object.values(levels), "menu order is the order of autonomy");
     for (const [key, label] of Object.entries(levels)) {
       assert.ok(labels.includes(key === current ? "✓ " + label : label));
       assert.equal(h.tips["director-integration-" + key], h.tips["s-lead-integration-" + key]);
@@ -2926,7 +2928,12 @@ test("enabling choices or raising integration rechecks open lead questions once 
   await tick();
   assert.equal(sends().length, 1);
   rows = [question];
+  // Ask (the default) to Local lowers autonomy. Local back to Ask raises it.
   await view.saveRoles({ lead: { integration: "merge" } });
+  await tick();
+  assert.equal(sends().length, 1);
+  term.turn++;
+  await view.saveRoles({ lead: { integration: "ask" } });
   await tick();
   assert.equal(sends().length, 2);
 });
@@ -2989,7 +2996,7 @@ test("Settings shows Ask for missing or invalid lead integration", async () => {
     await h.drain();
     popup.renderSettings(ui);
     assert.equal(h.controls["s-lead-integration-ask"].aria_selected, true);
-    assert.ok(h.labels.includes("The lead merges a dev's work only on your go."));
+    assert.ok(h.labels.includes("The lead merges reviewed work locally when checks pass, then asks before pushing."));
   }
 });
 
@@ -3631,7 +3638,7 @@ test("I'm away selects ready tickets, respects Settings, validates local time an
   const dialog = h.init(h.overlay.props);
   await h.drain();
   dialog.render();
-  assert.ok(h.labels.includes("Integration · Push"));
+  assert.ok(h.labels.includes("Integration · Auto push"));
   assert.equal(dialog.awayFields.limit.value(), "3");
   assert.ok(h.controls["away-T-1"].checked && h.controls["away-T-2"].checked);
   h.controls["away-T-1"].on_change(false, h.cx);
@@ -3785,7 +3792,7 @@ test("I'm away shows Push for legacy settings and points to Decisions", async ()
   const dialog = h.init(h.overlay.props);
   await h.drain();
   dialog.render();
-  assert.ok(h.labels.includes("Integration · Push"));
+  assert.ok(h.labels.includes("Integration · Auto push"));
   assert.ok(h.labels.some(x => x.includes("sensitive actions") && x.includes("Decisions menu")));
   assert.ok(!h.labels.includes("Full auto"));
 });

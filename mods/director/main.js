@@ -104,11 +104,13 @@ const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
 const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
+// In order of autonomy: the index is the permission rank.
 const INTEGRATIONS = [
-  { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges a dev's work only on your go." },
   { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request." },
-  { value: "push", label: "Push", icon: "push", color: "attention", tip: "The lead merges reviewed work and pushes the branch when checks pass." },
+  { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges reviewed work locally when checks pass, then asks before pushing." },
+  { value: "push", label: "Auto push", icon: "push", color: "attention", tip: "The lead merges reviewed work and pushes the branch when checks pass." },
 ];
+const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
 const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repository changes and sensitive actions.";
 const DECISION_PRESETS = [
   { label: "Cautious", tip: "Turn off every decision.", enabled: () => false },
@@ -3241,7 +3243,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       key === "stop" ? "danger" : "primary"));
     if (this.awayError) root.child(div().px(16).py(8).text_color(t.danger).child(this.awayError));
     if (!this.awayFields) return this.awayError ? root : root.child(hint("Loading tickets…"));
-    const { lead, dev } = this.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || INTEGRATIONS[0];
+    const { lead, dev } = this.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
     const policy = card(t).gap(8)
       .child(div().font_semibold().child(`Integration · ${integration.label}`))
       .child(hint(integration.tip))
@@ -5312,7 +5314,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(line("Engine", LEAD_ENGINES.map(e => choice(`s-lead-e-${e}`, this.engineName(e),
         lead.engine === e, () => this.chooseEngine(lead, e))))), "lead", lead, lead.engine)
       .child(sectionLabel(t, "Integration").pt(8).border_t_1().border_color(t.stroke))
-      .child(note("Command permissions and merge approval are independent."))
+      .child(note("Command permissions and integration are independent."))
       .child(h_flex().flex_wrap().gap(4).children(INTEGRATIONS.map(({ value, label, tip }) =>
         choice(`s-lead-integration-${value}`, label, lead.integration === value, () => { lead.integration = value; }, tip, value === "push"))))
       .child(note(INTEGRATIONS.find(i => i.value === lead.integration).tip))

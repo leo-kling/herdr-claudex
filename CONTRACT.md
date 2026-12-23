@@ -135,14 +135,16 @@ fields into the current project and reports conflicting edits. A final expected-
 - Lead and dev engines default independently to Claude and Codex. Both roles can use the same engine.
   Selecting the current engine leaves both roles untouched. **⋯ → ⇄ Swap** exchanges the engines, accounts, models,
   effort and mode even when the engines match. Dev permissions stay with the dev role.
-- `lead.integration` controls delivery of reviewed work. **Ask** (`ask`) waits for the user's go.
-  **Local** (`merge`) merges green work into the task's base branch and reports unpushed work.
-  Never ask about pushing or push at Local unless the user requests a push. **Push** (`push`)
-  also pushes the tested branch. Decisions apply independently at every level.
+- `lead.integration` controls delivery of reviewed work. Every level merges reviewed, green work
+  into the task's base branch without asking. In order of autonomy, which is the display order and
+  the permission rank: **Local** (`merge`) reports unpushed work and never asks about pushing or
+  pushes unless the user requests it. **Ask** (`ask`, the default) asks before pushing.
+  **Auto push** (`push`) pushes the tested branch. Decisions apply independently at every level.
   The bar saves immediately through the same guarded write as **Settings → Lead → Integration**.
-  Its button has one icon per level: Ask a shield, Local a merge, Push an upward arrow.
+  Its button has one icon per level: Local a merge, Ask a shield, Auto push an upward arrow.
   The lead reads `director-dev integration` before each integration without restarting.
-  A missing, invalid or unreadable level means `ask`.
+  A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
+  integration` also warns on stderr and the lead merges and pushes nothing.
 - Read integration and decisions only from `projects[<root>].lead` in `state.json`.
   Read a project's legacy `auto` as `push` with missing `product` and `repo_changes` set to true.
   Preserve explicit values and other keys. Write the converted values on the project's
@@ -619,7 +621,8 @@ these two files only. Never edit existing ignore rules or write to a tracked or 
 ## CLI help
 
 `director-dev integration [--json]` reads the main checkout's current level on each call, including from
-a linked worktree. It prints `ask`, `merge` or `push` and exits 0. With `--json` it prints
+a linked worktree. It prints `merge`, `ask` or `push` and exits 0, with a warning on stderr when
+`state.json` is unreadable. With `--json` it prints
 `{"integration": "merge", "source": "project"}`. Source is `project` when the project sets the key (even
 to an invalid value), otherwise `default`.
 
@@ -1173,8 +1176,8 @@ a decision. Its revision starts at 1 and increases on every change.
   `decide list` shows open decisions, `--all` includes all statuses. All decision
   commands accept `--json`. A write returns the decision, a list returns an array.
 - Store the applicable keys in `categories`. Use the keys from `director-dev decisions`
-  plus `integration` with `--integration merge|push` (default `merge`, stored in
-  `integration`). This key is on when the current level reaches the required level.
+  plus `integration` with `--integration merge|push` (default `push`, stored in
+  `integration`). Every level covers `merge`. Only `push` (Auto push) covers `push`.
   At Local, refuse new lead questions requesting a push (exit 4). Existing questions stay
   readable and can still be resolved. Explicit user limits and user-created questions stand.
   Legacy `--integration auto` meant a flagged repo change. Keep that metadata on disk

@@ -231,10 +231,10 @@ Recheck again before integrating or pushing. If the read fails, stop autonomous 
   Respect both limits and exit 75. Never retry a refusal without the mandate or bypass controls.
 - Apply Decisions (§1) only within these limits. Use **Board → To decide** for all waits,
   without chat. Continue unrelated selected work. No key widens the mandate.
-- Read `director-dev integration` each time. At `ask`, leave work in review pending approval
-  (`--category integration`). At `merge`, merge reviewed, green work locally and report what
-  remains unpushed without asking to push. At `push`, merge and push. Follow every §8 guard.
-  Verify the entire outgoing range is authorized. No automatic rebase or force push.
+- Read `director-dev integration` each time. Every level merges reviewed, green work locally. At
+  `merge`, report what remains unpushed without asking to push. At `ask`, put the push question on
+  the Board (§8) and don't push. At `push`, merge and push. Follow every §8 guard. Verify the
+  entire outgoing range is authorized. No automatic rebase or force push.
 - On Stop, expiry, an ended hint or a stale ID, **no new starts, sends or integrations under
   that mandate**. Existing turns can finish. Expiry never means the user returned. Wait for
   user action to resume ordinary dispatch. A new mandate has its own bounds.
@@ -463,15 +463,19 @@ Review each dev's work as soon as it lands, while the others are still working.
 
 ## 8. Integrate, then clean up
 
-Run `director-dev integration` before each integration. Treat a read failure as `ask`.
-Decisions (§1) never change the merge or push level.
+Run `director-dev integration` before each integration. If it fails or warns that the settings are
+unreadable, merge and push nothing and tell the user. Decisions (§1) never change the level.
 
-- At `ask` (default), use `--category integration --integration merge` unless already approved.
-  Merge on the branch they name (default `<base>`). A required push needs separate approval
-  (`--category integration --integration push`) unless explicitly requested.
-- At `merge` (Local), merge into the task's `<base>` when all guards pass. Report what remains
-  unpushed. Never ask to push in chat or on the Board. Push only on explicit user request.
-- At `push`, merge and push the tested base once. Check every outgoing commit before any push.
+Every level merges reviewed, green work into the task's `<base>` (or the branch the user names) without
+asking. The level decides the push:
+
+- `merge` (Local): keep working. Report what remains unpushed. Never ask to push in chat or on the
+  Board. Push only on explicit user request.
+- `ask` (default): after merging, ask before pushing, once per batch: a Board question with
+  `--category integration --integration push` and no `--wait`, so nothing is held. Push on their go.
+- `push` (Auto push): merge and push the tested base once.
+
+Check every outgoing commit before any push. An explicit user limit on merging still wins.
 
 **Sensitive actions at every level.** Apply §1 before acting, including before integration.
 Recheck repo changes (§1). With every required key on, proceed and flag, even for
@@ -498,7 +502,7 @@ tip if needed. Never rebase automatically during an away mandate.
   If on, flag the missing check and reason on the ticket and integrate only if every runnable
   suite passes and all other guards hold.
 
-Recheck the level before advancing `<base>` to the tested tip and again before any automatic push.
+Recheck the level before advancing `<base>` to the tested tip and again before any push.
 If the base moved, rebuild and retest. Report in short facts what you merged and what you pushed.
 
 ```bash

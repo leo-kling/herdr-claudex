@@ -198,7 +198,7 @@ def main_checkout(settings, monkeypatch):
     return str(repo.resolve())
 
 
-def test_integration_from_dev_worktree(settings, main_checkout, capsys):
+def test_integration_from_dev_worktree(settings, main_checkout, capsys, caplog):
     """Read the main checkout's latest setting, even under a linked dev worktree."""
     assert cd.main(["integration", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"integration": "ask", "source": "default"}
@@ -211,6 +211,7 @@ def test_integration_from_dev_worktree(settings, main_checkout, capsys):
     cd.STATE.write_text("{bad")
     assert cd.main(["integration"]) == 0
     assert capsys.readouterr().out == "ask\n"
+    assert "Merge and push nothing" in caplog.text
 
 
 ORDINARY = ("product", "conflicts", "missing_checks", "investigations", "closures", "dependencies", "scope", "repo_changes", "followups")

@@ -1574,6 +1574,18 @@ def test_integration_wait_checks_required_level(tmp_path, decision_settings):
     ticket(tmp_path, "decide", "take", "D-2", "--revision", "1")
 
 
+@pytest.mark.parametrize("level", ["merge", "ask", "push"])
+def test_integration_merge_is_covered_at_every_level(tmp_path, decision_settings, level):
+    decision_settings(level)
+    ask(tmp_path, "--wait", "--category", "integration", "--integration", "merge", exit_code=4)
+
+
+def test_integration_question_is_about_the_push_at_ask(tmp_path, decision_settings):
+    decision_settings("ask")
+    d = json.loads(ask(tmp_path, "--category", "integration", "--json"))
+    assert d["integration"] == "push" and d["status"] == "open"
+
+
 def test_repo_changes_and_old_auto_questions_respect_sensitive_keys(tmp_path, decision_settings):
     decision_settings("push", repo_changes=False)
     legacy = ("--category", "integration,external_data", "--integration", "auto")

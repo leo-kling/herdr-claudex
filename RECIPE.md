@@ -63,7 +63,7 @@ across backdrop, panel, tile, hover and selected. For backgrounds the comparison
 
 Always pair status color with an icon and a text label. Say who or what is blocking work.
 Keep failures distinct from usage warnings and idle or disconnected sessions. Reserve the accent
-for direction and decisions. Keep permission settings separate from integration and merge approval.
+for direction and decisions. Keep permission settings separate from integration and push approval.
 The older dense views use aliases from the same palette. In order, `ansi1…6` map to danger,
 working, attention, doing, review and doing. `ansi9` maps to danger.
 
@@ -357,12 +357,12 @@ At 1040px wide or more, **Lead** and **Devs** sit side by side. In narrower dial
 The lead can use Claude Code or Codex (not Antigravity). Opening Settings refreshes `agents.json` from Herdr's local
 `knownAgents()`. Both roles offer **Auto-approve** and **Ask first**. Hover for the engine's own terms.
 
-In **Lead**, **Integration** sits below Account. **Ask** (default) waits for your go before merging a dev's
-work. **Local** merges reviewed work locally when checks pass, reports what remains unpushed
-and never prompts for a push. An explicit push request still applies. **Push** (waiting color)
+In **Lead**, **Integration** sits below Account. Its levels, in order of autonomy, all merge reviewed
+work locally when checks pass. **Local** reports what remains unpushed and never prompts for a push. An
+explicit push request still applies. **Ask** (default) asks before pushing. **Auto push** (waiting color)
 also pushes the branch after merging. Hover for each description. Show the selected description
 below the choices. The hint and **I'm away** point to **Decisions** for delegated actions.
-**Save** records `ask`, `merge` or `push` in `state.json` under `projects[<root>].lead.integration`.
+**Save** records `merge`, `ask` or `push` in `state.json` under `projects[<root>].lead.integration`.
 See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
 each integration without restarting. **⇄ Swap** keeps it with the lead.
 

@@ -942,15 +942,16 @@ def delegated(root: str, d: dict, args: argparse.Namespace, *, lead_question: bo
         d["categories"] = keys
     keys = d.get("categories", [])
     if "integration" in keys:
-        needed = d.setdefault("integration", args.integration or "merge")
+        needed = d.setdefault("integration", args.integration or "push")
         if args.integration and args.integration != needed:
             raise Refused("Cannot change the required integration level.")
         if lead_question and level == "merge" and needed == "push":
             raise Refused("Local integration. Report unpushed work without asking to push. "
                           "Push only on explicit user request.")
         # Older leads used --integration auto for flagged repository changes.
+        # Every level merges locally. Only Auto push covers a push.
         enabled["integration"] = (enabled["repo_changes"] if needed == "auto" else
-                                  INTEGRATION_LEVELS.index(level) >= INTEGRATION_LEVELS.index(needed))
+                                  needed == "merge" or level == "push")
     elif args.integration:
         raise ValueError("--integration requires --category integration")
     if keys:
@@ -1690,7 +1691,7 @@ def parser() -> argparse.ArgumentParser:
         if action in ("add", "take"):
             p.add_argument("--category", metavar="KEY[,KEY...]", help="all relevant director-dev decisions keys or integration")
             p.add_argument("--integration", choices=INTEGRATION_LEVELS[1:], metavar="{merge,push}",
-                           help="required level for integration (default merge)")
+                           help="required level for integration (default push)")
         if action == "list":
             p.add_argument("--all", action="store_true")
         elif action == "add":
