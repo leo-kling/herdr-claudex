@@ -2,6 +2,14 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.71] - 2026-12-23
+
+- Keep a successful turn when its log cannot be saved (c227810)
+- Give each integration level its own icon (d566f86)
+- Add Spread load across providers for new devs (5bce579)
+- Forget plan limits when a config folder signs in to another account (5e79afe)
+- Keep every Claude plan window of an account shown (a50be0d)
+
 ## [0.1.70] - 2026-12-23
 
 - Keep integration and lead decisions project-specific (acf65d6)
