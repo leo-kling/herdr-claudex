@@ -62,6 +62,7 @@ cached = the cached part (Claude: cache read + cache write), output, total = inp
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -1045,7 +1046,7 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
     cost = _dict(snap.get("cost")).get("total_cost_usd")
     st["cost_usd"] = round(_num(cost), 4) if _num(cost) is not None else None
 
-    limits = account_limits(config, snap) if config else _claude_limits(snap)
+    limits = account_limits(config, cache, snap) if config else _claude_limits(snap)
     st["limits"] = _fresh(limits, _now()) if limits else None
     st["skill"] = tr.get("skill")
     return st
@@ -1054,9 +1055,13 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
 # ---------------------------------------------------------------- accounts
 
 
-def _claude_email(path: Path) -> str | None:
-    email = _dict(_read_json(path).get("oauthAccount")).get("emailAddress")
-    return email.strip() if isinstance(email, str) and email.strip() else None
+def _claude_identity(path: Path) -> tuple[str | None, str | None]:
+    """(email, opaque id of the signed-in account and organization) of a .claude.json."""
+    oauth = _dict(_read_json(path).get("oauthAccount"))
+    email, *ids = (v.strip() if isinstance(v, str) and v.strip() else None
+                   for v in map(oauth.get, ("emailAddress", "accountUuid", "organizationUuid")))
+    who = "\n".join(v for v in ids if v) or email
+    return email, hashlib.sha256(who.encode("utf-8", "replace")).hexdigest()[:16] if who else None
 
 
 def _codex_email(path: Path) -> str | None:
@@ -1074,34 +1079,44 @@ def _codex_email(path: Path) -> str | None:
     return email.strip() if isinstance(email, str) and email.strip() else None
 
 
-def _cached_email(path: Path, read, cache: Cache | None) -> str | None:
-    """read(path), cached by (path, mtime, size); None when the file is missing."""
+def _cached_identity(path: Path, read, cache: Cache | None) -> tuple[str | None, str | None]:
+    """read(path) → (email, account id), cached by (path, mtime, size); (None, None) when the file is missing."""
     try:
         st = os.stat(path)
     except OSError:
-        return None
+        return None, None
     key = f"acct:{path}"
     entry = cache.get(key) if cache else {}
-    if entry.get("mtime") == st.st_mtime and entry.get("size") == st.st_size:
-        return entry.get("email") if isinstance(entry.get("email"), str) else None
-    email = read(path)
+    who = entry.get("who")
+    if entry.get("mtime") == st.st_mtime and entry.get("size") == st.st_size and isinstance(who, list) and len(who) == 2:
+        return tuple(v if isinstance(v, str) else None for v in who)
+    who = read(path)
     if cache:
-        cache.put(key, {"mtime": st.st_mtime, "size": st.st_size, "email": email})
-    return email
+        cache.put(key, {"mtime": st.st_mtime, "size": st.st_size, "who": list(who)})
+    return who
+
+
+def _identity(engine: str, real: str, cache: Cache | None) -> tuple[str | None, str | None]:
+    """(email, account id) of the config folder `real`; the id is Claude's only."""
+    if engine != "claude":
+        return _cached_identity(Path(real) / "auth.json", lambda p: (_codex_email(p), None), cache)
+    home = Path.home()
+    default_dir = home / ".claude"
+    files = ([home / ".claude.json", default_dir / ".claude.json"] if real == os.path.realpath(default_dir)
+             else [Path(real) / ".claude.json"])
+    for path in files:
+        who = _cached_identity(path, _claude_identity, cache)
+        if any(who):
+            return who
+    return None, None
 
 
 def account_of(engine: str, directory: Path, cache: Cache | None) -> dict:
     """{dir, label, default} of the engine's config dir (see the module docstring)."""
-    home = Path.home()
-    default_dir = home / (".claude" if engine == "claude" else ".codex")
+    default_dir = Path.home() / (".claude" if engine == "claude" else ".codex")
     real = os.path.realpath(directory)
     is_default = real == os.path.realpath(default_dir)
-    if engine == "claude":
-        files = [home / ".claude.json", default_dir / ".claude.json"] if is_default else [Path(real) / ".claude.json"]
-        reader = _claude_email
-    else:
-        files, reader = [Path(real) / "auth.json"], _codex_email
-    email = next((e for e in (_cached_email(f, reader, cache) for f in files) if e), None)
+    email = _identity(engine, real, cache)[0]
     name = Path(real).name.lstrip(".")
     label = email or ("default" if is_default or not name else name)
     return {"dir": real, "label": label, "default": is_default}
@@ -2002,37 +2017,61 @@ def _recent_limits(folder: Path) -> list[tuple[str, float, list[dict]]]:
     return out
 
 
-def account_limits(config: Path, own: dict | None = None) -> list[dict] | None:
+def account_limits(config: Path, cache: Cache | None = None, own: dict | None = None) -> list[dict] | None:
     """The plan limits of one account folder. Claude Code leaves windows out of some sessions' statusline (an idle one
     whose 5h window expired), so per window: the latest reset, then the highest percent, among the account's recent
     snapshots, `own` (a terminal's snapshot) and what earlier calls saw (`claude-limits.json`: a terminal overwrites
-    its snapshot, which may be the only one that had the window)."""
-    since = time.time() - LIMITS_MAX_AGE_S
+    its snapshot, which may be the only one that had the window).
+
+    Signing in to another account in the folder forgets all that: only readings written from then on count, minus
+    exact repeats of the previous account's windows (a session re-emits them until its next response)."""
+    now = time.time()
     account = os.path.realpath(config)
     memory = _read_json(cache_root() / "claude-limits.json")
-    known = _dict(memory.get(account))
+    record = _dict(memory.get(account))
+    known = _dict(record.get("windows"))
     readings = [(seen, limits) for folder, seen, limits in _recent_limits(cache_root() / "claude") if folder == account]
     saved = _num(_dict(own).get("saved_at"))
     mine = _claude_limits(own or {})
     if mine and saved is not None:
         readings.append((saved, mine))
+    remembered = []
     for label, entry in known.items():
         entry = _dict(entry)
         percent, seen = _num(entry.get("percent")), _num(entry.get("seen"))
         if percent is not None and seen is not None:
-            readings.append((seen, [{"label": label, "percent": percent, "resets_at": _int(entry.get("resets_at"))}]))
+            remembered.append((seen, [{"label": label, "percent": percent, "resets_at": _int(entry.get("resets_at"))}]))
+
+    who = _identity("claude", account, cache)[1]  # None (unreadable) changes nothing
+    since = _num(record.get("since")) or 0
+    stale = record.get("stale") if since > now - LIMITS_MAX_AGE_S else None
+    stale = stale if isinstance(stale, list) else []
+    if who and record.get("id") and who != record["id"]:
+        old = {(l["label"], l["resets_at"]) for _, limits in remembered for l in limits}
+        stale = [list(v) for v in {(l["label"], l["resets_at"], l["percent"])
+                                   for _, limits in readings + remembered for l in limits
+                                   if (l["label"], l["resets_at"]) in old}]
+        since, known, remembered = now, {}, []
+
     best: dict[str, tuple] = {}
-    for seen, limits in readings:
-        for limit in limits if seen >= since else []:
+    for seen, limits in readings + remembered:
+        if seen < max(since, now - LIMITS_MAX_AGE_S):
+            continue
+        for limit in limits:
             rank = (limit["resets_at"] or 0, limit["percent"], seen)
+            if [limit["label"], limit["resets_at"], limit["percent"]] in stale:
+                continue
             if limit["label"] not in best or rank > best[limit["label"]][0]:
                 best[limit["label"]] = (rank, limit)
+
     keep = {label: {"percent": l["percent"], "resets_at": l["resets_at"], "seen": int(rank[2])}
             for label, (rank, l) in best.items()}
-    if keep.keys() != known.keys() or any(
+    state = {"id": who or record.get("id"), "since": since, "stale": stale}
+    state = {k: v for k, v in state.items() if v}
+    if state != {k: record[k] for k in ("id", "since", "stale") if record.get(k)} or keep.keys() != known.keys() or any(
             (v["percent"], v["resets_at"]) != (_dict(known[k]).get("percent"), _dict(known[k]).get("resets_at"))
             or v["seen"] - (_num(_dict(known[k]).get("seen")) or 0) >= LIMITS_SEEN_STEP_S for k, v in keep.items()):
-        _write_cache("claude-limits.json", {**memory, account: keep})
+        _write_cache("claude-limits.json", {**memory, account: {**state, "windows": keep}})
     order = {"5h": 0, "week": 1}
     return [best[k][1] for k in sorted(best, key=lambda k: (order.get(k, 2), k))] or None
 
@@ -2046,7 +2085,7 @@ def profile_of(engine: str, account: str, cache: Cache | None) -> dict:
             return {"engine": engine, "engine_name": basic_names()[engine], "account": None, "limits": None}
         return {"engine": None, "account": None, "limits": None}
     directory = _profile_directory(engine, account)
-    limits = account_limits(directory) if engine == "claude" else _newest_codex_limits(directory, cache)
+    limits = account_limits(directory, cache) if engine == "claude" else _newest_codex_limits(directory, cache)
     return {"engine": engine, "account": account_of(engine, directory, cache),
             "limits": _fresh(limits, _now()) if limits else None}
 

@@ -394,10 +394,10 @@ def test_claude_limits_remember_a_window_its_only_snapshot_dropped(env):
     cs.profile_of("claude", "", None)
     assert memory.stat().st_mtime_ns == saved  # nothing new: not rewritten
     data = json.loads(memory.read_text())
-    data[str(config.resolve())]["5h"]["seen"] = now - cs.LIMITS_MAX_AGE_S - 60
+    data[str(config.resolve())]["windows"]["5h"]["seen"] = now - cs.LIMITS_MAX_AGE_S - 60
     memory.write_text(json.dumps(data))
     assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("week", 41.0, now + 86400)]
-    assert "5h" not in json.loads(memory.read_text())[str(config.resolve())]
+    assert "5h" not in json.loads(memory.read_text())[str(config.resolve())]["windows"]
 
 
 def test_claude_limits_ignore_old_snapshots(env):
@@ -421,6 +421,38 @@ def test_claude_limits_never_mix_accounts(env):
     for _ in range(2):  # from the snapshots, then from memory
         assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("5h", 10.0, later)]
         assert _windows(cs.profile_of("claude", str(work), None)["limits"]) == [("week", 90.0, later)]
+
+
+def _sign_in(env, uuid):
+    email = f"{uuid}@example.org"
+    (env["home"] / ".claude.json").write_text(json.dumps({"oauthAccount": {
+        "emailAddress": email, "accountUuid": uuid, "organizationUuid": "org"}, "pad": uuid * 2}))
+
+
+def test_claude_limits_forget_the_previous_account(env):
+    """Another sign-in in the same folder: the old 100 % and 5h window never come back, not even rewritten."""
+    config = env["home"] / ".claude"
+    now = int(time.time())
+    old = {"five_hour": (100, now + 3600), "seven_day": (100, now + 86400)}
+    _sign_in(env, "first")
+    _limits_snapshot(env, "t1", config, age_s=60, **old)
+    assert [l["percent"] for l in cs.profile_of("claude", "", None)["limits"]] == [100.0, 100.0]
+    memory = env["cache"] / "director" / "claude-limits.json"
+    assert "example.org" not in memory.read_text() and "first" not in memory.read_text()
+
+    (env["home"] / ".claude.json").write_text("{")  # unreadable: nothing changes
+    assert len(cs.profile_of("claude", "", None)["limits"]) == 2
+
+    _sign_in(env, "second")
+    _claude_term(env, argv=["claude"])
+    env["terms"]["t1"]["created_ms"] = 0
+    assert _run_status("t1")["t1"]["limits"] is None  # its own snapshot is the previous account's
+    _limits_snapshot(env, "t1", config, **old)  # re-emitted before the session's next response
+    assert _run_status("t1")["t1"]["limits"] is None
+    _limits_snapshot(env, "t2", config, seven_day=(7, now + 7200))  # an earlier reset than the old account's
+    want = [("week", 7.0, now + 7200)]
+    assert _windows(_run_status("t1")["t1"]["limits"]) == want
+    assert _windows(_run_status("--profile", "claude")["limits"]) == want
 
 
 # ---------------------------------------------------------------- Codex
@@ -835,8 +867,8 @@ def test_account_label_is_cached_by_mtime_and_size(env, monkeypatch):
     home = env["home"]
     (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "a@b.com"}}))
     calls = []
-    real = cs._claude_email
-    monkeypatch.setattr(cs, "_claude_email", lambda p: calls.append(p) or real(p))
+    real = cs._claude_identity
+    monkeypatch.setattr(cs, "_claude_identity", lambda p: calls.append(p) or real(p))
     cache = cs.Cache()
     for _ in range(3):
         assert cs.account_of("claude", home / ".claude", cache)["label"] == "a@b.com"

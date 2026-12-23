@@ -1593,12 +1593,20 @@ so per window the value with the latest `resets_at`, then the highest percent, i
 - the snapshots written in the last 8 days whose `transcript_path` is in that folder (what precedes `projects/`,
   so accounts sharing a symlinked `projects` stay apart);
 - what earlier calls saw, kept per folder in `$XDG_CACHE_HOME/director/claude-limits.json`
-  (`{"<folder>": {"<label>": {percent, resets_at, seen}}}`) and forgotten 8 days after it was last seen.
+  (`{"<folder>": {id, since, stale, windows: {"<label>": {percent, resets_at, seen}}}}`) and forgotten 8 days after
+  it was last seen.
 
-A passed reset reads 0 %; the window does not disappear before those 8 days. A terminal whose account is unknown
-shows only its own snapshot. Limitations: signing in to another account in the same folder keeps the previous
-one's higher values or later resets until they reset (up to 7 days); so does a percent that drops inside one
-window (a reset granted early, a plan upgrade).
+A passed reset reads 0 %; the window does not disappear before those 8 days.
+
+`id` is a hash of the folder's signed-in account and organization (`oauthAccount` of the `.claude.json` the account
+label comes from), never the email. When it changes, the remembered windows are dropped and readings written before
+`since`, the time the change was noticed, are ignored, a terminal's own snapshot included. A session re-emits the
+previous account's values until its next response, so for 8 days exact repeats (label, `resets_at`, percent) of its
+windows are ignored too (`stale`). An identity that cannot be read changes nothing; the first one is just recorded.
+
+A terminal whose account is unknown shows only its own snapshot. Limitations: a percent that drops inside one window
+(a reset granted early, a plan upgrade) keeps the higher value until it resets. After a switch the new account shows
+nothing until one of its sessions reports, and a reading of it written before the change was noticed is not used.
 
 `--profile agy` (`--account` ignored): its one account and the limits of `agy usage --json`: each
 `command.data.groups[].buckets[]` gives `{label: window (weekly → "week", daily → "day", hourly → "1h"),
