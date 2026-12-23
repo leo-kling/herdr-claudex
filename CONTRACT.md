@@ -341,7 +341,9 @@ If exchange is unavailable, two renames are allowed only after confirming no liv
 session. Otherwise retain staging and defer. Verify published paths before committing the
 manifest. `./install.sh --rollback` restores the previous copy payload and version metadata
 after checking for intervening edits. Preserve settings, queues, account registrations, hook
-choices and JSON customizations. Identical reruns preserve the previous payload.
+choices and JSON customizations. When rollback removes a newly introduced skill, retire only
+unchanged managed links to it and remove its directory only if empty. Identical reruns preserve
+the previous payload.
 The rollback directory contains `previous.json` with release metadata and ordered changes.
 Each numbered item holds the displaced payload for that zero-based index. On failure,
 restore already published paths only if they still match the attempted update. Keep the

@@ -10,12 +10,12 @@ import pytest
 from test_upgrade import failed, helper, preparation, publish
 
 
-def prepare(lab, mode, skip=True):
+def prepare(lab, mode, skip=True, revision=None):
     if skip:
         lab.install(mode)
     else:
         preparation(lab, mode)
-    target = publish(lab, rename=True)
+    target = publish(lab, rename=True, revision=revision)
     # A durable queue survives the migration. Only active claims block the swap.
     queue = lab.data / "ticket-queue.json"
     pending = queue.read_bytes()
@@ -28,6 +28,16 @@ def prepare(lab, mode, skip=True):
 
 def switch(lab):
     return lab.run("./install.sh", "--migrate", "--session", lab.env["HC_SESSION"], cwd=lab.source)
+
+
+def assert_issues_installed(lab, mode):
+    skill = lab.skills / "director-issues"
+    assert (lab.account / "skills/director-issues").readlink() == skill
+    for src in ("skill/director-issues/SKILL.md", "mods/director/lead/ISSUES.md"):
+        dest = skill / Path(src).name
+        assert dest.is_symlink() == (mode == "link")
+        assert dest.read_bytes() == (lab.source / src).read_bytes()
+    assert (lab.tools / "director-github").is_file()
 
 
 @pytest.mark.parametrize("mode", ["copy", "link"])
@@ -49,6 +59,7 @@ def test_install_cutover(lab, mode, skip):
     assert (lab.source / ".git/director-install").read_bytes().startswith(b"director-hooks-3\0")
     assert not (lab.source / ".git/claudex-install").exists()
     assert (lab.account / "skills/director").samefile(lab.skills / "director")
+    assert_issues_installed(lab, mode)
     assert not os.path.lexists(lab.account / "skills/claudex")
     assert json.loads((data / "install.json").read_bytes())["commit"] == target
     assert json.loads((lab.core / "core.json").read_bytes())["version"] == 18
@@ -58,6 +69,8 @@ def test_install_cutover(lab, mode, skip):
     lab.run("./install.sh", "--rollback", cwd=lab.source)
     assert lab.data.stat().st_ino == expected and not data.exists()
     assert (lab.tools / "claudex-ticket").is_file()
+    assert not os.path.lexists(lab.skills / "director-issues")
+    assert not os.path.lexists(lab.account / "skills/director-issues")
     assert (lab.data / "ticket-queue.json").read_bytes() == queue
     assert json.loads((lab.core / "core.json").read_bytes())["value"] == lab.fixture("core")["value"]
 
@@ -132,6 +145,57 @@ switch.cutover(upgrade.Path(os.environ['HERDR_APP_HOME']), upgrade.api, None, ro
     assert json.loads((new_root / ".claudex/tickets.json").read_bytes())["tickets"][0]["title"] == "New project work"
     assert lab.git("branch", "--format=%(refname:short)", cwd=new_root).splitlines() == [
         "claudex/later", "director/existing", "main"]
+
+
+@pytest.mark.parametrize("mode", ["copy", "link"])
+def test_update_from_migrated_release_and_reinstall(lab, mode):
+    # Migrate with the published v0.1.68 installer, then let its updater pull the new skill.
+    previous = prepare(lab, mode, revision="20e9b1e02631c72e7446d2366fd3256b404cb0e8")
+    switch(lab)
+    data = lab.app / "data/director"
+    (data / "ticket-queue.json").write_text('{"events":[]}')
+    target = publish(lab, rename=True)
+    lab.run(lab.tools / "director-update", "apply")
+    assert json.loads((data / "install.json").read_bytes())["commit"] == target
+    assert_issues_installed(lab, mode)
+    if mode == "copy":
+        lab.run("./install.sh", "--rollback", cwd=lab.source)
+        assert json.loads((data / "install.json").read_bytes())["commit"] == previous
+        assert not os.path.lexists(lab.skills / "director-issues")
+        assert not os.path.lexists(lab.account / "skills/director-issues")
+        assert not (lab.tools / "director-github").exists()
+        assert (lab.account / "skills/director").samefile(lab.skills / "director")
+        lab.run(lab.tools / "director-update", "apply")
+        assert_issues_installed(lab, mode)
+    lab.run("./install.sh", *(["--link"] if mode == "link" else []), cwd=lab.source)
+    assert_issues_installed(lab, mode)
+
+
+@pytest.mark.parametrize("conflict", ["primary", "account"])
+def test_cutover_preserves_foreign_issues_paths(lab, conflict):
+    prepare(lab, "copy")
+    tool = lab.tools / "director-github"
+    tool.write_text("mine")
+    primary = lab.skills / "director-issues"
+    account = lab.account / "skills/director-issues"
+    if conflict == "primary":
+        primary.mkdir()
+        (primary / "notes").write_text("mine")
+    else:
+        account.symlink_to(primary)  # Even a matching link is not ours.
+    switch(lab)
+    if conflict == "primary":
+        assert not os.path.lexists(account) and not (primary / "SKILL.md").exists()
+    else:
+        assert (primary / "SKILL.md").is_file()
+    entries = json.loads((lab.app / "data/director/install.json").read_bytes())["files"]
+    assert not {str(account), str(tool)} & {e["path"] for e in entries}
+    lab.run("./install.sh", "--rollback", cwd=lab.source)
+    assert tool.read_text() == "mine"
+    if conflict == "primary":
+        assert (primary / "notes").read_text() == "mine"
+    else:
+        assert account.readlink() == primary and not primary.exists()
 
 
 def test_later_copy_rollback_only_restores_director_payload(lab):

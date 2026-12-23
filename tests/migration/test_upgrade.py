@@ -22,15 +22,19 @@ def failed(lab, *args, **kwargs):
     return proc.stderr
 
 
-def publish(lab, *, rename):
+def publish(lab, *, rename, revision=None):
     # Synthetic post-rename commit in another checkout. Never touch the live clone or any remote.
     origin = lab.base / "origin.git"
-    seed = lab.base / ("future" if rename else "preparation")
+    seed = lab.base / (revision or ("future" if rename else "preparation"))
     lab.git("clone", "--no-local", "-q", origin, seed)
-    if rename:
+    if revision:
+        lab.git("fetch", "-q", "--depth=1", "--no-tags", REPO, revision, cwd=seed)
+        lab.git("restore", "--source=" + revision, "--staged", "--worktree", "--",
+                "install.sh", "hooks", "migration", "mods", "skill", "VERSION", cwd=seed)
+    elif rename:
         # Use the actual moved sources. Simulate a later removal of the temporary tracked ignore.
-        lab.git("rm", "-qr", "mods/claudex", "skill", cwd=seed)
-        for name in ("migration", "hooks", "mods/director", "skill/director"):
+        lab.git("rm", "-qr", "mods", "skill", cwd=seed)
+        for name in ("migration", "hooks", "mods/director", "skill"):
             shutil.copytree(REPO / name, seed / name, dirs_exist_ok=True, symlinks=True,
                             ignore=shutil.ignore_patterns("__pycache__", "*.d.ts"))
         shutil.copy2(REPO / "install.sh", seed)

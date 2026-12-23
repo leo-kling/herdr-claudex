@@ -592,7 +592,8 @@ mod and playbook directories into place separately. If the filesystem cannot swa
 Director keeps the update staged while any Director session is running or its status is unclear.
 Retry after sessions have ended. To put the previous copy back, run `./install.sh --rollback`
 from the clone with the same `HERDR_APP_HOME`. It checks for later edits and leaves your
-settings, messages, projects and Git checkout alone.
+settings, messages, projects and Git checkout alone. Rolling back to a release that predates
+a Claude skill removes its unchanged files and account links. Updating again reinstalls the skill.
 
 **Linked installs** run directly from the checkout. The button and `director-update apply`
 defer the pull if a lead or dev is busy, a notification is pending or Director cannot verify

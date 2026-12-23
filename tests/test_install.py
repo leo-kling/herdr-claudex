@@ -1077,6 +1077,29 @@ def test_failed_exchange_keeps_previous_install(clone, when):
     assert (c.data / "lead/LEAD.md").read_bytes() == (mod / "lead/LEAD.md").read_bytes()
 
 
+@pytest.mark.parametrize("when", ["before", "manifest"])
+def test_retry_after_failed_update_adding_skill(clone, when):
+    c = clone
+    skill = c.skills / "director-issues"
+    account = c.home / ".claude-work"
+    account.mkdir()
+    (account / ".credentials.json").touch()
+    link = account / "skills/director-issues"
+    # Start with a manifest that owns only the original skill.
+    skill.mkdir(parents=True)
+    c.install()
+    assert not os.path.lexists(link)
+    skill.rmdir()
+    c.git("checkout", "-q", "next")
+    marker = "    publish()" if when == "before" else '    write_atomic(manifest, json.dumps(info, indent=2) + "\\n")'
+    patch_installer(c, marker, '    raise OSError("injected")\n' + marker)
+    assert "injected" in c.install(check=False).stderr
+    assert not skill.exists() and not os.path.lexists(link)
+    c.git("restore", "install.sh")
+    c.install()
+    assert (skill / "SKILL.md").is_file() and link.readlink() == skill
+
+
 def test_unsupported_exchange_defers_even_if_idle_and_restores_failed_rename(clone):
     c = clone
     c.install()

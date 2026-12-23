@@ -485,6 +485,7 @@ if previous and (not isinstance(previous, str) or not previous.startswith(".publ
     fail("Invalid rollback directory in install.json")
 state = dict(owned)
 json_state = dict(recorded)
+removed_skills = set()
 if action == "rollback":
     if not previous or old.get("mode") != "copy" or (data / previous).is_symlink():
         fail("No previous copy installation available.")
@@ -503,6 +504,21 @@ if action == "rollback":
         observed[dest] = after
         restore_entries[dest] = change["entry"]
         plan.append((change["label"], dest, data / previous / str(i), before, "restore"))
+        if not before and not change["entry"] and change["label"] == f"skills/{dest.parent.name}/SKILL.md":
+            removed_skills.add(dest.parent)
+
+    # A skill introduced by this release has no target in the restored copy.
+    # Retire only unchanged links to that skill, keeping all other account registrations.
+    for path, entry in owned.items():
+        dest = Path(path)
+        if entry["label"] != f"account/{dest.name}" or dest in observed:
+            continue
+        fp = entry["fp"]
+        if (fp.get("kind") == "link" and Path(fp["target"]) in removed_skills
+                and fingerprint(dest) == fp):
+            observed[dest] = fp
+            restore_entries[dest] = None
+            plan.append((entry["label"], dest, None, None, "restore"))
 
 # Pruned shell copies are part of the previous release as well.
 for path, unchanged in prune:
@@ -515,6 +531,8 @@ for path, unchanged in prune:
 plan.sort(key=lambda item: item[0] not in ("mods/director", "data/director/lead"))
 staged = {}
 changes = []
+created_skills = set()
+created_links = {}
 transaction = None
 backups = None
 can_rollback = (action == "install" and not link and old and old.get("mode") == "copy"
@@ -616,7 +634,11 @@ def prepare():
             continue
         if transaction is None:
             transaction = Path(tempfile.mkdtemp(dir=data, prefix=".publish-"))
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        if label.startswith("skills/") and not os.path.lexists(dest.parent):
+            dest.parent.mkdir(parents=True)
+            created_skills.add(dest.parent)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
         before = observed[dest]
         directory = any(fp and fp["kind"] == "dir" for fp in (before, want))
         # Never stage a discoverable mod, even for an initial link install.
@@ -750,6 +772,8 @@ try:
             print(f"  {dest} already exists: left in place")
         else:
             state[str(dest)] = entry
+            if target in created_skills and str(dest) not in owned:
+                created_links[dest] = entry["fp"]
             print(f"  {dest} -> {target}")
     for path, unchanged in prune:
         if unchanged and action == "install":
@@ -789,6 +813,12 @@ except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
         save()
     else:
         recover()
+        for path, fp in created_links.items():
+            try:
+                if path.is_symlink() and os.readlink(path) == fp["target"]:
+                    path.unlink()
+            except OSError as exc:
+                print(f"Could not remove {path}: {exc}", file=sys.stderr)
     if transaction:
         print(f"Staging retained at {transaction}", file=sys.stderr)
     fail(f"Install stopped: {e}")
@@ -797,6 +827,13 @@ finally:
     for new, _, directory in staged.values():
         if not directory:
             shutil.rmtree(new.parent, ignore_errors=True)
+    # Empty directories left by a deferred update or rollback would look like
+    # foreign skills on retry. Only try after disposable staging is gone.
+    for folder in created_skills | removed_skills:
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
 if transaction and not can_rollback:
     shutil.rmtree(transaction, ignore_errors=True)
 if previous and (transaction or action == "uninstall"):
