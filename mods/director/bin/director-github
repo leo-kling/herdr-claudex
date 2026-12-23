@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Triage GitHub issues and post attributed, duplicate-checked replies."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+from datetime import datetime, timedelta, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+from types import SimpleNamespace
+import unicodedata
+
+BIN = Path(__file__).resolve().parent
+ticket = SimpleNamespace(**runpy.run_path(str(BIN / "director-ticket")))
+DIRECTOR = "https://github.com/" + runpy.run_path(str(BIN / "director-issue"))["REPO"]
+REPO = r"[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+"
+LABEL = "🤖 Director (AI)"
+STAGES = {"ack": 0, "question": 0, "answer": 1, "fixed": 2}
+MARKER = re.compile(r"<!-- director:issue-reply stage=(ack|question|answer|fixed) -->")
+STATE = "github.json"
+
+
+class Refused(ValueError):
+    """No comment was posted."""
+
+
+def clean(text, multiline=False):
+    return "".join(c for c in text if (multiline and c in "\n\t\u200c\u200d") or
+                   unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp"))
+
+
+def gh(*args, payload=None):
+    try:
+        result = subprocess.run(["gh", *args], input=json.dumps(payload) if payload is not None else "",
+                                text=True, capture_output=True, timeout=60,
+                                env=dict(os.environ, GH_PROMPT_DISABLED="1", GH_HOST="github.com"))
+    except FileNotFoundError:
+        raise ValueError("Install GitHub CLI (gh).")
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "GitHub request failed.")
+    return json.loads(result.stdout)
+
+
+def api(endpoint, *args, payload=None):
+    if payload is not None:
+        args += ("--input", "-")
+    return gh("api", "--hostname", "github.com", endpoint, *args, payload=payload)
+
+
+def target(args):
+    repo = args.repo
+    number = getattr(args, "issue", None)
+    if number is not None:
+        url = re.fullmatch(rf"https://github\.com/({REPO})/issues/([0-9]+)/?(?:[?#]\S*)?", number, re.I)
+        if url:
+            repo, number = url.groups()
+        if not re.fullmatch("[1-9][0-9]*", number):
+            raise ValueError("Expected an issue number or GitHub issue URL.")
+        number = int(number)
+    if repo is None:
+        repo = gh("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    if not re.fullmatch(REPO, repo) or repo.split("/")[1] in (".", ".."):
+        raise ValueError("Expected --repo OWNER/NAME.")
+    return repo, number
+
+
+# Only the issues connection is queried, so pull requests are excluded at the source.
+# Fetch the common case in one round trip, then exhaust each nested connection.
+PAGE = "pageInfo { hasNextPage endCursor }"
+FIELDS = {
+    "comments": "id url createdAt body authorAssociation author { login __typename }",
+    "labels": "name",
+    "userContentEdits": "editedAt editor { login __typename }",
+}
+ISSUE = """
+    number url title state stateReason createdAt updatedAt closedAt
+    authorAssociation author { login __typename }
+""" + "\n".join(f"{key}(first: 50) {{ {PAGE} nodes {{ {fields} }} }}" for key, fields in FIELDS.items())
+REPLY = f"""
+    defaultBranchRef {{ target {{ oid }} }}
+    question: label(name: "question") {{ name }}
+    director: label(name: "{LABEL}") {{ name }}
+"""
+
+
+def query(repo, fields, **variables):
+    owner, name = repo.split("/")
+    types = {"number": "Int!", "state": "IssueState!", "cursor": "String"}
+    params = "".join(f", ${key}: {types[key]}" for key in variables)
+    document = f"""query($owner: String!, $name: String!{params}) {{
+        viewer {{ login }}
+        repository(owner: $owner, name: $name) {{ {fields} }}
+    }}"""
+    result = api("graphql", payload=dict(query=document, variables=dict(owner=owner, name=name, **variables)))
+    if result.get("errors") or not result.get("data", {}).get("repository"):
+        raise ValueError("Could not read the complete issue data.")
+    data = result["data"]
+    return data["viewer"]["login"], data["repository"]
+
+
+def next_cursor(connection):
+    page = connection["pageInfo"]
+    if page["hasNextPage"]:
+        if not page["endCursor"]:
+            raise ValueError("Missing GitHub pagination cursor.")
+        return page["endCursor"]
+
+
+def thread(repo, issue, login):
+    if not issue:
+        raise ValueError("Issue not found.")
+    for key, fields in FIELDS.items():
+        connection = issue[key]
+        nodes = connection["nodes"]
+        while cursor := next_cursor(connection):
+            _, data = query(repo, f"""issue(number: $number) {{
+                {key}(first: 100, after: $cursor) {{ {PAGE} nodes {{ {fields} }} }}
+            }}""", number=issue["number"], cursor=cursor)
+            connection = data["issue"][key]
+            nodes.extend(connection["nodes"])
+        issue[key] = nodes
+    return Thread(issue, login)
+
+
+def recent(repo, cutoff):
+    for state in ("OPEN", "CLOSED"):
+        cursor = None
+        while True:
+            login, data = query(repo, f"""issues(first: 25, after: $cursor, states: [$state],
+                orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ {PAGE} nodes {{ {ISSUE} }} }}""",
+                                state=state, cursor=cursor)
+            for issue in data["issues"]["nodes"]:
+                if state == "CLOSED":
+                    if issue["updatedAt"] < cutoff:
+                        return
+                    if issue["closedAt"] < cutoff:
+                        continue
+                yield thread(repo, issue, login)
+            cursor = next_cursor(data["issues"])
+            if not cursor:
+                break
+
+
+def linked_tickets(repo, root):
+    result = subprocess.run([BIN / "director-ticket", "list", "--json", "--all", "--root", root],
+                            text=True, capture_output=True, timeout=30)
+    if result.returncode:
+        raise ValueError(result.stderr or "Could not read tickets.")
+    pattern = re.compile(rf"https://github\.com/{re.escape(repo)}/issues/([1-9][0-9]*)\b", re.I)
+    linked = {}
+    for item in json.loads(result.stdout):
+        texts = [item.get("detail", ""), *(c["text"] for c in item.get("comments", []))]
+        for number in set(pattern.findall("\n".join(texts))):
+            linked.setdefault(int(number), []).append(item)
+    return linked
+
+
+def completed_at(item):
+    for change in reversed(item.get("history", [])):
+        if change["field"] == "status" and change["to"] == "done":
+            return change["at"]
+    return item.get("created_at") or item["updated_at"]  # Created already done.
+
+
+def login_of(item):
+    return (item.get("author") or {}).get("login", "ghost")
+
+
+def bot(actor):
+    return bool(actor and (actor["__typename"] == "Bot" or actor["login"].lower().endswith("[bot]")))
+
+
+class Thread:
+    def __init__(self, issue, login):
+        self.issue = issue
+        self.login = login
+        self.comments = []
+        self.marker = self.resolved = self.last_human = None
+        self.maintainer_spoke = False
+        self.fresh = False
+        self.external = None
+        self.activity = issue["createdAt"]
+        for comment in issue["comments"]:
+            at = comment["createdAt"]
+            self.activity = max(self.activity, at)
+            maintainer = self.maintainer(comment)
+            self.maintainer_spoke |= maintainer
+            match = MARKER.search(comment["body"]) if maintainer else None
+            self.comments.append(dict(author=login_of(comment), url=comment["url"], created_at=at,
+                                      body=comment["body"], maintainer=maintainer,
+                                      stage=match[1] if match else None))
+            if match:
+                self.marker = self.comments[-1]
+                self.fresh = False
+                if match[1] in ("fixed", "answer"):
+                    self.resolved = at
+            if not bot(comment["author"]):
+                self.last_human = comment
+                if not maintainer:
+                    self.external = comment
+                    self.fresh = True
+
+        # A non-maintainer can edit their own issue. An edit by someone else
+        # requires repository permissions. Labels, title changes and closes aren't edits.
+        self.edit = None
+        for edit in issue["userContentEdits"]:
+            at = edit["editedAt"]
+            if not at:
+                continue
+            self.activity = max(self.activity, at)
+            if (at > issue["createdAt"] and edit["editor"] and edit["editor"] == issue["author"]
+                    and not self.maintainer(issue) and not bot(edit["editor"])):
+                self.edit = max(self.edit or "", at)
+        if self.marker and self.edit and self.edit > self.marker["created_at"]:
+            self.fresh = True
+
+    def maintainer(self, item):
+        return (login_of(item).lower() == self.login.lower()
+                or item["authorAssociation"] in ("OWNER", "MEMBER", "COLLABORATOR"))
+
+    def snapshot(self):
+        return dict(marker=self.marker and self.marker["url"], at=self.activity,
+                    comment=self.external and self.external["id"])
+
+    def fresh_since(self, skipped):
+        if self.edit and self.edit > skipped["at"]:
+            return True
+        # A deletion can reveal an older comment. Only a new one counts,
+        # including a second comment posted in the same GitHub timestamp.
+        return (self.external and self.external["createdAt"] >= skipped["at"]
+                and self.external["id"] != skipped["comment"])
+
+    def status(self, skipped, tickets, cutoff):
+        issue = self.issue
+        if skipped and skipped["marker"] == self.snapshot()["marker"]:
+            if self.fresh_since(skipped):
+                return "followup", "New activity since skip"
+            return "skipped", "No new activity since skip"
+        if self.marker and self.fresh:
+            return "followup", "New activity since reply"
+        active = [t for t in tickets if t["status"] != "canceled"]
+        if active and all(t["status"] == "done" for t in active):
+            if not self.resolved or self.resolved < max(map(completed_at, active)):
+                return "announce", "All linked tickets done"
+        if (issue["state"] == "CLOSED" and issue["stateReason"] == "COMPLETED"
+                and issue["closedAt"] >= cutoff and not self.maintainer(issue) and not self.maintainer_spoke):
+            return "announce", "Completed without a maintainer comment"
+        if (issue["state"] == "OPEN" and not self.marker
+                and not (self.last_human and self.maintainer(self.last_human))):
+            return "new", "No maintainer reply to latest activity"
+        return "waiting", "No reply needed"
+
+    def summary(self, skips, linked, cutoff):
+        issue = self.issue
+        tickets = linked.get(issue["number"], [])
+        status, reason = self.status(skips.get(issue["url"].lower()), tickets, cutoff)
+        return dict(number=issue["number"], url=issue["url"], title=issue["title"], author=login_of(issue),
+                    state=issue["state"], status=status, reason=reason, last_activity=self.activity,
+                    labels=[label["name"] for label in issue["labels"]],
+                    tickets=[dict(id=t["id"], status=t["status"]) for t in tickets])
+
+
+def line(row):
+    return clean(f'#{row["number"]}  {row["status"]}  {row["title"]}  (@{row["author"]})  · {row["reason"]}')
+
+
+def show(item, row, as_json):
+    body = item.issue["body"]
+    if as_json:
+        print(json.dumps(dict(row, body=body, comments=item.comments)))
+        return
+    print(line(row))
+    print(clean(row["url"]))
+    tickets = [f'{t["id"]} ({t["status"]})' for t in row["tickets"]]
+    print(clean("  ".join([row["state"], *row["labels"], *tickets])))
+    print(clean(body, multiline=True))
+    for comment in item.comments:
+        print(clean(f'@{comment["author"]}  {comment["created_at"]}'))
+        print(clean(comment["body"], multiline=True))
+
+
+@contextlib.contextmanager
+def locked(root):
+    # All worktrees share this directory. Locking it needs no lock file, even
+    # on the very first dry run, and does not hold up the ticket store.
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def skips(root, item=None):
+    meta = ticket.Folder.metadata(root, create=item is not None)
+    if not meta:
+        return {}
+    with contextlib.closing(meta):
+        raw = meta.read(STATE, limit=32 * 1024 * 1024)
+        entries = json.loads(raw) if raw is not None else {}
+        if not isinstance(entries, dict):
+            raise ValueError(f"Invalid {STATE}")
+        if item:
+            entries[item.issue["url"].lower()] = item.snapshot()
+            meta.write(STATE, json.dumps(entries, indent=2) + "\n")
+        return entries
+
+
+def check_commit(repo, branch, sha):
+    if not sha or not re.fullmatch("[a-fA-F0-9]{4,40}", sha):
+        raise Refused("--stage fixed requires --commit SHA.")
+    if not branch:
+        raise Refused("No default branch to verify the commit against.")
+    head = branch["target"]["oid"]
+    try:
+        comparison = api(f"repos/{repo}/compare/{sha}...{head}?per_page=1")
+    except ValueError as exc:
+        raise Refused(f"Cannot verify commit on default branch: {exc}")
+    full = comparison["base_commit"]["sha"]
+    if not full.startswith(sha.lower()) or comparison["status"] not in ("ahead", "identical"):
+        raise Refused("Commit is not reachable from the default branch.")
+    return full
+
+
+def build_reply(args, repo, item, data):
+    if args.close and args.stage not in ("answer", "fixed"):
+        raise Refused("--close requires --stage answer or fixed.")
+    if item.marker and not item.fresh and not args.force:
+        previous = item.marker["stage"]
+        if STAGES[args.stage] <= STAGES[previous]:
+            raise Refused(f"Already replied ({previous}) and no fresh activity.")
+    body = args.file.read_text(encoding="utf-8").strip("\n")
+    if not body.strip() or "director:issue-reply" in body or "AI reply: written and posted by" in body:
+        raise ValueError("Provide a non-empty body without the banner or marker.")
+    if clean(body, multiline=True) != body:
+        raise ValueError("Remove control characters from the reply body.")
+    if args.stage == "fixed":
+        full = check_commit(repo, data["defaultBranchRef"], args.commit)
+        short = full[:7]
+        if short not in body.lower():
+            body += f"\n\nFixed in [{short}](https://github.com/{repo}/commit/{full})."
+    return (f"> [!IMPORTANT]\n"
+            f"> 🤖 **AI reply: written and posted by [Director]({DIRECTOR})**, an AI dev team, "
+            f"from @{item.login}'s account.\n\n{body}\n\n<!-- director:issue-reply stage={args.stage} -->")
+
+
+def reply(args, repo, item, data):
+    comment = build_reply(args, repo, item, data)
+    issue = f'repos/{repo}/issues/{item.issue["number"]}'
+    labels = [LABEL]
+    if args.stage == "question" and data["question"]:
+        labels.append(data["question"]["name"])
+    if args.dry_run:
+        print(clean(comment, multiline=True))
+        print(f"Would post on {clean(item.issue['url'])}.", file=sys.stderr)
+        if not data["director"]:
+            print(f"Would create label {LABEL} (#8250df).", file=sys.stderr)
+        print("Would add labels " + clean(", ".join(labels)) + ".", file=sys.stderr)
+        if args.close:
+            print(f"Would close as {args.close}.", file=sys.stderr)
+        return
+    posted = api(issue + "/comments", "--method", "POST", payload=dict(body=comment))
+    print("Posted " + clean(posted["html_url"]), flush=True)
+    if not data["director"]:
+        try:
+            api(f"repos/{repo}/labels", "--method", "POST", payload=dict(name=LABEL, color="8250df"))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Warning: could not create {LABEL}: {clean(str(exc))}", file=sys.stderr)
+            labels.remove(LABEL)
+    if labels:
+        try:
+            api(issue + "/labels", "--method", "POST", payload=dict(labels=labels))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Warning: could not add labels: {clean(str(exc))}", file=sys.stderr)
+    if args.close:
+        try:
+            api(issue, "--method", "PATCH", payload=dict(state="closed", state_reason=args.close.replace("-", "_")))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Comment posted, but closing failed. Do not repost. {exc}")
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def parse():
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for cmd in ("list", "show", "skip", "reply"):
+        sub = commands.add_parser(cmd, allow_abbrev=False)
+        sub.add_argument("--repo", metavar="OWNER/NAME")
+        if cmd == "list":
+            sub.add_argument("--all", action="store_true", help="include waiting and skipped issues")
+        else:
+            sub.add_argument("issue", metavar="NUMBER|URL")
+        if cmd in ("list", "show"):
+            sub.add_argument("--json", action="store_true")
+        if cmd == "reply":
+            sub.add_argument("--stage", choices=STAGES, required=True)
+            sub.add_argument("--file", type=Path, required=True)
+            sub.add_argument("--commit", metavar="SHA")
+            sub.add_argument("--close", choices=("completed", "not-planned"))
+            sub.add_argument("--force", action="store_true", help="override duplicate guard on explicit request")
+            sub.add_argument("--dry-run", action="store_true")
+    return parser.parse_args()
+
+
+def main():
+    args = parse()
+    repo, number = target(args)
+    root = ticket.main_checkout(Path.cwd()) if args.cmd == "reply" else ticket.project_root(Path.cwd())
+    if args.cmd in ("list", "show"):
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        entries = skips(root)
+        linked = linked_tickets(repo, root)
+    if args.cmd == "list":
+        rows = [item.summary(entries, linked, cutoff) for item in recent(repo, cutoff)]
+        if not args.all:
+            rows = [row for row in rows if row["status"] not in ("skipped", "waiting")]
+        if args.json:
+            print(json.dumps(dict(repo=repo, issues=rows)))
+        else:
+            for row in rows:
+                print(line(row))
+        return
+    with locked(root) if args.cmd in ("reply", "skip") else contextlib.nullcontext():
+        fields = REPLY if args.cmd == "reply" else ""
+        body = "body" if args.cmd == "show" else ""
+        login, data = query(repo, fields + f"issue(number: $number) {{ {body} {ISSUE} }}", number=number)
+        item = thread(repo, data["issue"], login)
+        if args.cmd == "show":
+            show(item, item.summary(entries, linked, cutoff), args.json)
+        elif args.cmd == "skip":
+            skips(root, item)
+            print("Skipped " + clean(item.issue["url"]))
+        else:
+            reply(args, repo, item, data)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Refused as exc:
+        print(f"director-github: {clean(str(exc))}", file=sys.stderr)
+        sys.exit(4)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        print(f"director-github: {clean(str(exc))}", file=sys.stderr)
+        sys.exit(1)
