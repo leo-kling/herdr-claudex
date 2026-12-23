@@ -1,12 +1,14 @@
 """Mirror project activity as lead helper terminals, without reporting on the watcher pane."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -73,6 +75,8 @@ class HelperSpec:
     lead: str
     base_name: str
     message: str
+    # Changes in place through a flag file: never a reason to recreate or retry a helper.
+    working: bool = field(default=True, compare=False)
 
 
 @dataclass
@@ -158,40 +162,45 @@ def desired_helpers(live, tab, root):
             break
     if not lead_addr:
         return None, {}
-    # Herdr already shows the space as working through the lead's own row.
-    if lead.working:
-        return lead_addr, {}
     if lead.project.startswith("/"):
         root = lead.project
-    working_devs = sorted(
-        ((addr, t) for addr, t in live.items() if t.dev and t.project == root and t.working),
-        key=_dev_sort_key,
-    )
-    if working_devs:
-        specs = {}
-        for dev_addr, dev in working_devs:
-            base_name, label = _dev_label(dev_addr, dev)
-            specs[dev_addr] = HelperSpec(
-                key=dev_addr,
-                lead=lead_addr,
-                base_name=base_name,
-                message=f"{label} is working — open it in Director's Dev team column.",
-            )
-        return lead_addr, specs
-    # Plain hc commands have no agent report and run until exit. Ignore our own helpers.
-    if lead.background or any(
+    specs = {}
+    for dev_addr, dev in sorted(
+            ((addr, t) for addr, t in live.items() if t.dev and t.project == root),
+            key=_dev_sort_key):
+        base_name, label = _dev_label(dev_addr, dev)
+        specs[dev_addr] = HelperSpec(
+            key=dev_addr,
+            lead=lead_addr,
+            base_name=base_name,
+            message=f"{label} — open it in Director's Dev team column.",
+            working=dev.working,
+        )
+    # Herdr already shows a working lead. Plain hc commands have no agent report and run until exit.
+    if not lead.working and not any(s.working for s in specs.values()) and (lead.background or any(
             child.parent == lead_addr and not child.dev and not child.helper
             and (child.working or child.plain)
-            for child in live.values()):
-        return lead_addr, {
-            BG_KEY: HelperSpec(
-                key=BG_KEY,
-                lead=lead_addr,
-                base_name=f"background-{lead_addr}",
-                message="Lead background work is running — check the lead's tasks or children.",
-            )
-        }
-    return lead_addr, {}
+            for child in live.values())):
+        specs[BG_KEY] = HelperSpec(
+            key=BG_KEY,
+            lead=lead_addr,
+            base_name=f"background-{lead_addr}",
+            message="Lead background work is running — check the lead's tasks or children.",
+        )
+    return lead_addr, specs
+
+
+def _set_flag(path, on):
+    """A helper reports working while its flag file exists, else idle."""
+    try:
+        if on:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            with open(path, "w"):
+                pass
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
 
 
 def _run_hc(args):
@@ -207,8 +216,8 @@ def _run_hc(args):
         return None
 
 
-def _helper_args(spec, name, tab, watcher_id, pid):
-    # Pass the screen line as $1 and watcher PID as $2 so nothing is shell-interpolated.
+def _helper_args(spec, name, tab, watcher_id, pid, flag):
+    # Screen line $1, watcher PID $2, flag file $3: nothing is shell-interpolated.
     return [
         "run", "--bg", "--rm", "--no-notify", "--json",
         "--parent", spec.lead,
@@ -218,9 +227,11 @@ def _helper_args(spec, name, tab, watcher_id, pid):
         "--label", f"director.watcher={watcher_id}",
         "--label", f"director.for={spec.key}",
         "--", "bash", "-c",
-        'printf "\\033]7501;state=working:app=director\\007%s\\n" "$1"; '
-        'while kill -0 "$2" 2>/dev/null; do sleep 2; done',
-        "director-activity", spec.message, str(pid),
+        'printf "%s\\n" "$1"; old=; while kill -0 "$2" 2>/dev/null; do '
+        'new=idle; [ -e "$3" ] && new=working; '
+        '[ "$new" = "$old" ] || printf "\\033]7501;state=%s:app=director\\007" "$new"; '
+        'old=$new; sleep 1; done',
+        "director-activity", spec.message, str(pid), flag,
     ]
 
 
@@ -233,11 +244,12 @@ class HelperManager:
         self._retry_delay = retry_delay
         self._pid = os.getpid() if pid is None else pid
         self.watcher_id = f"{self._pid}-{secrets.token_hex(4)}"
+        self._flags = tempfile.mkdtemp(prefix="director-activity-")
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._stopping = False
         self._desired = {}
-        self._taken = set()
+        self._taken = {}
         self._live_addrs = set()
         self._orphans = set()
         self._snapshot_seq = 0
@@ -251,7 +263,9 @@ class HelperManager:
             and term.watcher != self.watcher_id
             and (term.helper_tab == self.tab or (lead_addr and term.parent == lead_addr))
         }
-        taken = {term.name for term in live.values() if term.name}
+        taken = {addr: term.name for addr, term in live.items() if term.name}
+        for key, spec in desired.items():
+            _set_flag(os.path.join(self._flags, key), spec.working)
         live_addrs = set(live.keys())
         with self._cond:
             if is_snapshot:
@@ -268,13 +282,15 @@ class HelperManager:
             self._desired = {}
             self._cond.notify()
         self._thread.join(timeout=timeout)
+        shutil.rmtree(self._flags, ignore_errors=True)
 
     def _kill(self, address):
         res = self._hc(["kill", address])
         return res is not None and res.returncode in KILL_DONE_CODES
 
     def _spawn(self, spec, name):
-        res = self._hc(_helper_args(spec, name, self.tab, self.watcher_id, self._pid))
+        flag = os.path.join(self._flags, spec.key)
+        res = self._hc(_helper_args(spec, name, self.tab, self.watcher_id, self._pid, flag))
         if res is None or res.returncode != 0:
             return None
         try:
@@ -285,7 +301,8 @@ class HelperManager:
         return address if isinstance(address, str) and address and "/" not in address else None
 
     def _loop(self):
-        owned = {}           # key -> OwnedHelper
+        owned = {}           # key -> OwnedHelper, oldest first
+        killed = set()       # killed helpers still in the inventory: their names are free
         pending_kills = {}   # addr -> next retry monotonic time
         killed_orphans = {}  # addr -> snapshot seq when kill succeeded
         failed_spawns = {}   # key -> (spec, attempt, next retry monotonic time)
@@ -295,7 +312,7 @@ class HelperManager:
                 now = time.monotonic()
                 stopping = self._stopping
                 desired = dict(self._desired)
-                taken = set(self._taken)
+                taken = dict(self._taken)
                 live_addrs = set(self._live_addrs)
                 orphans = set(self._orphans)
                 seq = self._snapshot_seq
@@ -307,6 +324,7 @@ class HelperManager:
                     elif helper.spawn_seq == -1 or seq > helper.spawn_seq:
                         owned.pop(key)
 
+                killed &= live_addrs
                 for addr in list(killed_orphans):
                     if addr not in live_addrs or seq > killed_orphans[addr]:
                         killed_orphans.pop(addr)
@@ -342,15 +360,20 @@ class HelperManager:
                             retry_at = pending_kills.get(addr, 0)
                             if retry_at > now:
                                 wait_until = retry_at if wait_until is None else min(wait_until, retry_at)
-                        # Remove helpers that are no longer desired or belong to a different lead.
-                        for key, helper in list(owned.items()):
+                        # Remove helpers no longer wanted. Herdr lists helpers in creation order, so
+                        # also recreate one that is older than a helper that must come before it.
+                        rank = {key: i for i, key in enumerate(desired)}
+                        first = len(rank)
+                        for key, helper in reversed(list(owned.items())):
                             spec = desired.get(key)
-                            if spec is None or spec.lead != helper.lead:
+                            if spec is None or spec.lead != helper.lead or rank[key] > first:
                                 owned.pop(key)
                                 action = ("kill", helper.address, (False, seq))
                                 break
+                            first = rank[key]
                         if action is None:
-                            reserved = taken | {h.name for h in owned.values()}
+                            reserved = {n for a, n in taken.items() if a not in killed}
+                            reserved |= {h.name for h in owned.values()}
                             for key, spec in desired.items():
                                 if key in owned:
                                     continue
@@ -374,6 +397,7 @@ class HelperManager:
                     pending_kills[target] = time.monotonic() + self._retry_delay
                 else:
                     pending_kills.pop(target, None)
+                    killed.add(target)
                     if meta and meta[0]:
                         killed_orphans[target] = meta[1]
             else:

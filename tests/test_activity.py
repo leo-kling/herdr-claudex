@@ -56,7 +56,7 @@ class FakeManager:
         self.states = []
 
     def sync(self, desired, live, lead_addr, is_snapshot=False):
-        self.states.append((lead_addr, {k: (v.lead, v.base_name, v.message) for k, v in desired.items()}))
+        self.states.append((lead_addr, {k: (v.lead, v.base_name, v.working, v.message) for k, v in desired.items()}))
 
 
 def trace(capsys, messages):
@@ -66,70 +66,67 @@ def trace(capsys, messages):
     return mgr.states
 
 
-def test_working_lead_never_creates_helpers(capsys):
+def test_working_lead_keeps_dev_helpers_without_background_helper(capsys):
     states = trace(capsys, [
         {"terminals": [lead(state="working")]},
         event("t1", "status", status={"state": "working"}, records={"shell": {"state": "working"}}),
         event("t2", "created", **dict(terminal("t2", None), parent="t1")),
-        event("t3", "created", **dev("t3", number="1", slug="alpha")),
+        event("t3", "created", **dev("t3", "working", number="1", slug="alpha")),
+        event("t4", "created", **dev("t4", "idle", number="2", slug="beta")),
     ])
-    assert states
-    assert all(desired == {} for _, desired in states)
+    assert states[0][1] == {}
+    assert states[1][1] == {}
+    assert states[2][1] == {}
+    assert list(states[3][1]) == ["t3"]
+    assert list(states[4][1]) == ["t3", "t4"]
+    assert [v[2] for v in states[4][1].values()] == [True, False]
 
 
-def test_per_dev_helpers_and_only_working_state(capsys):
+def test_every_live_dev_keeps_a_helper_in_number_order(capsys):
     states = trace(capsys, [
         {"terminals": [
             lead(),
-            dev("t2", "working", number="1", slug="alpha"),
-            dev("t3", "blocked", number="2", slug="beta"),
-            dev("t4", "done", number="3", slug="gamma"),
-            dev("t5", "idle", number="4", slug="delta"),
             dev("t6", "error", number="5", slug="eps"),
+            dev("t3", "blocked", number="2", slug="beta"),
+            dev("t5", "idle", number="4", slug="delta"),
+            dev("t2", "working", number="1", slug="alpha"),
+            dev("t4", "done", number="3", slug="gamma"),
         ]},
         event("t3", "status", status={"state": "working"}),
         event("t2", "status", status={"state": "blocked"}),
         event("t3", "finished"),
     ])
-    assert list(states[0][1]) == ["t2"]
-    assert states[0][1]["t2"][1] == "dev1-alpha"
-    assert "Dev #1 (alpha)" in states[0][1]["t2"][2]
-    assert "Dev team column" in states[0][1]["t2"][2]
-    assert list(states[1][1]) == ["t2", "t3"]
-    assert states[1][1]["t3"][1] == "dev2-beta"
-    assert list(states[2][1]) == ["t3"]
-    assert states[3][1] == {}
+    # Ordered by dev number.
+    assert list(states[0][1]) == ["t2", "t3", "t4", "t5", "t6"]
+    assert [v[1] for v in states[0][1].values()] == [
+        "dev1-alpha", "dev2-beta", "dev3-gamma", "dev4-delta", "dev5-eps",
+    ]
+    # Blocked, done, error and idle devs are all just "not working".
+    assert [v[2] for v in states[0][1].values()] == [True, False, False, False, False]
+    assert states[0][1]["t2"][3] == "Dev #1 (alpha) — open it in Director's Dev team column."
+    assert states[1][1]["t3"][2] is True
+    assert states[2][1]["t2"][2] is False
+    assert list(states[3][1]) == ["t2", "t4", "t5", "t6"]
 
 
-def test_yields_to_lead_and_resumes_for_devs_or_background(capsys):
-    for worker, key, expected_name in (
-        (dev("t2", number="1", slug="fix"), "t2", "dev1-fix"),
-        (dict(terminal("t2", None), parent="t1"), "background", "background-t1"),
-    ):
-        states = trace(capsys, [
-            {"terminals": [lead(), worker]},
-            event("t1", "status", status={"state": "working"}),
-            event("t1", "status", status={"state": "done"}),
-            event("t2", "finished"),
-        ])
-        assert list(states[0][1]) == [key]
-        assert states[0][1][key][1] == expected_name
-        assert states[1][1] == {}
-        assert list(states[2][1]) == [key]
-        assert states[3][1] == {}
-
-
-def test_generic_helper_only_when_no_dev_is_working(capsys):
+def test_background_helper_only_when_lead_and_all_devs_are_not_working(capsys):
     states = trace(capsys, [
-        {"terminals": [lead(), dict(terminal("t2", None), parent="t1")]},
-        event("t3", "created", **dev("t3", number="2", slug="two")),
-        event("t3", "status", status={"state": "done"}),
+        {"terminals": [lead(), dev("t2", "idle", number="1", slug="fix"), dict(terminal("t9", None), parent="t1")]},
+        event("t2", "status", status={"state": "working"}),
+        event("t2", "status", status={"state": "done"}),
+        event("t1", "status", status={"state": "working"}),
+        event("t1", "status", status={"state": "done"}),
+        event("t9", "finished"),
         event("t2", "finished"),
     ])
-    assert list(states[0][1]) == ["background"]
-    assert list(states[1][1]) == ["t3"]
-    assert list(states[2][1]) == ["background"]
-    assert states[3][1] == {}
+    assert list(states[0][1]) == ["t2", "background"]
+    assert states[0][1]["t2"][2] is False
+    assert list(states[1][1]) == ["t2"]
+    assert list(states[2][1]) == ["t2", "background"]
+    assert list(states[3][1]) == ["t2"]
+    assert list(states[4][1]) == ["t2", "background"]
+    assert list(states[5][1]) == ["t2"]
+    assert states[6][1] == {}
 
 
 def test_helpers_never_keep_themselves_alive(capsys):
@@ -163,7 +160,7 @@ def test_project_switch_and_local_only(capsys):
         event("t1", "labels", labels={**lead()["labels"], "director.project": "/repo/other"}),
         event("t3", "labels", labels={"director.role": "dev", "director.project": "/outside"}),
         event("t3", "status", status={"state": "working"}),
-        {"terminals": [lead(), dev("t8", number="3", slug="ok")]},
+        {"terminals": [lead(), dev("t8", "idle", number="3", slug="ok")]},
         {"terminals": []},
     ])
     assert states[0][1] == {}
@@ -171,6 +168,7 @@ def test_project_switch_and_local_only(capsys):
     assert states[2][1] == {}
     assert states[3][1] == {}
     assert list(states[4][1]) == ["t8"]
+    assert states[4][1]["t8"][2] is False
     assert states[5] == (None, {})
 
 
@@ -184,7 +182,7 @@ def test_background_work_and_split_marker_before_labels(capsys):
         event("t3", "created", **dict(terminal("t3", "idle"), parent="t1")),
         event("t3", "status", status={"state": "working"}),
         event("t3", "removed"),
-        event("t4", "created", **dict(dev("t4", project="/elsewhere"), parent="t1")),
+        event("t4", "created", **dict(dev("t4", "idle", project="/elsewhere"), parent="t1")),
         event("t1", "labels", labels={"herdr.tab": "elsewhere"}),
     ])
     assert [list(d) for _, d in states] == [
@@ -202,18 +200,21 @@ def test_unique_name_constraints():
     assert unique_name("dev1-a", set(), attempt=1) == "dev1-a-2"
 
 
-def test_dev_label_fallbacks():
+def test_dev_label_fallbacks_and_number_order():
     live = {}
     update(live, {"terminals": [
         lead(),
-        dev("t2", number="1"),
-        dev("t3", slug="only-slug"),
-        dev("t4", name="dr-from-name"),
-        dev("t5"),
+        dev("t5", "idle"),
+        dev("t4", "idle", name="dr-from-name"),
+        dev("t3", "idle", slug="only-slug"),
+        dev("t2", "idle", number="2"),
+        dev("t10", "working", number="10", slug="ten"),
     ]})
     _, desired = desired_helpers(live, "tab", "/repo")
+    assert list(desired) == ["t2", "t10", "t4", "t5", "t3"]
     assert {k: v.base_name for k, v in desired.items()} == {
-        "t2": "dev1",
+        "t2": "dev2",
+        "t10": "dev10-ten",
         "t3": "dev-only-slug",
         "t4": "dev-from-name",
         "t5": "dev-t5",
@@ -256,7 +257,7 @@ def _read_log(log):
     return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
 
 
-def test_fake_hc_spawns_cleans_orphans_and_exits_cleanly(tmp_path):
+def test_fake_hc_updates_state_in_place_cleans_orphans_and_exits_cleanly(tmp_path):
     bin_dir, log = _fake_hc(tmp_path)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
     proc = subprocess.Popen(
@@ -268,25 +269,20 @@ def test_fake_hc_spawns_cleans_orphans_and_exits_cleanly(tmp_path):
         env=env,
     )
     try:
-        # Snapshot includes a stale orphan from a dead watcher, a taken name, and two working devs.
-        messages = [
-            {"terminals": [
-                lead(),
-                helper("h-orphan", parent="t1", tab="tab", watcher="dead-1", target="t2", name="dev1-alpha"),
-                terminal("t99", "idle", name="dev1-alpha-2"),
-                dev("t2", "working", number="1", slug="alpha"),
-                dev("t3", "working", number="2", slug="beta"),
-            ]},
-        ]
-        for msg in messages:
-            proc.stdin.write(json.dumps(msg) + "\n")
-            proc.stdin.flush()
+        # Snapshot includes an orphan, a taken name, and two devs (out of order in snapshot).
+        proc.stdin.write(json.dumps({"terminals": [
+            lead(),
+            helper("h-orphan", parent="t1", tab="tab", watcher="dead-1", target="t2", name="dev1-alpha"),
+            terminal("t99", "idle", name="dev1-alpha-2"),
+            dev("t3", "idle", number="2", slug="beta"),
+            dev("t2", "working", number="1", slug="alpha"),
+        ]}) + "\n")
+        proc.stdin.flush()
 
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             calls = _read_log(log)
-            runs = [c for c in calls if c[0] == "run"]
-            if len(runs) >= 2:
+            if len([c for c in calls if c[0] == "run"]) >= 2:
                 break
             time.sleep(0.05)
 
@@ -295,7 +291,9 @@ def test_fake_hc_spawns_cleans_orphans_and_exits_cleanly(tmp_path):
         runs = [c for c in calls if c[0] == "run"]
         assert len(runs) == 2
 
-        by_for = {}
+        # Spawned in dev number order.
+        ordered = []
+        flags = {}
         for cmd in runs:
             assert "--bg" in cmd
             assert "--rm" in cmd
@@ -308,24 +306,43 @@ def test_fake_hc_spawns_cleans_orphans_and_exits_cleanly(tmp_path):
             assert labels["director.role"] == "activity"
             assert labels["director.tab"] == "tab"
             assert labels["director.watcher"].startswith(f"{proc.pid}-")
-            by_for[labels["director.for"]] = (cmd[cmd.index("--name") + 1], cmd)
+            name = cmd[cmd.index("--name") + 1]
+            ordered.append((labels["director.for"], name))
+            bash_idx = cmd.index("bash")
+            assert cmd[bash_idx + 5] == str(proc.pid)
+            flags[labels["director.for"]] = Path(cmd[bash_idx + 6])
 
-        assert by_for["t2"][0] == "dev1-alpha-3"  # avoids orphan's name and t99's name
-        assert by_for["t3"][0] == "dev2-beta"
-        assert "7501;state=working:app=director" in by_for["t2"][1][by_for["t2"][1].index("bash") + 2]
-        assert "kill -0" in by_for["t2"][1][by_for["t2"][1].index("bash") + 2]
-        assert "Dev #1 (alpha)" in by_for["t2"][1][-2]
-        assert by_for["t2"][1][-1] == str(proc.pid)
+        # The killed orphan's name is free again.
+        assert ordered == [("t2", "dev1-alpha"), ("t3", "dev2-beta")]
+        assert flags["t2"].exists()
+        assert not flags["t3"].exists()
 
-        # Closing stdin simulates hc events stream loss: watcher removes both helpers and prints nothing.
+        # State flips only toggle the flag file: no extra hc run/kill calls.
+        proc.stdin.write(json.dumps(event("t2", "status", status={"state": "blocked"})) + "\n")
+        proc.stdin.write(json.dumps(event("t3", "status", status={"state": "working"})) + "\n")
+        proc.stdin.flush()
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if not flags["t2"].exists() and flags["t3"].exists():
+                break
+            time.sleep(0.05)
+
+        assert not flags["t2"].exists()
+        assert flags["t3"].exists()
+        assert len([c for c in _read_log(log) if c[0] == "run"]) == 2
+        assert [c for c in _read_log(log) if c[0] == "kill"] == [["kill", "h-orphan"]]
+
+        # Closing stdin removes both helpers and the flag directory.
+        flag_dir = flags["t3"].parent
         proc.stdin.close()
         out, err = proc.communicate(timeout=5)
         assert proc.returncode == 0
         assert out == ""
         assert err == ""
+        assert not flag_dir.exists()
 
-        calls = _read_log(log)
-        kills = [c[1] for c in calls if c[0] == "kill"]
+        kills = [c[1] for c in _read_log(log) if c[0] == "kill"]
         assert "h101" in kills
         assert "h102" in kills
     finally:
@@ -334,21 +351,71 @@ def test_fake_hc_spawns_cleans_orphans_and_exits_cleanly(tmp_path):
             proc.wait()
 
 
-def test_fake_hc_handles_helper_screen_output_safely(tmp_path):
-    """Run the actual bash command generated by _helper_args with a bogus PID so it exits at once."""
-    helper_args = MOD["_helper_args"]
-    spec = MOD["HelperSpec"](
-        key="t2",
-        lead="t1",
-        base_name="dev1-alpha",
-        message="Dev #1 (alpha; $(touch nope)) is working — open it in Director's Dev team column.",
-    )
-    cmd = helper_args(spec, "dev1-alpha", "tab", "w1", 999999)
-    bash_argv = cmd[cmd.index("--") + 1:]
-    res = subprocess.run(bash_argv, capture_output=True, text=True, timeout=5, cwd=tmp_path)
-    assert res.returncode == 0
-    assert res.stdout == f"\033]7501;state=working:app=director\007{spec.message}\n"
+def test_helper_bash_follows_flag_in_place_safely(tmp_path):
+    """Run the actual bash command: one process reports idle, working, idle as the flag changes."""
+    flag = tmp_path / "flag"
+    spec = MOD["HelperSpec"](key="t2", lead="t1", base_name="dev1-alpha", message="Dev #1 (a; $(touch nope))")
+    watcher = subprocess.Popen(["sleep", "30"])
+    cmd = MOD["_helper_args"](spec, "dev1-alpha", "tab", "w1", watcher.pid, str(flag))
+    proc = subprocess.Popen(cmd[cmd.index("--") + 1:], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, cwd=tmp_path)
+    try:
+        time.sleep(0.3)
+        flag.touch()
+        time.sleep(1.3)
+        flag.unlink()
+        time.sleep(1.3)
+        watcher.kill()
+        watcher.wait()
+        out, err = proc.communicate(timeout=5)
+    finally:
+        for p in (proc, watcher):
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    assert proc.returncode == 0
+    assert err == ""
+    idle, working = (f"\033]7501;state={state}:app=director\007" for state in ("idle", "working"))
+    assert out == f"{spec.message}\n{idle}{working}{idle}"
     assert not (tmp_path / "nope").exists()
+
+
+def test_reused_dev_number_recreates_later_helpers_in_order():
+    calls, names, serial = [], {}, iter(range(100, 200))
+
+    def fake_hc(args):
+        calls.append(args)
+        if args[0] == "kill":
+            return subprocess.CompletedProcess(args, 0, "", "")
+        address = f"h{next(serial)}"
+        names[address] = args[args.index("--name") + 1]
+        return subprocess.CompletedProcess(args, 0, json.dumps({"address": address}), "")
+
+    live = {}
+    update(live, {"terminals": [lead(), dev("t2", number="2", slug="b"), dev("t3", number="3", slug="c")]})
+    mgr = MOD["HelperManager"]("tab", hc_call=fake_hc)
+
+    def sync_until(count):
+        lead_addr, desired = desired_helpers(live, "tab", "/repo")
+        mgr.sync(desired, live, lead_addr)
+        deadline = time.monotonic() + 3
+        while len(calls) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.05)
+        assert len(calls) == count
+
+    try:
+        sync_until(2)
+        # The helpers reach the inventory, then a new dev takes the free number 1.
+        for address, name in list(names.items()):
+            update(live, event(address, "created", **helper(address, watcher=mgr.watcher_id, name=name)))
+        update(live, event("t4", "created", **dev("t4", number="1", slug="a")))
+        sync_until(7)
+    finally:
+        mgr.stop()
+    done = [c[c.index("--name") + 1] if c[0] == "run" else c[1] for c in calls[2:7]]
+    # Appended first, then the older rows are removed and recreated after it, under the same names.
+    assert done == ["dev1-a", "h101", "h100", "dev2-b", "dev3-c"]
 
 
 def test_fake_hc_does_not_block_on_slow_hc(tmp_path):
@@ -371,7 +438,6 @@ def test_fake_hc_does_not_block_on_slow_hc(tmp_path):
     script.chmod(0o755)
 
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
-    start = time.monotonic()
     proc = subprocess.Popen(
         [sys.executable, "-I", str(ACTIVITY), "tab", "/repo"],
         stdin=subprocess.PIPE,
@@ -386,7 +452,6 @@ def test_fake_hc_does_not_block_on_slow_hc(tmp_path):
     while time.monotonic() < deadline and not any(c[0] == "run" for c in _read_log(log)):
         time.sleep(0.02)
     assert any(c[0] == "run" for c in _read_log(log))
-    # Immediately feed a clearing event while hc run is sleeping.
     start = time.monotonic()
     proc.stdin.write(json.dumps(event("t2", "finished")) + "\n")
     proc.stdin.flush()
@@ -418,6 +483,12 @@ def test_fake_hc_retries_failed_spawn_without_tight_loop():
         time.sleep(0.1)
         assert len(calls) == 1
         assert calls[0][calls[0].index("--name") + 1] == "dev1-flaky"
+        # Flipping state during backoff must not defeat the retry delay.
+        update(live, event("t2", "status", status={"state": "idle"}))
+        lead_addr, desired = desired_helpers(live, "tab", "/repo")
+        mgr.sync(desired, live, lead_addr)
+        time.sleep(0.05)
+        assert len(calls) == 1
         time.sleep(0.25)
         assert len(calls) >= 2
         assert calls[1][calls[1].index("--name") + 1] == "dev1-flaky-2"

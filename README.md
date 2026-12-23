@@ -155,14 +155,17 @@ Director follows the project the lead works on. When the lead creates a ticket o
 Git repository, the bar, devs, the side panel and Settings switch to that repository.
 
 **Sidebar activity.** The Dev team pane never reports its own agent status, so Herdr lists only the
-lead at the top level. While the lead is not **Working**, Director keeps quiet headless helper rows
-indented under the lead: one `working` helper per working dev (named like `dev1-<slug>`, with a line
-pointing to Director’s Dev team column), or one `background-<lead>` helper when only lead background
-tasks or `hc` commands are running. Helpers show only **Working** (never **Blocked**), disappear as
-soon as the dev or task stops, the lead starts a turn or the watcher exits, and never send input to
-the lead. Real dev terminals stay independent of the lead. If no lead terminal exists, no helper is
-shown. Detached jobs that neither the engine nor Herdr can see have no activity signal. Herdr ranks a
-parent by its most urgent helper; each sidebar chooses how to display that status.
+lead at the top level. Director keeps one quiet headless helper row indented under the lead for each
+live dev of the project, in dev number order (named like `dev1-<slug>`, with a line pointing to
+Director’s Dev team column), whether the lead is working or not. A row switches in place between
+**Working** and **Idle** (it never reports **Blocked**, **Done** or **Error**) and disappears when the
+dev is gone. When the lead is not **Working** and no dev is working, one `background-<lead>` helper
+reports **Working** for lead background tasks or `hc` commands. Helpers never send input to the lead
+and exit if the watcher dies. Since they are children of the lead, `hc wait --children` there also
+waits for the working ones. Real dev terminals stay independent of the lead. If no lead terminal
+exists, no helper is shown. Detached jobs that neither the engine nor Herdr can see have no activity
+signal. Herdr ranks a parent by its most urgent helper;
+each sidebar chooses how to display that status.
 
 After an update, Director refreshes an older Dev team monitor or blank feed automatically when the
 tab is visible and setup and lead restarts have finished. The lead and devs keep running in place.

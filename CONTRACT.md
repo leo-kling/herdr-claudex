@@ -1007,20 +1007,28 @@ No layout rebuild or terminal input is needed.
 The Dev team pane runs `activity.py` on the local `hc events --json` stream. It replaces its in-memory
 inventory on each snapshot. It never prints OSC 7501 status on its own pane, so Herdr never lists the
 watcher as a second top-level session. It recognizes the lead in its tab by its Bash marker or marker
-label and follows its absolute project label. While that lead reports `working`, or when no lead exists
-for the tab (devs outliving their lead have no parent row), it keeps no helper terminals. Otherwise it
-keeps headless child terminals of the lead (`hc run --bg --rm --no-notify --parent <lead>`) labelled
-`director.role=activity`, `director.tab=<tab>`, `director.watcher=<id>` and `director.for=<target>`.
-Real dev terminals stay unparented so closing or restarting the lead never follows that tree.
-Each helper prints `OSC 7501 state=working:app=director` (never `blocked`) and one short line naming
-what it stands for, then exits within two seconds if the watcher process dies.
+label and follows its absolute project label. When no lead exists for the tab (devs outliving their
+lead have no parent row), it keeps no helper terminals. Otherwise it keeps headless child terminals
+of the lead (`hc run --bg --rm --no-notify --parent <lead>`) labelled `director.role=activity`,
+`director.tab=<tab>`, `director.watcher=<id>` and `director.for=<target>`. Real dev terminals stay
+unparented so closing or restarting the lead never follows that tree. Each helper prints one short
+line naming what it stands for, then reports `OSC 7501 state=working:app=director` or `state=idle`
+(never `blocked`, `done` or `error`). The watcher switches it in place by creating or removing a flag
+file in its private temporary folder. A helper exits within two seconds if the watcher process dies.
 
-- For each live local `director.role=dev` with the exact current `director.project` reporting `working`,
-  one helper named from its number and slug (for example `dev1-<slug>`, unique within 1–32 chars of
-  `a-z 0-9 - _`) says the dev's terminal is in Director's Dev team column.
-- Only when no project dev is `working`, if a background record of the lead reports `working` or a
-  direct non-dev, non-helper child of the lead reports `working` or runs a plain command without an
-  agent report, one generic helper (`background-<lead>`, made unique) covers that background work.
+- For each live local `director.role=dev` with the exact current `director.project`, whether the lead
+  is working or not, one helper named from its number and slug (for example `dev1-<slug>`, unique
+  within 1–32 chars of `a-z 0-9 - _`) stays until that dev exits or leaves the project. It reports
+  `working` while the dev does, else `idle`, and says the dev's terminal is in Director's Dev team
+  column.
+- Only when the lead is not `working` and no project dev is `working`, if a background record of the
+  lead reports `working` or a direct non-dev, non-helper child of the lead reports `working` or runs a
+  plain command without an agent report, one generic helper (`background-<lead>`, made unique) reports
+  `working` for that background work.
+
+Herdr lists helpers in creation order, so when a new one belongs before existing ones (a reused dev
+number), the watcher recreates those after it to keep dev number order. Helpers are children of the
+lead: `hc wait --children` in the lead also waits for the working ones.
 
 The watcher reconciles helpers on a background thread so its event loop never blocks on `hc`, removes
 helpers immediately when conditions clear or on exit, and cleans up orphaned `director.role=activity`
