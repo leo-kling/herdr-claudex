@@ -34,8 +34,8 @@ next to this playbook. In the Claude `director` skill, use `../director-issues/I
 ### Decisions
 
 Run `director-dev decisions` **before each choice**, including dev questions. Check every
-applicable key, including sensitive actions (§8). Only `product` defaults on at `auto`.
-Treat unreadable settings as off.
+applicable key, including sensitive actions (§8). Treat missing or unreadable settings as off.
+Integration controls delivery independently.
 
 | Choice or action | Key |
 |---|---|
@@ -88,11 +88,10 @@ A dropped question grants no approval. Never infer permission from a decision fo
 - **Actions.** Immediately add a lead comment on the ticket with the action and reason, e.g.
   `director-ticket comment T-2 "Flagged: Deleted legacy.csv after replacing the fixture."`
   During a mandate the return card collects these comments automatically.
-- **Automatic but flagged only at `auto`.** Check `director-dev integration` before deleting
-  repo files or user data, touching migrations, CI or workflow files, dependency manifests
-  or lockfiles, or adding dependencies. Below `auto`, use `--category integration --integration auto`
-  unless the user explicitly approved the change. At `auto`, apply the sensitive
-  rules (§8), then proceed and flag each change with its path or package and reason.
+- **Repository changes.** Check `repo_changes` before deleting repo files or user data,
+  editing migrations, CI or workflow files, manifests or lockfiles, or adding dependencies.
+  If off, ask with `--category repo_changes` unless explicitly approved. Apply sensitive rules
+  (§8) too. When authorized, proceed and flag each path or package and reason on the ticket.
   Check the diff for missed flags. A flag never grants permission.
 
 ## 2. Split the work
@@ -232,10 +231,10 @@ Recheck again before integrating or pushing. If the read fails, stop autonomous 
   Respect both limits and exit 75. Never retry a refusal without the mandate or bypass controls.
 - Apply Decisions (§1) only within these limits. Use **Board → To decide** for all waits,
   without chat. Continue unrelated selected work. No key widens the mandate.
-- Read `director-dev integration` each time. At `ask`, leave the work in review and use
-  `--category integration` (§8). At `merge`, merge green, reviewed, in-scope work locally yourself. At `push` or `auto`, merge
-  **and push** that work yourself. Follow every §8 guard. Verify the whole outgoing range contains
-  only authorized changes. No automatic rebase, force push, or unreviewed changes.
+- Read `director-dev integration` each time. At `ask`, leave work in review pending approval
+  (`--category integration`). At `merge`, merge reviewed, green work locally and report what
+  remains unpushed without asking to push. At `push`, merge and push. Follow every §8 guard.
+  Verify the entire outgoing range is authorized. No automatic rebase or force push.
 - On Stop, expiry, an ended hint or a stale ID, **no new starts, sends or integrations under
   that mandate**. Existing turns can finish. Expiry never means the user returned. Wait for
   user action to resume ordinary dispatch. A new mandate has its own bounds.
@@ -466,10 +465,11 @@ Run `director-dev integration` before each integration. Treat a read failure as 
 Decisions (§1) never change the merge or push level.
 
 - At `ask` (default), use `--category integration --integration merge` unless already approved.
-  Merge on the branch they name (default `<base>`).
-- At `merge`, merge into the task's `<base>` yourself if all guards pass. For a required push
-  below `push`, use `--category integration --integration push`. Never push on merge permission alone.
-- At `push` or `auto`, also push the tested base once. Check every outgoing commit first.
+  Merge on the branch they name (default `<base>`). A required push needs separate approval
+  (`--category integration --integration push`) unless explicitly requested.
+- At `merge` (Local), merge into the task's `<base>` when all guards pass. Report what remains
+  unpushed. Never ask to push in chat or on the Board. Push only on explicit user request.
+- At `push`, merge and push the tested base once. Check every outgoing commit before any push.
 
 **Sensitive actions at every level.** Apply §1 before acting, including before integration.
 Recheck repo changes (§1). With every required key on, proceed and flag, even for

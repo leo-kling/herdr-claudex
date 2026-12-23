@@ -172,18 +172,17 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    **Side panel** is filled while open. **Settings** opens the project dialog. The **⋯** menu keeps
    **Settings**, **⇄ Swap** (hover to see the roles), **Layout** and **Exit**.
    The second row shows the lead's branch when available for this project. **Integration** shows the project's current level
-   with a dropdown arrow. **Full auto** uses `ansi3` for the text and border. The menu marks the current level
+   with a dropdown arrow. The menu marks the current level
    with a check, explains each choice on hover and saves a selection immediately without restarting the lead.
-   Beside it, **Decisions · None**, **Decisions · N/13** or **Decisions · All** shows how many choices the
-   lead can make without asking. Hover for the checked keys. The menu uses up to 288 px and wraps
-   the presets, labels, tooltips and footer in narrow windows. It groups the switches under
-   **The lead decides alone** and **Sensitive**. Hover over each row for its meaning. The Sensitive heading
-   uses `ansi3`, as does the button when any sensitive choice is on. **Everything — 100% autonomous** enables
-   all 13 switches, including sensitive actions. **None** clears them all. Each change saves immediately to
-   `projects[<root>].lead.decisions` in `state.json` without restarting the lead. By default only
-   **Product choices** follows Integration, on at **Full auto** and off otherwise. All other switches start
-   off. A switch or preset overrides its defaults until changed. Choices stay within your request
-   and the lead records each one on the Board or in a `Flagged:` ticket comment.
+   Beside it, **Decisions** shows the current preset or **N/14** for a custom mix. Hover for the
+   checked keys. The menu uses up to 288 px and wraps the presets, labels, tooltips and footer.
+   Mark the matching preset with a check. **Cautious** clears all switches, **Product** enables only
+   **Product choices** and **Free** enables every switch, including sensitive actions.
+   Group switches under **The lead decides alone** (including **Files, CI, migrations and dependencies**)
+   and **Sensitive**. Hover over each row for its meaning. Use `ansi3` for **Free**, **Sensitive**
+   and the bar button when any sensitive choice is on. Switches default off independently of Integration.
+   Save immediately to `projects[<root>].lead.decisions` in `state.json` without restarting the lead.
+   Choices stay within your request and the lead records each on the Board or in a `Flagged:` ticket comment.
    Enabling categories or raising Integration in the bar or Settings sends one reminder to the
    idle lead to revisit open choices with `decide take`. Rapid clicks count as one change.
    Skip the reminder if only user questions, quoted limits, deferred or external waits remain.
@@ -358,13 +357,12 @@ The lead can use Claude Code or Codex (not Antigravity). Opening Settings refres
 `knownAgents()`. Both roles offer **Auto-approve** and **Ask first**. Hover for the engine's own terms.
 
 In **Lead**, **Integration** sits below Account. **Ask** (default) waits for your go before merging a dev's
-work. **Merge** lets the lead merge reviewed work locally when checks pass. **Merge + push** (waiting color)
-also pushes the branch after merging. **Full auto** enables recorded product choices by default. Hover for
-each description. The selected description appears below the choices. The hint and the **I'm away** dialog
-point to **Decisions** for sensitive actions. At Full auto, **Automatic but flagged** covers repo file
-deletions, CI workflows, dependency manifests, lockfiles and new dependencies.
-**Save** records `ask`, `merge`, `push` or `auto` in `state.json` under
-`projects[<root>].lead.integration`. Missing or invalid values mean **Ask**. The lead reads the choice before
+work. **Local** merges reviewed work locally when checks pass, reports what remains unpushed
+and never prompts for a push. An explicit push request still applies. **Push** (waiting color)
+also pushes the branch after merging. Hover for each description. Show the selected description
+below the choices. The hint and **I'm away** point to **Decisions** for delegated actions.
+**Save** records `ask`, `merge` or `push` in `state.json` under `projects[<root>].lead.integration`.
+See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
 each integration without restarting. **⇄ Swap** keeps it with the lead.
 
 In **Devs**, click an agent's name for its project settings. The list scrolls independently on the left
@@ -589,7 +587,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
 - `director-dev run demo --cwd <worktree> --file brief.md --task Demo` from the lead shows a Demo card with a
   working signal; clicking it shows the dev's terminal; **← Devs** returns to the list.
 - **Integration** changes the level in the bar, Settings and **I'm away** without restarting the lead.
-- **Decisions** saves individual choices and both presets for this project and updates the bar without restarting the lead.
+- **Decisions** saves individual choices and all three presets for this project and updates the bar without restarting the lead.
 - **⋯ → ⇄ Swap** clicked twice within 4 s swaps the roles in the headers and restarts the lead.
 - Files lists a changed file with `+`/`−` counts; clicking it opens the editor; Ctrl+S saves it.
 - **+ New** in Tickets delivers `Director: the user added T-n: "…"` to the idle lead.

@@ -26,8 +26,8 @@ The invoice export is ready for review.*
   Merge approval is separate.
 - **Review in the same workspace.** Watch a dev’s terminal, inspect changed files and line counts in the
   Inspector, and open a file in the editor. The lead reviews diffs, reruns checks and can [follow GitHub CI](#follow-github-ci).
-- **Control over merges and pushes.** Go from **Ask** before each merge to [Full auto](#full-auto) for reviewed
-  merges and pushes. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
+- **Control over merges and pushes.** Choose **Ask** before each merge, **Local** for local merges or
+  **Push** to also push reviewed work. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
 - **Continuity across engines.** Switch leads with a [shared handoff](#what-carries-over-when-you-switch-leads)
   and project memory. Director checks that the lead has read the current playbook and shows
   [plan usage](#usage-limits) per account.
@@ -126,7 +126,7 @@ magnifying glass for **Inspector**.
   Open **⋯** for **Settings**, **⇄ Swap** (click twice within four seconds to exchange roles and restart the lead),
   **Layout** (rebuild the panes) and **Exit**.
 - **Second row** shows the branch, notices, dev count and **Start lead** when needed. Hover over an
-  **Integration** level for details and click to apply it immediately. **Full auto** is highlighted when active.
+  **Integration** level for details and click to apply it immediately.
   The **Decisions** menu beside it sets what the lead may decide. Use **I'm away** to plan a work session
   or **New ticket** to open the Board’s ticket form.
 - **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the engine, state,
@@ -286,8 +286,8 @@ and ticket count. Click it to review the mandate or **Stop** early. Director kee
 in Herdr's private data for this project. New tickets stay outside it. Pauses and waits still apply.
 
 The lead follows your current **Integration** setting. **Ask** puts merge requests on the Board.
-**Merge** allows local merges after review and passing checks. **Merge + push** also pushes
-that work automatically. [Decisions](#decisions) apply only within the selected work.
+**Local** merges reviewed work after checks pass and reports what remains unpushed.
+**Push** also pushes that work automatically. [Decisions](#decisions) apply only within the selected work.
 Investigations stay report-only while you're away.
 Required approvals wait under **To decide** while unrelated tickets continue.
 The lead follows these rules through its playbook. Away mode keeps the agents' usual tool permissions.
@@ -325,11 +325,14 @@ dropped. Other waits, pauses and manual blocks stay in place.
 #### Decisions
 
 Open **Decisions** beside **Integration** to choose what the lead handles on its own for this project at any integration level.
-Run `director-dev decisions` from any project folder to see which of the 13 categories are on.
+Choose **Cautious** (all off), **Product** (only product choices) or **Free** (all on, including sensitive actions).
+A check marks the current preset. For a custom mix the bar shows the count, for example **Decisions · 3/14**.
+Run `director-dev decisions` from any project folder to see each setting.
 
 - **The lead decides alone** covers product choices, merge conflicts, checks that can't run locally,
   implementing investigation recommendations, canceled or closed work, canceled dependencies,
-  ambiguous scope and the lead's own follow-ups.
+  ambiguous scope and the lead's own follow-ups. **Files, CI, migrations and dependencies**
+  delegates [repository changes](#safety-and-control). Look for **Flagged** on the ticket and hover for details.
 - **Sensitive** covers secrets and credentials, spending, data outside the repo, Git history and
   public actions such as publishing or deploying to production, all off by default.
 
@@ -349,15 +352,9 @@ away mandates and integration permissions still apply.
   The original choice stays in the history. Code stays unchanged until the follow-up is done.
   A new ticket stays outside any active away mandate.
 
-#### Full auto
-
-Choose **Integration → Full auto** in the bar for **Merge + push** with **Product choices**
-on by default. You can turn them off in [Decisions](#decisions).
-
-At this level the lead makes and flags [changes such as file deletions and new dependencies](#safety-and-control)
-without asking first.
-Sensitive actions still need your approval unless you enabled their category.
-Look for **Flagged** in Board or List and hover for details.
+Existing projects with `integration: "auto"` keep **Push** with **Product choices** and
+**Files, CI, migrations and dependencies** enabled unless you explicitly disabled them.
+Saving settings preserves those choices. Changing integration leaves decisions alone.
 
 The CLI rejects lead questions about delegated choices even when they leave tickets free to proceed.
 Tool permissions stay the same.
@@ -444,8 +441,9 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
 - **Tech lead → Wake on events** is on by default for each project. Each wake can use your agent plan.
   Untick it and click **Save** to suspend automatic reminders without restarting the lead.
 - **Tech lead → Integration** controls what happens after review. **Ask** (default) waits for your approval before
-  each merge. **Merge** lets the lead merge locally when checks pass, without pushing. **Merge + push** also
-  pushes the branch after merging. [**Full auto**](#full-auto) delegates product choices by default.
+  each merge. **Local** merges reviewed work when checks pass and reports what remains unpushed.
+  The lead never asks to push at this level and pushes only on explicit request. **Push** merges and
+  pushes the branch. Any level works with any [Decisions](#decisions) preset.
   Click **Save** to apply the choice. The **Integration** menu in the bar changes the same setting immediately.
   The lead reads it before each integration without restarting.
 - Under **Dev team**, tick the agents the lead may start for this project and pick a default. Claude Code, Codex and
@@ -548,10 +546,11 @@ The **Plan usage** card at the bottom of the Inspector lists every account in us
   only there. Your working files stay untouched until a merge.
 - **Review.** The lead reads every diff and reruns the checks itself. Merges target the branch you had checked
   out when the task started.
-- **Integration.** At **Ask**, **Merge** and **Merge + push** the lead needs your approval for
-  repo file or user data deletions, migrations, CI or workflow changes, dependency manifests,
-  lockfiles and new dependencies. [**Full auto**](#full-auto) flags these changes.
-- **Escalation.** The lead groups blocking questions on the Board. It never deploys unless you ask.
+- **Repository changes.** The lead asks before deleting repo files or user data, editing migrations,
+  CI or workflow files, manifests or lockfiles, or adding dependencies. Turn on **Files, CI, migrations
+  and dependencies** to let it proceed and flag the changes. Sensitive permissions still apply.
+- **Escalation.** The lead groups blocking questions on the Board. Production deployments require
+  explicit approval or the **Public actions** permission within your request.
 - **Stopping work.** Pause, resume, force or close any ticket from the editor. Closing a ticket stops its dev.
 - **Permissions.** Agents start with auto-approval by default. Switch a role to **Ask first** in Settings to keep
   the tool's own prompts. With **Ask first**, each prompt a dev raises goes to the lead, which answers it.

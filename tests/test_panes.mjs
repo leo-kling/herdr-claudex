@@ -1507,7 +1507,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
     return h.labels;
   };
   const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "0", "v1.2.3", "Check for updates", "⋯",
-    "Integration · Ask ▾", "Decisions · None ▾", "I'm away", "0 devs connected", "New ticket"];
+    "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
   assert.equal(h.clicks["director-swap"], undefined);
@@ -2639,8 +2639,8 @@ test("the Integration menu saves only this project's level and refreshes open di
     view.renderBar(theme, h.cx);
     return h.labels;
   };
-  const levels = { ask: "Ask", merge: "Merge", push: "Merge + push", auto: "Full auto" };
-  for (const value of ["merge", "push", "auto", "ask"]) {
+  const levels = { ask: "Ask", merge: "Local", push: "Push" };
+  for (const value of ["merge", "push", "ask"]) {
     const current = project.lead.integration ?? "ask";
     assert.ok(render().includes(`Integration · ${levels[current]} ▾`));
     h.controls["director-integrations"].on_open_change(true, h.cx);
@@ -2659,10 +2659,11 @@ test("the Integration menu saves only this project's level and refreshes open di
     assert.notEqual(h.shared["director.settings.rev"], rev);
     assert.equal(h.shared["director.restart"], undefined);
     assert.ok(render().includes(`Integration · ${levels[value]} ▾`));
-    assert.ok(h.labels.includes(value === "auto" ? "Decisions · 1/13 ▾" : "Decisions · None ▾"));
-    assert.match(h.tips["director-integration-auto"], /Decisions menu/);
+    assert.ok(h.labels.includes("Decisions · Cautious ▾"));
+    assert.equal(h.controls["director-integration-auto"], undefined);
+    assert.match(h.tips["director-integration-merge"], /unpushed.*never prompts.*only on request/);
     assert.ok(!h.labels.some(s => s.startsWith("✓ ")));
-    assert.equal(h.controls["director-integration"].border_color, value === "auto" ? "yellow" : "#00000000");
+    assert.equal(h.controls["director-integration"].border_color, "#00000000");
     h.tick(200);
     h.tick(500, 2); // Settings
     h.tick(500, 3); // I'm away
@@ -2680,7 +2681,7 @@ test("the Integration menu saves only this project's level and refreshes open di
 const decisionLabels = {
   product: "Product choices", conflicts: "Merge conflicts", missing_checks: "Checks that cannot run",
   investigations: "Implement investigations", closures: "Canceled or closed work", dependencies: "Canceled dependencies",
-  scope: "Ambiguous scope", followups: "Run its own follow-ups", secrets: "Secrets and credentials",
+  scope: "Ambiguous scope", repo_changes: "Files, CI, migrations and dependencies", followups: "Run its own follow-ups", secrets: "Secrets and credentials",
   money: "Spending", external_data: "Data outside the repo", git_history: "Git history", public: "Public actions",
 };
 const decisionId = "director-lead-decisions";
@@ -2701,33 +2702,75 @@ async function decisionsBar(lead) {
   h.controls[decisionId + "-menu"].on_open_change(true, h.cx);
   render();
   const toggle = (key, value) => h.controls[decisionId + "-" + key].on_change(value, h.cx);
-  const preset = name => h.clicks[decisionId + "-" + name]({}, h.cx);
+  const preset = name => h.clicks[decisionId + "-preset-" + name]({}, h.cx);
   return { h, view, render, projects, toggle, preset };
 }
 
-test("Decisions shows both groups, strict booleans and the inherited Full auto product choice", async () => {
+test("Decisions shows both groups, strict booleans and legacy defaults", async () => {
   for (const [lead, expected] of [
     [{}, []],
-    [{ integration: "auto" }, ["product"]],
-    [{ integration: "auto", decisions: { conflicts: true, money: 1, secrets: "true", extra: true } }, ["product", "conflicts"]],
-    [{ integration: "auto", decisions: { product: false } }, []],
-    [{ integration: "auto", decisions: { product: null, public: true } }, ["public"]],
+    [{ integration: "auto" }, ["product", "repo_changes"]],
+    [{ integration: "auto", decisions: { conflicts: true, money: 1, secrets: "true", extra: true } }, ["product", "conflicts", "repo_changes"]],
+    [{ integration: "auto", decisions: { product: false } }, ["repo_changes"]],
+    [{ integration: "auto", decisions: { product: null, repo_changes: false, public: true } }, ["public"]],
     [{ integration: "merge", decisions: { product: true, scope: true } }, ["product", "scope"]],
   ]) {
     const { h } = await decisionsBar(lead);
     const labels = Object.values(decisionLabels);
     const group = h.labels.filter(s => labels.includes(s) || ["The lead decides alone", "Sensitive"].includes(s));
-    assert.deepEqual(group, ["The lead decides alone", ...labels.slice(0, 8), "Sensitive", ...labels.slice(8)]);
+    assert.deepEqual(group, ["The lead decides alone", ...labels.slice(0, 9), "Sensitive", ...labels.slice(9)]);
     for (const key of Object.keys(decisionLabels)) {
       const id = decisionId + "-" + key;
       assert.equal(h.controls[id].checked, expected.includes(key), key);
       assert.match(h.tips[id + "-row"], /^.{1,38}(\n.{1,38})*$/);
       assert.equal(h.tips[decisionId].includes("(" + key + ")"), expected.includes(key));
     }
-    assert.ok(h.labels.includes(`Decisions · ${expected.length ? expected.length + "/13" : "None"} ▾`));
+    assert.ok(h.labels.includes(`Decisions · ${expected.length ? expected.length + "/14" : "Cautious"} ▾`));
     assert.equal(h.controls[decisionId].border_color, expected.includes("public") ? "yellow" : "#00000000");
     assert.equal(h.shared["director.settings.rev"], undefined);
   }
+});
+
+test("Settings saves legacy defaults and project decisions on unrelated edits without changing other projects", async () => {
+  const keys = Object.keys(decisionLabels);
+  const mixed = Object.fromEntries(keys.slice(1).filter(k => k !== "repo_changes").map((k, i) => [k, i % 2 === 0]));
+  const other = { lead: { integration: "auto" } };
+  for (const [defaults, lead, expected] of [
+    [{ integration: "auto", decisions: mixed }, undefined, { ...mixed, product: true, repo_changes: true }],
+    [undefined, { integration: "auto", decisions: mixed }, { ...mixed, product: true, repo_changes: true }],
+    [{ integration: "auto", decisions: mixed }, { decisions: { product: false } },
+      { ...mixed, product: false, repo_changes: true }],
+    [{ integration: "auto", decisions: mixed }, { integration: "auto", decisions: { repo_changes: false } },
+      { product: true, repo_changes: false }],
+    [{ integration: "auto", decisions: mixed }, { integration: "push" }, undefined],
+  ]) {
+    const h = host();
+    const data = { defaults: defaults && { lead: defaults }, projects: { "/project": lead && { lead }, "/other": other } };
+    h.files[state] = JSON.stringify(data);
+    const popup = h.init({ ...space, part: "settings" });
+    await h.drain();
+    assert.equal(h.files[state], JSON.stringify(data), "read only");
+    assert.equal(popup.draft.lead.integration, "push");
+    assert.deepEqual(structuredClone(popup.draft.lead.decisions), expected);
+    popup.draft.lead.watch = false;
+    await popup.saveRoles(popup.draft);
+    const saved = JSON.parse(h.files[state]);
+    assert.deepEqual(saved.projects["/other"], other);
+    if (defaults) assert.deepEqual(saved.defaults.lead,
+      { integration: "push", decisions: { ...mixed, product: true, repo_changes: true } });
+    assert.equal(saved.projects["/project"].lead.integration, "push");
+    assert.deepEqual(saved.projects["/project"].lead.decisions, expected);
+    await popup.loadSettings();
+    assert.deepEqual(structuredClone(popup.roles().lead.decisions), expected);
+  }
+});
+
+test("changing only delivery preserves implicit choices and an explicit opt-out", async () => {
+  const { h, view } = await decisionsBar({ integration: "auto", decisions: { product: false, money: true } });
+  await view.saveRoles({ lead: { integration: "merge" } });
+  assert.deepEqual(JSON.parse(h.files[state]).projects["/project"].lead, {
+    integration: "merge", decisions: { product: false, repo_changes: true, money: true },
+  });
 });
 
 test("compact Decisions wraps presets and tooltips while preserving checkbox explanations", async () => {
@@ -2736,52 +2779,57 @@ test("compact Decisions wraps presets and tooltips while preserving checkbox exp
   const explanation = h.tips[row].replaceAll("\n", " ");
   view.viewport = { width: 190, height: 720 };
   render();
-  for (const key of ["all", "none"]) {
-    const preset = h.controls[decisionId + "-" + key];
+  for (const key of ["cautious", "product", "free"]) {
+    const preset = h.controls[decisionId + "-preset-" + key];
     assert.equal(preset.max_w, "100%");
     assert.ok(preset.h_auto);
   }
   assert.equal(h.controls[row].min_w, 0);
   assert.ok(h.controls[row].whitespace_normal);
-  for (const id of [row, decisionId, decisionId + "-all"]) {
+  for (const id of [row, decisionId, decisionId + "-preset-free"]) {
     assert.match(h.tips[id], /\n/);
     assert.ok(h.tips[id].split("\n").every(s => s.length <= 20));
   }
   assert.equal(h.tips[row].replaceAll("\n", " "), explanation);
-  assert.equal(h.tips[decisionId].replaceAll("\n", " "), "Decisions · 1/13 ▾ Implement investigations (investigations)");
+  assert.equal(h.tips[decisionId].replaceAll("\n", " "), "Decisions · 1/14 ▾ Implement investigations (investigations)");
 });
 
 test("Decisions saves quick checkbox edits and explicit presets without touching other project settings", async () => {
   const lead = { integration: "auto", watch: false, decisions: { future: true } };
   const { h, render, projects, toggle, preset } = await decisionsBar(lead);
-  assert.ok(h.labels.includes("Everything — 100% autonomous") && h.labels.includes("None"));
+  assert.ok(["Cautious", "Product", "Free"].every(name => h.labels.includes(name)));
   lead.decisions.closures = true; // An independent edit since the menu opened.
   h.files[state] = JSON.stringify({ projects });
   toggle("conflicts", true);
   toggle("git_history", true);
   await h.drain();
-  Object.assign(lead.decisions, { conflicts: true, git_history: true });
+  lead.integration = "push";
+  Object.assign(lead.decisions, { product: true, repo_changes: true, conflicts: true, git_history: true });
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · 4/13 ▾"));
+  assert.ok(render().includes("Decisions · 5/14 ▾"));
   assert.equal(h.controls[decisionId].border_color, "yellow");
   assert.match(h.tips[decisionId], /git_history/);
   toggle("product", false);
   await h.drain();
   lead.decisions.product = false;
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · 3/13 ▾"));
-  for (const [name, value, summary] of [["all", true, "All"], ["none", false, "None"]]) {
+  assert.ok(render().includes("Decisions · 4/14 ▾"));
+  for (const summary of ["Free", "Cautious", "Product"]) {
+    const name = summary.toLowerCase();
     const rev = h.shared["director.settings.rev"];
     preset(name);
     await h.drain();
     assert.ok(render().includes(`Decisions · ${summary} ▾`));
     assert.ok(h.labels.includes("Sensitive"), "menu stays open");
+    assert.ok(h.labels.includes("✓ " + summary));
+    assert.equal(h.controls[decisionId + "-preset-" + name].aria_selected, true);
     for (const key of Object.keys(decisionLabels)) {
+      const value = summary === "Free" || (summary === "Product" && key === "product");
       lead.decisions[key] = value;
       assert.equal(h.controls[decisionId + "-" + key].checked, value);
     }
     assert.deepEqual(JSON.parse(h.files[state]), { projects });
-    assert.equal(h.controls[decisionId].border_color, value ? "yellow" : "#00000000");
+    assert.equal(h.controls[decisionId].border_color, summary === "Free" ? "yellow" : "#00000000");
     assert.ok(h.shared["director.settings.rev"] > rev);
     assert.equal(h.shared["director.restart"], undefined);
   }
@@ -2847,7 +2895,7 @@ test("Decisions leaves the display and revision intact on failed writes", async 
   toggle("money", true);
   await h.drain();
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · None ▾"));
+  assert.ok(render().includes("Decisions · Cautious ▾"));
   assert.equal(h.tips["director-notice"], "changed");
   assert.equal(h.shared["director.settings.rev"], undefined);
 });
@@ -2858,7 +2906,7 @@ test("an unsaved Settings choice retains conflict protection after a bar change"
   const settings = h.init({ ...space, part: "settings" });
   await h.drain();
   settings.renderSettings(ui);
-  h.clicks["s-lead-integration-auto"]({}, h.cx);
+  h.clicks["s-lead-integration-push"]({}, h.cx);
   view.renderBar(ui);
   h.controls["director-integrations"].on_open_change(true, h.cx);
   view.renderBar(ui);
@@ -2866,7 +2914,7 @@ test("an unsaved Settings choice retains conflict protection after a bar change"
   await h.drain();
   h.tick(500, 2);
   await h.drain();
-  assert.equal(settings.draft.lead.integration, "auto");
+  assert.equal(settings.draft.lead.integration, "push");
   h.clicks["s-save"]({}, h.cx);
   await h.drain();
   assert.match(settings.error, /lead.integration changed elsewhere/);
@@ -2881,7 +2929,7 @@ test("a failed Integration write leaves the bar and revision unchanged and shows
   view.renderBar(ui);
   h.controls["director-integrations"].on_open_change(true, h.cx);
   view.renderBar(ui);
-  h.clicks["director-integration-auto"]({}, h.cx);
+  h.clicks["director-integration-push"]({}, h.cx);
   await h.drain();
   h.labels.length = 0;
   view.renderBar(ui);
@@ -2911,18 +2959,15 @@ test("Save changes only this project's integration and keeps the lead running", 
   h.files[state] = JSON.stringify({ projects });
   const { view } = await h.main();
   view.restartLead = () => assert.fail("Save restarted the lead");
-  for (const integration of ["merge", "push", "auto", "ask"]) {
+  for (const integration of ["merge", "push", "ask"]) {
     const popup = h.init({ ...space, part: "settings" });
     await h.drain();
     popup.renderSettings(ui);
     assert.equal(h.controls[`s-lead-integration-${lead.integration ?? "ask"}`].aria_selected, true);
     h.clicks[`s-lead-integration-${integration}`]({}, h.cx);
-    if (integration === "auto") {
-      popup.renderSettings(ui);
-      assert.ok(h.labels.includes("Full auto"));
-      assert.ok(h.labels.some(x => x.includes("sensitive actions") && x.includes("Decisions menu")));
-      assert.ok(h.labels.some(x => x.startsWith("Automatic but flagged") && x.includes("lockfiles")));
-    }
+    popup.renderSettings(ui);
+    assert.equal(h.controls["s-lead-integration-auto"], undefined);
+    assert.ok(h.labels.some(x => x.includes("sensitive actions") && x.includes("Decisions menu")));
     h.now++;
     h.clicks["s-save"]({}, h.cx);
     await h.drain();
@@ -3544,7 +3589,7 @@ test("I'm away selects ready tickets, respects Settings, validates local time an
   const dialog = h.init(h.overlay.props);
   await h.drain();
   dialog.render();
-  assert.ok(h.labels.includes("Integration · Merge + push"));
+  assert.ok(h.labels.includes("Integration · Push"));
   assert.equal(dialog.awayFields.limit.value(), "3");
   assert.ok(h.controls["away-T-1"].checked && h.controls["away-T-2"].checked);
   h.controls["away-T-1"].on_change(false, h.cx);
@@ -3688,7 +3733,7 @@ test("a hidden tab delivers an away start to the idle project lead, then leaves 
   assert.equal(h.keys.length, 1);
 });
 
-test("I'm away shows Full auto and both guardrails", async () => {
+test("I'm away shows Push for legacy settings and points to Decisions", async () => {
   const h = host();
   h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "auto" } } } });
   const { view } = await h.main();
@@ -3698,9 +3743,9 @@ test("I'm away shows Full auto and both guardrails", async () => {
   const dialog = h.init(h.overlay.props);
   await h.drain();
   dialog.render();
-  assert.ok(h.labels.includes("Integration · Full auto"));
+  assert.ok(h.labels.includes("Integration · Push"));
   assert.ok(h.labels.some(x => x.includes("sensitive actions") && x.includes("Decisions menu")));
-  assert.ok(h.labels.some(x => x.startsWith("Automatic but flagged")));
+  assert.ok(!h.labels.includes("Full auto"));
 });
 
 async function playbookHost() {

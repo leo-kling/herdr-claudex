@@ -1559,7 +1559,11 @@ def test_take_legacy_and_protected_questions(tmp_path, decision_settings):
 def test_integration_wait_checks_required_level(tmp_path, decision_settings):
     decision_settings("merge", public=True)
     ask(tmp_path, "--wait", "--category", "integration", exit_code=4)
+    ask(tmp_path, "--wait", "--category", "integration", "--integration", "push", exit_code=4)
+    ask(tmp_path, "--category", "integration,public", "--integration", "push", exit_code=4)
+    decision_settings("ask", public=True)
     ask(tmp_path, "--wait", "--category", "integration,public", "--integration", "push")
+    decision_settings("merge", public=True)
     take = ("decide", "take", "D-1", "--revision", "1")
     ticket(tmp_path, *take, exit_code=4)
     ticket(tmp_path, *take, "--integration", "merge", exit_code=4)
@@ -1568,6 +1572,24 @@ def test_integration_wait_checks_required_level(tmp_path, decision_settings):
     ask(tmp_path, "--wait", "--category", "integration", "--integration", "auto")
     decision_settings("auto")
     ticket(tmp_path, "decide", "take", "D-2", "--revision", "1")
+
+
+def test_repo_changes_and_old_auto_questions_respect_sensitive_keys(tmp_path, decision_settings):
+    decision_settings("push", repo_changes=False)
+    legacy = ("--category", "integration,external_data", "--integration", "auto")
+    ask(tmp_path, "--wait", *legacy)
+    ask(tmp_path, "--wait", "--category", "repo_changes")
+    decision_settings("merge", repo_changes=True)
+    ask(tmp_path, "--wait", "--category", "integration", "--integration", "auto", exit_code=4)
+    ask(tmp_path, "--wait", "--category", "repo_changes", exit_code=4)
+    ticket(tmp_path, "decide", "take", "D-2", "--revision", "1")
+    take = ("decide", "take", "D-1", "--revision", "1")
+    ticket(tmp_path, *take, exit_code=4)
+    decision_settings("auto", repo_changes=False, external_data=True)
+    ticket(tmp_path, *take, exit_code=4)
+    decision_settings("ask", repo_changes=True, external_data=True)
+    d = json.loads(ticket(tmp_path, *take, "--json"))
+    assert d["integration"] == "auto" and d["categories"] == ["integration", "external_data"]
 
 
 def test_linked_decisions_leave_other_waits_and_ticket_state_alone(tmp_path):

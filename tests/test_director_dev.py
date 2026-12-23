@@ -163,7 +163,7 @@ def test_bad_settings_fall_back(settings):
     ({"integration": "ask"}, {"integration": "push"}, "ask", "project"),
     ({"integration": "merge"}, {"integration": "push"}, "merge", "project"),
     ({"integration": "push"}, {}, "push", "project"),
-    ({"integration": "auto"}, {}, "auto", "project"),
+    ({"integration": "auto"}, {}, "push", "project"),
     ({"integration": "PUSH"}, {}, "ask", "project"),
     ({"integration": "invalid"}, {"integration": "push"}, "ask", "project"),
     ({"integration": None}, {"integration": "push"}, "ask", "project"),
@@ -207,7 +207,7 @@ def test_integration_from_dev_worktree(settings, main_checkout, capsys):
     assert capsys.readouterr().out == "ask\n"
 
 
-ORDINARY = ("product", "conflicts", "missing_checks", "investigations", "closures", "dependencies", "scope", "followups")
+ORDINARY = ("product", "conflicts", "missing_checks", "investigations", "closures", "dependencies", "scope", "repo_changes", "followups")
 SENSITIVE = ("secrets", "money", "external_data", "git_history", "public")
 DECISIONS = ORDINARY + SENSITIVE
 
@@ -216,12 +216,13 @@ DECISIONS = ORDINARY + SENSITIVE
     ({}, (), "default"),
     (None, (), "default"),
     ({"integration": "push"}, (), "default"),
-    ({"integration": "auto"}, ("product",), "default"),
-    ({"integration": "auto", "decisions": {}}, ("product",), "project"),
-    ({"integration": "auto", "decisions": {"scope": True}}, ("product", "scope"), "project"),
-    ({"integration": "auto", "decisions": {"product": False}}, (), "project"),
+    ({"integration": "auto"}, ("product", "repo_changes"), "default"),
+    ({"integration": "auto", "decisions": {}}, ("product", "repo_changes"), "project"),
+    ({"integration": "auto", "decisions": {"scope": True}}, ("product", "scope", "repo_changes"), "project"),
+    ({"integration": "auto", "decisions": {"product": False}}, ("repo_changes",), "project"),
+    ({"integration": "auto", "decisions": {"repo_changes": False}}, ("product",), "project"),
     ({"integration": "auto", "decisions": {"product": 1, "money": "true", "public": [True],
-                                           "secrets": {"on": True}, "external_data": None}}, (), "project"),
+                                           "secrets": {"on": True}, "external_data": None}}, ("repo_changes",), "project"),
     ({"decisions": ["public"]}, (), "project"),
     ({"decisions": {"product": True, "unknown": True, "git_history": True}}, ("product", "git_history"), "project"),
     ({"integration": "auto", "decisions": dict.fromkeys(DECISIONS, False)}, (), "project"),
@@ -242,6 +243,33 @@ def test_decisions(settings, monkeypatch, capsys, lead, enabled, source):
     assert cd.STATE.read_bytes() == before
 
 
+def test_legacy_defaults_and_project_overrides(settings):
+    defaults = {"lead": {"integration": "auto", "decisions": {"scope": True, "public": False}}}
+    projects = {"/custom": {"lead": {"decisions": {"product": False, "money": True}}},
+                "/local": {"lead": {"integration": "merge", "decisions": {"public": True}}}}
+    for level in ("auto", "push"):
+        if level == "push":
+            defaults["lead"]["integration"] = level
+            defaults["lead"]["decisions"].update(product=True, repo_changes=True)
+        settings.write(state={"defaults": defaults, "projects": projects})
+        before = cd.STATE.read_bytes()
+        for root, integration, keys in [
+            ("/new", ("push", "default"), ("product", "scope", "repo_changes")),
+            ("/custom", ("push", "default"), ("scope", "repo_changes", "money")),
+            ("/local", ("merge", "project"), ("public",)),
+        ]:
+            assert cd.integration(root) == integration
+            assert cd.decisions(root)[0] == {key: key in keys for key in DECISIONS}
+        assert cd.STATE.read_bytes() == before
+
+
+@pytest.mark.parametrize("projects", [None, {"/broken": []}, {"/broken": {"lead": "invalid"}}])
+def test_unreadable_project_never_inherits_delivery_or_decisions(settings, projects):
+    settings.write(state={"defaults": {"lead": {"integration": "auto"}}, "projects": projects})
+    assert cd.integration("/broken") == ("ask", "default")
+    assert not any(cd.decisions("/broken")[0].values())
+
+
 def test_decisions_from_dev_worktree(settings, main_checkout, capsys):
     """Both formats read current project settings, including after a broken write."""
     off = {"decisions": dict.fromkeys(DECISIONS, False), "all": False, "source": "default"}
@@ -253,7 +281,7 @@ def test_decisions_from_dev_worktree(settings, main_checkout, capsys):
     assert cd.main(["decisions"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "The lead decides alone", "product  on", "conflicts  off", "missing_checks  off",
-        "investigations  off", "closures  off", "dependencies  off", "scope  off", "followups  off",
+        "investigations  off", "closures  off", "dependencies  off", "scope  off", "repo_changes  on", "followups  off",
         "Sensitive", "secrets  off", "money  on", "external_data  off", "git_history  off", "public  off",
     ]
     cd.STATE.write_text("{bad")

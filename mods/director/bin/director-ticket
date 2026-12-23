@@ -931,7 +931,7 @@ WAIT_EXCEPTIONS = ("Reserve --kind external_wait for steps only the user can per
                    "uncertainty, sensitivity or irreversibility.")
 
 
-def delegated(root: str, d: dict, args: argparse.Namespace) -> bool:
+def delegated(root: str, d: dict, args: argparse.Namespace, *, lead_question: bool = False) -> bool:
     """Classify a lead question under the ticket lock. Never let take replace its scope."""
     policy = runpy.run_path(str(Path(__file__).resolve().with_name("director-dev")))["decision_policy"]
     enabled, _, level = policy(root)
@@ -945,7 +945,12 @@ def delegated(root: str, d: dict, args: argparse.Namespace) -> bool:
         needed = d.setdefault("integration", args.integration or "merge")
         if args.integration and args.integration != needed:
             raise Refused("Cannot change the required integration level.")
-        enabled["integration"] = INTEGRATION_LEVELS.index(level) >= INTEGRATION_LEVELS.index(needed)
+        if lead_question and level == "merge" and needed == "push":
+            raise Refused("Local integration. Report unpushed work without asking to push. "
+                          "Push only on explicit user request.")
+        # Older leads used --integration auto for flagged repository changes.
+        enabled["integration"] = (enabled["repo_changes"] if needed == "auto" else
+                                  INTEGRATION_LEVELS.index(level) >= INTEGRATION_LEVELS.index(needed))
     elif args.integration:
         raise ValueError("--integration requires --category integration")
     if keys:
@@ -983,7 +988,7 @@ def add_decision(root: str, tickets: list[dict], args: argparse.Namespace) -> di
     lead_question = (args.kind == "user_choice" and args.created_by == "lead"
                      and args.user_limit is None and args.decided_by_lead is None)
     if lead_question or args.category is not None or args.integration:
-        if delegated(root, d, args) and lead_question:
+        if delegated(root, d, args, lead_question=lead_question) and lead_question:
             raise Refused("Already delegated. Use --decided-by-lead LABEL without --wait to record "
                           "the recommendation and proceed. " + WAIT_EXCEPTIONS)
     if args.decided_by_lead is not None:
@@ -1684,7 +1689,8 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--json", action="store_true")
         if action in ("add", "take"):
             p.add_argument("--category", metavar="KEY[,KEY...]", help="all relevant director-dev decisions keys or integration")
-            p.add_argument("--integration", choices=INTEGRATION_LEVELS[1:], help="required level for integration (default merge)")
+            p.add_argument("--integration", choices=INTEGRATION_LEVELS[1:], metavar="{merge,push}",
+                           help="required level for integration (default merge)")
         if action == "list":
             p.add_argument("--all", action="store_true")
         elif action == "add":

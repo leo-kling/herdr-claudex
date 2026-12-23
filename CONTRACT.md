@@ -134,14 +134,19 @@ fields into the current project and reports conflicting edits. A final expected-
 - Lead and dev engines default independently to Claude and Codex. Both roles can use the same engine.
   Selecting the current engine leaves both roles untouched. **⋯ → ⇄ Swap** exchanges the engines, accounts, models,
   effort and mode even when the engines match. Dev permissions stay with the dev role.
-- `lead.integration` controls how the lead integrates reviewed work. `ask` waits for the user's go,
-  `merge` permits a guarded merge into the task's base branch without pushing, and `push` also permits
-  pushing that branch after checks pass. `auto` (**Full auto**) follows `push` and defaults
-  `product` to true. Decisions below govern individual choices at every level.
-  Integration is per project only (no `config.json` default). The bar's **Integration** menu saves
-  this field immediately through the same guarded write as **Settings → Lead → Integration**.
-  The lead reads it with `director-dev integration` before each integration without restarting.
-  Missing, invalid or unreadable means `ask`.
+- `lead.integration` controls delivery of reviewed work. **Ask** (`ask`) waits for the user's go.
+  **Local** (`merge`) merges green work into the task's base branch and reports unpushed work.
+  Never ask about pushing or push at Local unless the user requests a push. **Push** (`push`)
+  also pushes the tested branch. Decisions apply independently at every level.
+  The bar saves immediately through the same guarded write as **Settings → Lead → Integration**.
+  The lead reads `director-dev integration` before each integration without restarting.
+  Missing, invalid or unreadable means `ask` unless a stored default supplies a missing level.
+- A project without an explicit level can inherit `state.json` → `defaults.lead` integration
+  and decisions. Project decision keys override inherited ones. An explicit project level
+  keeps its own policy. Neither setting comes from `config.json`.
+  Read legacy `auto` as `push` with missing `product` and `repo_changes` set to true.
+  Preserve explicit values and other keys. On the next save, write the normalized defaults
+  and current project together, even for an unrelated edit. Leave other projects untouched.
 - Optional `dev.engines` lists the allowed dev keys. The default (`dev.engine` > `roles.dev` > `codex`)
   is always allowed, even with an empty list. With a list, only the default and listed known keys
   are allowed, regardless of `lead_as_dev` or `multi_account`. A refusal exits 2 and lists the allowed
@@ -186,10 +191,9 @@ fields into the current project and reports conflicting edits. A final expected-
 
 `state.json` → `projects[<root>].lead.decisions` is an optional object of booleans. Like
 `integration`, it stays with the project through Swap and has no `config.json` default.
-Treat a missing or invalid object as empty. Missing keys default to false except `product`
-at `integration: "auto"`, which defaults to true. Explicit false and non-booleans always
-mean off. Ignore unknown keys. **Everything — 100% autonomous** sets every key to true.
-**None** sets every key to false, including `product`.
+Treat a missing or invalid object as empty. After legacy conversion, missing keys,
+explicit false and non-booleans mean off. Ignore unknown keys. **Cautious** disables all
+keys, **Product** enables only `product` and **Free** enables every key, including sensitive ones.
 
 | The lead decides alone | When on |
 |---|---|
@@ -200,6 +204,7 @@ mean off. Ignore unknown keys. **Everything — 100% autonomous** sets every key
 | `closures` | On cancellation or closure before merge, stop the dev and keep the worktree and branch unmerged. Never discard work. |
 | `dependencies` | Remove a canceled dependency or adapt the waiting ticket within scope. |
 | `scope` | Choose the narrowest interpretation that satisfies the request. |
+| `repo_changes` | Delete repo files or user data, edit migrations, CI or workflow files, manifests or lockfiles, or add dependencies. Flag each change on the ticket. |
 | `followups` | Put the lead's own follow-ups in `todo` and dispatch when ready. Leave the user's backlog alone. |
 
 | Sensitive | When on |
@@ -218,10 +223,8 @@ integration permissions or override explicit user actions, assignments, waits or
 Within those bounds, an enabled choice must never be put back to the user on the Board or
 in chat. Choose the safest option satisfying the request and flag risks even if irreversible.
 
-At `ask`, `merge` and `push`, deleting repo files or user data, touching migrations,
-CI or workflow files, dependency manifests or lockfiles, or adding dependencies requires a waiting
-Board decision unless the user explicitly approved the change. Only `auto` lets the lead
-proceed and flag these changes. Sensitive categories still apply at every level.
+With `repo_changes` off, ask on the Board unless explicitly approved. Sensitive keys
+still apply, including `external_data` for operations on shared databases.
 
 ### Concurrent devs per project
 
@@ -587,7 +590,7 @@ these two files only. Never edit existing ignore rules or write to a tracked or 
 ## CLI help
 
 `director-dev integration [--json]` reads the main checkout's current level on each call, including from
-a linked worktree. It prints `ask`, `merge`, `push` or `auto` and exits 0. With `--json` it prints
+a linked worktree. It prints `ask`, `merge` or `push` and exits 0. With `--json` it prints
 `{"integration": "merge", "source": "project"}`. Source is `project` when the project sets the key (even
 to an invalid value), otherwise `default`.
 
@@ -1128,8 +1131,12 @@ a decision. Its revision starts at 1 and increases on every change.
   `decide list` shows open decisions, `--all` includes all statuses. All decision
   commands accept `--json`. A write returns the decision, a list returns an array.
 - Store the applicable keys in `categories`. Use the keys from `director-dev decisions`
-  plus `integration` with `--integration merge|push|auto` (default `merge`, stored in
+  plus `integration` with `--integration merge|push` (default `merge`, stored in
   `integration`). This key is on when the current level reaches the required level.
+  At Local, refuse new lead questions requesting a push (exit 4). Existing questions stay
+  readable and can still be resolved. Explicit user limits and user-created questions stand.
+  Legacy `--integration auto` meant a flagged repo change. Keep that metadata on disk
+  and check `repo_changes` for old commands and stored questions.
   For every open `user_choice` from the lead, with or without `--wait`, refuse without
   writing (exit 4) if all named keys are on. With no keys named, refuse if all decision
   switches are on and require `--category` if only some are on. Missing or unreadable
