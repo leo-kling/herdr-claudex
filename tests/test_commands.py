@@ -16,10 +16,11 @@ def run(home, name, *args, python=False, **overrides):
                           capture_output=True, timeout=10)
 
 
-TOOLS = ("accounts", "dev", "issue", "open", "restart-lead", "status", "statusline", "ticket", "update", "watch")
+TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
+         "ticket", "update", "watch")
 
 
-def test_standalone_source_commands_and_single_skill():
+def test_standalone_source_commands_and_skills():
     scripts = {p for p in BIN.iterdir() if p.is_file() or p.is_symlink()}
     assert scripts == {BIN / ("director-" + name) for name in TOOLS}
     for path in scripts:
@@ -27,12 +28,14 @@ def test_standalone_source_commands_and_single_skill():
         assert path.read_bytes().startswith(b"#!/usr/bin/env python3\n")
     root = BIN.parents[2]
     assert [p for p in (root / "mods").iterdir() if p.is_dir()] == [root / "mods/director"]
-    assert list((root / "skill").rglob("SKILL.md")) == [root / "skill/director/SKILL.md"]
+    assert set((root / "skill").rglob("SKILL.md")) == {
+        root / "skill/director/SKILL.md", root / "skill/director-issues/SKILL.md"}
 
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_help_and_exit_codes(tmp_path, tool):
-    for flag, code in [("--help", 0), ("--invalid", 2)]:
+    # director-github groups all invalid input under exit 1, including parser errors.
+    for flag, code in [("--help", 0), ("--invalid", 1 if tool == "github" else 2)]:
         results = [run(tmp_path, "director-" + tool, flag, python=py) for py in (True, False)]
         assert [r.returncode for r in results] == [code, code]
         for field in ("stdout", "stderr"):

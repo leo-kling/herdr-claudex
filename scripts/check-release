@@ -21,11 +21,13 @@ def main():
     baseline = json.loads(Path("tests/migration/baseline/install.json").read_bytes())
     previous = next(label.split("/")[1] for label in baseline["labels"] if label.startswith("mods/"))
     commands = {"mods/director/bin/director-" + name for name in baseline["commands"]}
-    commands.add("mods/director/bin/director-issue")  # Added after the migration baseline.
+    # Commands added after the migration baseline.
+    commands.update({"mods/director/bin/director-issue", "mods/director/bin/director-github"})
     require({p for p in index if p.startswith("mods/director/bin/")} == commands, "unexpected tool inventory")
     for path in commands | {"install.sh", "scripts/ui-sandbox", "scripts/release", "scripts/check-release"}:
         require(index.get(path) == "100755", f"missing regular executable {path}")
-    for path in ("skill/director/SKILL.md", "mods/director/lead/LEAD.md", "migration/guide.py",
+    for path in ("skill/director/SKILL.md", "skill/director-issues/SKILL.md",
+                 "mods/director/lead/LEAD.md", "mods/director/lead/ISSUES.md", "migration/guide.py",
                  "migration/upgrade.py", "migration/runtime.py", "migration/switch.py"):
         require(index.get(path) in ("100644", "100755"), f"missing regular file {path}")
     manifest = json.loads(Path("mods/director/mod.json").read_bytes())
