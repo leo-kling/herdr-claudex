@@ -210,6 +210,9 @@ In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo`
 Click a ticket to edit its title, detail, estimate, dependencies, owner and status, or to post a comment.
 Expand **History** to read earlier changes. Press **Esc** to close the editor without saving.
 Cards show the estimate, the time spent in `doing`, the progress the dev reports and the comment count.
+On the Board, in List, in the Inspector and under **Assign to**, the starred person means **Lead**,
+the group means **Dev** and a green dot means **You**. Devs with a number or a known engine
+keep their engine badge.
 **Filters** narrows the Board by status or owner, or to `NOW`, paused or waiting tickets.
 
 ![List view with tickets grouped by status and the invoice export open in the ticket editor](docs/screenshots/list.png)

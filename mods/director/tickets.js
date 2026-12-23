@@ -11,7 +11,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { exec, appHome, props, settings, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, type, validDevSlug } from "./director.js";
-import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
+import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
 import { openEditor } from "./editor.js";
 
 const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
@@ -221,8 +221,9 @@ function watchLabel(watch) {
 }
 
 const statusColor = (t, status) => status === "todo" ? t.text : statusPillColor(t, status);
-const pill = (text, color) => div().flex_none().text_size(10.5).text_color(color)
-  .px(5).rounded(5).border_1().border_color(color).child(text);
+const pill = (text, color, icon) => div().flex_none().text_size(10.5).text_color(color)
+  .px(5).rounded(5).border_1().border_color(color)
+  .when(Boolean(icon), el => el.flex().items_center().gap(4).child(icon)).child(text);
 const nowBadge = (t) => div().flex_none().px(5).rounded(5).text_size(10.5)
   .font_semibold().bg(t.primary).text_color(t.ink).child("NOW");
 const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5)
@@ -340,8 +341,15 @@ function ticketFooter(t, ticket, el, dev) {
   return el.child(line);
 }
 
+function ownerLabel(t, assignee, label) {
+  const icon = assignee === "user" ? div().size(8).rounded_full().flex_none().bg(t.working)
+    : paneIcon(t, assignee === "lead" ? "lead" : "team");
+  return label ? h_flex().flex_none().items_center().gap(4).child(icon).child(label) : icon;
+}
+
 function ticketIdentity(t, dev) {
   const engine = dev.terminal?.engine;
+  if (!dev.number && !engine) return ownerLabel(t, "dev", "Dev");
   if (dev.number && dev.terminal && !dev.dim) return agentTile(t, dev.number, 20, { engine }).gap(4);
   return h_flex().items_center().gap(4).child(engineIcon(t, engine))
     .child(div().text_color(dev.dim ? t.dim : t.text).child(dev.displayLabel || "Dev"));
@@ -349,19 +357,19 @@ function ticketIdentity(t, dev) {
 
 function ticketOwner(t, assignee, dev, showName = false, editor = false) {
   const { terminal, label, tip, owner, working, lead, stale } = dev;
-  const color = assignee === "user" ? t.working : t.muted;
   const row = h_flex().min_w(0).items_center().flex_wrap().gap(4).text_size(12).text_color(t.secondary).tooltip(tip);
   if (!editor && !(working && assignee === "dev")) {
     if (assignee === "dev" && (label || terminal)) row.child(ticketIdentity(t, dev));
-    else {
-      row.child(assignee === "lead" ? directorMark(t, { compact: true, tint: t.action }) : div().size(8).rounded_full().flex_none().bg(color));
-      if (showName || dev.mismatch) row.child(owner);
-    }
+    else row.child(ownerLabel(t, assignee, showName || dev.mismatch ? owner : null));
   }
   if (working) row.child(div().size(8).rounded_full().flex_none().bg(t.working)
     .when(!t.reducedMotion, el => el.loop("opacity", { from: 0.4, to: 1, period: 1200 })))
     .child(ticketIdentity(t, dev));
-  else if (lead) row.child(pill(lead, stale ? t.dim : t.ansi5));
+  else if (lead) {
+    const color = stale ? t.dim : t.ansi5;
+    const icon = editor || assignee !== "lead" ? directorIcon(t, "lead", color, 12) : null;
+    row.child(pill(lead, color, icon));
+  }
   return row;
 }
 
@@ -1492,7 +1500,8 @@ export class TicketsPart {
       .child(h_flex().flex_none().gap(4).items_center().flex_wrap()
         .child(div().text_size(11).text_color(t.dim).child("Assign to"))
         .children(OWNERS.map(([value, label]) => seg(t, `director-tickets-form-${value}`,
-          value === "dev" && !dev.working && dev.terminal && !(dev.dim && dev.label) ? ticketIdentity(t, dev) : label,
+          value === "dev" && !dev.working && dev.terminal && !(dev.dim && dev.label)
+            ? ticketIdentity(t, dev) : ownerLabel(t, value, label),
           form.assignee === value,
           value === "dev" && id ? dev.tip : null, (cx) => { form.assignee = value; cx.notify(); })))
         .when(Boolean(dev.dim && dev.label), row => row.child(ticketIdentity(t, dev).text_size(11).tooltip(dev.tip)))

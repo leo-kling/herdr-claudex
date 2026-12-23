@@ -27,6 +27,7 @@ const tickets = [
   ticket(12, "review", { assignee: "user", priority: "now" }),
 ];
 const ids = items => items.map(item => item.id);
+const descendants = node => [node, ...node.children.flatMap(descendants)];
 
 test("durations hide zero spent, shorten whole hours, pad remaining minutes and flag only time over a known estimate", () => {
   assert.deepEqual([undefined, null, 0, 1, 59, 60, 65, 125].map(formatMinutes),
@@ -120,9 +121,12 @@ function host() {
   const icons = [], pulses = [], tips = [], styles = [], widths = [], sizes = new Map(), fields = new Map(), jumps = [];
   const timers = [], keys = new Map(), elements = new Map(), nodes = new WeakMap();
   function element(state, direction) {
-    if (typeof state === "string" && state.endsWith(".svg")) icons.push(state);
     let id, color;
     const node = { direction, children: [] };
+    if (typeof state === "string" && state.endsWith(".svg")) {
+      icons.push(state);
+      node.icon = state;
+    }
     const el = new Proxy({}, { get: (_, method) => (...args) => {
       if (method === "transition") (node.transitions ??= {})[args[0]] = args[1].duration;
       if (method === "gap" || method === "accessibility_label") node[method] = args[0];
@@ -155,7 +159,7 @@ function host() {
         labels.push(args[0]);
         styles.push([args[0], color]);
       }
-      if (method === "bg") colors.push(args[0]);
+      if (method === "bg") { colors.push(args[0]); node.bg = args[0]; }
       if (method === "loop") pulses.push(args[1].period);
       if (method === "on_click") clicks.set(id, args[0]);
       if (method === "on_key_down") keys.set(id, args[0]);
@@ -274,6 +278,42 @@ test("Files always shows the list and replaces it with the editor even with a sa
   await h.click("done");
   assert.ok(h.labels.includes("T-4"));
   assert.ok(!("board" in JSON.parse(h.storage.get(h.part.viewKey))));
+});
+
+test("Board, List, Inspector and Assign to use the pane icons for roles and a dot for You", async () => {
+  for (const layout of ["board", "list", "panel"]) {
+    const h = host();
+    h.items = [ticket(1, "doing"), ticket(2, "todo", { assignee: "dev" }), ticket(3, "todo", { assignee: "user" }),
+      ticket(4, "review", { activity: { by: "lead", phase: "reviewing", at: today } })];
+    await h.open(layout === "panel" ? "panel" : "board");
+    if (layout === "list") await h.click("view-list");
+    const item = n => layout === "board" ? "card-T-" + n : "T-" + n + "-edit";
+    const check = (id, icon) => {
+      const nodes = descendants(h.elements.get("director-tickets-" + id));
+      assert.deepEqual(nodes.map(n => n.icon).filter(Boolean), icon ? [`mods/director/brand/${icon}.svg`] : [], id);
+      assert.equal(nodes.some(n => n.bg === "green"), !icon, id);
+    };
+    check(item(1), "lead");
+    check(item(2), "team");
+    check(item(3), null);
+    check(item(4), "lead"); // The activity pill shares the adjacent owner's icon.
+    await h.click(item(1));
+    check("form-lead", "lead");
+    check("form-dev", "team");
+    check("form-user", null);
+  }
+});
+
+test("an unnumbered dev uses the engine badge when known and the team icon otherwise", async () => {
+  const h = host();
+  h.items = [ticket(1, "doing", devReport)];
+  await h.open("panel");
+  assert.ok(h.icons.includes("mods/director/brand/slashes.svg"));
+  Object.assign(h.live.get("fix"), { engine: null, state: "working" });
+  h.draw();
+  assert.ok(h.icons.includes("mods/director/brand/team.svg"));
+  assert.ok(!h.icons.includes("mods/director/brand/grid.svg"));
+  assert.ok(h.pulses.includes(1200));
 });
 
 test("List, Board and editor prefer the live dev number and keep the ticket number after exit", async () => {
@@ -1217,7 +1257,6 @@ test("To decide bounds long text and grows answer buttons without changing the s
   await h.open("board");
   await h.click("view-decisions");
   await h.resize({ width: 320 });
-  const descendants = node => [node, ...node.children.flatMap(descendants)];
   for (const id of ["D-1", "D-2"]) {
     const texts = descendants(h.elements.get("director-tickets-decision-" + id)).filter(n => n.text?.includes(label) || n.text === cost);
     assert.equal(texts.length, id === "D-1" ? 3 : 5); // Linked ticket, question, recommendation/choice, option, cost.
@@ -1631,6 +1670,7 @@ test("the lead chip expires at 30 minutes even without a ticket write, including
     h.items = [ticket(1, "review", { assignee: "dev", dev: "gone", dev_number: 3, activity })];
     await h.open(layout);
     assert.ok(h.styles.some(([s, color]) => s === "Lead · reviewing" && color === "purple"));
+    assert.ok(h.icons.includes("mods/director/brand/lead.svg"));
     assert.ok(h.styles.some(([s, color]) => s === "Last Dev #3" && color === "dim") && !h.pulses.length);
     assert.ok(h.tips.includes("Owner: Dev\nNow: Lead · reviewing\nlast: Dev #3 · gone · stopped"));
     await h.click(layout === "panel" ? "T-1-edit" : "card-T-1");
