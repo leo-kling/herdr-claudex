@@ -153,13 +153,15 @@ magnifying glass for **Inspector**.
 Director follows the project the lead works on. When the lead creates a ticket or starts a dev in another
 Git repository, the bar, devs, the side panel and Settings switch to that repository.
 
-**Sidebar activity.** While the lead reports **Working**, Herdr’s Agents list shows one row for it.
-If work continues after the lead’s turn, the Dev team pane appears as **Director** to keep the space
-working. It tracks the lead’s reported background tasks, commands the lead runs through `hc` and
-project devs, even with their terminals hidden. The Director row disappears when that work ends or
-the lead starts another turn. Detached jobs that neither the engine nor Herdr can see have no activity
-signal. Herdr gives blocked agents and unseen completions priority over working agents. Each sidebar
-chooses how to display that status.
+**Sidebar activity.** The Dev team pane never reports its own agent status, so Herdr lists only the
+lead at the top level. While the lead is not **Working**, Director keeps quiet headless helper rows
+indented under the lead: one `working` helper per working dev (named like `dev1-<slug>`, with a line
+pointing to Director’s Dev team column), or one `background-<lead>` helper when only lead background
+tasks or `hc` commands are running. Helpers show only **Working** (never **Blocked**), disappear as
+soon as the dev or task stops, the lead starts a turn or the watcher exits, and never send input to
+the lead. Real dev terminals stay independent of the lead. If no lead terminal exists, no helper is
+shown. Detached jobs that neither the engine nor Herdr can see have no activity signal. Herdr ranks a
+parent by its most urgent helper; each sidebar chooses how to display that status.
 
 After an update, Director refreshes an older Dev team monitor or blank feed automatically when the
 tab is visible and setup and lead restarts have finished. The lead and devs keep running in place.

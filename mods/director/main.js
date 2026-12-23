@@ -347,13 +347,14 @@ async function activityRevision() {
   return (hash >>> 0).toString(16);
 }
 
-// Only the feed reports aggregate activity. Clear stale work if the stream fails and reconnect.
-function feedCommand(view, revision = view.activityRevision, reset = "clear") {
+// Only the helper children report activity. The watcher pane itself never reports a program status.
+function feedCommand(view, revision = view.activityRevision, reset = null) {
   const helper = quote(modDir() + "/activity.py");
   const args = quote(view.live.bar.tab) + " " + quote(view.spaceRoot || view.project || view.folder());
+  const tail = reset ? `printf '\\033]7501;state=${reset}:app=director\\007'; ` : "";
   return `${FEED_SETUP}; printf '\\033[?25l'; while :; do `
     + `hc events --json 2>/dev/null | python3 -I ${helper} ${args} 2>/dev/null; `
-    + `printf '\\033]7501;state=${reset}:app=director\\007'; sleep 5; done`
+    + `${tail}sleep 5; done`
     + (revision ? ` # director-activity-${revision}` : "");
 }
 
@@ -1991,7 +1992,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // Keep the exact script we launched for future wrapper changes. For the original unversioned
     // monitor or an adopted pane, reconstruct the complete command including this tab and root.
     const revision = command.match(/ # director-activity-([a-f0-9]{1,8})$/)?.[1] || null;
-    return command === feedCommand(this, revision) || command === feedCommand(this, revision, "idle")
+    return command === feedCommand(this, revision)
+      || command === feedCommand(this, revision, "clear")
+      || command === feedCommand(this, revision, "idle")
       || (revision !== null && command === id.monitor);
   }
   upgradeFeed(cx) {
@@ -2017,9 +2020,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (matches.length !== 1 || !Number.isFinite(t.created_ms) || !feedLabels(t, id.tab, marker)
           || t.address === id.terminal || t.address === this.owned.lead?.terminal) return;
       const pane = this.inTab().find(p => !p.mod && p.terminal === t.address);
-      // OSC 7501 state=clear leaves reported true. A new split with no report yet must wait.
-      const cleared = t.reported === true && t.status === null && !t.report && !pane?.app;
-      if (pane && pane.pane !== id.pane && (cleared || (t.report?.app || pane.app) === "director"))
+      // The watcher pane never reports a program status; accept a quiet live pane running it,
+      // and keep accepting older OSC 7501 Director reports while existing tabs transition.
+      const quiet = t.status === null && !t.report && !pane?.app;
+      const live = t.state === "live" && Number.isSafeInteger(t.pid) && t.pid > 0;
+      if (pane && pane.pane !== id.pane && ((quiet && (t.reported === true || live)) || (t.report?.app || pane.app) === "director"))
         return { tab: id.tab, marker, monitor: argv[2], pane: pane.pane, terminal: t.address, created: t.created_ms };
     };
     // A split may be published late, even after a reload. Never issue it twice for this identity.

@@ -957,22 +957,33 @@ monitor had no fingerprint. For that version Director reconstructs the command f
 
 Before splitting and again before closing the old feed, Director checks its pinned identity and
 requires `hc get` to show the same launch and foreground argv, with the terminal PID in front.
-It saves the replacement marker before requesting one split inside the old pane. Only a matching
-local split that has reported as Director or cleared its status (`reported: true`, `status: null`)
-can take over. A delayed split can complete after a reload without a second request.
+It saves the replacement marker before requesting one split inside the old pane. Only a matching local split that has no program status yet (or the older Director report) can take over.
+A delayed split can complete after a reload without a second request.
 No layout rebuild or terminal input is needed.
 
 The Dev team pane runs `activity.py` on the local `hc events --json` stream. It replaces its in-memory
-inventory on each snapshot. It recognizes the lead in its tab by its Bash marker or marker label
-and follows its absolute project label. While that lead reports `working`, the feed clears its
-own OSC 7501 report (`state=clear`) so Herdr lists the lead only once. Otherwise the feed reports
-`working` as `app=director` while any of these hold.
+inventory on each snapshot. It never prints OSC 7501 status on its own pane, so Herdr never lists the
+watcher as a second top-level session. It recognizes the lead in its tab by its Bash marker or marker
+label and follows its absolute project label. While that lead reports `working`, or when no lead exists
+for the tab (devs outliving their lead have no parent row), it keeps no helper terminals. Otherwise it
+keeps headless child terminals of the lead (`hc run --bg --rm --no-notify --parent <lead>`) labelled
+`director.role=activity`, `director.tab=<tab>`, `director.watcher=<id>` and `director.for=<target>`.
+Real dev terminals stay unparented so closing or restarting the lead never follows that tree.
+Each helper prints `OSC 7501 state=working:app=director` (never `blocked`) and one short line naming
+what it stands for, then exits within two seconds if the watcher process dies.
 
-- A live local `director.role=dev` with the exact current `director.project` reports `working`.
-- A background record of that lead reports `working`.
-- A direct non-dev child of that lead reports `working` or runs a plain command without an agent report.
+- For each live local `director.role=dev` with the exact current `director.project` reporting `working`,
+  one helper named from its number and slug (for example `dev1-<slug>`, unique within 1–32 chars of
+  `a-z 0-9 - _`) says the dev's terminal is in Director's Dev team column.
+- Only when no project dev is `working`, if a background record of the lead reports `working` or a
+  direct non-dev, non-helper child of the lead reports `working` or runs a plain command without an
+  agent report, one generic helper (`background-<lead>`, made unique) covers that background work.
 
-The feed clears its report when none apply and on stream loss before retrying. The feed writes no agent
+The watcher reconciles helpers on a background thread so its event loop never blocks on `hc`, removes
+helpers immediately when conditions clear or on exit, and cleans up orphaned `director.role=activity`
+helpers for its tab or lead. Nothing treats `director.role=activity` as a dev or work child:
+`director-dev`, `director-ticket` and `director-status` select `director.role=dev`, `director-update`
+checks `dev`/`lead`/`feed`, and `activity.py` excludes its own helpers. The feed writes no agent
 input, labels or turn counters. Wake-ups, restart checks and `director-dev wait` still read the individual
 terminals. Herdr computes the space status in the order blocked, done, working, idle. A completion outside
 the user's view can therefore show as done until seen.

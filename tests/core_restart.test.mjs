@@ -632,3 +632,23 @@ test("a selected dev stays in the same size feed after upgrade", async () => {
   assert.ok(!h.calls.some(([cmd]) => cmd === "pane.resize"));
   assert.deepEqual(h.keys, []);
 });
+
+test("old OSC 7501 feed upgrades to a quiet watcher with no status report", async () => {
+  const { h, view, feed } = await oldFeed("monitor");
+  feed.term.argv = feed.term.foreground.argv = ["bash", "-c", h.monitor(view, "abcdef12", "clear"), view.owned.feed.marker];
+  h.install = argv => {
+    const fresh = h.add("new-" + splits(h).length, shell, argv);
+    fresh.term.foreground.argv = [...argv];
+    fresh.term.reported = false;
+    fresh.term.status = null;
+    fresh.term.report = null;
+    h.focus = fresh.pane.pane;
+    return fresh;
+  };
+  await h.repair();
+  const [split] = splits(h);
+  assert.doesNotMatch(split[1].argv[2], /7501/);
+  assert.match(split[1].argv[2], /activity\.py.*director-activity-[a-f0-9]+$/);
+  assert.deepEqual(h.closed(), [feed.pane.pane]);
+  assert.equal(view.feedOf(view.inTab()).terminal, "t-new-1");
+});
