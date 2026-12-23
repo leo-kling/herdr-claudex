@@ -69,14 +69,24 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const controls = h.controls = {};
+  const ids = new WeakMap(), childIds = h.childIds = {};
   const labels = h.labels = [], clicks = h.clicks = {}, tips = h.tips = {};
   function element(id) {
     if (typeof id === "string" && id.endsWith(".svg")) (h.icons ??= []).push(id);
     const el = new Proxy({}, { get: (_, method) => (...args) => {
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
-        "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover"].includes(method)) (controls[id] ??= {})[method] = args[0];
-      if (["border_1", "flex_none", "truncate", "h_auto", "whitespace_normal"].includes(method)) (controls[id] ??= {})[method] = true;
-      if (method === "id") id = args[0];
+        "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover", "track_focus"].includes(method)) (controls[id] ??= {})[method] = args[0];
+      if (["border_1", "flex_none", "flex_wrap", "truncate", "h_auto", "whitespace_normal"].includes(method)) (controls[id] ??= {})[method] = true;
+      if (method === "id") {
+        id = args[0];
+        ids.set(el, id);
+        childIds[id] = [];
+      }
+      if (ids.has(el) && (method === "child" || method === "children")) {
+        for (const child of method === "child" ? args : args[0]) {
+          if (ids.has(child)) childIds[id].push(ids.get(child));
+        }
+      }
       if (method === "when" && args[0]) args[1](el);
       if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
       if (method === "on_click") clicks[id] = args[0];
@@ -1593,7 +1603,7 @@ async function updateHost() {
     if (action === "check" && h.checkFailure) return { code: 1, stderr: h.checkFailure + "\n" };
     const ok = value => ({ code: 0, stdout: JSON.stringify(value) });
     if (action === "check") return ok(h.check);
-    if (action === "changelog") return ok({ releases: [
+    if (action === "changelog") return ok({ releases: h.releases ?? [
       { version: "0.1.5", date: "2026-12-21", entries: ["Newest change"], new: h.check.available, installed: !h.check.available },
       { version: "0.1.4", date: "2026-12-20", entries: ["Another change"], new: h.check.available },
       { version: "0.1.3", date: "2026-12-19", entries: ["Old change"], installed: h.check.available },
@@ -1799,7 +1809,8 @@ test("Changelog keeps the draft, marks releases newest first and shares busy and
   assert.deepEqual(labels.slice(labels.indexOf("v0.1.5")), [
     "v0.1.5", "2026-12-21", "new", "• Newest change",
     "v0.1.4", "2026-12-20", "new", "• Another change",
-    "v0.1.3", "2026-12-19", "installed", "• Old change", "Update to v0.1.5",
+    "v0.1.3", "2026-12-19", "installed", "• Old change",
+    "GitHub", "Report a problem", "MIT license", "Update to v0.1.5",
   ]);
   assert.deepEqual(h.updates, ["check", "changelog"]);
   h.failure = "director-update: Uncommitted changes to tracked files.";
@@ -1813,6 +1824,38 @@ test("Changelog keeps the draft, marks releases newest first and shares busy and
   h.click("s-settings");
   assert.ok(h.render(popup).includes("Save"));
   assert.equal(popup.draft.lead.engine, "codex");
+});
+
+test("Changelog footer links open only the public URLs while notes load or are empty", async () => {
+  const h = await updateHost();
+  const opened = [];
+  h.cx.open_url = url => opened.push(url);
+  h.releases = [];
+  const popup = await h.settings();
+  const links = ["s-github", "s-report", "s-license"];
+  const labels = ["GitHub", "Report a problem", "MIT license"];
+  const settings = h.render(popup);
+  assert.ok(labels.every(label => !settings.includes(label)));
+  h.click("s-changelog");
+  await Promise.resolve();
+  for (const message of ["Loading…", "No release notes available."]) {
+    assert.deepEqual(h.render(popup).slice(-5), [message, ...labels, "Check for updates"]);
+    assert.deepEqual(h.childIds["director-settings"], ["s-head", "s-releases", "s-changelog-foot"]);
+    assert.deepEqual(h.childIds["s-changelog-foot"], [...links, "director-check"]);
+    assert.equal(h.controls["s-changelog-foot"].flex_wrap, true);
+    await h.drain();
+  }
+  assert.deepEqual(opened, []);
+  const repo = "https://github.com/leo-kling/herdr-director";
+  const urls = [repo, repo + "/issues/new", repo + "/blob/main/LICENSE"];
+  for (const id of links) {
+    assert.ok(popup.directorFocus.has(id));
+    assert.equal(h.controls[id].track_focus, popup.directorFocus.get(id));
+    h.click(id);
+  }
+  assert.deepEqual(opened, urls);
+  for (const id of links) h.controls[id].on_key_down({ keystroke: "enter" }, h.cx);
+  assert.deepEqual(opened, [...urls, ...urls]);
 });
 
 test("Changelog can load the installed notes without an available update", async () => {

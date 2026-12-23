@@ -480,6 +480,8 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
 - **Save** keeps the lead running. **Save and restart lead** restarts it once it is idle and resumes the conversation
   when the engine and account are unchanged. Devs pick up new settings at their next start.
 - **Changelog** lists the releases and has the same **Update** button as the bar.
+  At the bottom, **GitHub** opens the repository and **MIT license** opens the license in your browser.
+  **Report a problem** opens a blank GitHub issue form. You choose what to write and when to submit it.
 
 If a launcher drops Director's arguments, look for a warning in the **Tech lead** header or on the
 dev card, and in **Settings** beside **Save and restart lead**. A shell script or mise file task

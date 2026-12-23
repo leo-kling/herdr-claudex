@@ -194,6 +194,13 @@ async function hcSend(terminal, text) {
   return r.code === 127 ? hc(args) : r; // hc missing from PATH: Herdr's own hc still delivers it
 }
 
+const REPO_URL = "https://github.com/leo-kling/herdr-director";
+const CHANGELOG_LINKS = [
+  { id: "s-github", label: "GitHub", url: REPO_URL },
+  { id: "s-report", label: "Report a problem", url: REPO_URL + "/issues/new" },
+  { id: "s-license", label: "MIT license", url: REPO_URL + "/blob/main/LICENSE" },
+];
+
 // One installation for all spaces. Keep the in-flight click across popup closes and mod reloads,
 // but never persist an install request. Only the revision used to redraw the views goes to disk.
 const updates = globalThis[Symbol.for("director.updates")] ??= {};
@@ -659,7 +666,8 @@ export default class Director extends View {
         board: tabs,
         settings: [...presets.map(([name]) => "s-accent-" + name), "s-accent-picker", "s-accent-field", "s-accent-hue",
           ...Object.keys(projectTags).map(key => "s-tag-" + key),
-          "s-lead-effort", "s-dev-effort", "s-settings", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply", "director-check", "director-update"],
+          "s-lead-effort", "s-dev-effort", "s-settings", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply",
+          ...CHANGELOG_LINKS.map(link => link.id), "director-check", "director-update"],
         away: ["close", "start", "stop", "resume", "new", "1h", "4h", "tomorrow", "custom"].map(key => "away-" + key),
         exit: ["exit-cancel", "exit-confirm"],
       };
@@ -5223,9 +5231,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     root.child(div().id("s-releases").flex_1().min_h(0).overflow_y_scrollbar().child(list));
     const notice = updates.space === this.spaceId && updates.notice;
-    root.child(h_flex().flex_none().px(16).py(10).gap(8).items_center()
+    root.child(h_flex().id("s-changelog-foot").flex_none().px(16).py(10).gap(8).items_center().flex_wrap()
       .border_t_1().border_color(t.border)
-      .child(div().flex_1().min_w(0).truncate().text_color(updates.failed ? t.ansi1 : t.ansi2)
+      .children(CHANGELOG_LINKS.map(({ id, label, url }) =>
+        smallButton(t, this, id, label, (_e, cx) => cx.open_url(url), "ghost").text_color(t.secondary).tooltip(url)))
+      .child(div().flex_1().min_w(notice ? 120 : 0).truncate().text_color(updates.failed ? t.ansi1 : t.ansi2)
         .when(Boolean(notice), (el) => el.tooltip(notice).child(notice)))
       .child(this.updateButton(t)));
     return root;
