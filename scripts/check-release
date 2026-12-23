@@ -28,7 +28,8 @@ def main():
         require(index.get(path) == "100755", f"missing regular executable {path}")
     for path in ("skill/director/SKILL.md", "skill/director-issues/SKILL.md",
                  "mods/director/lead/LEAD.md", "mods/director/lead/ISSUES.md", "migration/guide.py",
-                 "migration/upgrade.py", "migration/runtime.py", "migration/switch.py"):
+                 "migration/upgrade.py", "migration/runtime.py", "migration/switch.py",
+                 "mods/director/brand/shield.svg", "mods/director/brand/merge.svg", "mods/director/brand/push.svg"):
         require(index.get(path) in ("100644", "100755"), f"missing regular file {path}")
     manifest = json.loads(Path("mods/director/mod.json").read_bytes())
     require(manifest["id"] == "director" and manifest["title"] == "Director" and

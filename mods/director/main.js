@@ -105,9 +105,9 @@ const outsideGit = "This folder is not a Git repository. Open a project folder o
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
 const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
 const INTEGRATIONS = [
-  { value: "ask", label: "Ask", tip: "The lead merges a dev's work only on your go." },
-  { value: "merge", label: "Local", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request." },
-  { value: "push", label: "Push", tip: "The lead merges reviewed work and pushes the branch when checks pass." },
+  { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges a dev's work only on your go." },
+  { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request." },
+  { value: "push", label: "Push", icon: "push", color: "attention", tip: "The lead merges reviewed work and pushes the branch when checks pass." },
 ];
 const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repository changes and sensitive actions.";
 const DECISION_PRESETS = [
@@ -4100,7 +4100,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   integrationMenu(t, roles, compact) {
     const current = INTEGRATIONS.find(i => i.value === roles?.lead.integration);
-    const icon = directorIcon(t, "shield", t.working);
+    const icon = directorIcon(t, current?.icon ?? "shield", t[current?.color ?? "muted"]);
     if (!current) return this.actionButton(t, "director-integration", compact ? "" : "Integration",
       this.settingsError || "Loading settings…", null, "ghost", icon);
     const label = `Integration · ${current.label} ▾`;

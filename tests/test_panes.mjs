@@ -71,6 +71,7 @@ function host() {
   const controls = h.controls = {};
   const labels = h.labels = [], clicks = h.clicks = {}, tips = h.tips = {};
   function element(id) {
+    if (typeof id === "string" && id.endsWith(".svg")) (h.icons ??= []).push(id);
     const el = new Proxy({}, { get: (_, method) => (...args) => {
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
         "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover"].includes(method)) (controls[id] ??= {})[method] = args[0];
@@ -2603,6 +2604,24 @@ test("Settings saves Spread load for this project only, and keeps it on reopen",
     assert.equal(h.shared["director.restart"], undefined);
     await popup.close(h.cx);
   }
+});
+
+test("each integration level has its own bar icon", async () => {
+  const h = host();
+  const { view } = await h.main();
+  const drawn = [];
+  for (const level of ["ask", "merge", "push"]) {
+    h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: level } } } });
+    await view.loadSettings();
+    h.icons = [];
+    view.integrationMenu(ui, view.roles(), false);
+    const [icon] = h.icons;
+    drawn.push([icon, h.controls[icon].text_color]);
+    assert.ok(readFileSync(new URL("../" + icon, import.meta.url), "utf8").startsWith("<svg "), icon);
+  }
+  assert.equal(new Set(drawn.map(([icon]) => icon)).size, 3, drawn.join(" "));
+  assert.equal(drawn[0][0], "mods/director/brand/shield.svg");
+  assert.equal(new Set(drawn.map(([, color]) => color)).size, 3, drawn.join(" "));
 });
 
 test("Board and List show slot waits only for ready dev tickets, until exit or a limit change", async () => {

@@ -140,6 +140,7 @@ fields into the current project and reports conflicting edits. A final expected-
   Never ask about pushing or push at Local unless the user requests a push. **Push** (`push`)
   also pushes the tested branch. Decisions apply independently at every level.
   The bar saves immediately through the same guarded write as **Settings → Lead → Integration**.
+  Its button has one icon per level: Ask a shield, Local a merge, Push an upward arrow.
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`.
 - Read integration and decisions only from `projects[<root>].lead` in `state.json`.
