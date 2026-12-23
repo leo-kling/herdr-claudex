@@ -248,8 +248,8 @@ when a dev exits. Neither the hint nor the comment authorizes work.
 ### Spread load across providers
 
 Settings → Devs → **Spread load across providers** writes `projects[<root>].dev.spread_load` in `state.json`.
-Only the boolean `true` enables it. It is off by default, per project only: there is no global or
-`config.json` default. Unticking the box removes the key.
+It is on by default: only the boolean `false` disables it. It is per project only: there is no global or
+`config.json` default. Unticking the box saves `false`, ticking it removes the key.
 
 It applies when `director-dev start` or `run` launches a new dev without `--engine`, `--model`, `--effort`
 or `--account`. The last three belong to one engine, so any of them keeps the default engine.
@@ -257,6 +257,8 @@ or `--account`. The last three belong to one engine, so any of them keeps the de
 - Candidates are the allowed engines that are installed and have full support, plus the default engine.
   It never widens what is allowed. A candidate whose settings do not resolve for the request (for example
   `--mode auto` unsupported or unavailable) is skipped. If none resolves, the default's error is reported.
+- When the default is the only candidate left there is nothing to choose: no usage lookup, no line, the
+  start runs as with the box unticked.
 - Each candidate's **used** value is the highest percent among the windows that
   `director-status --profile <engine> --account <dir|default>` reports for the account that dev would run on.
 - **Score** = used + 10 per live dev on that engine, in every project, on any account. Unknown usage,

@@ -47,19 +47,20 @@ Pass the full slug, even when it begins with dr-. For example, dr-x names the te
 start and run exit 2 for disallowed engines, accounts or unsupported options, including on --dry-run.
 New launches exit 75 when all dev slots are taken. Retry when a dev exits.
 start --dry-run defaults to the current directory when --cwd is omitted. It previews Dev #1 without querying hc
-(with Spread load on, hc is read to count the live devs).
+(when Spread load has a choice to make, hc is read to count the live devs).
 
-Spread load (dev.spread_load: true, per project only) picks the engine of a new dev when --engine, --model,
+Spread load (on unless dev.spread_load is false, per project only) picks the engine of a new dev when --engine, --model,
 --effort and --account are all absent: the allowed, installed full-support engines and the default, the lowest
 plan usage (director-status --profile, unknown = 50) + 10 per live dev on that engine. An engine at 95 % or more
 is skipped unless all are. A tie goes to the default. It never changes accounts.
+With the default engine as the only candidate there is nothing to choose: no usage lookup and no line.
 
 Settings (precedence: permitted flags > state.json projects[<root>] > config.json > defaults), in
 $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
     integration  project lead.integration only. Missing or invalid values mean ask.
     decisions    project lead.decisions only. Unset keys are off after legacy conversion.
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
-    spread_load     state dev.spread_load (per project only), only true enables it.
+    spread_load     state dev.spread_load (per project only), only false disables it.
     engine  state dev.engine > config roles.dev > codex. The default is always allowed. dev.engines lists
             other permitted keys. Without it, "Lead can also be dev" (dev.lead_as_dev,
             on by default) also permits the lead engine (state lead.engine > config roles.lead
@@ -2110,15 +2111,17 @@ class SpreadOption:
 
 
 def spread_options(root: str, cwd: str, mode: str) -> dict[str, SpreadOption]:
-    """With Spread load on, the engines a new dev can run on; {} when off.
+    """The engines a new dev can spread to; {} when off or when only the default could run it.
 
     Looked up before number_lock: auto mode checks and usage lookups can take seconds."""
     settings = DevSettings(root)
-    if settings.dev.get("spread_load") is not True:
+    if settings.dev.get("spread_load") is False:
         return {}
     # A stable order breaks the last tie: the default first, then the full engines.
     keys = [settings.default, *(k for k in FULL_ENGINES if k in settings.allowed and k != settings.default)]
-    options = {}
+    if keys == [settings.default]:
+        return {}
+    resolved = {}
     for key in keys:
         held: list[logging.LogRecord] = []
 
@@ -2135,8 +2138,10 @@ def spread_options(root: str, cwd: str, mode: str) -> dict[str, SpreadOption]:
         finally:
             log.removeFilter(hold)
         if key == settings.default or spec.installed:
-            options[key] = SpreadOption(spec, plan_used(spec), held)
-    return options
+            resolved[key] = spec, held
+    if list(resolved) == [settings.default]:
+        return {}
+    return {key: SpreadOption(spec, plan_used(spec), held) for key, (spec, held) in resolved.items()}
 
 
 def spread_pick(options: dict[str, SpreadOption], devs: list[dict]) -> tuple[str, str]:

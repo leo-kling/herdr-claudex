@@ -453,8 +453,9 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
   account and shows its weekly limit). Other agents Herdr knows have **basic support** (mode and an optional
   command). Gemini CLI is hidden: Antigravity replaces it (add `"engines": {"gemini": {}}` to `config.json` to keep it).
-- **Dev team → Spread load across providers** (off by default) starts each new dev on the allowed agent with the
-  most plan left, unless the lead names an engine. It switches providers, never accounts.
+- **Dev team → Spread load across providers** (on by default) starts each new dev on the allowed agent with the
+  most plan left, unless the lead names an engine. It switches providers, never accounts. With one allowed
+  agent it changes nothing. Untick it to always start on the default.
 - **Dev team → Max concurrent devs** sets one limit across all agents and worktrees of this project.
   Enter a positive whole number or leave it empty for no limit (default). Each live dev holds a slot
   until it exits, even while idle or paused. Lowering the limit keeps current devs running.

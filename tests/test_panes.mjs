@@ -2586,7 +2586,8 @@ test("Settings saves Spread load for this project only, and keeps it on reopen",
   const other = { dev: { max_concurrent: 7 } };
   h.files[state] = JSON.stringify({ projects: { "/project": { dev: { spread_load: "yes" } }, "/other": other } });
   await h.main();
-  for (const [before, after] of [[false, true], [true, false], [false, false]]) {
+  for (const [before, after, saved] of [[true, true, "yes"], [true, false, false], [false, false, false],
+    [false, true, undefined], [true, true, undefined]]) {
     const popup = h.init({ ...space, part: "settings" });
     await h.drain();
     popup.renderSettings(ui);
@@ -2599,8 +2600,7 @@ test("Settings saves Spread load for this project only, and keeps it on reopen",
     assert.ok(!popup.error, popup.error);
     const projects = JSON.parse(h.files[state]).projects;
     assert.deepEqual(projects["/other"], other);
-    if (after) assert.equal(projects["/project"].dev.spread_load, true);
-    else assert.notEqual(projects["/project"].dev.spread_load, true);
+    assert.equal(projects["/project"].dev.spread_load, saved);
     assert.equal(h.shared["director.restart"], undefined);
     await popup.close(h.cx);
   }

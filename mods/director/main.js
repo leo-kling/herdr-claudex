@@ -1196,7 +1196,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     if (!INTEGRATIONS.some(i => i.value === lead.integration)) lead.integration = "ask";
     const dev = { engine: def.dev || "codex", lead_as_dev: true, ...saved.dev };
     if (!dev.max_concurrent) delete dev.max_concurrent;
-    if (dev.spread_load !== true) delete dev.spread_load;
+    if (dev.spread_load !== false) delete dev.spread_load;
     // Herdr's `antigravity` key is the `agy` engine (director-dev reads it the same way); the canonical entry wins.
     dev.engine = engineKey(dev.engine);
     if (Array.isArray(dev.engines)) dev.engines = [...new Set(dev.engines.map(engineKey))];
@@ -5337,8 +5337,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           .child(Input.new(this.devLimitInput).h_full().w_full().text_size(12.5).text_color(t.foreground)))
         .child(note("Across all agents. Leave empty for no limit.")))
       .child(h_flex().items_center().gap(8).flex_wrap()
-        .child(this.devCheckbox(t, "s-dev-spread-load", "Spread load across providers", dev.spread_load === true,
-          value => { dev.spread_load = value || undefined; }))
+        .child(this.devCheckbox(t, "s-dev-spread-load", "Spread load across providers", dev.spread_load !== false,
+          value => { dev.spread_load = value ? undefined : false; }))
         .child(note("Each new dev goes to the allowed agent with the most plan left. Switches providers, never accounts.")))
       .child((stacked ? v_flex() : h_flex().items_start()).gap(12)
         .child(this.agentList(t, dev, stacked))
