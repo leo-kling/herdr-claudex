@@ -389,6 +389,9 @@ they arrive and review finished work.
   still idle, before `ask` has sent its brief). Give a long `--timeout` to
   blocking commands, or loop on `wait` (exit 2 = still working).
 
+Director also lists a status row for each live dev under your terminal (`director.role=activity`). Leave
+those alone and wait for your own `hc` jobs by name: `hc wait --children` would wait on the devs too.
+
 ### Notes for a busy dev
 
 For a correction that can wait until the next milestone, use `director-dev note <slug> "Check empty inputs"`
