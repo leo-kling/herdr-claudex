@@ -22,7 +22,7 @@ DIRECTOR = "https://github.com/" + runpy.run_path(str(BIN / "director-issue"))["
 REPO = r"[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+"
 LABEL = "🤖 Director (AI)"
 STAGES = {"ack": 0, "question": 0, "answer": 1, "fixed": 2}
-MARKER = re.compile(r"<!-- director:issue-reply stage=(ack|question|answer|fixed) -->")
+MARKER = re.compile(r"^<!-- director:issue-reply stage=(ack|question|answer|fixed) -->\s*\Z", re.MULTILINE)
 STATE = "github.json"
 
 
@@ -168,6 +168,13 @@ def completed_at(item):
     return item.get("created_at") or item["updated_at"]  # Created already done.
 
 
+def completed_since_skip(item, skipped):
+    at = completed_at(item)
+    skipped_at = skipped.get("skipped_at", skipped["at"])
+    # Ticket timestamps have second precision. Break ties using the skip snapshot.
+    return at > skipped_at or (at == skipped_at and item["id"] not in skipped.get("done", []))
+
+
 def login_of(item):
     return (item.get("author") or {}).get("login", "ghost")
 
@@ -224,9 +231,10 @@ class Thread:
         return (login_of(item).lower() == self.login.lower()
                 or item["authorAssociation"] in ("OWNER", "MEMBER", "COLLABORATOR"))
 
-    def snapshot(self):
+    def snapshot(self, tickets):
         return dict(marker=self.marker and self.marker["url"], at=self.activity,
-                    comment=self.external and self.external["id"])
+                    comment=self.external and self.external["id"], skipped_at=ticket.now(),
+                    done=[t["id"] for t in tickets if t["status"] == "done"])
 
     def fresh_since(self, skipped):
         if self.edit and self.edit > skipped["at"]:
@@ -238,19 +246,25 @@ class Thread:
 
     def status(self, skipped, tickets, cutoff):
         issue = self.issue
-        if skipped and skipped["marker"] == self.snapshot()["marker"]:
+        if skipped and skipped["marker"] != (self.marker and self.marker["url"]):
+            skipped = None
+        if skipped:
             if self.fresh_since(skipped):
                 return "followup", "New activity since skip"
-            return "skipped", "No new activity since skip"
-        if self.marker and self.fresh:
+        elif self.marker and self.fresh:
             return "followup", "New activity since reply"
         active = [t for t in tickets if t["status"] != "canceled"]
         if active and all(t["status"] == "done" for t in active):
-            if not self.resolved or self.resolved < max(map(completed_at, active)):
+            # A resolution covers existing tickets even if they are marked done later.
+            unannounced = not self.resolved or any(t["created_at"] > self.resolved for t in active)
+            if unannounced and (not skipped or any(completed_since_skip(t, skipped) for t in active)):
                 return "announce", "All linked tickets done"
         if (issue["state"] == "CLOSED" and issue["stateReason"] == "COMPLETED"
-                and issue["closedAt"] >= cutoff and not self.maintainer(issue) and not self.maintainer_spoke):
+                and issue["closedAt"] >= cutoff and not self.maintainer(issue) and not self.maintainer_spoke
+                and (not skipped or issue["closedAt"] > skipped.get("skipped_at", skipped["at"]))):
             return "announce", "Completed without a maintainer comment"
+        if skipped:
+            return "skipped", "No new activity since skip"
         if (issue["state"] == "OPEN" and not self.marker
                 and not (self.last_human and self.maintainer(self.last_human))):
             return "new", "No maintainer reply to latest activity"
@@ -297,7 +311,7 @@ def locked(root):
         os.close(fd)
 
 
-def skips(root, item=None):
+def skips(root, item=None, tickets=()):
     meta = ticket.Folder.metadata(root, create=item is not None)
     if not meta:
         return {}
@@ -307,7 +321,7 @@ def skips(root, item=None):
         if not isinstance(entries, dict):
             raise ValueError(f"Invalid {STATE}")
         if item:
-            entries[item.issue["url"].lower()] = item.snapshot()
+            entries[item.issue["url"].lower()] = item.snapshot(tickets)
             meta.write(STATE, json.dumps(entries, indent=2) + "\n")
         return entries
 
@@ -438,7 +452,7 @@ def main():
         if args.cmd == "show":
             show(item, item.summary(entries, linked, cutoff), args.json)
         elif args.cmd == "skip":
-            skips(root, item)
+            skips(root, item, linked_tickets(repo, root).get(number, []))
             print("Skipped " + clean(item.issue["url"]))
         else:
             reply(args, repo, item, data)

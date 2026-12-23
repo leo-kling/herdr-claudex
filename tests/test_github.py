@@ -214,8 +214,24 @@ def test_show_url_overrides_repository_and_sanitizes_text(app):
     assert not (app.project / "bad").exists()
 
 
+@pytest.mark.parametrize("stage", ["answer", "fixed"])
+def test_only_tickets_created_after_resolution_need_another_announcement(app, stage):
+    app.set(issue(1, comment("viewer", stage=stage, days=6)))
+    app.run("add", "Original", "--detail", URL + "1", tool="ticket")
+    path = app.state.with_name("tickets.json")
+    data = json.loads(path.read_text())
+    data["tickets"][0].update(created_at=stamp(10), updated_at=stamp(10))
+    path.write_text(json.dumps(data))
+    app.run("set", "T-1", "--status", "done", tool="ticket")
+    assert app.rows("--all")[1]["status"] == "waiting"
+    app.run("add", "Later", "--detail", URL + "1", tool="ticket")
+    assert app.rows("--all")[1]["status"] == "waiting"
+    app.run("set", "T-2", "--status", "done", tool="ticket")
+    assert app.rows()[1]["status"] == "announce"
+
+
 def test_linked_tickets_done_history_canceled_and_later_answer(app):
-    app.set(issue(1, comment("viewer", stage="answer", days=6)), issue(11), issue(2), issue(3),
+    app.set(issue(1, comment("viewer", stage="answer", days=11)), issue(11), issue(2), issue(3),
             issue(4, comment("team", "OWNER", "fixed", days=1)))
     app.run("add", "Work", "--detail", URL + "11", tool="ticket")
     app.run("add", "More", "--detail", URL + "2", tool="ticket")
@@ -231,6 +247,32 @@ def test_linked_tickets_done_history_canceled_and_later_answer(app):
     assert rows[1]["tickets"] == [dict(id="T-3", status="canceled"), dict(id="T-4", status="done")]
     assert {n: r["status"] for n, r in rows.items()} == {
         1: "announce", 11: "new", 2: "new", 3: "new", 4: "waiting"}
+
+
+def test_skip_after_ack_only_suppresses_announcements_already_due(app):
+    ack = comment("viewer", stage="ack", days=5)
+    thanks = dict(comment(days=4), body="Thanks!")
+    app.set(issue(1, ack, thanks))
+    app.run("add", "Work", "--detail", URL + "1", tool="ticket")
+    app.run("skip", "1")
+    assert app.rows("--all")[1]["status"] == "skipped"
+    app.run("set", "T-1", "--status", "done", tool="ticket")
+    assert app.rows("--all")[1]["status"] == "announce"
+    app.run("skip", "1")
+    assert app.rows("--all")[1]["status"] == "skipped"
+    app.set(issue(1, ack, thanks, comment(days=1)))
+    assert app.rows()[1]["status"] == "followup"
+
+
+def test_skip_before_completed_closure_allows_announcement(app):
+    app.run("skip", "1")
+    skips = json.loads(app.state.read_text())
+    skips[URL + "1"]["skipped_at"] = stamp(2)
+    app.state.write_text(json.dumps(skips))
+    app.set(issue(1, closed=1))
+    assert app.rows("--all")[1]["status"] == "announce"
+    app.run("skip", "1")
+    assert app.rows("--all")[1]["status"] == "skipped"
 
 
 def test_skip_shared_across_worktrees_until_fresh_activity(app):
@@ -272,6 +314,14 @@ def test_skip_refuses_symlinks(app):
     app.state.parent.symlink_to(app.home)
     app.run("skip", "1", code=1)
     assert not (app.home / "github.json").exists()
+
+
+def test_only_a_trailing_marker_line_counts(app):
+    token = marker("fixed")
+    bodies = [f"> {token}", f"Example: {token}", f"{token}\nMore text", f"Reply\r\n{token} \t\r\n"]
+    app.set(issue(1, *(dict(comment("team", "MEMBER"), body=body) for body in bodies)))
+    row = json.loads(app.run("show", "1", "--json").stdout)
+    assert [c["stage"] for c in row["comments"]] == [None, None, None, "fixed"]
 
 
 def test_exact_dry_run_and_question_labels(app):
