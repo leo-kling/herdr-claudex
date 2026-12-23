@@ -434,7 +434,7 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
 - **Settings**: **Save** keeps the lead running; **Save and restart lead** restarts it once it has been idle for
   1.5 s, resuming its conversation (`claude --resume` / `codex resume`) when the engine and account folder are
   unchanged, else starting a new one. Devs take new settings at their next start.
-- **Director layout** in Settings starts off. Choose **Turn on**, check the active layout’s name and
+- **Director icon in tabs** in Settings starts off. Choose **Turn on**, check the active layout’s name and
   **Confirm switch** to use a copy across the window. It keeps your options and clicks and adds the D
   to Director and Board tabs, including overflow, and Director pane strips. **Tabs only** keeps a
   customised pane header. An incompatible tab renderer blocks the switch. This change is independent
@@ -446,7 +446,7 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   the sizes automatically once the window settles. Dragging pane borders leaves your adjustments in place.
 - **Board** opens the Kanban in its own Herdr tab in the same space. Click again to select that tab.
   It follows the same project as the side panel, waiting for you to save or cancel any open edit before switching.
-  Closing Board leaves the Director layout intact.
+  Closing Board leaves the Director icon layout intact.
 - **Side panel → Files**: click a worktree chip to show that worktree. Files remembers the selection per folder
   and checks it against the next successful Git worktree listing. Click a file to open it in the editor.
   **All** shows the tree immediately. As Git reports ignored files and folders, their names and folder

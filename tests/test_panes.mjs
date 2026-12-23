@@ -4251,7 +4251,7 @@ test("Brief composer clears drafts and drops pending messages when the lead chan
   assert.deepEqual(h.keys, []);
 });
 
-test("Director layout asks before cloning, cancels cleanly and offers refresh or disable", async () => {
+test("Director icon in tabs asks before cloning, cancels cleanly and offers refresh or disable", async () => {
   const h = host(), actions = [];
   let missing = false;
   h.exec = async (_, args) => {
@@ -4268,7 +4268,7 @@ test("Director layout asks before cloning, cancels cleanly and offers refresh or
   await h.drain();
   const render = () => { h.labels.length = 0; popup.renderSettings(ui); return h.labels.join("\n"); };
   const click = id => h.clicks[id]({}, h.cx);
-  assert.match(render(), /Adds the Director mark to Herdr tabs and pane headers/);
+  assert.match(render(), /shows the Director logo on its tab and pane headers/);
   click("s-layout");
   assert.match(render(), /Confirm switch/);
   assert.match(render(), /copy of your current layout “studio”.*Turn off to restore it/);

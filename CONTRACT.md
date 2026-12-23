@@ -931,7 +931,7 @@ restarts. Writers flock the project inbox directory across read, change and atom
 
 ## Director tabs and panes
 
-### Optional Director layout
+### Optional Director icon in tabs (a copied layout)
 
 The window-wide option is off without `data/director/layout.json`. Settings invokes `mods/director/layout.py`
 with the window’s app home. Confirmation names the active layout. Director checks that name again,

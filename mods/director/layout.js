@@ -58,7 +58,7 @@ async function request(action, source) {
   const args = [home + "/mods/director/layout.py", home, action];
   if (source) args.push(source);
   const r = await exec("python3", args, { timeout: 240000 });
-  if (r.code !== 0) throw new Error(r.stderr?.trim() || "Could not verify the Director layout.");
+  if (r.code !== 0) throw new Error(r.stderr?.trim() || "Could not verify the Director icon layout.");
   return JSON.parse(r.stdout);
 }
 
@@ -91,7 +91,7 @@ export function syncTabs(cx, all) {
     if (!warned) {
       warned = true;
       const state = await request("status").catch(() => null);
-      if (state?.stale) notify({ title: "Director layout is out of date", level: "warning",
+      if (state?.stale) notify({ title: "Director icon in tabs is out of date", level: "warning",
         body: "Open Director Settings to refresh it or turn it off." });
     }
   });
@@ -111,7 +111,7 @@ export function layoutAction(view, cx, action) {
         const current = await request("status").catch(() => null);
         if (current?.missing) view.chrome = current;
       }
-      if (action !== "status") notify({ title: "Director layout", body: e.message, level: "warning" });
+      if (action !== "status") notify({ title: "Director icon in tabs", body: e.message, level: "warning" });
     }
     if (!view.closed) cx.notify();
   }, { owner: null });

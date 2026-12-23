@@ -19,8 +19,8 @@ MODS = {
     "tabs": "210e70ff63570c2ca0ec9c1064b02534533c5af8d2c6bfd88e0fc58a37b51bff",
     "pane": "48d90956538fdb799ec7c5cc3e895219f512c4a535211619e52fa6df60dc49a3",
 }
-UNSUPPORTED = "Unrecognized Herdr version or files. Director layout requires Herdr 0.1.21."
-NO_TABS = "Cannot turn on Director layout. This tab renderer is missing, customised or unsupported."
+UNSUPPORTED = "Unrecognized Herdr version or files. Director icon in tabs requires Herdr 0.1.21."
+NO_TABS = "Cannot turn on Director icon in tabs. This tab renderer is missing, customised or unsupported."
 MISSING = "The original layout was deleted. Choose Turn off to main in Director Settings."
 EDITED = "The Director copy has changes. It was kept. Switch layouts in Herdr and review your copy."
 HELPERS = ("layout.js", "accent.js")

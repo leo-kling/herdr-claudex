@@ -5429,15 +5429,15 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const layout = this.chrome || { busy: true };
     const layoutLabel = layout.confirm ? "Confirm switch" : layout.enabled ? "Refresh" : "Turn on";
     const source = `“${layout.source}”`;
-    const effect = "Adds the Director mark to Herdr tabs and pane headers.";
+    const effect = "Cosmetic only: shows the Director logo on its tab and pane headers instead of the agent icon.";
     const detail = layout.missing ? `Your original layout ${source} was deleted. Turn off to switch to Herdr’s main layout.`
       : layout.message || (layout.busy ? "Checking Herdr layout…"
-        : !layout.enabled ? `${effect} Herdr switches all spaces to a copy of your current layout ${source}. Turn off to restore it.`
+        : !layout.enabled ? `${effect} To do it, Herdr switches all spaces to a copy of your current layout ${source}. Turn off to restore it.`
         : !layout.selected ? `Another layout is active. Turn off to remove the unused copy of ${source} without switching layouts.`
         : layout.confirm ? `${effect} Herdr switches all spaces to a fresh copy of your original layout ${source}. Turn off to restore it.`
         : `${effect} ${layout.stale ? "The copy is out of date. " : ""}Refresh to copy changes from ${source}. Turn off to restore the original.`);
     const layoutRow = h_flex().flex_wrap().gap(8).items_center()
-      .child(div().child("Director layout"))
+      .child(div().child("Director icon in tabs"))
       .child(div().flex_1().min_w(210).child(note(detail))
         .when(layout.tabsOnly, el => el.child(note("Tabs only: your pane header is customised."))))
       .when(!layout.busy && !layout.missing && (layout.enabled ? layout.selected : !layout.message), el =>
@@ -5446,7 +5446,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           else { layout.confirm = true; layout.message = null; cx.notify(); }
         })))
       .when(layout.enabled || layout.confirm, el => el.child(this.actionButton(t, "s-layout-off",
-        layout.confirm ? "Cancel" : layout.missing ? "Turn off to main" : "Turn off", "Director layout", cx => {
+        layout.confirm ? "Cancel" : layout.missing ? "Turn off to main" : "Turn off", "Director icon in tabs", cx => {
           if (layout.confirm) { layout.confirm = false; cx.notify(); }
           else layoutAction(this, cx, layout.missing ? "disable-main" : "disable");
         })));

@@ -399,7 +399,7 @@ to resume it with the same engine and account. A failed resume starts a new conv
 ### Settings
 
 Open **Settings** directly in the bar, from **⋯** or the ⚙ in the lead header. Agent settings and
-[Auto issue](#auto-issue) apply to the current project. **Accent color** and **Director layout** apply to all projects.
+[Auto issue](#auto-issue) apply to the current project. **Accent color** and **Director icon in tabs** apply to all projects.
 
 **Project tag** adds a **Work** or **Personal** label to the project bar. Choose **None** (the default)
 to hide it. Save stores the label locally for this project and its Git worktrees. It has no effect on
@@ -416,7 +416,8 @@ entry keeps the last valid color. Director remembers your choice across restarts
 displayed shades for light and dark themes. Choose **Default** to restore orange. Engine and status
 colors stay the same.
 
-**Director layout** adds the Director mark to Herdr tabs, the overflow list and pane headers.
+**Director icon in tabs** is cosmetic: it shows the Director logo on Herdr tabs, the overflow list and pane
+headers instead of the agent icon.
 Herdr switches all spaces to a copy of your current layout, including its options and clicks.
 Choose **Turn on**, check the name of your current layout, then **Confirm switch**. **Turn off**
 restores the original. If it was deleted, choose **Turn off to main**. If another layout is active,
