@@ -838,7 +838,9 @@ engine, working directory and launch settings.
   expected status and unchanged ticket revision. Ticket write errors preserve the turn exit code.
 - Keep the input, `--log` and `--expect` paths distinct. Outputs must be regular files without symlinks
   in their paths or extra hard links. Replace logs atomically from a private file after a successful,
-  nonempty history read. Stage an existing report beside the original before sending. Restore it on
+  nonempty history read, which may take up to 30 s. During `ask`, `run`, `reply` and `wait`, a log that
+  cannot be saved is left unchanged with a warning and the turn keeps its exit code. `stop --log`
+  fails instead and keeps the dev. Stage an existing report beside the original before sending. Restore it on
   failed delivery unless a concurrent writer has taken the path. On a failed turn, keep the previous
   report under the reported `.director-previous-*` name so `wait` cannot accept stale output.
 

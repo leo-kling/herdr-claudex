@@ -2381,13 +2381,41 @@ def test_private_atomic_log(fake, tmp_path, kind, monkeypatch):
         path = Path(brief)
     if kind == "write":
         monkeypatch.setattr(cd.os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError()))
-    assert cd.main(["ask", "x", "--file", brief, "--log", str(path)]) == (0 if kind == "ok" else 1)
+    # A history that cannot be read or written only warns; an unsafe --log path is refused before sending.
+    assert cd.main(["ask", "x", "--file", brief, "--log", str(path)]) == (1 if kind in ("parent", "link", "input") else 0)
     assert not list(folder.glob(".director-log-*"))
     assert Path(brief).read_text() == "# Task\ndo it\n"
     if kind == "ok":
         assert target.read_text() == hc.screen and target.stat().st_mode & 0o777 == 0o600
     else:
         assert target.read_text() == "previous"
+
+
+def test_slow_history_read_keeps_a_successful_run(fake, settings, tmp_path, monkeypatch, caplog):
+    """The long history read gets its own timeout. When even that is not enough, the run still succeeds."""
+    hc = fake([None, ("idle", 0), ("idle", 0), ("done", 1)])
+    run, waits = cd.subprocess.run, []
+
+    def slow(argv, **kwargs):
+        if argv[:2] == ["hc", "read"] and str(cd.HISTORY_LINES) in argv:
+            waits.append(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(cd.subprocess, "run", slow)
+    history = tmp_path / "history"
+    history.write_text("previous")
+    args = ["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path), "--log", str(history)]
+    assert cd.main(args) == 0
+    assert waits == [cd.HISTORY_TIMEOUT_S] and waits[0] > 2
+    assert "Log unchanged: hc read timed out" in caplog.text and history.read_text() == "previous"
+    assert hc.sent("rm")
+    # An explicit stop would lose the history it was asked to save: it fails and keeps the dev.
+    hc.calls.clear()
+    hc.states = [("idle", 1)]
+    monkeypatch.setattr(cd, "project_root", lambda cwd: str(tmp_path))
+    assert cd.main(["stop", "x", "--log", str(history)]) == 1
+    assert not hc.sent("kill") and not hc.sent("rm") and history.read_text() == "previous"
 
 
 def test_concurrent_creator_cannot_take_launch(fake, settings, tmp_path, monkeypatch):

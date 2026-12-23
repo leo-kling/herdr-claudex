@@ -153,6 +153,7 @@ SEND_TIMEOUT_S = 5.0  # hc send waits for the agent's screen to settle: one atte
 SEND_CHECK_WAITS = (2.0, 3.0, 3.0)  # after each timed-out send, the pause before checking whether it landed
 SEND_TAIL_LINES = 12  # the bottom of the screen, where an agent's prompt shows pasted text
 HISTORY_LINES = 20000  # history kept by --log
+HISTORY_TIMEOUT_S = 30.0  # reading that much history is far slower than other hc calls
 FULL_ENGINES = {"codex": "Codex", "claude": "Claude Code", "agy": "Antigravity"}
 LEAD_ENGINES = ("codex", "claude")  # engines that can lead, and the ones with account folders
 ENGINE_ALIASES = {"antigravity": "agy"}  # Herdr's catalog key for the Antigravity CLI
@@ -1176,7 +1177,7 @@ def save_log(term: str, path: str | None) -> None:
     """Replace a log only when hc returned a usable history and the private write succeeded."""
     if not path:
         return
-    res = hc_call("read", term, "--lines", str(HISTORY_LINES))
+    res = hc_call("read", term, "--lines", str(HISTORY_LINES), timeout=HISTORY_TIMEOUT_S)
     if res.returncode or not res.stdout:
         raise RuntimeError(f"hc read failed for {term}, log unchanged")
     with output_file(path) as (parent, name, _):
@@ -1191,6 +1192,14 @@ def save_log(term: str, path: str | None) -> None:
                 os.unlink(tmp, dir_fd=parent)
             except FileNotFoundError:
                 pass
+
+
+def keep_log(term: str, path: str | None) -> None:
+    """save_log around a turn: failing to save the history must not change the turn's outcome."""
+    try:
+        save_log(term, path)
+    except (RuntimeError, OSError, ValueError) as exc:
+        log.warning("Log unchanged: %s", exc)
 
 
 def dispatch_turn(expect: str, send: Callable[[], None], finish: Callable[[], int]) -> int:
@@ -1302,7 +1311,7 @@ def send_line(term: str, text: str, force: bool = False, seen: dict | None = Non
 def stuck(dev: DevTerminal, st: str, log_path: str) -> int:
     """Report a blocked / errored dev with its last screen lines on stderr: exit 3."""
     term = dev.address
-    save_log(term, log_path)
+    keep_log(term, log_path)
     what = "blocked (asking something)" if st == "blocked" else "in error"
     log.error("%s is %s. Its screen:\n%s\nAnswer with: director-dev reply %s <text> | --keys KEY...",
               dev.display(), what, screen(term), dev.name)
@@ -2314,14 +2323,14 @@ def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: st
                            or time.monotonic() - began > QUIET_S):
             break
         if time.monotonic() - began > timeout:
-            save_log(term, log_path)
+            keep_log(term, log_path)
             if st == "starting":
                 log.error("%s has reported no agent status after %ss", dev.display(), timeout)
             else:
                 log.error("%s still working after %ss", dev.display(), timeout)
             return 2
     observe_turn(dev, info)
-    save_log(term, log_path)
+    keep_log(term, log_path)
     log.info("%s finished in %ds", dev.display(), time.monotonic() - began)
     return 0
 
@@ -2512,7 +2521,7 @@ def wait(name: str, expect: str = "", log_path: str = "", timeout: float = 3600)
     if st in STUCK:
         return stuck(dev, st, log_path)
     if st in IDLE:
-        save_log(term, log_path)
+        keep_log(term, log_path)
         return finish_turn(dev, 0, expect)
     code = await_turn(dev, None, timeout, log_path)
     return finish_turn(dev, code, expect)
