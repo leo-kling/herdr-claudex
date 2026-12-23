@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.74] - 2026-12-23
+
+- Say that the Director layout option only adds the Director icon (66d6d77)
+
 ## [0.1.73] - 2026-12-23
 
 - Retry the project check while an install holds the lock (d693fd3)
