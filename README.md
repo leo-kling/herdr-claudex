@@ -441,11 +441,14 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   Codex), or focus it and use the arrow keys. Home selects **Default** and End selects the highest level.
   Switching models keeps a supported level and resets an incompatible one. A saved model stays selected
   if it disappears. Hover over the **Model · effort** tag in a lead or dev header to see each value’s source.
-- Claude Code and Codex use their local catalogs. Antigravity runs `agy models` again, which contacts Google.
+- Claude Code and Codex use their local catalogs. When a Claude alias like `opus` points to a specific
+  version, Settings lists the alias and hides the matching full ID. If you saved that ID for the role
+  or pinned it in `config.json`, it also appears as **(fixed version)**. Other versions stay available.
+- Antigravity runs `agy models` again, which contacts Google.
   Antigravity lists each model once. Choosing a level selects its matching variant. When the CLI offers
   only variants, **Default** on the slider restores both the engine’s model and its effort.
-  The note below **Model** tells you when Director is using fallback choices. To pin IDs after **Default**,
-  add them to `models` in `config.json`. Director keeps the rest of the catalog visible.
+- The note below **Model** tells you when Director is using fallback choices. To pin IDs after **Default**,
+  add them to `models` in `config.json`.
 - **Tech lead → Wake on events** is on by default for each project. Each wake can use your agent plan.
   Untick it and click **Save** to suspend automatic reminders without restarting the lead.
 - **Branches** and **Open PR/MR**, under the Integration levels, are for projects whose base branch only

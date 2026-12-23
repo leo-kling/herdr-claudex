@@ -1465,10 +1465,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const choices = [{ value: "", label: defaultChoice(defaults.model), tip: "Use the engine default" }];
     for (const value of picker.ids) {
       const m = picker.rows.get(value);
-      const label = validText(m?.label) ? m.label : value;
+      const name = validText(m?.label) ? m.label : value;
+      const label = m?.target ? `${value} · ${name}` : picker.fixedIds.has(value) ? `${name} (fixed version)` : name;
       const tip = m?.variants ? m.efforts.join(" · ") : m?.target || value;
-      choices.push({ value, label: m?.target ? `${value} · ${label}` : label,
-        tip: pinned.includes(value) ? `${tip} · config.json` : tip });
+      choices.push({ value, label, tip: pinned.includes(value) ? `${tip} · config.json` : tip });
     }
     return this.settingsSelect(t, role, "model", { model: picker.current }, choices, picker.chooseModel);
   }
@@ -5361,7 +5361,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const defaults = accountDefaults(cx, engine, account);
       const catalog = this.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
       const pinned = (this.config.models?.[engine] || []).filter(validText);
-      const picker = modelPicker(engine, R, catalog, defaults, pinned);
+      // Keep the saved version available if the user tries another model before saving.
+      const savedId = role === "dev" ? this.draftBase?.dev.agents[engine]?.model
+        : this.draftBase?.lead.engine === engine ? this.draftBase.lead.model : "";
+      const picker = modelPicker(engine, R, catalog, defaults, pinned, savedId);
       const { selected, levels, level, fallback, chooseEffort } = picker;
       const reset = selected?.variants && !selected.bare ? "Use the default Antigravity model and effort" : "Use the engine default";
       panel

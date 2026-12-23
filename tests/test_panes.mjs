@@ -4392,6 +4392,68 @@ test("lead and dev sliders follow each model's order and keep only supported cho
   assert.ok(h.labels.includes("Not adjustable"));
 });
 
+test("Claude hides only alias targets and still uses a hidden default's own effort settings", () => {
+  const full = { id: "claude-opus-5-6", label: "Opus 5.6", efforts: ["low", "high"], default_effort: "high" };
+  const alias = { ...full, id: "opus", target: full.id, default_effort: "low" };
+  const older = { id: "claude-opus-5-5", label: "Opus 5.5" };
+  const catalog = { models: [full, alias, older], efforts: ["fallback"] };
+  const draft = { model: "", effort: "" };
+  const picker = () => terms.modelPicker("claude", draft, catalog, { modelId: full.id }, []);
+  assert.deepEqual([...picker().ids], ["opus", older.id]);
+  assert.equal(picker().current, "");
+  assert.deepEqual(picker().levels, ["low", "high"]);
+  assert.equal(picker().fallback, "high");
+  picker().chooseEffort("high");
+  assert.deepEqual(draft, { model: "", effort: "high" });
+  picker().chooseModel("opus");
+  assert.equal(picker().fallback, "low");
+  picker().chooseModel("");
+  assert.deepEqual(draft, { model: "", effort: "high" });
+  catalog.models = [full, older];
+  assert.deepEqual([...picker().ids], [full.id, older.id]);
+});
+
+test("Claude marks saved and pinned versions as fixed and keeps saved choices local to each role", async () => {
+  const h = host();
+  const saved = "claude-opus-5-6", pin = "claude-sonnet-5-6";
+  h.engines = [{ key: "claude", name: "Claude", installed: true, allowed: true, default: true }];
+  h.files[config] = JSON.stringify({ models: { claude: [pin] } });
+  h.files[state] = JSON.stringify({ projects: { "/project": {
+    lead: { engine: "claude", model: saved }, dev: { engine: "claude" },
+  } } });
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  h.exec = (_, args) => args[1] !== "models" ? { code: 1 } : { code: 0, stdout: JSON.stringify({
+    source: "claude", efforts: ["low", "high"], models: [
+      { id: "opus", target: saved, label: "Opus 5.6" },
+      { id: "sonnet", target: pin, label: "Sonnet 5.6" },
+      { id: saved, label: "Opus 5.6" }, { id: pin, label: "Sonnet 5.6" },
+    ],
+  }) };
+  const render = () => { h.labels.length = 0; popup.render(h.cx); };
+  const click = id => { h.clicks[id]({}, h.cx); render(); };
+  render();
+  await h.drain();
+  click("s-lead-model-trigger");
+  assert.ok(h.labels.includes("opus · Opus 5.6"));
+  assert.ok(h.labels.includes("Opus 5.6 (fixed version)"));
+  assert.ok(h.labels.includes("Sonnet 5.6 (fixed version)"));
+  assert.equal(h.tips["s-lead-model-1"], `Sonnet 5.6 (fixed version) · ${pin} · config.json`);
+  assert.equal(h.controls["s-lead-model-4"].aria_selected, true);
+  click("s-lead-model-2");
+  assert.equal(popup.draft.lead.model, "opus");
+  click("s-lead-model-trigger");
+  assert.ok(h.labels.includes("Opus 5.6 (fixed version)"));
+  click("s-lead-model-4");
+  click("s-dev-model-trigger");
+  assert.equal(h.controls["s-dev-model-4"], undefined);
+  click("s-dev-model-1");
+  await popup.saveRoles(popup.draft);
+  const project = JSON.parse(h.files[state]).projects["/project"];
+  assert.equal(project.lead.model, saved);
+  assert.equal(project.dev.agents.claude.model, pin);
+});
+
 test("Antigravity matches stems and labels, preserves plain IDs and never invents a model", () => {
   const catalog = { efforts: ["none", "low", "high", "xhigh"], models: [
     { id: "a-xhigh", label: "A (XHigh)" }, { id: "a-low", label: "A (Low)" },

@@ -1727,6 +1727,9 @@ asynchronously on open and on engine or effective account changes.
   `catalog.config.models`, alias targets, runtime metadata and the effort vocabulary. A companion
   with the same fetch timestamp can supply missing details. Extra options come from
   `additionalModelOptionsCache` in the account's `.claude.json` (also `~/.claude.json` for the default).
+  Settings hides a full ID targeted by an alias in the same list unless the role has that ID saved
+  or selected, or `config.json` pins it. In those cases the label includes `(fixed version)`.
+  The command still returns both rows. **Default** uses the exact ID's capabilities even when hidden.
   Without a catalog, Settings offers family aliases. Session labels and window sizes take precedence
   over catalog metadata for both engines.
 - Antigravity uses the rows of `agy models` ("id<TAB>label"), cached a day in

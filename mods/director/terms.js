@@ -42,7 +42,7 @@ function groupVariants(rows, order, defaultId, pinned) {
 }
 
 // Settings reads a projection of the draft. Only an explicit choice writes back to it.
-export function modelPicker(engine, draft, catalog, defaults, pinned) {
+export function modelPicker(engine, draft, catalog, defaults, pinned, savedId) {
   const agy = engine === "agy", rows = new Map(catalog.models.map(m => [m.id, m]));
   // The defaults lookup can precede the first agy catalog refresh and only know a label.
   const defaultId = agy && !rows.has(defaults.modelId)
@@ -50,6 +50,15 @@ export function modelPicker(engine, draft, catalog, defaults, pinned) {
   if (agy) groupVariants(rows, catalog.efforts, defaultId, pinned);
   const menuId = id => rows.get(id)?.id || id;
   const ids = new Set([...pinned, ...rows.keys(), draft.model].filter(Boolean).map(menuId));
+  // Hide only menu entries. Default still needs the exact model's effort and permission settings.
+  const fixedIds = new Set();
+  if (engine === "claude") {
+    for (const { target } of rows.values()) {
+      if (!target || rows.get(target)?.target) continue;
+      if (target === draft.model || target === savedId || pinned.includes(target)) fixedIds.add(target);
+      else ids.delete(target);
+    }
+  }
   const current = menuId(draft.model);
   const selected = rows.get(draft.model || defaultId);
   const levelsFor = row => Array.isArray(row?.efforts) ? row.efforts : catalog.efforts;
@@ -80,7 +89,7 @@ export function modelPicker(engine, draft, catalog, defaults, pinned) {
     draft.model = value ? selected.variants.get(value) : draft.model && selected.bare;
     draft.effort = "";
   }
-  return { rows, ids, current, selected, levels, level, fallback, chooseModel, chooseEffort };
+  return { rows, ids, fixedIds, current, selected, levels, level, fallback, chooseModel, chooseEffort };
 }
 
 // Claude Code permission modes (`permissionMode` in its transcript): [label, tooltip].
