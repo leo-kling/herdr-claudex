@@ -29,6 +29,37 @@ def reports(capsys, messages, states):
         f"\033]7501;state={state}:app=director\007" for state in states.split())
 
 
+def test_working_lead_never_gets_a_second_row(capsys):
+    reports(capsys, [
+        {"terminals": [lead(state="working")]},
+        event("t1", "status", status={"state": "idle"}),
+        event("t1", "status", status={"state": "working"}),
+        event("t1", "status", status={"state": "working"}, records={"shell": {"state": "working"}}),
+        event("t2", "created", **dict(terminal("t2", None), parent="t1")),
+        event("t3", "created", **dev("t3")),
+    ], "clear")
+
+
+def test_feed_yields_to_lead_and_resumes_for_unfinished_work(capsys):
+    for worker in (dev("t2"), dict(terminal("t2", None), parent="t1")):
+        reports(capsys, [
+            {"terminals": [lead(), worker]},
+            event("t1", "status", status={"state": "working"}),
+            event("t1", "status", status={"state": "done"}),
+            event("t2", "finished"),
+        ], "working clear working clear")
+
+
+def test_only_the_local_lead_in_this_tab_suppresses_project_work(capsys):
+    reports(capsys, [
+        {"terminals": [lead(state="working"), dev("t2"),
+                       dict(lead("other", "working"), address="t3"),
+                       dict(lead(state="working"), address="remote/t4")]},
+        event("t1", "finished"),
+        event("t2", "finished"),
+    ], "clear working clear")
+
+
 def test_overlapping_devs_only_clear_after_last_worker(capsys):
     reports(capsys, [
         {"terminals": [lead(), dev("t2"), dev("t3", "idle"), dev("t4", "blocked")]},
@@ -38,7 +69,7 @@ def test_overlapping_devs_only_clear_after_last_worker(capsys):
         event("t3", "removed"),
         event("t5", "created", **dev("t5")),
         event("t5", "status", status={"state": "blocked"}),
-    ], "working idle working idle")
+    ], "working clear working clear")
 
 
 def test_only_live_local_project_work_and_follow_the_lead(capsys):
@@ -51,7 +82,7 @@ def test_only_live_local_project_work_and_follow_the_lead(capsys):
         event("t3", "status", status={"state": "working"}),
         {"terminals": [lead(), dev("t8")]},
         {"terminals": []},
-    ], "idle working idle working idle")
+    ], "clear working clear working clear")
 
 
 def test_background_work_can_outlast_the_lead_turn(capsys):
@@ -66,7 +97,7 @@ def test_background_work_can_outlast_the_lead_turn(capsys):
         event("t3", "status", status={"state": "working"}),
         event("t3", "removed"),
         event("t4", "created", **dict(dev("t4", project="/elsewhere"), parent="t1")),
-    ], "idle working idle working idle working idle")
+    ], "clear working clear working clear working clear")
 
 
 def test_split_marker_before_labels_and_anonymous_commands(capsys):
@@ -74,7 +105,9 @@ def test_split_marker_before_labels_and_anonymous_commands(capsys):
     reports(capsys, [
         {"terminals": [split, dict(terminal("t2", None), parent="t1")]},
         event("t2", "status", reported=True, status=None),
+        event("t3", "created", **dev("t3")),
         event("t1", "status", status={"state": "working"}),
         event("t1", "labels", labels={"herdr.tab": "elsewhere"}),
         event("t1", "labels", labels={"herdr.tab": "tab", "director.role": "dev"}),
-    ], "working idle working idle")
+        event("t3", "finished"),
+    ], "working clear working clear working clear")

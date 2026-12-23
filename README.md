@@ -153,11 +153,13 @@ magnifying glass for **Inspector**.
 Director follows the project the lead works on. When the lead creates a ticket or starts a dev in another
 Git repository, the bar, devs, the side panel and Settings switch to that repository.
 
-**Sidebar activity.** The Dev team pane reports as **Director** in Herdr’s agent list. It keeps the
-space working while a project dev works, even with its terminal hidden. It also tracks work the lead
-reports in the background and commands it starts through `hc`. A detached job that the engine and
-Herdr cannot see has no activity signal. Herdr gives blocked agents and unseen completions priority
-over working agents. Each sidebar chooses how to display that status.
+**Sidebar activity.** While the lead reports **Working**, Herdr’s Agents list shows one row for it.
+If work continues after the lead’s turn, the Dev team pane appears as **Director** to keep the space
+working. It tracks the lead’s reported background tasks, commands the lead runs through `hc` and
+project devs, even with their terminals hidden. The Director row disappears when that work ends or
+the lead starts another turn. Detached jobs that neither the engine nor Herdr can see have no activity
+signal. Herdr gives blocked agents and unseen completions priority over working agents. Each sidebar
+chooses how to display that status.
 
 After an update, Director refreshes an older Dev team monitor or blank feed automatically when the
 tab is visible and setup and lead restarts have finished. The lead and devs keep running in place.

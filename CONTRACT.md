@@ -872,18 +872,21 @@ monitor had no fingerprint. For that version Director reconstructs the command f
 Before splitting and again before closing the old feed, Director checks its pinned identity and
 requires `hc get` to show the same launch and foreground argv, with the terminal PID in front.
 It saves the replacement marker before requesting one split inside the old pane. Only a matching
-local split reporting as Director can take over. A delayed split can complete after a reload without
-a second request. No layout rebuild or terminal input is needed.
+local split that has reported as Director or cleared its status (`reported: true`, `status: null`)
+can take over. A delayed split can complete after a reload without a second request.
+No layout rebuild or terminal input is needed.
 
 The Dev team pane runs `activity.py` on the local `hc events --json` stream. It replaces its in-memory
-inventory on each snapshot. Its own OSC 7501 report (`app=director`) is `working` while any of these hold.
+inventory on each snapshot. It recognizes the lead in its tab by its Bash marker or marker label
+and follows its absolute project label. While that lead reports `working`, the feed clears its
+own OSC 7501 report (`state=clear`) so Herdr lists the lead only once. Otherwise the feed reports
+`working` as `app=director` while any of these hold.
 
 - A live local `director.role=dev` with the exact current `director.project` reports `working`.
-- The lead in the feed's tab reports `working` on its turn or a background record. The feed recognizes
-  the lead split by its Bash marker or marker label and follows its absolute project label.
+- A background record of that lead reports `working`.
 - A direct non-dev child of that lead reports `working` or runs a plain command without an agent report.
 
-Otherwise the feed reports `idle`. Stream loss clears activity before a retry. The feed writes no agent
+The feed clears its report when none apply and on stream loss before retrying. The feed writes no agent
 input, labels or turn counters. Wake-ups, restart checks and `director-dev wait` still read the individual
 terminals. Herdr computes the space status in the order blocked, done, working, idle. A completion outside
 the user's view can therefore show as done until seen.

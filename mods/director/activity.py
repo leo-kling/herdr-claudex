@@ -69,10 +69,13 @@ def busy(live, tab, root):
     for address, lead in live.items():
         if lead.lead_tab != tab:
             continue
+        # Herdr already shows the space as working through the lead's own row.
+        if lead.working:
+            return False
         if lead.project.startswith("/"):
             root = lead.project
         # Plain hc commands have no agent report and run until exit.
-        if lead.working or lead.background or any(
+        if lead.background or any(
                 child.parent == address and not child.dev and (child.working or child.plain)
                 for child in live.values()):
             return True
@@ -88,7 +91,7 @@ def monitor(lines, tab, root):
             continue
         active = busy(live, tab, root)
         if active != previous:
-            state = "working" if active else "idle"
+            state = "working" if active else "clear"
             print(f"\033]7501;state={state}:app=director\007", end="", flush=True)
             previous = active
 
