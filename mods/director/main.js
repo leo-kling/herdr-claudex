@@ -134,19 +134,6 @@ const LEAD_DECISIONS = [
 ];
 const decisionEnabled = (lead, key) => object(lead.decisions) && lead.decisions[key] === true;
 
-// Normalize the fresh snapshot before merging edits, so a save cannot lose implicit permissions.
-function normalizePolicy(state, project) {
-  const defaults = state.defaults?.lead;
-  for (const lead of [defaults, project.lead]) {
-    if (lead?.integration !== "auto") continue;
-    lead.integration = "push";
-    lead.decisions = { product: true, repo_changes: true, ...(object(lead.decisions) ? lead.decisions : {}) };
-  }
-  if (Object.hasOwn(project.lead || {}, "integration") || !INTEGRATIONS.some(i => i.value === defaults?.integration)) return;
-  const lead = project.lead ??= {};
-  lead.integration = defaults.integration;
-  lead.decisions = { ...(object(defaults.decisions) ? defaults.decisions : {}), ...(object(lead.decisions) ? lead.decisions : {}) };
-}
 const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
 const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
@@ -1158,10 +1145,11 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
           || ["account", "model", "effort"].some((k) => k in r && typeof r[k] !== "string")))
         throw new Error(`Invalid ${role} settings in state.json`);
     }
-    if (project || stateFile.defaults?.lead) {
-      const current = project ?? {};
-      normalizePolicy(stateFile, current);
-      if (!project && current.lead) (stateFile.projects ??= {})[stateKey] = current;
+    // Convert this project's legacy level before merging edits so a save preserves implicit permissions.
+    const lead = project?.lead;
+    if (lead?.integration === "auto") {
+      lead.integration = "push";
+      lead.decisions = { product: true, repo_changes: true, ...(object(lead.decisions) ? lead.decisions : {}) };
     }
     return { config, stateFile, stateText, stateKey, commands };
   }

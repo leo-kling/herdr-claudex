@@ -2731,37 +2731,35 @@ test("Decisions shows both groups, strict booleans and legacy defaults", async (
   }
 });
 
-test("Settings saves legacy defaults and project decisions on unrelated edits without changing other projects", async () => {
+test("Settings converts legacy auto only for the current project on unrelated edits", async () => {
   const keys = Object.keys(decisionLabels);
   const mixed = Object.fromEntries(keys.slice(1).filter(k => k !== "repo_changes").map((k, i) => [k, i % 2 === 0]));
   const other = { lead: { integration: "auto" } };
-  for (const [defaults, lead, expected] of [
-    [{ integration: "auto", decisions: mixed }, undefined, { ...mixed, product: true, repo_changes: true }],
-    [undefined, { integration: "auto", decisions: mixed }, { ...mixed, product: true, repo_changes: true }],
-    [{ integration: "auto", decisions: mixed }, { decisions: { product: false } },
-      { ...mixed, product: false, repo_changes: true }],
-    [{ integration: "auto", decisions: mixed }, { integration: "auto", decisions: { repo_changes: false } },
-      { product: true, repo_changes: false }],
-    [{ integration: "auto", decisions: mixed }, { integration: "push" }, undefined],
+  const defaults = { lead: { integration: "auto", decisions: mixed } };
+  for (const [lead, expected] of [
+    [undefined, {}],
+    [{ decisions: { product: false } }, { decisions: { product: false } }],
+    [{ integration: "auto", decisions: mixed }, { integration: "push", decisions: { ...mixed, product: true, repo_changes: true } }],
+    [{ integration: "auto", decisions: { repo_changes: false } },
+      { integration: "push", decisions: { product: true, repo_changes: false } }],
+    [{ integration: "push" }, { integration: "push" }],
   ]) {
     const h = host();
-    const data = { defaults: defaults && { lead: defaults }, projects: { "/project": lead && { lead }, "/other": other } };
+    const data = { defaults, projects: { "/project": lead && { lead }, "/other": other } };
     h.files[state] = JSON.stringify(data);
     const popup = h.init({ ...space, part: "settings" });
     await h.drain();
     assert.equal(h.files[state], JSON.stringify(data), "read only");
-    assert.equal(popup.draft.lead.integration, "push");
-    assert.deepEqual(structuredClone(popup.draft.lead.decisions), expected);
+    assert.equal(popup.draft.lead.integration, expected.integration ?? "ask");
+    assert.deepEqual(structuredClone(popup.draft.lead.decisions), expected.decisions);
     popup.draft.lead.watch = false;
     await popup.saveRoles(popup.draft);
     const saved = JSON.parse(h.files[state]);
     assert.deepEqual(saved.projects["/other"], other);
-    if (defaults) assert.deepEqual(saved.defaults.lead,
-      { integration: "push", decisions: { ...mixed, product: true, repo_changes: true } });
-    assert.equal(saved.projects["/project"].lead.integration, "push");
-    assert.deepEqual(saved.projects["/project"].lead.decisions, expected);
+    assert.deepEqual(saved.defaults, defaults);
+    assert.deepEqual(saved.projects["/project"].lead, { ...expected, watch: false });
     await popup.loadSettings();
-    assert.deepEqual(structuredClone(popup.roles().lead.decisions), expected);
+    assert.deepEqual(structuredClone(popup.roles().lead.decisions), expected.decisions);
   }
 });
 

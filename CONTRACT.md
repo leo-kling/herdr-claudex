@@ -140,13 +140,11 @@ fields into the current project and reports conflicting edits. A final expected-
   also pushes the tested branch. Decisions apply independently at every level.
   The bar saves immediately through the same guarded write as **Settings → Lead → Integration**.
   The lead reads `director-dev integration` before each integration without restarting.
-  Missing, invalid or unreadable means `ask` unless a stored default supplies a missing level.
-- A project without an explicit level can inherit `state.json` → `defaults.lead` integration
-  and decisions. Project decision keys override inherited ones. An explicit project level
-  keeps its own policy. Neither setting comes from `config.json`.
-  Read legacy `auto` as `push` with missing `product` and `repo_changes` set to true.
-  Preserve explicit values and other keys. On the next save, write the normalized defaults
-  and current project together, even for an unrelated edit. Leave other projects untouched.
+  A missing, invalid or unreadable level means `ask`.
+- Read integration and decisions only from `projects[<root>].lead` in `state.json`.
+  Read a project's legacy `auto` as `push` with missing `product` and `repo_changes` set to true.
+  Preserve explicit values and other keys. Write the converted values on the project's
+  next save, even for an unrelated edit. Leave other projects untouched.
 - Optional `dev.engines` lists the allowed dev keys. The default (`dev.engine` > `roles.dev` > `codex`)
   is always allowed, even with an empty list. With a list, only the default and listed known keys
   are allowed, regardless of `lead_as_dev` or `multi_account`. A refusal exits 2 and lists the allowed

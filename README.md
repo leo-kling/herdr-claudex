@@ -324,7 +324,8 @@ dropped. Other waits, pauses and manual blocks stay in place.
 
 #### Decisions
 
-Open **Decisions** beside **Integration** to choose what the lead handles on its own for this project at any integration level.
+Each project starts with **Integration** set to **Ask** and all decisions off.
+Open **Decisions** beside **Integration** to choose what the lead handles on its own for this project.
 Choose **Cautious** (all off), **Product** (only product choices) or **Free** (all on, including sensitive actions).
 A check marks the current preset. For a custom mix the bar shows the count, for example **Decisions · 3/14**.
 Run `director-dev decisions` from any project folder to see each setting.

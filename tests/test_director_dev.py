@@ -243,29 +243,16 @@ def test_decisions(settings, monkeypatch, capsys, lead, enabled, source):
     assert cd.STATE.read_bytes() == before
 
 
-def test_legacy_defaults_and_project_overrides(settings):
-    defaults = {"lead": {"integration": "auto", "decisions": {"scope": True, "public": False}}}
-    projects = {"/custom": {"lead": {"decisions": {"product": False, "money": True}}},
-                "/local": {"lead": {"integration": "merge", "decisions": {"public": True}}}}
-    for level in ("auto", "push"):
-        if level == "push":
-            defaults["lead"]["integration"] = level
-            defaults["lead"]["decisions"].update(product=True, repo_changes=True)
-        settings.write(state={"defaults": defaults, "projects": projects})
-        before = cd.STATE.read_bytes()
-        for root, integration, keys in [
-            ("/new", ("push", "default"), ("product", "scope", "repo_changes")),
-            ("/custom", ("push", "default"), ("scope", "repo_changes", "money")),
-            ("/local", ("merge", "project"), ("public",)),
-        ]:
-            assert cd.integration(root) == integration
-            assert cd.decisions(root)[0] == {key: key in keys for key in DECISIONS}
-        assert cd.STATE.read_bytes() == before
+def test_global_lead_settings_grant_nothing(settings):
+    settings.write(state={"defaults": {"lead": {"integration": "auto", "decisions": {"public": True}}},
+                          "projects": {"/project": {"lead": {}}}})
+    assert cd.integration("/project") == ("ask", "default")
+    assert cd.decisions("/project") == (dict.fromkeys(DECISIONS, False), "default")
 
 
 @pytest.mark.parametrize("projects", [None, {"/broken": []}, {"/broken": {"lead": "invalid"}}])
-def test_unreadable_project_never_inherits_delivery_or_decisions(settings, projects):
-    settings.write(state={"defaults": {"lead": {"integration": "auto"}}, "projects": projects})
+def test_unreadable_project_grants_nothing(settings, projects):
+    settings.write(state={"projects": projects})
     assert cd.integration("/broken") == ("ask", "default")
     assert not any(cd.decisions("/broken")[0].values())
 

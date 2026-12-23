@@ -180,7 +180,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    **Product choices** and **Free** enables every switch, including sensitive actions.
    Group switches under **The lead decides alone** (including **Files, CI, migrations and dependencies**)
    and **Sensitive**. Hover over each row for its meaning. Use `ansi3` for **Free**, **Sensitive**
-   and the bar button when any sensitive choice is on. Switches default off independently of Integration.
+   and the bar button when any sensitive choice is on. Read both menus from the current project only.
+   With no saved choices, show **Ask** and **Cautious**.
    Save immediately to `projects[<root>].lead.decisions` in `state.json` without restarting the lead.
    Choices stay within your request and the lead records each on the Board or in a `Flagged:` ticket comment.
    Enabling categories or raising Integration in the bar or Settings sends one reminder to the

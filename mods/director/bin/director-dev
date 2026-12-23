@@ -50,8 +50,8 @@ start --dry-run defaults to the current directory when --cwd is omitted. It prev
 
 Settings (precedence: permitted flags > state.json projects[<root>] > config.json > defaults), in
 $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
-    integration  state lead.integration, then defaults.lead.integration. Invalid values mean ask.
-    decisions    effective lead.decisions. Unset keys are off.
+    integration  project lead.integration only. Missing or invalid values mean ask.
+    decisions    project lead.decisions only. Unset keys are off after legacy conversion.
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
     engine  state dev.engine > config roles.dev > codex. The default is always allowed. dev.engines lists
             other permitted keys. Without it, "Lead can also be dev" (dev.lead_as_dev,
@@ -225,30 +225,14 @@ def _for_root(table: object, root: str) -> dict:
     return entry if isinstance(entry, dict) else {}
 
 
-def _lead_policy(root: str) -> tuple[dict, str, str]:
-    """Read both settings together. An explicit project level owns its entire policy."""
-    state = _read_json(STATE)
-    projects = state.get("projects", {})
-    project = _root_entry(projects, root) if isinstance(projects, dict) else None
-    lead = project.get("lead", {}) if isinstance(project, dict) else None
-    if not isinstance(lead, dict):
-        return {}, "default", "default"
-    decisions_source = "project" if "decisions" in lead else "default"
-    if "integration" in lead:
-        return lead, "project", decisions_source
-    defaults = state.get("defaults")
-    fallback = defaults.get("lead") if isinstance(defaults, dict) else None
-    if isinstance(fallback, dict) and fallback.get("integration") in ("ask", "merge", "push", "auto"):
-        base, saved = fallback.get("decisions"), lead.get("decisions")
-        lead = {"integration": fallback["integration"],
-                "decisions": {**(base if isinstance(base, dict) else {}),
-                              **(saved if isinstance(saved, dict) else {})}}
-    return lead, "default", decisions_source
+def _project_lead(root: str) -> dict:
+    lead = _for_root(_read_json(STATE).get("projects"), root).get("lead")
+    return lead if isinstance(lead, dict) else {}
 
 
 def integration(root: str) -> tuple[str, str]:
-    lead, source, _ = _lead_policy(root)
-    return _integration(lead), source
+    lead = _project_lead(root)
+    return _integration(lead), "project" if "integration" in lead else "default"
 
 
 def _integration(lead: dict) -> str:
@@ -273,7 +257,7 @@ def decisions(root: str) -> tuple[dict[str, bool], str]:
 
 def decision_policy(root: str) -> tuple[dict[str, bool], str, str]:
     """director-ticket checks categories and integration against the same settings read."""
-    lead, _, source = _lead_policy(root)
+    lead = _project_lead(root)
     saved = lead.get("decisions")
     if not isinstance(saved, dict):
         saved = {}
@@ -282,7 +266,7 @@ def decision_policy(root: str) -> tuple[dict[str, bool], str, str]:
         for key in keys:
             default = key in ("product", "repo_changes") and lead.get("integration") == "auto"
             effective[key] = saved.get(key, default) is True
-    return effective, source, _integration(lead)
+    return effective, "project" if "decisions" in lead else "default", _integration(lead)
 
 
 def project_root(cwd: str) -> str:
