@@ -6050,7 +6050,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(h_flex().items_center().gap(8).flex_wrap()
         .child(this.devCheckbox(t, "s-dev-spread-load", "Spread load across providers", dev.spread_load !== false,
           value => { dev.spread_load = value ? undefined : false; }))
-        .child(note("Each new dev goes to the allowed agent with the most plan left. Switches providers, never accounts.")))
+        .child(note("Each new dev goes to the allowed agent with the most plan left. Switches providers, never accounts.").min_w(0)))
       .child((stacked ? v_flex() : h_flex().items_start()).gap(12)
         .child(this.agentList(t, dev, stacked))
         .child(this.agentDetail(t, dev, row, stacked, modeLine, line, fullSettings)));

@@ -13,7 +13,7 @@ import { acpAgents, activitySignal, badge, button, chip, data, directorIcon, emp
 const ROW = 56, HEADING = 36, FIRST_START_MS = 600000; // the first start can download the agent
 const message = e => String(e?.message ?? e).slice(0, 300);
 const texts = list => (Array.isArray(list) ? list : []).filter(item => item && typeof item === "object" && typeof item.id === "string");
-const when = iso => ago(Date.parse(iso));
+const when = iso => ago(Date.parse(iso))?.replace(/^now$/, "just now"); // null without a date
 const host = url => /^https?:\/\/([^/?#]+)/.exec(url || "")?.[1] || "";
 const publisher = row => (row.authors || []).map(name => String(name).replace(/\s*<[^>]*>/, "")).filter(Boolean).join(", ");
 
@@ -177,8 +177,7 @@ export class AgentsPart {
       await this.owner.agentsChanged(cx, engine);
       this.view = null;
       cx.notify();
-      try { await agentsCommand(["check", engine.slice(4)], FIRST_START_MS); }
-      catch (e) { throw new Error(`Added, but it did not start. ${message(e)}`); }
+      await agentsCommand(["check", engine.slice(4)], FIRST_START_MS);
     } });
   }
   pick(row, cx) {
@@ -304,7 +303,7 @@ export class AgentsPart {
     const how = { binary: "A program, downloaded once per version", npx: "An npm package, run with npx", uvx: "A Python package, run with uvx" }[row.launch];
     const head = h_flex().gap(16).items_center().child(engineIcon(t, "acp:" + row.id, 40))
       .child(v_flex().flex_1().min_w(0).gap(4).child(h_flex().gap(8).items_center().flex_wrap()
-        .child(div().text_size(type.section).font_semibold().whitespace_normal().child(name)).child(data(t, row.version || "", 12).text_color(t.muted)))
+        .child(div().min_w(0).text_size(type.section).font_semibold().whitespace_normal().child(name)).child(data(t, row.version || "", 12).text_color(t.muted)))
         .child(this.note(t, row.description || "", t.secondary)));
     const facts = v_flex().gap(8)
       .child(this.fact(t, "Publisher", h_flex().gap(4).items_center().flex_wrap().child(div().whitespace_normal().child(by || "Not named")).children(this.links(t, row, "agents-confirm"))))
@@ -352,6 +351,8 @@ export class AgentsPart {
     const apply = verb => cx => this.run(cx, key, verb, [verb, id], { timeout: FIRST_START_MS });
     if (busy === "check") return this.working(t, `Starting ${name} once to see what it offers. The first start can take a few minutes.`);
     if (busy) return this.working(t, "Applying…");
+    // A first start that failed says why instead of "not checked yet".
+    if (state === "new" && this.error?.key === key) return this.strip(t, t.danger, "It did not start", this.error.text, [check("Check again")]);
     const meanwhile = version && version !== latest ? ` New devs run ${version} meanwhile.` : "";
     const [color, title, text, actions] = {
       held: [t.attention, `Update ${latest || ""} needs your review`, `${problem || "Its publisher or download changed."}${meanwhile}`, [act("accept", "Accept update", apply("accept"), "primary")]],

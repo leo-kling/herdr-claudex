@@ -142,7 +142,9 @@ test("an agent that is added but does not start says so on its own page", async 
   h.part.pick(h.part.rows[0], cx);
   h.fail = verb => verb === "check" ? "it closed at once." : null;
   await h.press(h.draw(), "agents-add");
-  assert.ok(texts(h.part.status(h.t, "acp:opencode", "OpenCode", {})).includes("Added, but it did not start. it closed at once."));
+  const shown = texts(h.part.status(h.t, "acp:opencode", "OpenCode", {}));
+  assert.ok(shown.includes("It did not start") && shown.includes("it closed at once."));
+  assert.ok(!shown.includes("Not checked yet"));
   assert.equal(h.part.busy, null);
 });
 
