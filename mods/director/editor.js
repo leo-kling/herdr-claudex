@@ -387,11 +387,16 @@ except FileNotFoundError:
       while (this.gen === gen) {
         try { this.watch = watchFolder(dir); await this.watch; } catch { await cx.sleep(5000); }
         if (this.gen !== gen || !this.code) return;
-        let size, disk;
+        let size, disk, base;
         try {
-          size = await this.size(file);
-          if (this.gen !== gen || !this.code) return;
-          if (size !== null && size <= MAX_BYTES) disk = await readTextFile(file);
+          // A read that overlaps Save can return the text from before it: read again after the save.
+          do {
+            while (this.saving && this.gen === gen) await cx.sleep(50);
+            base = this.base;
+            size = await this.size(file);
+            if (this.gen !== gen || !this.code) return;
+            disk = size !== null && size <= MAX_BYTES ? await readTextFile(file) : null;
+          } while (this.gen === gen && (this.saving || this.base !== base));
         } catch (e) {
           if (this.gen === gen) { this.msg = `Could not read: ${String(e).slice(0, 120)}`; cx.notify(); }
           continue;

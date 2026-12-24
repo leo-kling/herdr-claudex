@@ -308,6 +308,76 @@ test("stale Save then open stays put until explicit reload and never writes the 
   assert.equal(read(other), "untouched");
 });
 
+// The real disk watcher loop, on a real file. fire(paths) stands for one batch of folder events.
+function following(t, { name = "notes.txt", text = "disk" } = {}) {
+  const dir = mkdtempSync(tmpdir() + "/director-follow-"), file = dir + "/" + name, view = ui(), waiting = [], batches = [], controls = { python: 0, writes: 0 };
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(file, text);
+  const sleep = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
+  const cx = { notify() {}, stop_propagation() {}, sleep, spawn: fn => fn(cx), timer: { after() {} } };
+  const read = path => existsSync(path) ? readFileSync(path, "utf8") : null;
+  const EditorPart = load("editor", "EditorPart", {
+    ...view.imports, appHome: () => dir + "/home", closeOverlay() {}, terminals: () => [],
+    exec: async (cmd, args) => {
+      controls.python++;
+      return { code: 0, stdout: execFileSync(cmd, args).toString() };
+    },
+    readTextFile: async path => {
+      const found = read(path);
+      if (path === file) await controls.afterRead?.();
+      return found;
+    },
+    writeTextFile: async (path, text, expected) => {
+      if (path === file) {
+        controls.writes++;
+        await controls.beforeSave?.();
+      }
+      if (read(path) !== expected) throw Error("The file changed outside Herdr. Reload before saving.");
+      writeFileSync(path, text);
+    },
+    watchFolder: () => {
+      const next = batches.length ? Promise.resolve(batches.shift()) : new Promise(resolve => waiting.push(resolve));
+      next.cancel = () => {};
+      return next;
+    },
+    EditorState: { new: options => {
+      let { value } = options;
+      controls.options = options;
+      return { selected_range: () => ({ start: 0, end: 0 }), set_selected_range() {}, value: () => value, set_value(v) { value = v; },
+        on(event, fn) { this[event] = fn; }, release() {}, type(v) { value = v; this.change(null, cx); } };
+    } },
+  });
+  const editor = new EditorPart();
+  editor.findInput = { release() {}, value: () => "" };
+  async function until(check, what) {
+    for (let i = 0; i < 2000 && !check(); i++) await sleep();
+    assert.ok(check(), what);
+  }
+  const fire = (...paths) => waiting.length ? waiting.shift()(paths) : batches.push(paths);
+  const draw = () => { view.labels.length = 0; view.clicks.clear(); editor.render(); return view.labels; };
+  const start = async () => { editor.open(file, cx); await until(() => editor.code && waiting.length, "the file opens"); return editor; };
+  t.after(() => { editor.gen = -1; });
+  return { ...view, dir, file, controls, cx, editor, read, until, fire, draw, start, sleep };
+}
+
+test("a disk read that overlaps Save never brings the old text back", async t => {
+  const { file, controls, cx, read, until, fire, start } = following(t);
+  const editor = await start();
+  editor.code.type("mine");
+  let resume;
+  controls.afterRead = () => new Promise(resolve => { resume = resolve; });
+  fire(file);
+  await until(() => resume, "the watcher reads the file");
+  controls.afterRead = null;
+  editor.save(cx);
+  await until(() => !editor.saving && !editor.dirty, "saved");
+  resume();
+  writeFileSync(file, "theirs");
+  await until(() => editor.code.value() !== "mine", "the read is repeated, without another event");
+  assert.equal(editor.code.value(), "theirs");
+  assert.equal(editor.base, read(file));
+});
+
 test("dev startup expires two minutes from binding even with edits and no further board changes", () => {
   const { imports, labels, tooltips, loops } = ui();
   const ticket = { id: "T-1", status: "doing", assignee: "dev", dev: "fix", created_at: "2026-12-17T12:00:00Z" };
