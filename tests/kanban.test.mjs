@@ -3,6 +3,7 @@ import test from "node:test";
 import { devEngine, devTerminalName, validDevSlug } from "../mods/director/director.js";
 import { directorHost } from "./director-host.js";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 function load(name, result, imports = {}) {
@@ -116,6 +117,9 @@ test("filtered columns skip empty groups and keep status and ticket order", () =
   assert.equal(ticketColumns(sorted, { ...filters, columns: [] }).size, 0);
 });
 
+const boardFile = "/repo/.director/tickets.json", privateDir = "/app/data/director";
+const eventsFile = `${privateDir}/events/${createHash("sha256").update("/repo").digest("hex")}.json`;
+
 function host() {
   const storage = new Map(), clicks = new Map(), labels = [], colors = [], scroll = [], commands = [], tasks = [];
   const icons = [], pulses = [], tips = [], styles = [], widths = [], sizes = new Map(), fields = new Map(), jumps = [];
@@ -190,7 +194,11 @@ function host() {
     Input: { new: element }, NumberInput: { new: element }, Textarea: { new: element }, appHome: () => "/app",
     Radio: { new: id => element().id(id) }, Popup: { new: element }, Select: { new: element },
     ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), scroll_to_item: i => jumps.push(i), release() {} }) },
-    settings: () => ({ zoom: h.zoom }), terminals: () => h.terminals,
+    settings: () => ({ zoom: h.zoom }), terminals: () => h.terminals, createHash,
+    readTextFile: async path => {
+      if (h.files[path] instanceof Error) throw h.files[path];
+      return h.files[path] ?? null;
+    },
     Date: class extends Date { static now() { return h.now; } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     async exec(cmd, args) {
@@ -216,14 +224,15 @@ function host() {
         root: "/repo", report: "/repo/.director/runs/fix/audit.md", token: "snapshot"
       }) };
       return { code: 0, stdout: JSON.stringify(args[1] === "board"
-        ? { tickets: h.items, omitted_dependencies: h.omitted } : args[1] === "add" ? { id: h.added } : {}) };
+        ? { ...(h.files && { root: "/repo", path: boardFile, watch: h.watch }), tickets: h.items, omitted_dependencies: h.omitted } : args[1] === "add" ? { id: h.added } : {}) };
     },
   };
   const TicketsPart = load("tickets", "TicketsPart", imports);
   const seg = load("files", "FilesPart.prototype.seg", imports);
+  const newPart = () => new TicketsPart("/repo", { layout: "board" });
   const live = new Map([["fix", { engine: "codex", state: "idle", tint: "#4E8DEB" }]]);
   const h = {
-    icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, commands, clicks, storage, items: tickets,
+    newPart, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, commands, clicks, storage, items: tickets,
     elements, live, cx, pulses, keys, timers, reads: [], revision: "opaque-1", now: Date.parse(today) + 300000,
     async open(layout, root = "/repo") {
       h.part = new TicketsPart(root, layout && { layout });
@@ -2470,4 +2479,110 @@ test("Enter and Space act like a click on a List row, its shortcut, a section an
     assert.equal(h.part.form ?? null, null);
     assert.ok(h.commands.some(c => c[2] === "set" && c[3] === "T-1"));
   }
+});
+
+// The Board on real files: the CLI output comes from h.items, the change signals from h.files.
+async function idleBoard(items = [ticket(1, "todo")]) {
+  const h = host();
+  h.items = items;
+  h.watch = { enabled: true, pending: 0, last_woken: null };
+  h.files = { [boardFile]: JSON.stringify({ tickets: items }), [`${privateDir}/ticket-queue.json`]: "{}",
+    [`${privateDir}/state.json`]: "{}", [eventsFile]: "{}" };
+  h.boardReads = () => h.commands.filter(c => c[2] === "board").length;
+  // Reads started during the given time, polled every 500 ms like the real views.
+  h.during = async ms => {
+    const before = h.boardReads();
+    for (let t = 0; t < ms; t += 500) { h.now += 500; h.part.poll(h.cx); await h.render(); }
+    return h.boardReads() - before;
+  };
+  await h.open("board");
+  await h.during(2000);
+  return h;
+}
+
+test("an idle Board leaves the CLI alone for 30 seconds, then reads everything again", async () => {
+  const h = await idleBoard();
+  assert.equal(await h.during(28000), 0);
+  assert.equal(await h.during(4000), 1);
+  assert.equal(await h.during(60000), 2);
+});
+
+test("a change in any file behind the Board shows at the next poll", async () => {
+  for (const file of [boardFile, `${privateDir}/ticket-queue.json`, `${privateDir}/state.json`, eventsFile]) {
+    const h = await idleBoard();
+    h.files[file] = h.files[file].replace("{", "{ ");
+    h.items = [ticket(1, "todo", { title: "Renamed" })];
+    assert.equal(await h.during(2000), 1, file);
+    assert.ok(h.labels.includes("Renamed"));
+    assert.equal(await h.during(10000), 0);
+    delete h.files[file];
+    assert.ok(await h.during(2000) >= 1, file);
+  }
+});
+
+test("a write is followed by a full read even when the files look unchanged", async () => {
+  const h = await idleBoard([ticket(1, "backlog")]);
+  h.items = [ticket(1, "todo")];
+  const before = h.boardReads();
+  await h.click("T-1-todo");
+  assert.equal(h.boardReads(), before + 1);
+  assert.equal(h.part.byId.get("T-1").status, "todo");
+});
+
+test("a file that cannot be read whole sends every poll back to the CLI", async () => {
+  for (const file of [boardFile, `${privateDir}/ticket-queue.json`, `${privateDir}/state.json`, eventsFile])
+    for (const bad of [new Error("denied"), '{"tickets": [{"id": "T-1", "ti']) {
+      const h = await idleBoard();
+      h.files[file] = bad;
+      assert.equal(await h.during(10000), 5, `${file} ${bad}`);
+      assert.ok(!h.part.error);
+    }
+  const h = await idleBoard();
+  delete h.files[boardFile];
+  assert.equal(await h.during(10000), 5);
+});
+
+test("time in doing is read again as each minute completes, and only while it runs", async () => {
+  const start = new Date(Date.parse(today) + 300000 - 95000).toISOString();
+  const history = [{ field: "status", from: "todo", to: "doing", at: start }];
+  // 97 s in doing after the opening polls: minute 2 completes 23 s later.
+  const h = await idleBoard([ticket(1, "doing", { created_at: earlier, history })]);
+  assert.equal(await h.during(22000), 0);
+  assert.equal(await h.during(2500), 1);
+  const paused = [...history, { field: "paused", at: new Date(Date.parse(start) + 40000).toISOString() },
+    { field: "resumed", at: new Date(Date.parse(start) + 80000).toISOString() }];
+  // 40 s before the pause and 17 s after it: minute 1 completes 3 s later.
+  const resumed = await idleBoard([ticket(1, "doing", { created_at: earlier, history: paused })]);
+  assert.equal(await resumed.during(4000), 1);
+  const held = await idleBoard([ticket(1, "doing", { created_at: earlier, history, paused_at: today })]);
+  assert.equal(await held.during(27000), 0);
+});
+
+test("a deferred decision opens at local midnight without waiting for the next full read", async () => {
+  const h = host();
+  const midnight = new Date(h.now);
+  midnight.setHours(24, 0, 0, 0);
+  const idle = await idleBoard([ticket(4, "review", { decisions: [{ ...decision, status: "deferred", defer_until: "2099-01-01" }] })]);
+  idle.now = midnight.getTime() - 10000;
+  await idle.during(2000);
+  assert.equal(await idle.during(7000), 0);
+  assert.equal(await idle.during(3000), 1);
+});
+
+test("views of one project share a read, and a write outdates the one in flight", async () => {
+  const h = await idleBoard(), other = h.newPart();
+  h.now += 40000;
+  const before = h.boardReads();
+  h.part.poll(h.cx);
+  other.poll(h.cx);
+  await h.render();
+  assert.equal(h.boardReads(), before + 1);
+  assert.equal(other.text, h.part.text);
+  h.now += 40000;
+  other.poll(h.cx);
+  h.part.startForm(h.part.byId.get("T-1"), h.cx);
+  h.part.form.comment.set_value("Hi");
+  h.part.postComment(h.cx);
+  await h.render();
+  assert.equal(h.boardReads(), before + 3);
 });

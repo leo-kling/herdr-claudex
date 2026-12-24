@@ -4,12 +4,13 @@
  * render(t, seg, live) returns the full tab or a flex child for Files. Pass the Director palette,
  * FilesPart.prototype.seg (t, id, text, selected, tooltip, action(cx)) and a Map of
  * live devs keyed by full slug from TicketsPart.liveDevs().
- * Call poll(cx) on mount and every 500 ms while visible (reads at most every 2 s).
+ * Call poll(cx) on mount and every 500 ms while visible (checks the files every 2 s, see readBoard).
  * Notify on dev changes, defer project switches during edits and call close() on Board teardown.
  */
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
-import { exec, appHome, props, settings, terminals } from "herdr";
+import { createHash } from "crypto";
+import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, type, validDevSlug } from "./director.js";
 import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
 import { openEditor } from "./editor.js";
@@ -22,6 +23,7 @@ const closed = (status) => status === "done" || status === "canceled";
 const needsReason = (status) => status === "blocked" || status === "canceled";
 const LIST_ORDER = { blocked: 0, review: 1, doing: 2, todo: 3, backlog: 4, done: 5, canceled: 5 };
 const POLL_MS = 2000;
+const FULL_READ_MS = 30000;
 const REASON_RETRY_MS = 10000;
 const DEV_START_MS = 2 * 60 * 1000;
 const message = (e) => String(e?.message ?? e).slice(0, 200);
@@ -115,12 +117,85 @@ export const ticketCli = () => `${appHome()}/mods/director/bin/director-ticket`;
 // The user's own actions, outside any checkout: only these are ever sent to the lead.
 export const ticketQueue = () => `${appHome()}/data/director/ticket-queue.json`;
 
+const changesTickets = ([command, action]) => !["board", "show", "report"].includes(command)
+  && !(command === "decide" && action === "list");
+let ticketWrites = 0;
+
 export async function ticketCommand(args, run = exec) {
-  const r = await run("python3", [ticketCli(), ...args], { timeout: 15000 });
+  let r;
+  try { r = await run("python3", [ticketCli(), ...args], { timeout: 15000 }); }
+  finally { if (changesTickets(args)) ticketWrites++; } // even a failed command may have written
   if (r?.code === 0) return r.stdout;
   const error = new Error((r?.stderr || r?.stdout || `director-ticket exited ${r?.code}`).replace(/director-ticket: /g, "").trim());
   error.code = r?.code;
   throw error;
+}
+
+// When the CLI's whole minutes in doing next change. Same intervals as spent_min in director-ticket.
+function nextMinute(ticket, now) {
+  const history = Array.isArray(ticket.history) ? ticket.history : [];
+  let start = Date.parse(ticket.created_at), paused = false, spent = 0;
+  let doing = (history.find(e => e?.field === "status") ?? { from: ticket.status }).from === "doing";
+  for (const e of history) {
+    if (!["status", "paused", "resumed"].includes(e?.field)) continue;
+    const at = Date.parse(e.at);
+    if (doing && !paused) spent += Math.max(0, at - start) || 0;
+    if (e.field === "status") doing = e.to === "doing";
+    else paused = e.field === "paused";
+    start = at;
+  }
+  return doing && !paused && now >= start ? now + 60000 - (spent + now - start) % 60000 : Infinity;
+}
+
+// Until when a board read at this time stays right if its files do not change. 0 when that cannot be told.
+function boardUntil(board, files, now) {
+  try {
+    // A file that was cut or half written does not parse.
+    const [store] = files.map(text => text === null ? null : JSON.parse(text));
+    if (!store) return 0;
+    const deferred = board.tickets.some(t => t.decisions?.some(d => d.status === "deferred"));
+    return Math.min(now + FULL_READ_MS, deferred ? new Date(now).setHours(24, 0, 0, 0) : Infinity,
+      ...store.tickets.filter(t => t.status === "doing" && !t.paused_at).map(t => nextMinute(t, now)));
+  } catch { return 0; }
+}
+
+// Every file the CLI's board command reads. null when one of them cannot be read.
+async function boardFiles({ root, path }, queue) {
+  try {
+    const dir = queue ? queue.slice(0, queue.lastIndexOf("/")) : `${appHome()}/data/director`;
+    const events = () => `${dir}/events/${createHash("sha256").update(root).digest("hex")}.json`;
+    return await Promise.all([path, `${dir}/state.json`, ...(queue ? [queue, events()] : [])].map(file => readTextFile(file)));
+  } catch { return null; }
+}
+
+/* The CLI's board JSON text, shared by every view that asks for the same root and options.
+ * The CLI runs only if one of its files changed, a displayed time is due, 30 seconds passed, a command
+ * of this process wrote since, or a file cannot be read. fresh: true always runs it. */
+const boards = new Map();
+export function readBoard(root, { queue, done, fresh = false } = {}) {
+  const args = ["board", "--root", root, ...(queue ? ["--queue", queue] : []), ...(done == null ? [] : ["--done", String(done)])];
+  const key = JSON.stringify(args), entry = boards.get(key) ?? {};
+  boards.set(key, entry);
+  if (entry.reading?.writes === ticketWrites && !fresh) return entry.reading.text;
+  const reading = entry.reading = { writes: ticketWrites };
+  const read = async () => {
+    const now = Date.now(), last = entry.last;
+    // The CLI resolves the main checkout, so the first read has no files to compare yet.
+    const files = entry.place && await boardFiles(entry.place, queue);
+    if (!fresh && files && last?.writes === reading.writes && now >= last.at && now < last.until
+        && files.every((text, i) => text === last.files[i])) return last.text;
+    entry.last = null;
+    const text = await ticketCommand(args);
+    let board = null;
+    try { board = JSON.parse(text); } catch {} // the caller reports it
+    entry.place = board?.path && board.root ? { root: board.root, path: board.path } : null;
+    // The files were read first: a change during the command is seen by the next call.
+    if (files && entry.place && entry.reading === reading)
+      entry.last = { files, text, at: now, until: boardUntil(board, files, now), writes: reading.writes };
+    return text;
+  };
+  reading.text = read().finally(() => { if (entry.reading === reading) entry.reading = null; });
+  return reading.text;
 }
 
 // The CLI arguments for the user's change. A pause is queued only once its interrupt is settled.
@@ -761,7 +836,7 @@ export class TicketsPart {
     cx.spawn(async (cx) => {
       try {
         // Through the CLI: the whole store is read there, the view gets a bounded board.
-        const text = await ticketCommand(["board", "--root", this.root, "--queue", ticketQueue()]);
+        const text = await readBoard(this.root, { queue: ticketQueue() });
         if (this.lastAt == null || this.saving) return; // a save started while this read was in flight
         if (text !== this.text || this.error || this.savedMove) {
           const board = JSON.parse(text), items = board?.tickets;

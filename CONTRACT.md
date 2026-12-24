@@ -1374,6 +1374,13 @@ a decision. Its revision starts at 1 and increases on every change.
   pending notification is always included), and `notify_queued` (bool) on tickets with a pending
   `notify_lead`. The view shows a pending notification that is not queued as **not sent** (it came with the
   project files) and never delivers it.
+  The view checks every 2 s but runs this command only when something may have changed. `readBoard`
+  (tickets.js) compares the text of `tickets.json`, the delivery queue, `state.json` and the project's
+  event queue, and shares one result between views that ask for the same root and options. It runs the
+  command after any write by the app's ticket commands, at each completed minute of a running `doing`
+  ticket, at local midnight if a decision is deferred, and at least every 30 s. If a file cannot be read or
+  parsed, or `tickets.json` exceeds the host's 1 MiB read limit, it runs the command at every check. A new input
+  or a new time-dependent field in `board` must be added there too.
   When displayed tickets reference omitted dependencies, `omitted_dependencies` maps those IDs to
   `{title, status}` for the List and Board tooltips. **Hide waiting** filters only the Board.
 - Delivery (main.js): the lead must be observed `idle` or `done` for 1.5 s (blocked, working or unknown
