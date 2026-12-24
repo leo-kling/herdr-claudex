@@ -113,7 +113,8 @@ def clean(value: object, limit: int) -> str:
 
 def web_address(url: object, loopback: bool) -> str:
     """An HTTPS address, or HTTP on this machine when allowed. Anything else is refused."""
-    if not isinstance(url, str) or len(url) > 2000 or not re.fullmatch(r"https?://[!-~]+", url) or re.search(r"[\\@]", urlsplit(url).netloc):
+    if (not isinstance(url, str) or len(url) > 2000 or not re.fullmatch(r"https?://[!-~]+", url)
+            or re.search(r"[\\@]", urlsplit(url).netloc)):
         raise ValueError("not a web address")
     parts = urlsplit(url)
     if not parts.hostname or ".." in unquote(parts.path).split("/"):
@@ -565,7 +566,9 @@ class Store:
         """Can this launch start now, without a download?"""
         if not launch:
             return False
-        return (self.home(agent, launch) / launch["cmd"]).is_file() if launch["kind"] == "binary" else bool(shutil.which(launch["kind"]))
+        if launch["kind"] == "binary":
+            return (self.home(agent, launch) / launch["cmd"]).is_file()
+        return bool(shutil.which(launch["kind"]))
 
     def download(self, entry: dict, launch: dict) -> str:
         """Put the version in place unless it is there. Returns the checksum of a new download, else ""."""
@@ -795,7 +798,8 @@ def remove(store: Store, args: argparse.Namespace) -> dict:
     dev = SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-dev"))))
     with store.downloads(args.id, wait=False) as path:
         try:
-            busy = [d["labels"]["director.slug"] for d in dev.list_devs() if d["labels"].get("director.engine") == f"acp:{args.id}"]
+            busy = [d["labels"]["director.slug"] for d in dev.list_devs()
+                    if d["labels"].get("director.engine") == f"acp:{args.id}"]
             busy += [term for term, _ in store.live(args.id) if dev.get(term)]
         except FileNotFoundError:  # no hc on this machine: no devs either
             busy = []
@@ -931,7 +935,8 @@ def report(store: Store, agent: str, version: str, failed: str | None, options: 
         if failed is not None:
             # The last working version always stays available. Its failure must not hide the one of the update.
             if not (before and before.get("key") != key and good and digest(good) == key):
-                entry["failed"] = {"version": version, "key": key, "error": clean(failed, 300) or "it stopped", "at": ticket_api().now()}
+                entry["failed"] = {"version": version, "key": key, "error": clean(failed, 300) or "it stopped",
+                                   "at": ticket_api().now()}
         else:
             if before.get("key", "") == key:
                 entry.pop("failed", None)
@@ -963,7 +968,9 @@ def check(store: Store, agent: str) -> dict:
         if time.time() - left.stat().st_mtime > FRESH:
             shutil.rmtree(left, ignore_errors=True)
     folder = tempfile.mkdtemp(prefix=".check-", dir=store.path)
-    env = {**os.environ, **({"HERDR_APP_HOME": str(store.data.parents[1])} if store.data.parts[-2:] == ("data", "director") else {})}
+    env = dict(os.environ)
+    if store.data.parts[-2:] == ("data", "director"):  # director-acp has no --data
+        env["HERDR_APP_HOME"] = str(store.data.parents[1])
     try:
         with subprocess.Popen([sys.executable, Path(__file__).resolve().with_name("director-acp"), "probe", agent, "--json"],
                               cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -993,7 +1000,8 @@ def check(store: Store, agent: str) -> dict:
 def describe(row: dict) -> str:
     version = row["version"] or ("" if row["source"] == "registry" else row["source"])
     newer = f", {row['latest']} available" if row["source"] == "registry" and row["latest"] not in ("", row["version"]) else ""
-    return f"{row['engine']}  {row['name']} {version}{newer}  ({row['state']})" + (f"\n    {row['problem']}" if row["problem"] else "")
+    problem = f"\n    {row['problem']}" if row["problem"] else ""
+    return f"{row['engine']}  {row['name']} {version}{newer}  ({row['state']}){problem}"
 
 
 def run(store: Store, args: argparse.Namespace) -> None:
@@ -1003,7 +1011,8 @@ def run(store: Store, args: argparse.Namespace) -> None:
         if out["agents"]:
             lines += ["", "In the registry:"]
         for a in out["agents"]:
-            lines.append(f"{a['id']}  {a['name']} {a['version']}  " + (a["reason"] if a["native"] or not a["available"] else a["command"]))
+            runs = a["reason"] if a["native"] or not a["available"] else a["command"]
+            lines.append(f"{a['id']}  {a['name']} {a['version']}  {runs}")
         if out["registry"]["error"]:
             log.warning("%s", out["registry"]["error"])
         elif not out["agents"]:
@@ -1053,7 +1062,8 @@ def parser() -> argparse.ArgumentParser:
                        ("rm", "remove an agent without a live dev, and its downloads"), ("set", "change the given fields only"),
                        ("accept", "accept a held update"), ("retry", "try a failed version again"),
                        ("check", "start it once without a prompt and store what it offers"),
-                       ("resolve", "the command of the next launch"), ("report", "what happened to a version (from director-acp)")):
+                       ("resolve", "the command of the next launch"),
+                       ("report", "what happened to a version (from director-acp)")):
         p = sub.add_parser(cmd, help=about, description=about[0].upper() + about[1:] + ".")
         common(p, default=argparse.SUPPRESS)
         if cmd not in ("list", "add"):

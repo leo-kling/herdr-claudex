@@ -799,6 +799,26 @@ def test_two_launches_at_once_download_once(agents):
     assert agents.downloads() == ["1.0.0"]
 
 
+def test_a_killed_download_leaves_nothing_behind(agents):
+    agents.publish()
+    agents("add", "demo")
+    left = agents.data / "acp/bin/demo/.tmp-killed"
+    left.mkdir(parents=True)
+    (left / "archive").write_bytes(b"half")
+    agents("resolve", "demo")
+    assert agents.downloads() == ["1.0.0"]
+
+
+def test_adds_at_the_same_moment_are_all_kept(agents):
+    names = [f"agent-{i}" for i in range(6)]
+    for name in names:
+        agents.publish(name)
+    agents("list", "--refresh")
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda name: agents("add", name), names))
+    assert sorted(a["id"] for a in agents("list")["added"]) == names
+
+
 def test_a_download_holds_up_nothing_else_and_can_be_stopped(agents):
     body = tar({"demo": AGENT})
     agents.publish(body=body)
