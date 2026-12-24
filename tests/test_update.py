@@ -531,3 +531,37 @@ def test_a_git_timeout_never_shows_the_command(clone, monkeypatch):
     assert error == "Could not read release tags from origin. Check the remote and connection."
     with pytest.raises(ValueError, match="Could not fetch"):
         tool["target_commit"](str(clone.repo))
+
+
+def cut_merge(clone, monkeypatch, during):
+    """Run `apply` with a merge that passes its time limit, after `during` did what Git had time to do."""
+    import runpy
+    tool = runpy.run_path(str(CLI))
+    real = subprocess.run
+
+    def run(args, **kw):
+        if "merge" in args:
+            during(lambda: real(args, **kw))
+            raise subprocess.TimeoutExpired(args, 15)
+        return real(args, **kw)
+    monkeypatch.setitem(tool["apply"].__globals__, "subprocess", SimpleNamespace(
+        run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+    fds = tool["installation_locks"](clone.manifest.parent)
+    try:
+        return tool["apply"](clone.cache, str(clone.repo), "1.0.9", json.loads(clone.manifest.read_text()), *fds)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def test_a_merge_cut_while_writing_files_does_not_blame_them(clone, monkeypatch):
+    c = clone
+    (c.seed / "new.txt").write_text("theirs")
+    git(c.seed, "add", "new.txt")
+    release(c)
+    with pytest.raises(ValueError) as error:
+        cut_merge(c, monkeypatch, lambda merge: (c.repo / "new.txt").write_text("theirs"))
+    message = str(error.value)
+    assert "15 seconds" in message and "git pull" in message
+    assert "new.txt" not in message and "in the way" not in message and str(c.repo) not in message
+    assert not c.calls.exists()
