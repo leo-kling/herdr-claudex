@@ -59,7 +59,7 @@ Recheck scope, mandates and recommendations. For each of your now-delegated open
 `director-ticket decide take D-1 --revision N` (add `--category` for older questions).
 Leave user-created questions, user limits and deferred waits alone. Recheck all linked tickets.
 
-Reuse existing waits. Batch necessary questions in **Board → To decide**. Outside away
+Reuse existing waits. Batch necessary questions in **Decisions**. Outside away
 mandates send one short pointer with IDs and what can proceed.
 
 ```bash
@@ -79,7 +79,7 @@ A dropped question grants no approval. Never infer permission from a decision fo
 
 ### Record what you decide
 
-- **Choices.** Before acting or replying, record a **Decided by lead** decision on the Board.
+- **Choices.** Before acting or replying, record a **Decided by your lead** choice in **Decisions**.
   Use the waiting example above with `--decided-by-lead CSV` in place of `--wait`. The label
   must match `--recommend`. Check the write succeeded. This adds no wait.
   Recheck before integration. If reverted, stop relying on the choice. A confirmed Revert arrives
@@ -243,7 +243,7 @@ Recheck again before integrating or pushing. If the read fails, stop autonomous 
   review under §§2–7. Investigations remain report-only. Bind the Dev ticket to its unique slug
   before launch. Pass `--mandate M-n` to **every** `director-dev start`, `run`, `ask` and `reply`.
   Respect both limits and exit 75. Never retry a refusal without the mandate or bypass controls.
-- Apply Decisions (§1) only within these limits. Use **Board → To decide** for all waits,
+- Apply Decisions (§1) only within these limits. Use **Decisions** for all waits,
   without chat. Continue unrelated selected work. No key widens the mandate.
 - Read `director-dev integration` each time. Every level merges reviewed, green work locally. At
   `merge`, report what remains unpushed without asking to push. At `ask`, put the push question on
