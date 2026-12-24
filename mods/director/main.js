@@ -104,7 +104,7 @@ const CARD_W = 640, CARD_H = 148;
 const FILES_W = 320;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
-const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000;
+const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000, REDRAW_CUT_MS = 700;
 const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
@@ -730,6 +730,13 @@ export default class Director extends View {
       };
       initControls(this, cx, ids[this.part] || [], true);
     }
+    // A busy machine can make Herdr stop a draw midway. Its error banner stays until the next one, so ask for it soon.
+    this.cuts = 0;
+    if (!checking() && this.part !== "launcher") cx.timer.every(REDRAW_CUT_MS, (cx) => {
+      if (!this.drawing) return;
+      this.drawing = false;
+      if (++this.cuts <= 5) cx.notify(); // a view that can never draw must not load the machine more
+    });
     this.config = {};
     this.stateFile = { projects: {} };
     this.pick = null;
@@ -4360,11 +4367,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   render(cx) {
+    this.drawing = true; // still true if this draw is stopped
     // All copies follow Herdr on each render, including already open overlays.
     const reduced = live.get(this.spaceId)?.reducedMotion ?? (this.config?.reduced_motion === true);
     const t = directorTheme(cx, reduced);
     const view = this.renderPart(t, cx).font_family(t.type.ui);
     syncControls(this, cx);
+    this.drawing = false;
+    this.cuts = 0;
     return view;
   }
   renderPart(t, cx) {

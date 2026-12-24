@@ -5870,6 +5870,36 @@ test("the context tooltip names a limit only when director-status gives one", as
     "Context: 45k / 1M tokens\n11% of about 400k, the limit behind Claude Code's own percentage");
 });
 
+test("a redraw that did not end is asked again within a second, and a view that never draws stops asking", async () => {
+  for (const part of ["main", "head", "board", "settings"]) {
+    const h = host();
+    const view = h.init({ ...space, part, slot: "lead" });
+    await h.drain();
+    let asked = 0;
+    h.cx.notify = () => { asked++; };
+    const retries = () => { const timers = h.timers.filter((t) => t.ms === 700 && !t.done); for (const t of timers) t.fn(h.cx); };
+    const draw = view.renderPart;
+    // Herdr stops a slow script where it is: nothing after that point runs.
+    const cut = () => { throw new Error("interrupted"); };
+    view.render(h.cx);
+    retries();
+    assert.equal(asked, 0, `${part}: a normal draw asks for nothing`);
+    view.renderPart = cut;
+    assert.throws(() => view.render(h.cx), /interrupted/);
+    retries();
+    assert.equal(asked, 1, part);
+    retries();
+    assert.equal(asked, 1, "once per draw");
+    view.renderPart = draw;
+    view.render(h.cx);
+    retries();
+    assert.equal(asked, 1);
+    view.renderPart = cut;
+    for (let i = 0; i < 20; i++) { try { view.render(h.cx); } catch {} retries(); }
+    assert.equal(asked, 6, "five in a row at most");
+  }
+});
+
 test("one or two late status answers change nothing, then the bar says it is slow, not that it cannot run", async () => {
   const h = host();
   let late = 0, broken = false;
