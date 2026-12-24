@@ -729,6 +729,39 @@ test("Git names colliding with Object.prototype remain ordinary files and direct
   assert.equal(Object.hasOwn(Object.prototype, "d"), false);
 });
 
+// A temporary repository measured with the real Git and system tools.
+function repository(t, ...init) {
+  const home = mkdtempSync(tmpdir() + "/director-git-"), root = home + "/shop", calls = [];
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(root);
+  const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: home + "/.gitconfig", GIT_CONFIG_NOSYSTEM: "1" };
+  const run = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "protocol.file.allow=always", ...args],
+    { cwd, env, encoding: "utf8", stdio: "pipe" });
+  run(root, "init", "-q", ...init);
+  const view = files(async (cmd, args, opts) => {
+    calls.push([cmd, ...args]);
+    const r = spawnSync(cmd, args, { ...opts, env, encoding: "utf8" });
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  });
+  return { ...view, root, home, calls, run: (...args) => run(root, ...args), runIn: run,
+    measure: () => view.part.measure(root, { path: root, branch: "main" }) };
+}
+
+test("new binary files count as binary, new symlinks as one line and new text as its lines", async t => {
+  const { root, measure } = repository(t);
+  writeFileSync(root + "/logo.png", Buffer.from([0, 10, 2, 10]));
+  writeFileSync(root + "/-notes.txt", "a\nb");
+  writeFileSync(root + "/latin1.txt", Buffer.from([0x63, 0xe9, 10]));
+  writeFileSync(root + "/empty", "");
+  symlinkSync("-notes.txt", root + "/link");
+  symlinkSync("missing", root + "/dangling");
+  const { byRel, sum } = await measure();
+  assert.deepEqual(byRel.get("logo.png"), { rel: "logo.png", code: "?", bin: true });
+  for (const [rel, a] of [["-notes.txt", 2], ["latin1.txt", 1], ["empty", 0], ["link", 1], ["dangling", 1]])
+    assert.deepEqual(byRel.get(rel), { rel, code: "?", a, d: 0 }, rel);
+  assert.deepEqual(sum, { files: 6, a: 5, d: 0, bin: 1 });
+});
+
 test("Changed draws only visible rows, uses one font lookup, ignores deleted and stale clicks", () => {
   const { part, opened, clicks, lists, settingsCalls, labels } = files();
   const items = Array.from({ length: 2100 }, (_, i) => ({ rel: "file" + i, a: 1, code: i ? "M" : "D" }));

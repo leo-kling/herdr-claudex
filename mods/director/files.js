@@ -87,6 +87,12 @@ except FileExistsError:
     print("file" if stat.S_ISREG(os.lstat(name, dir_fd=folder).st_mode) else "exists")
 `;
 
+// Run grep on untracked files, except symlinks: Git stores a link as one line of text, so "<link><mark>" stands for it.
+// -cH counts lines, a last line without a newline included, as Git does. -lI lists the text files that are not empty.
+// (Listing the binary ones with -L fails on macOS.)
+const GREP = 'flags=$1 mark=$2; shift 2; for f do shift; if [ -L "$f" ]; then printf "%s%s\\n" "$f" "$mark"; else set -- "$@" "$f"; fi; done; '
+  + '[ $# -eq 0 ] || LC_ALL=C exec grep "$flags" -s "" -- "$@"';
+
 async function worktreeList(folder) {
   const wt = await exec("env", ["LC_ALL=C", "git", ...READ, "worktree", "list", "--porcelain"], { cwd: folder, timeout: 10000 });
   const list = wt.code === 0 ? parseWorktrees(wt.stdout).filter((w) => !w.bare && !w.prunable) : [];
@@ -382,17 +388,15 @@ export class FilesPart {
     const counted = untracked.slice(0, MAX_UNTRACKED);
     let counts = Object.create(null), binary = new Set();
     if (counted.length) {
-      // grep -c '' counts a last line without a newline, as git does; -L -I lists the binary (and empty) files.
-      const [c, b] = await Promise.all([
-        exec("grep", ["-c", "-H", "-s", "", "--", ...counted], { cwd: root, timeout: 10000 }).catch(() => null),
-        exec("grep", ["-L", "-I", "-s", "", "--", ...counted], { cwd: root, timeout: 10000 }).catch(() => null),
-      ]);
+      const grep = (flags, mark) => exec("sh", ["-c", GREP, "files", flags, mark, ...counted], { cwd: root, timeout: 10000 }).catch(() => null);
+      const [c, l] = await Promise.all([grep("-cH", ":1"), grep("-lI", "")]);
       counts = parseCounts(c?.stdout);
-      binary = new Set((b?.stdout || "").split("\n").filter(Boolean));
+      const text = l && l.code >= 0 && l.code <= 2 && new Set(l.stdout.split("\n")); // else stopped before the end
+      binary = new Set(text ? counted.filter((rel) => counts[rel] > 0 && !text.has(rel)) : []);
     }
     for (const rel of untracked) {
       const n = counts[rel];
-      items.set(rel, { rel, code: "?", ...(n == null ? {} : binary.has(rel) && n > 0 ? { bin: true } : { a: n, d: 0 }) });
+      items.set(rel, { rel, code: "?", ...(n == null ? {} : binary.has(rel) ? { bin: true } : { a: n, d: 0 }) });
     }
     const list = [...items.values()].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
     const dirLines = Object.create(null), dirStates = Object.create(null);
