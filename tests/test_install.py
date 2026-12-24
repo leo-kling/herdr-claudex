@@ -843,7 +843,7 @@ def test_uninstall_keeps_a_changed_menu_entry(clone):
 
 
 TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
-         "ticket", "update", "watch")
+         "team", "ticket", "update", "watch")
 
 
 @pytest.mark.parametrize("flags", [[], ["--link"]])

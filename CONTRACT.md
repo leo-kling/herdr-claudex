@@ -314,6 +314,11 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
 | `import --from ROOT [ID...]` | copies teammates and pictures. A name already used is skipped and reported |
 | `role ID` | the role text a dev receives |
 
+With `--json`, `list` prints the file with `path` and computed members, `show`, `add` and `set` one member (`add` and `set` with
+`revision`), `teams` an array, `role` `{id, text}`, `rm` `{id, revision}`, `lead` `{lead, revision}`, `move` `{id, order, revision}`
+and `import` `{imported, skipped: [{id, name, reason}], revision}`. A project without a team lists revision 0 and no members.
+A `set` that changes nothing keeps the revision. `allowed` is true without an engine. Changing `--engine` while a model or effort
+is saved needs both flags too, empty for the Settings value. Write `--focus=TEXT` when a value may start with a dash.
 `A` is `none`, `preset:<id>:<#RRGGBB>` or `image:<absolute path>`. Every change adds one to `revision` and returns it. Exit
 codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by a live dev.
 

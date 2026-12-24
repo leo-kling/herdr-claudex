@@ -581,6 +581,21 @@ class DevSettings:
         raise EngineMismatch(f"director-dev: --engine {picked} is not allowed: devs run on {self.default}{extra}. "
                              "See Settings (Tech lead: Lead can also be dev; Dev team).")
 
+    def unusable(self, key: str, cwd: str) -> str:
+        """Why a teammate on this engine cannot start now, in one sentence, or ''."""
+        entry = self.engines.get(key)
+        if not entry:
+            return f"{key} is not an agent known on this machine."
+        if key not in self.allowed:
+            return f"{entry.name} is not allowed in this project. Allow it in Settings > Dev team."
+        agents = self.dev.get("agents")
+        agent = agents.get(key) if isinstance(agents, dict) else None
+        try:
+            installed = self.command(key, cwd, _text(agent.get("command")) if isinstance(agent, dict) else "")[1]
+        except ValueError:
+            installed = False
+        return "" if installed else f"{entry.name} is not installed on this machine."
+
     def command(self, key: str, cwd: str, agent_command: str, *, pin: bool = False) -> tuple[list[str], bool]:
         entry = self.engines[key]
         argv = base_command(key, self.root, self.cfg, entry, agent_command)

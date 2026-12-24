@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""director-team: the project's named teammates, kept in private Herdr data (see CONTRACT.md, "Team").
+
+A teammate says who does the work: a name, a role, how they work and, optionally, their own agent. What devs may do
+(allowed agents, approvals, accounts, limits) stays in Settings. Only this command writes a team, and nothing here is
+ever read from a checkout: a role goes to agents that may run without approvals.
+
+A picture is none, preset:<id>:<#RRGGBB> or image:<absolute path>. Write --focus=TEXT when TEXT may start with a dash.
+Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since --if-revision or refused by a
+live dev.
+"""
+from __future__ import annotations
+
+import argparse
+import errno
+import hashlib
+import json
+import logging
+import os
+import re
+import runpy
+import stat
+import sys
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
+
+log = logging.getLogger("director-team")
+
+MAX_MEMBERS = 24
+PICTURE_BYTES = 5 * 1024 * 1024
+PICTURE = re.compile(r"([0-9a-f]{64})\.(?:png|jpg|webp)")
+PICTURE_TMP = re.compile(r"\.[0-9a-f]{64}\.(?:png|jpg|webp)\.[0-9a-f]{12}\.tmp")
+PRESET = re.compile(r"preset:([a-z0-9-]{1,24}):(#[0-9A-Fa-f]{6})")
+# field: (label, minimum, maximum length, several lines allowed)
+TEXTS = {"name": ("Name", 1, 24, False), "role": ("Role", 1, 40, False), "focus": ("Focus", 0, 300, True),
+         "instructions": ("Instructions", 0, 4000, True), "model": ("Model", 0, 100, False),
+         "effort": ("Effort", 0, 32, False)}
+COPIED = ("role", "focus", "instructions", "engine", "model", "effort")
+
+
+class Invalid(ValueError):
+    """A value the team cannot hold (exit 2)."""
+
+
+class Unknown(ValueError):
+    """No teammate has this id (exit 3)."""
+
+
+class Refused(ValueError):
+    """The team changed, or a live dev still uses the teammate (exit 4)."""
+
+
+@lru_cache(maxsize=1)
+def ticket_api() -> SimpleNamespace:
+    return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-ticket"))))
+
+
+@lru_cache(maxsize=1)
+def dev_api(data: Path) -> SimpleNamespace:
+    """director-dev reading its settings from the same private folder as the team."""
+    api = SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-dev"))))
+    api.list_devs.__globals__.update(CONFIG=data / "config.json", STATE=data / "state.json", AGENTS=data / "agents.json")
+    return api
+
+
+# ---------------------------------------------------------------- values
+
+
+def text(field: str, value: str) -> str:
+    label, low, high, lines = TEXTS[field]
+    value = value.replace("\r\n", "\n").strip()
+    if not low <= len(value) <= high:
+        raise Invalid(f"{label} needs {low} to {high} characters." if low else f"{label} takes at most {high} characters.")
+    if any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") and not (lines and c in "\n\t") for c in value):
+        raise Invalid(f"{label} contains a character that cannot be used.")
+    if field in ("model", "effort") and value.startswith("-"):
+        raise Invalid(f"{label} cannot start with a dash.")
+    return value
+
+
+def fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def new_id(team: dict, name: str) -> str:
+    """A slug of the first name given. Ids of removed teammates stay taken, so an old ticket never changes owner."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    base = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:24].strip("-") or "teammate"
+    taken = {m["id"] for m in team["members"]} | {m.get("id") for m in team.get("retired", [])}
+    taken.add("none")  # `--as none` and `--member none` mean nobody
+    found, n = base, 1
+    while found in taken:
+        n += 1
+        found = base[:24 - len(f"-{n}")].rstrip("-") + f"-{n}"
+    return found
+
+
+def picture_type(head: bytes) -> str | None:
+    """The type its content shows. The file's name proves nothing, and SVG can carry scripts."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    return "webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else None
+
+
+def read_picture(path: str) -> tuple[str, bytes]:
+    """The name a copy gets and its bytes. The bytes are only copied, never decoded."""
+    if not os.path.isabs(path) or "\0" in path:
+        raise Invalid("Give the absolute path of the picture.")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise Invalid("The picture is a link. Choose the file itself.") from exc
+        raise Invalid(f"Cannot open the picture: {exc.strerror}.") from exc
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        raise Invalid("The picture is not a regular file.")
+    with os.fdopen(fd, "rb") as f:
+        body = f.read(PICTURE_BYTES + 1) if info.st_size <= PICTURE_BYTES else b""
+    if info.st_size > PICTURE_BYTES or len(body) > PICTURE_BYTES:
+        raise Invalid("The picture is larger than 5 MB.")
+    kind = picture_type(body[:12])
+    if not kind:
+        raise Invalid("Use a PNG, JPEG or WebP picture.")
+    return f"{hashlib.sha256(body).hexdigest()}.{kind}", body
+
+
+def parse_avatar(value: str | None) -> tuple[dict | None, tuple[str, bytes] | None]:
+    """The stored avatar and, for an image, the copy to make."""
+    if value in (None, "none"):
+        return None, None
+    preset = PRESET.fullmatch(value)
+    if preset:
+        return {"kind": "preset", "id": preset[1], "color": preset[2].upper()}, None
+    if value.startswith("image:"):
+        picture = read_picture(value[6:])
+        return {"kind": "image", "file": picture[0]}, picture
+    raise Invalid("Use none, preset:<id>:<#RRGGBB> or image:<absolute path> for a picture.")
+
+
+# ---------------------------------------------------------------- the private file
+
+
+class Store:
+    """One project's team file and the pictures all teams share."""
+
+    def __init__(self, data: Path, root: str):
+        self.data, self.root = data, root
+        self.path = ticket_api().team_path(data, root)
+
+    def read(self) -> dict:
+        return ticket_api().read_team(self.data, self.root) or self.empty()
+
+    def empty(self) -> dict:
+        return {"version": 1, "root": self.root, "revision": 0, "lead": {"name": "", "avatar": None}, "members": []}
+
+    @contextmanager
+    def edit(self, expected: int | None = None, pictures=()) -> Iterator[dict]:
+        """Lock, read, change, replace. Pictures are copied first, so a saved team never names a missing one."""
+        api = ticket_api()
+        if api.inside(self.root, self.data):
+            raise ValueError("A team requires private Herdr data outside the checkout.")
+        if not Path(self.root).is_dir():
+            raise ValueError(f"No such project folder: {self.root}")
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder = api.team_folder(self.data)
+        try:
+            os.fchmod(folder.fd, 0o700)
+            folder.lock()
+            folder.sweep(self.path.name)
+            team = self.read()
+            if expected is not None and expected != team["revision"]:
+                raise Refused(f"The team changed (now revision {team['revision']}). Read it again before saving.")
+            before = json.dumps(team)
+            try:
+                yield team
+                if json.dumps(team) != before:
+                    self.copy_pictures(folder, pictures)
+                    team["revision"] += 1
+                    folder.write(self.path.name, json.dumps(team, ensure_ascii=False, indent=2) + "\n", durable=True)
+            finally:
+                self.clean_pictures(folder)
+        finally:
+            folder.close()
+
+    def copy_pictures(self, folder, pictures) -> None:
+        for name, body in filter(None, pictures):
+            try:
+                os.mkdir("images", 0o700, dir_fd=folder.fd)
+            except FileExistsError:
+                pass
+            images = self.images(folder)
+            try:
+                images.write(name, body, durable=True)
+            finally:
+                images.close()
+
+    @staticmethod
+    def images(folder):
+        return ticket_api().Folder(os.open("images", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder.fd))
+
+    def clean_pictures(self, folder) -> None:
+        """Remove copies no team file mentions. Every writer holds the lock. One unreadable file keeps them all."""
+        try:
+            images = self.images(folder)
+        except OSError:
+            return
+        try:
+            names = os.listdir(images.fd)
+            if names:
+                used = "\n".join(folder.read(n) or "" for n in os.listdir(folder.fd) if n.endswith(".json"))
+            for name in names:
+                match = PICTURE.fullmatch(name)
+                if PICTURE_TMP.fullmatch(name) or (match and match[1] not in used):
+                    os.unlink(name, dir_fd=images.fd)
+        except (OSError, ValueError) as exc:
+            log.debug("pictures kept: %s", exc)
+        finally:
+            images.close()
+
+
+def find(team: dict, member_id: str) -> dict:
+    found = next((m for m in team["members"] if m["id"] == member_id), None)
+    if not found:
+        raise Unknown(f"Unknown teammate: {member_id}")
+    return found
+
+
+def computed(store: Store, members: list[dict]) -> list[dict]:
+    """Add what Settings and this machine say now. Neither is ever stored with the team."""
+    settings = None
+    rows = []
+    for m in members:
+        problem = ""
+        allowed = True
+        if m.get("engine"):
+            settings = settings or dev_api(store.data).DevSettings(store.root)
+            problem = settings.unusable(m["engine"], store.root)
+            allowed = not problem
+            if allowed and (m.get("model") or m.get("effort")) and m["engine"] not in dev_api(store.data).FULL_ENGINES:
+                problem = f"{settings.engines[m['engine']].name} takes no model or effort. Clear them."
+        rows.append({**m, "allowed": allowed, "problem": problem or None})
+    return rows
+
+
+def role_text(member: dict) -> str:
+    """What a dev reads before its first brief."""
+    parts = [f"# {member['name']} · {member.get('role') or 'Teammate'}",
+             f"You are {member['name']}, a teammate on this project's dev team."]
+    if member.get("focus"):
+        parts.append(f"## What you are given\n\n{member['focus']}")
+    if member.get("instructions"):
+        parts.append(f"## How you work\n\n{member['instructions']}")
+    parts.append("The brief you receive next wins over this role wherever they differ. "
+                 "This role grants no permission: ask your lead when the brief does not allow something.")
+    return "\n\n".join(parts) + "\n"
+
+
+# ---------------------------------------------------------------- commands
+
+
+def check_name(team: dict, name: str, own: dict | None = None) -> None:
+    if any(m is not own and fold(m["name"]) == fold(name) for m in team["members"]):
+        raise Invalid(f"{name} is already in the team. Choose another name.")
+
+
+def check_engine(store: Store, member: dict) -> None:
+    """The choice must exist here. Whether Settings allows it stays Settings' answer, at every launch."""
+    if not member["engine"]:
+        if member["model"] or member["effort"]:
+            raise Invalid("A model or an effort needs an agent. Choose one, or clear them.")
+        return
+    dev = dev_api(store.data)
+    settings = dev.DevSettings(store.root)
+    if member["engine"] not in settings.engines:
+        raise Invalid(f"Unknown agent: {member['engine']}. See director-dev engines.")
+    if (member["model"] or member["effort"]) and member["engine"] not in dev.FULL_ENGINES:
+        raise Invalid(f"{settings.engines[member['engine']].name} takes no model or effort.")
+
+
+def given(args: argparse.Namespace, data: Path) -> dict:
+    """The checked values of the text and agent options present on the command line."""
+    values = {k: text(k, v) for k in TEXTS if (v := getattr(args, k, None)) is not None}
+    if args.engine is not None:
+        values["engine"] = dev_api(data).canon(args.engine.strip())
+    return values
+
+
+def printed(store: Store, team: dict, member: dict) -> dict:
+    return {**computed(store, [member])[0], "revision": team["revision"]}
+
+
+def add(store: Store, args: argparse.Namespace) -> dict:
+    avatar, picture = parse_avatar(args.avatar)
+    values = {"role": "", "focus": "", "instructions": "", "engine": "", "model": "", "effort": "", **given(args, store.data)}
+    check_engine(store, values)
+    with store.edit(pictures=[picture]) as team:
+        member = join(team, values, avatar, not args.inactive)
+    return printed(store, team, member)
+
+
+def join(team: dict, values: dict, avatar: dict | None, active: bool) -> dict:
+    if len(team["members"]) >= MAX_MEMBERS:
+        raise Invalid(f"A team holds at most {MAX_MEMBERS} teammates.")
+    check_name(team, values["name"])
+    stamp = ticket_api().now()
+    member = {"id": new_id(team, values["name"]), "name": values["name"], "role": values["role"],
+              "focus": values["focus"], "instructions": values["instructions"], "avatar": avatar,
+              "engine": values["engine"], "model": values["model"], "effort": values["effort"], "active": active,
+              "created_at": stamp, "updated_at": stamp}
+    team["members"].append(member)
+    return member
+
+
+def edit(store: Store, args: argparse.Namespace) -> dict:
+    values = given(args, store.data)
+    picture = None
+    if args.avatar is not None:
+        values["avatar"], picture = parse_avatar(args.avatar)
+    if args.active is not None:
+        values["active"] = args.active == "yes"
+    with store.edit(args.if_revision, [picture]) as team:
+        member = find(team, args.id)
+        if "name" in values:
+            check_name(team, values["name"], member)
+        changes = {k: v for k, v in values.items() if member.get(k) != v}
+        if "engine" in changes and any(member.get(k) and k not in values for k in ("model", "effort")):
+            raise Invalid("The saved model and effort belong to the previous agent. "
+                          "Give --model and --effort too (empty for the Settings value).")
+        if changes.keys() & {"engine", "model", "effort"}:
+            check_engine(store, {**dict.fromkeys(("engine", "model", "effort"), ""), **member, **changes})
+        if changes:
+            member.update(changes, updated_at=ticket_api().now())
+    return printed(store, team, member)
+
+
+def remove(store: Store, args: argparse.Namespace) -> dict:
+    find(store.read(), args.id)
+    dev = dev_api(store.data)
+    # A launch holds this lock until its terminal is labelled, so none can start as the teammate meanwhile.
+    launches = dev.number_lock(store.root) if os.path.lexists(Path(store.root) / ".director") else nullcontext()
+    with launches:
+        try:
+            devs = dev.list_devs(store.root)
+        except FileNotFoundError:  # no hc on this machine: no devs either
+            devs = []
+        except RuntimeError as exc:
+            raise ValueError(f"Cannot check whether this teammate is working: {exc}") from exc
+        with store.edit(args.if_revision) as team:
+            member = find(team, args.id)
+            busy = next((d["labels"]["director.slug"] for d in devs
+                         if d["labels"].get("director.member") == args.id), None)
+            if busy:
+                raise Refused(f"{member['name']} is busy on {busy}. Remove them once that dev has stopped.")
+            team["members"].remove(member)
+            team.setdefault("retired", []).append({"id": member["id"], "name": member["name"]})
+    return {"id": args.id, "revision": team["revision"]}
+
+
+def lead(store: Store, args: argparse.Namespace) -> dict:
+    values, picture = {}, None
+    if args.name is not None:
+        values["name"] = text("name", args.name) if args.name.strip() else ""
+    if args.avatar is not None:
+        values["avatar"], picture = parse_avatar(args.avatar)
+    with store.edit(args.if_revision, [picture]) as team:
+        team["lead"].update(values)
+    return {"lead": team["lead"], "revision": team["revision"]}
+
+
+def move(store: Store, args: argparse.Namespace) -> dict:
+    with store.edit() as team:
+        member = find(team, args.id)
+        before = None if args.last else find(team, args.before)
+        if before is not member:
+            team["members"].remove(member)
+            index = len(team["members"]) if before is None else team["members"].index(before)
+            team["members"].insert(index, member)
+    return {"id": args.id, "order": [m["id"] for m in team["members"]], "revision": team["revision"]}
+
+
+def teams(store: Store) -> list[dict]:
+    """Other projects with a team. A file that cannot be read is skipped with a warning."""
+    rows = []
+    for path in sorted(store.path.parent.glob("*.json")):
+        try:
+            root = json.loads(path.read_text(encoding="utf-8"))["root"]
+            if root == store.root or ticket_api().team_path(store.data, root) != path:
+                continue
+            count = len((ticket_api().read_team(store.data, root) or {"members": []})["members"])
+        except (OSError, ValueError, TypeError, LookupError, AttributeError) as exc:
+            log.warning("skipping %s: %s", path, exc)
+            continue
+        if count:
+            rows.append({"root": root, "name": os.path.basename(root) or root, "members": count})
+    return sorted(rows, key=lambda r: (r["name"].casefold(), r["root"]))
+
+
+def copy_from(store: Store, args: argparse.Namespace) -> dict:
+    api = ticket_api()
+    # The other project may be gone from the disk: its team is still in the private data.
+    root = os.path.realpath(args.source)
+    source = api.read_team(store.data, root)
+    if source is None:
+        root = os.path.realpath(api.main_checkout(Path(root)))
+        source = api.read_team(store.data, root)
+    if root == store.root:
+        raise Invalid("Choose another project to import from.")
+    if source is None:
+        raise ValueError(f"No team for {root}")
+    chosen = [find(source, i) for i in dict.fromkeys(args.ids)] or source["members"]
+    imported, skipped = [], []
+    with store.edit() as team:
+        for m in chosen:
+            try:
+                values = {**{k: m.get(k) or "" for k in COPIED}, "name": m["name"]}
+                # Pictures already sit in the folder all teams share, unless the other team just dropped one.
+                avatar = m.get("avatar")
+                if avatar and avatar.get("kind") == "image" and not store.path.with_name("images").joinpath(avatar.get("file") or "").is_file():
+                    avatar = None
+                imported.append(join(team, values, avatar, m.get("active") is not False))
+            except Invalid as exc:
+                skipped.append({"id": m["id"], "name": m["name"], "reason": str(exc)})
+    return {"imported": computed(store, imported), "skipped": skipped, "revision": team["revision"]}
+
+
+def describe(member: dict) -> str:
+    runs = " · ".join(filter(None, (member.get(k) for k in ("engine", "model", "effort")))) or "any agent"
+    line = f"{member['id']}  {member['name']} · {member.get('role') or 'Teammate'}  ({runs})"
+    if member.get("active") is False:
+        line += "  OFF"
+    if member.get("focus"):
+        line += "\n    " + " ".join(member["focus"].split())
+    return line + (f"\n    Problem: {member['problem']}" if member["problem"] else "")
+
+
+def run(store: Store, args: argparse.Namespace) -> None:
+    out, line = None, ""
+    if args.cmd == "list":
+        team = store.read()
+        out = {**team, "members": computed(store, team["members"]), "path": str(store.path)}
+        line = "\n".join(map(describe, out["members"])) or "No teammates."
+    elif args.cmd in ("show", "role"):
+        member = find(store.read(), args.id)
+        if args.cmd == "show":
+            out = computed(store, [member])[0]
+            line = describe(out) + (f"\n\n{out['instructions']}" if out.get("instructions") else "")
+        else:
+            line = role_text(member)
+            out = {"id": member["id"], "text": line}
+            line = line.rstrip("\n")
+    elif args.cmd in ("add", "set"):
+        out = add(store, args) if args.cmd == "add" else edit(store, args)
+        line = describe(out)
+    elif args.cmd == "rm":
+        out = remove(store, args)
+        line = f"Removed {args.id}"
+    elif args.cmd == "lead":
+        out = lead(store, args)
+        line = out["lead"].get("name") or "The lead has no name."
+    elif args.cmd == "move":
+        out = move(store, args)
+        line = " ".join(out["order"])
+    elif args.cmd == "teams":
+        out = teams(store)
+        line = "\n".join(f"{t['name']}  {t['members']}  {t['root']}" for t in out) or "No other project has a team."
+    elif args.cmd == "import":
+        out = copy_from(store, args)
+        line = "\n".join([*(f"Added {describe(m)}" for m in out["imported"]),
+                          *(f"Skipped {s['name']}: {s['reason']}" for s in out["skipped"])]) or "Nothing to import."
+    print(json.dumps(out, ensure_ascii=False) if args.json else line)
+
+
+def revision(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,15}", value):
+        raise argparse.ArgumentTypeError("expected a revision number")
+    return int(value)
+
+
+def parser() -> argparse.ArgumentParser:
+    """Accept the common options both before and after the command."""
+    def common(p, **extra):
+        p.add_argument("--root", type=Path, metavar="DIR", help="a folder of the project (default: this one)", **extra)
+        p.add_argument("--data", type=Path, metavar="DIR", help="Director's private data folder", **extra)
+        p.add_argument("--json", action="store_true", **extra)
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    common(ap)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for cmd, about in (("list", "the team, in order"), ("show", "one teammate"), ("add", "add a teammate"),
+                       ("set", "change the given fields only"), ("rm", "remove a teammate without a live dev"),
+                       ("lead", "the lead's name and picture"), ("move", "change the order"),
+                       ("teams", "other projects with a team"), ("import", "copy teammates from another project"),
+                       ("role", "the role text a dev receives")):
+        p = sub.add_parser(cmd, help=about, description=about[0].upper() + about[1:] + ".")
+        common(p, default=argparse.SUPPRESS)
+        if cmd in ("show", "set", "rm", "move", "role"):
+            p.add_argument("id", metavar="ID")
+        if cmd == "add":
+            p.add_argument("name", metavar="NAME")
+            p.add_argument("--inactive", action="store_true", help="give no work yet")
+        if cmd in ("set", "lead"):
+            p.add_argument("--name")
+        if cmd in ("add", "set"):
+            p.add_argument("--role", required=cmd == "add")
+            p.add_argument("--focus", metavar="TEXT", help="what the lead should hand over")
+            p.add_argument("--instructions", metavar="TEXT", help="how the teammate works")
+            p.add_argument("--engine", metavar="KEY", help="see director-dev engines, empty for any agent")
+            p.add_argument("--model", help="needs --engine, empty for the Settings value")
+            p.add_argument("--effort", help="needs --engine, empty for the Settings value")
+        if cmd in ("add", "set", "lead"):
+            p.add_argument("--avatar", metavar="A", help="none, preset:<id>:<#RRGGBB> or image:<absolute path>")
+        if cmd == "set":
+            p.add_argument("--active", choices=("yes", "no"))
+        if cmd in ("set", "rm", "lead"):
+            p.add_argument("--if-revision", type=revision, metavar="N", help="refuse if the team changed since")
+        if cmd == "move":
+            where = p.add_mutually_exclusive_group(required=True)
+            where.add_argument("--before", metavar="ID")
+            where.add_argument("--last", action="store_true")
+        if cmd == "import":
+            p.add_argument("--from", dest="source", required=True, metavar="ROOT")
+            p.add_argument("ids", nargs="*", metavar="ID")
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    logging.basicConfig(level=logging.DEBUG if os.environ.get("DIRECTOR_DEBUG") else logging.WARNING,
+                        format="director-team: %(message)s")
+    args = parser().parse_args(argv)
+    api = ticket_api()
+    try:
+        data = (args.data or api.data_dir()).absolute()
+        root = api.main_checkout(args.root or Path.cwd())
+        api.gate_project(root, data)
+        run(Store(data, os.path.realpath(root)), args)
+        return 0
+    except (Invalid, Unknown, Refused) as exc:
+        log.error("%s", exc)
+        return 2 if isinstance(exc, Invalid) else 3 if isinstance(exc, Unknown) else 4
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.error("%s", exc)
+        return 1
+
+
+def report_crash(error):
+    try:
+        runpy.run_path(str(Path(__file__).resolve().with_name("director-issue")))["crash"](__file__, error)
+    except BaseException:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as exc:
+        report_crash(exc)
+        raise

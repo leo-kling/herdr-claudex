@@ -35,6 +35,7 @@ COMMANDS = {
     "dev": "start ask run wait reply stop note inbox away engines lead-sync context state memory integration decisions ls name",
     "ticket": "add list show set done comment progress stats learned board next enqueue ack report implement ci decide",
     "github": "list show reply skip",
+    "team": "list show add set rm lead move teams import role",
     "watch": "scan observe ack release ci",
     "status": "defaults models --profile",
     "update": "check changelog apply",
@@ -218,7 +219,7 @@ def crash_folder(component):
     command = args[0] if args else ""
     if component == "dev" and command == "_lead":
         return args[3] if len(args) > 3 else None
-    if component in ("ticket", "watch") or (component == "dev" and command in ("note", "inbox", "away")):
+    if component in ("ticket", "watch", "team") or (component == "dev" and command in ("note", "inbox", "away")):
         option = "--root"
     elif component == "dev" and command in ("start", "run"):
         option = "--cwd"

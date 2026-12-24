@@ -157,14 +157,14 @@ class Folder:
                 raise ValueError(f"{name} exceeds {limit} bytes")
             return data.decode("utf-8")
 
-    def write(self, name: str, text: str) -> None:
+    def write(self, name: str, text: str | bytes, *, durable: bool = False) -> None:
         """Replace the whole file so readers always see a complete snapshot."""
         tmp = f".{name}.{secrets.token_hex(6)}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.fd)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(text)
-                if name in DURABLE:
+            with os.fdopen(fd, "wb") as f:
+                f.write(text.encode("utf-8") if isinstance(text, str) else text)
+                if durable or name in DURABLE:
                     f.flush()
                     try:
                         os.fsync(f.fileno())
@@ -695,6 +695,81 @@ def show(ticket: dict, index: TicketIndex) -> None:
             print(decision_summary(current_decision(d)))
     for comment in ticket.get("comments", []):
         print(f'{comment["at"]}  {comment["by"]}  comment: {comment["text"]}')
+
+
+# ---------------------------------------------------------------- the project's private team
+# Written by director-team alone. A teammate's role and agent reach devs that may run without approvals, so they are
+# read from private Herdr data only: a ticket or a checkout can name an id, never bring what stands behind it.
+
+MEMBER_ID = re.compile(r"[a-z0-9-]{1,24}")
+TEAM_BYTES = 4 * 1024 * 1024
+TEAM_TEXTS = ("name", "role", "focus", "instructions", "engine", "model", "effort")
+
+
+def data_dir() -> Path:
+    return Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app") / "data/director"
+
+
+def inside(root: str, path: Path) -> bool:
+    return Path(root) in path.resolve().parents
+
+
+def team_path(directory: Path, root: str) -> Path:
+    return directory / "team" / (hashlib.sha256(root.encode()).hexdigest() + ".json")
+
+
+def team_folder(directory: Path) -> Folder:
+    try:
+        return Folder(os.open(directory / "team", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise ValueError(f"{directory}/team is a link or not a directory: refusing to use it") from exc
+        raise
+
+
+def read_team(directory: Path, root: str) -> dict | None:
+    """The project's team, None without one. Anything unexpected in the file is an error, never a guess."""
+    path = team_path(directory, root)
+    if not os.path.lexists(path) or inside(root, directory):
+        return None
+    folder = team_folder(directory)
+    try:
+        raw = folder.read(path.name, limit=TEAM_BYTES)
+    finally:
+        folder.close()
+    if raw is None:
+        return None
+    team = load(raw, path)
+    members = team.get("members") if isinstance(team, dict) else None
+    if (not isinstance(members, list) or team.get("version") != 1 or team.get("root") != root
+            or type(team.get("revision")) is not int or not isinstance(team.get("lead"), dict)
+            or not isinstance(team.get("retired", []), list)
+            or not all(isinstance(m, dict) and isinstance(m.get("id"), str) and MEMBER_ID.fullmatch(m["id"])
+                       and m.get("name") and all(isinstance(m.get(k, ""), str) for k in TEAM_TEXTS)
+                       and isinstance(m.get("avatar"), (dict, type(None))) for m in members)
+            or not all(isinstance(m, dict) for m in team.get("retired", []))
+            or len({m["id"] for m in members}) != len(members)):
+        raise ValueError(f"invalid or unsupported team file: {path}")
+    return team
+
+
+def member_of(ticket: dict) -> str | None:
+    """The teammate id a ticket names. tickets.json can come from a clone: ignore anything that is not an id."""
+    value = ticket.get("member")
+    return value if isinstance(value, str) and MEMBER_ID.fullmatch(value) else None
+
+
+def member_names(root: str, tickets: list[dict]) -> dict[str, str]:
+    """Display names, including those of removed teammates. The team is read only when a ticket names one."""
+    if not any(map(member_of, tickets)):
+        return {}
+    try:
+        team = read_team(data_dir(), root) or {"members": []}
+    except (OSError, ValueError) as exc:
+        log.warning("cannot read the team: %s", exc)
+        return {}
+    return {m["id"]: m["name"] for m in (*team.get("retired", []), *team["members"])
+            if isinstance(m.get("id"), str) and isinstance(m.get("name"), str)}
 
 
 # ---------------------------------------------------------------- the user's private delivery queue

@@ -17,7 +17,7 @@ def run(home, name, *args, python=False, **overrides):
 
 
 TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
-         "ticket", "update", "watch")
+         "team", "ticket", "update", "watch")
 
 
 def test_standalone_source_commands_and_skills():
@@ -44,7 +44,7 @@ def test_help_and_exit_codes(tmp_path, tool):
 
 
 @pytest.mark.parametrize("args", [("ticket", "list", "--json"), ("dev", "decisions", "--json"),
-                                  ("dev", "name", "t-100"), ("accounts",), ("update", "changelog")])
+                                  ("dev", "name", "t-100"), ("team", "list", "--json"), ("accounts",), ("update", "changelog")])
 def test_same_data_and_output(tmp_path, args):
     results = [run(tmp_path, "director-" + args[0], *args[1:], python=py) for py in (True, False)]
     assert all(r.returncode == 0 for r in results)

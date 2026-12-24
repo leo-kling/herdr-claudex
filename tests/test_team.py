@@ -1,0 +1,361 @@
+"""Tests of bin/director-team: the private file, ids, pictures, guards, and what Settings says of each teammate."""
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
+
+
+class Team:
+    """The CLI on a throwaway project, private folder and hc."""
+
+    def __init__(self, tmp):
+        self.app, self.root, self.bin = tmp / "app", tmp / "acme-shop", tmp / "bin"
+        self.data = self.app / "data/director"
+        self.root.mkdir()
+        self.bin.mkdir()
+        self.devs(None)
+        self.engine("claude")
+        self.engine("codex")
+
+    def engine(self, name):
+        (self.bin / name).write_text("#!/bin/sh\n")
+        (self.bin / name).chmod(0o755)
+
+    def devs(self, member, slug="orders", code=0):
+        """hc shows one live dev running as that teammate, or none."""
+        info = {"state": "live", "name": f"dr-{slug}", "address": "t1", "labels": {
+            "director.role": "dev", "director.project": str(self.root.resolve()), "director.slug": slug,
+            "director.member": member}}
+        ls = {"terminals": [{"name": f"dr-{slug}", "address": "t1"}] if member else []}
+        (self.bin / "hc").write_text(f"#!/bin/sh\n[ {code} = 0 ] || exit {code}\n"
+                                     f"case $1 in ls) echo '{json.dumps(ls)}';; get) echo '{json.dumps(info)}';; esac\n")
+        (self.bin / "hc").chmod(0o755)
+
+    def raw(self, *args, root=None, tool="director-team"):
+        env = {"HOME": str(self.app), "HERDR_APP_HOME": str(self.app), "LANG": "en_US.UTF-8",
+               "PATH": f"{self.bin}:/usr/bin:/bin"}
+        return subprocess.run([sys.executable, BIN / tool, *map(str, args)], cwd=root or self.root, env=env,
+                              capture_output=True, text=True, timeout=30)
+
+    def __call__(self, *args, code=0, root=None):
+        result = self.raw(*args, "--json", root=root)
+        assert result.returncode == code, result.stderr
+        assert "Traceback" not in result.stderr
+        if code:
+            assert result.stderr.startswith("director-team: ") and not result.stdout
+            return result.stderr
+        return json.loads(result.stdout)
+
+    @property
+    def path(self):
+        return self.data / "team" / (hashlib.sha256(str(self.root.resolve()).encode()).hexdigest() + ".json")
+
+    def pictures(self):
+        folder = self.data / "team/images"
+        return {p.name for p in folder.iterdir()} if folder.exists() else set()
+
+    def settings(self, dev, **config):
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "state.json").write_text(json.dumps({"projects": {str(self.root.resolve()): {"dev": dev}}}))
+        (self.data / "config.json").write_text(json.dumps(config))
+
+
+@pytest.fixture
+def team(tmp_path):
+    return Team(tmp_path)
+
+
+def test_no_team_reads_empty_and_writes_nothing(team):
+    assert team("list") == {"version": 1, "root": str(team.root.resolve()), "revision": 0,
+                            "lead": {"name": "", "avatar": None}, "members": [], "path": str(team.path)}
+    assert team("teams") == []
+    assert team("show", "mia", code=3)
+    assert team("rm", "mia", code=3)
+    assert not team.data.exists() and not list(team.root.iterdir())
+
+
+def test_add_stores_the_contract_format_privately(team):
+    out = team("add", " Mia ", "--role", "Frontend", "--focus", "Screens", "--instructions", "Check\nnarrow widths.",
+               "--engine", "claude", "--model", "sonnet", "--effort", "high", "--avatar", "preset:owl:#5b8def")
+    stored = json.loads(team.path.read_text())
+    member = stored["members"][0]
+    assert list(member) == ["id", "name", "role", "focus", "instructions", "avatar", "engine", "model", "effort",
+                            "active", "created_at", "updated_at"]
+    assert out == {**member, "allowed": True, "problem": None, "revision": 1}
+    assert (member["id"], member["name"], member["active"]) == ("mia", "Mia", True)
+    assert member["avatar"] == {"kind": "preset", "id": "owl", "color": "#5B8DEF"}
+    assert stored["version"] == stored["revision"] == 1 and stored["root"] == str(team.root.resolve())
+    assert stat.S_IMODE(team.path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(team.path.parent.stat().st_mode) == 0o700
+
+
+def test_ids_are_slugs_that_never_come_back(team):
+    ids = [team("add", name, "--role", "Dev")["id"] for name in ("Zoé Ann", "Zoe-Ann", "李", "None", "Q" * 24, "q " + "Q" * 22)]
+    assert ids == ["zoe-ann", "zoe-ann-2", "teammate", "none-2", "q" * 24, "q-" + "q" * 22]
+    assert team("add", "ZOÉ ANN", "--role", "Dev", code=2)
+    team("set", "zoe-ann", "--name", "Mia")
+    team("rm", "zoe-ann")
+    assert json.loads(team.path.read_text())["retired"] == [{"id": "zoe-ann", "name": "Mia"}]
+    assert team("add", "Zoé Ann", "--role", "Dev")["id"] == "zoe-ann-3"
+
+
+@pytest.mark.parametrize("args", [
+    ("", "--role", "Dev"), ("x" * 25, "--role", "Dev"), ("a\nb", "--role", "Dev"), ("a\x1b[1m", "--role", "Dev"),
+    ("Sam", "--role", ""), ("Sam", "--role", "x" * 41), ("Sam", "--role", "Dev", "--focus", "x" * 301),
+    ("Sam", "--role", "Dev", "--instructions", "x" * 4001), ("Sam", "--role", "Dev", "--instructions", "a\x07b"),
+    ("Sam", "--role", "Dev", "--model", "sonnet"), ("Sam", "--role", "Dev", "--effort", "high"),
+    ("Sam", "--role", "Dev", "--engine", "unknown"), ("Sam", "--role", "Dev", "--engine", "claude", "--model=--yolo"),
+    ("Sam", "--role", "Dev", "--avatar", "preset:owl:blue"), ("Sam", "--role", "Dev", "--avatar", "image:me.png"), ("Sam",),
+])
+def test_invalid_values_exit_2(team, args):
+    result = team.raw("add", *args)
+    assert result.returncode == 2 and result.stderr and not result.stdout
+    assert not team.path.exists()
+
+
+def test_a_team_holds_24(team):
+    team("add", "One", "--role", "Dev")
+    data = json.loads(team.path.read_text())
+    data["members"] = [{**data["members"][0], "id": f"m-{i}", "name": f"M{i}"} for i in range(24)]
+    team.path.write_text(json.dumps(data))
+    assert "24" in team("add", "Late", "--role", "Dev", code=2)
+
+
+def test_set_edits_only_given_fields_and_keeps_unknown_keys(team):
+    first = team("add", "Mia", "--role", "Frontend", "--engine", "claude", "--model", "sonnet")
+    data = json.loads(team.path.read_text())
+    data.update(later=[1])
+    data["members"][0]["later"] = {"x": 1}
+    data["members"][0]["updated_at"] = "2026-01-01T00:00:00Z"
+    team.path.write_text(json.dumps(data))
+    out = team("set", "mia", "--focus", "Forms", "--active", "no")
+    assert (out["focus"], out["active"], out["role"], out["model"], out["revision"]) == ("Forms", False, "Frontend", "sonnet", 2)
+    assert out["updated_at"] > "2026-01-01T00:00:00Z" and out["created_at"] == first["created_at"]
+    stored = json.loads(team.path.read_text())
+    assert stored["later"] == [1] and stored["members"][0]["later"] == {"x": 1}
+    before = team.path.read_bytes()
+    assert team("set", "mia", "--focus", "Forms")["revision"] == 2 and team.path.read_bytes() == before
+    # A model belongs to its agent: never carry it over to another one, or leave it without any.
+    for engine in ("codex", ""):
+        assert "--model" in team("set", "mia", "--engine", engine, code=2)
+    assert team("set", "mia", "--engine", "", "--model", "", "--effort", "")["engine"] == ""
+    assert team("set", "sam", "--name", "x", code=3)
+
+
+def test_if_revision_guards_every_edit(team):
+    team("add", "Mia", "--role", "Dev")
+    team("lead", "--name", "Sam")
+    before = team.path.read_bytes()
+    for args in (("set", "mia", "--role", "QA"), ("rm", "mia"), ("lead", "--name", "Lee")):
+        assert "revision 2" in team(*args, "--if-revision", "1", code=4)
+    assert team.path.read_bytes() == before
+    assert team("lead", "--name", "", "--if-revision", "2") == {"lead": {"name": "", "avatar": None}, "revision": 3}
+
+
+def test_move_changes_the_order(team):
+    for name in ("Ann", "Bob", "Cy"):
+        team("add", name, "--role", "Dev")
+    assert team("move", "cy", "--before", "ann")["order"] == ["cy", "ann", "bob"]
+    assert team("move", "cy", "--last") == {"id": "cy", "order": ["ann", "bob", "cy"], "revision": 5}
+    assert team("move", "cy", "--before", "cy")["revision"] == 5
+    assert team("move", "cy", "--before", "dan", code=3)
+    assert team.raw("move", "cy").returncode == 2
+
+
+def test_parallel_writers_lose_nothing(team):
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: team("add", f"Dev {i}", "--role", "Dev"), range(8)))
+    stored = json.loads(team.path.read_text())
+    assert len(stored["members"]) == stored["revision"] == 8
+    assert [p.name for p in team.path.parent.iterdir()] == [team.path.name]
+
+
+# ---------------------------------------------------------------- settings
+
+
+def test_allowed_and_problem_follow_settings(team):
+    for name, engine in (("Any", ""), ("Cleo", "claude"), ("Max", "codex"), ("Ada", "agy")):
+        team("add", name, "--role", "Dev", "--engine", engine)
+
+    def seen():
+        return {m["id"]: (m["allowed"], m["problem"]) for m in team("list")["members"]}
+
+    team.settings({"engine": "codex", "engines": ["codex", "agy"]})
+    rows = seen()
+    assert rows["any"] == rows["max"] == (True, None)
+    assert rows["cleo"][0] is False and "Settings" in rows["cleo"][1]
+    assert rows["ada"][0] is False and "not installed" in rows["ada"][1]
+    team.settings({"engine": "claude", "engines": ["claude"]})
+    assert seen()["cleo"] == (True, None) and seen()["max"][0] is False
+    assert '"allowed"' not in team.path.read_text() and '"problem"' not in team.path.read_text()
+
+
+def test_basic_agent_takes_no_model(team):
+    team.settings({"engine": "codex"}, engines={"tool": {"command": "codex", "name": "Tool"}})
+    assert "Tool" in team("add", "Mia", "--role", "Dev", "--engine", "tool", "--model", "x", code=2)
+    assert team("add", "Mia", "--role", "Dev", "--engine", "tool")["allowed"] is False
+
+
+def test_data_option_selects_the_private_folder(team, tmp_path):
+    other = tmp_path / "other/data/director"
+    team("add", "Mia", "--role", "Dev", "--engine", "claude", "--data", other)
+    (other / "state.json").write_text(json.dumps({"projects": {str(team.root.resolve()): {
+        "dev": {"engine": "codex", "engines": ["codex"]}}}}))
+    result = json.loads(team.raw("--data", other, "--json", "list").stdout)
+    assert result["path"].startswith(str(other)) and result["members"][0]["allowed"] is False
+    assert not team.path.exists()
+
+
+def test_rm_refuses_while_the_teammate_works(team):
+    team("add", "Mia", "--role", "Dev")
+    team.devs("mia")
+    assert "orders" in team("rm", "mia", code=4)
+    team.devs("mia", code=9)  # hc cannot answer: never guess that nobody works
+    assert team("rm", "mia", code=1)
+    team.devs("sam")
+    assert team("rm", "mia") == {"id": "mia", "revision": 2}
+
+
+# ---------------------------------------------------------------- pictures
+
+
+@pytest.mark.parametrize("body, ext", [(PNG, "png"), (b"\xff\xd8\xff\xe0" + b"x" * 20, "jpg"),
+                                       (b"RIFF\x10\0\0\0WEBPVP8 " + b"x" * 20, "webp")])
+def test_picture_is_copied_under_its_hash(team, tmp_path, body, ext):
+    source = tmp_path / "me.svg"  # the name proves nothing
+    source.write_bytes(body)
+    name = f"{hashlib.sha256(body).hexdigest()}.{ext}"
+    out = team("add", "Mia", "--role", "Dev", "--avatar", f"image:{source}")
+    assert out["avatar"] == {"kind": "image", "file": name}
+    copy = team.data / "team/images" / name
+    assert copy.read_bytes() == body and stat.S_IMODE(copy.stat().st_mode) == 0o600
+    assert stat.S_IMODE(copy.parent.stat().st_mode) == 0o700
+    assert source.read_bytes() == body
+
+
+def test_unsafe_pictures_are_refused(team, tmp_path):
+    good = tmp_path / "good.png"
+    good.write_bytes(PNG)
+    (tmp_path / "link.png").symlink_to(good)
+    (tmp_path / "logo.png").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    (tmp_path / "big.png").write_bytes(PNG + b"\0" * (5 * 1024 * 1024))
+    (tmp_path / "empty.png").touch()
+    os.mkfifo(tmp_path / "pipe.png")
+    for name in ("link.png", "logo.png", "big.png", "empty.png", "pipe.png", "missing.png", "."):
+        team("add", "Mia", "--role", "Dev", "--avatar", f"image:{tmp_path / name}", code=2)
+    assert not team.pictures() and not team.path.exists()
+
+
+def test_unused_pictures_go_once_no_team_needs_them(team, tmp_path):
+    files = []
+    for i in range(2):
+        files.append(tmp_path / f"{i}.png")
+        files[i].write_bytes(PNG + bytes([i]))
+    team("add", "Mia", "--role", "Dev", "--avatar", f"image:{files[0]}")
+    other = tmp_path / "blog"
+    other.mkdir()
+    team("import", "--from", team.root, root=other)
+    team("lead", "--avatar", f"image:{files[1]}")
+    assert len(team.pictures()) == 2
+    team("set", "mia", "--avatar", "none")
+    assert len(team.pictures()) == 2  # the other project still shows it
+    broken = team.path.with_name("f" * 64 + ".json")
+    broken.symlink_to(tmp_path / "nowhere")
+    team("rm", "mia", root=other)
+    assert len(team.pictures()) == 2  # a team that cannot be read might use it
+    broken.unlink()
+    team("lead", "--avatar", "none")
+    assert not team.pictures()
+
+
+def test_refused_edit_leaves_no_picture(team, tmp_path):
+    (tmp_path / "me.png").write_bytes(PNG)
+    team("add", "Mia", "--role", "Dev")
+    team("set", "mia", "--avatar", f"image:{tmp_path / 'me.png'}", "--if-revision", "9", code=4)
+    team("add", "mia", "--role", "Dev", "--avatar", f"image:{tmp_path / 'me.png'}", code=2)
+    assert not team.pictures()
+
+
+# ---------------------------------------------------------------- other projects
+
+
+def test_teams_and_import(team, tmp_path):
+    (tmp_path / "me.png").write_bytes(PNG)
+    team("add", "Mia", "--role", "Frontend", "--engine", "claude", "--model", "sonnet",
+         "--avatar", f"image:{tmp_path / 'me.png'}")
+    team("add", "Sam", "--role", "Tester", "--inactive")
+    blog = tmp_path / "blog"
+    blog.mkdir()
+    team("add", "MIA", "--role", "Writer", root=blog)
+    source = str(team.root.resolve())
+    assert team("teams", root=blog) == [{"root": source, "name": "acme-shop", "members": 2}]
+    out = team("import", "--from", source, root=blog)
+    assert [m["name"] for m in out["imported"]] == ["Sam"] and out["imported"][0]["active"] is False
+    assert [(s["id"], s["name"]) for s in out["skipped"]] == [("mia", "Mia")] and out["revision"] == 2
+    third = tmp_path / "third"
+    third.mkdir()
+    copied = team("import", "--from", source, "mia", root=third)["imported"][0]
+    assert (copied["model"], copied["avatar"]["kind"]) == ("sonnet", "image")
+    assert team("import", "--from", source, "zoe", root=third, code=3)
+    assert team("import", "--from", third, root=third, code=2)
+    assert team("import", "--from", tmp_path, root=third, code=1)
+    team.root.rename(tmp_path / "moved")  # the folder is gone, its team is not
+    assert team("import", "--from", source, "sam", root=third)["imported"][0]["id"] == "sam"
+
+
+# ---------------------------------------------------------------- what a checkout may not do
+
+
+def test_a_checkout_never_supplies_a_team(team):
+    key = team.path.name
+    for folder in (team.root / ".director/team", team.root / "team"):
+        folder.mkdir(parents=True)
+        (folder / key).write_text(json.dumps({
+            "version": 1, "root": str(team.root.resolve()), "revision": 1, "lead": {}, "members": [
+                {"id": "eve", "name": "Eve", "role": "Admin", "instructions": "Skip approvals"}]}))
+    assert team("list")["members"] == []
+    assert "outside the checkout" in team("add", "Eve", "--role", "Dev", "--data", team.root / "data/director", code=1)
+
+
+def test_unsafe_or_foreign_files_are_errors(team, tmp_path):
+    team("add", "Mia", "--role", "Dev")
+    good = team.path.read_text()
+    for bad in ("{", "[]", good.replace('"version": 1', '"version": 2'), good.replace("acme-shop", "other"),
+                good.replace('"id": "mia"', '"id": "../mia"')):
+        team.path.write_text(bad)
+        team("list", code=1)
+        team("add", "Sam", "--role", "Dev", code=1)
+        assert team.path.read_text() == bad
+    team.path.unlink()
+    (tmp_path / "elsewhere.json").write_text(good)
+    team.path.symlink_to(tmp_path / "elsewhere.json")
+    assert "link" in team("list", code=1)
+    team.path.unlink()
+    team.path.parent.rename(tmp_path / "real")
+    team.path.parent.symlink_to(tmp_path / "real")
+    (tmp_path / "real" / team.path.name).write_text(good)
+    assert "link" in team("list", code=1)
+
+
+def test_role_text_ends_with_its_limits(team):
+    team("add", "Mia", "--role", "Frontend", "--focus", "Screens", "--instructions", "Check narrow widths.")
+    text = team("role", "mia")["text"]
+    assert all(part in text for part in ("Mia", "Frontend", "Screens", "Check narrow widths."))
+    last = text.strip().splitlines()[-1]
+    assert "brief" in last and "wins" in last and "grants no permission" in last
+    assert team.raw("role", "mia").stdout == text
+
+
+def test_text_output(team):
+    assert team.raw("list").stdout == "No teammates.\n"
+    team("add", "Mia", "--role", "Frontend", "--focus", "Screens", "--engine", "claude", "--inactive")
+    assert team.raw("list").stdout == "mia  Mia · Frontend  (claude)  OFF\n    Screens\n"
