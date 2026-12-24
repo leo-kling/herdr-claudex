@@ -438,7 +438,8 @@ or a non-empty `Docs:` trailer, except for merges (`MERGE_HEAD`) and subjects st
 
 **Auto-update** is opt-in per checkout: `--hooks` installs `hooks/auto-update` as `post-merge`, `post-checkout`
 and `post-rewrite` (an existing hook is kept as `<name>.pre-director`, run first with its arguments and stdin; its
-exit status is the wrapper's) and writes `<gitdir>/director-install` (NUL-separated: `director-hooks-3`, last
+exit status is the wrapper's; one left aside by an interrupted install is chained again, or put back by
+`--uninstall`) and writes `<gitdir>/director-install` (NUL-separated: `director-hooks-3`, last
 installed commit, mode, `yes|no` bin, the three destinations). A plain install keeps that state; one left by an
 older installer (no `director-hooks-3`) is removed. On a Git update the hook compares the last installed commit
 with HEAD over `install.sh VERSION hooks migration mods/director skill`. It skips unchanged trees and reports

@@ -1388,3 +1388,23 @@ def test_python_files_in_the_current_folder_are_not_imported(clone):
         result = c.run(c.repo / "install.sh", *flags, cwd=other, check=False, **env)
         assert result.returncode == 0, result.stderr
     assert payload(c) == {}
+
+
+@pytest.mark.parametrize("flag, name", [("--hooks", "post-merge"), ("--link", "commit-msg")])
+@pytest.mark.parametrize("next_step", ["install", "uninstall"])
+def test_hook_left_aside_by_an_interrupted_install_runs_again(clone, flag, name, next_step):
+    c = clone
+    hook = hook_dir(c) / name
+    script(hook, 'echo mine >> "$HOME/ran"')
+    original = hook.read_bytes()
+    c.install()
+    # Stopped between moving the user's hook aside and putting the wrapper in its place.
+    hook.rename(hook.with_name(name + ".pre-director"))
+    if next_step == "install":
+        assert "Cannot safely chain" not in c.install(flag).stderr
+        assert hook.read_bytes() != original
+        c.git("commit", "--allow-empty", "-qm", "release: v9.9.9")
+        c.git("merge", "-q", "next", "-m", "release: v9.9.10")
+        assert "mine" in (c.home / "ran").read_text()
+    c.install("--uninstall")
+    assert hook.read_bytes() == original and not hook.with_name(name + ".pre-director").exists()

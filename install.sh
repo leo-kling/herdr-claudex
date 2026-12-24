@@ -961,6 +961,9 @@ hooks_ctx() { # sets gitdir, common, dir, state; fails outside a Git checkout
   state="$gitdir/director-install"
 }
 ours() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sed -n '2p;2q' "$1")" = "$2" ]; }
+stranded() { # an install stopped after moving the original hook aside, before its wrapper took the name
+  [ ! -e "$1" ] && [ ! -L "$1" ] && { [ -e "$1.pre-director" ] || [ -L "$1.pre-director" ]; }
+}
 known_wrapper() { # any version of the wrapper this repository ever had, unchanged
   local blob; blob="$(git -C "$here" hash-object "$1")"
   [ "$blob" = "$(git -C "$here" hash-object "$here/$2")" ] && return 0
@@ -984,6 +987,7 @@ restore_wrappers() (
   shift 2
   for name in "$@"; do
     hook="$dir/$name"
+    if stranded "$hook"; then mv "$hook.pre-director" "$hook"; echo "  $hook restored"; continue; fi
     ours "$hook" "$marker" || continue
     if ! known_wrapper "$hook" "$source_path"; then echo "  $hook was edited: left in place." >&2; continue; fi
     if [ -e "$hook.pre-director" ] || [ -L "$hook.pre-director" ]; then mv "$hook.pre-director" "$hook"; else rm -f "$hook"; fi
@@ -1000,6 +1004,8 @@ install_wrappers() (
     if ours "$hook" "$marker"; then
       if [ -x "$hook" ] && cmp -s "$here/$source_path" "$hook"; then continue; fi
       if ! known_wrapper "$hook" "$source_path"; then echo "  $hook was edited: left in place." >&2; continue; fi
+    elif stranded "$hook"; then
+      :  # the original already waits under the name the wrapper runs
     elif [ -e "$hook.pre-director" ] || [ -L "$hook.pre-director" ] || [ -d "$hook" ]; then
       echo "  Cannot safely chain $hook; skipping it." >&2
       continue
