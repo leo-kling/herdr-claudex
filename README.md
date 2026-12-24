@@ -657,6 +657,7 @@ Director keeps its data in `~/.config/herdr-app/data/director/` (Herdr's default
 its files in `install.json` there and backs up files you edited under `backup/` before replacing them.
 If it reports a conflict with files it didn't install, inspect the paths first. Then run
 `./install.sh --backup` to back up those files and continue.
+If an install is interrupted, run it again: it first restores the files the interrupted run had replaced.
 
 To reinstall automatically whenever a Git pull changes Director, run `./install.sh --hooks` in your clone.
 If the installer or hooks themselves change, the hook shows the diff and you reinstall by hand.

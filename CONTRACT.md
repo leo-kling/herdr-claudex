@@ -368,7 +368,8 @@ as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
   temp file + rename (a symlinked file keeps its link, its target is replaced, its mode kept), and only if
   their content changes.
 - **JSON entries**: in `programs.director` only Director's keys are set, and only those still holding what Director
-  wrote last (other fields and your edits stay); `mod:director` keys are set only while absent or unchanged.
+  wrote last or already
+  holding the value to install (other fields and your edits stay); `mod:director` keys are set only while absent or unchanged.
 - **Pruning**: listed paths no longer installed (a tool gone from the source, the bin copies after `--no-bin`) are
   removed if unchanged, otherwise left in place and dropped from the manifest.
 - For `programs.json` and `keys.json`, the installer records `created: true` when it creates a file or finds
@@ -415,11 +416,18 @@ after checking for intervening edits. Preserve settings, queues, account registr
 choices and JSON customizations. When rollback removes a newly introduced skill, retire only
 unchanged managed links to it and remove its directory only if empty. Identical reruns preserve
 the previous payload.
-The rollback directory contains `previous.json` with release metadata and ordered changes.
-Each numbered item holds the displaced payload for that zero-based index. On failure,
-restore already published paths only if they still match the attempted update. Keep the
-staging directory for inspection. Retire the last verified rollback after a successful
-replacement or rollback. The checkout and Git hook baseline remain at the pulled revision.
+The rollback directory contains `previous.json` with release metadata, ordered `changes` and the
+account `links` of that attempt. Write it before staging anything. Each numbered item holds the displaced
+payload for that zero-based index. On failure, or on SIGINT, SIGTERM or SIGHUP before the manifest is
+written, restore already published paths only if they still match the attempted update. Keep the
+staging directory for inspection until the next run. Retire the last verified rollback after a successful
+replacement or rollback.
+
+**Interrupted runs.** Before planning, every action undoes each `.publish-…` attempt the manifest does not
+name, newest first. A path is restored only if it holds exactly what the attempt recorded and the manifest
+does not already describe it. Edited, foreign and since removed paths stay as they are and follow the usual
+ownership rules. Then delete the attempt and its `.stage-…` folders, only if everything in them is a
+recorded copy. The checkout and Git hook baseline remain at the pulled revision.
 
 **README check**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` for the clone and all its
 worktrees. It skips installation when `core.hooksPath` is set. An existing hook moves to

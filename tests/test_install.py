@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -1175,3 +1176,203 @@ def test_rollback_verifies_both_copies_before_publishing(clone):
     result = c.install("--rollback", check=False)
     assert result.returncode and "verification" in result.stderr
     assert mod.read_text() == "// updated" and manifest(c) == current
+
+
+# Interrupted installs
+
+def change_every_tool(c):
+    c.git("checkout", "-q", "next")
+    for tool in (c.repo / "mods/director/bin").glob("director-*"):
+        tool.write_text(tool.read_text() + "\n# next release\n")
+    c.git("commit", "-qam", "change every tool")
+
+
+def interrupt(c, name, point, *flags):
+    """Run an install that receives a signal after `point` published paths, or at the marker `point`."""
+    code = f'os.kill(os.getpid(), __import__("signal").{name})\n'
+    if isinstance(point, int):
+        match = "            verify(dest, want)\n"
+        patch_installer(c, match, f"{match}            globals()['steps'] = globals().get('steps', 0) + 1\n"
+                                  f"            if steps == {point}: {code}")
+    else:
+        patch_installer(c, point, f"    {code}{point}")
+    result = c.install(*flags, check=False)
+    c.git("restore", "install.sh")
+    assert result.returncode
+    return result
+
+
+def payload(c):
+    """Every installed file, with its content or link target."""
+    files = {}
+    for root in (c.app / "mods", c.data / "lead", c.data / "migration", c.tools, c.skills):
+        for path in root.rglob("*"):
+            if "__pycache__" not in path.parts and (path.is_symlink() or path.is_file()):
+                files[path] = os.readlink(path) if path.is_symlink() else path.read_bytes()
+    return files
+
+
+def leftovers(c):
+    keep = manifest(c).get("rollback") if (c.data / "install.json").exists() else None
+    return [p for p in [*c.data.glob(".publish-*"), *c.home.rglob(".stage-*")]
+            if keep is None or keep not in p.relative_to(c.home).parts]
+
+
+BEFORE_MANIFEST = pytest.param("    for change in changes:\n        verify(Path", id="before-manifest")
+
+
+@pytest.mark.parametrize("point", [1, 6, 16, BEFORE_MANIFEST])
+def test_killed_update_is_finished_by_the_next_install(clone, point):
+    c = clone
+    (c.home / ".claude-work").mkdir()
+    (c.home / ".claude-work/.credentials.json").touch()
+    c.install()
+    original = payload(c)
+    change_every_tool(c)
+    interrupt(c, "SIGKILL", point)
+    result = c.install()
+    assert "skipped" not in result.stderr
+    assert {p: v for p, v in payload(c).items() if p.parent == c.tools} == {
+        c.tools / p.name: p.read_bytes() for p in (c.repo / "mods/director/bin").glob("director-*")}
+    assert (c.skills / "director/LEAD.md").read_text() == "new lead"
+    assert not leftovers(c)
+    # The previous copy is complete, never a mix of both releases.
+    c.install("--rollback")
+    assert payload(c) == original
+    c.install("--uninstall")
+    assert payload(c) == {} and not list(c.skills.iterdir()) and not leftovers(c)
+
+
+@pytest.mark.parametrize("point", [6, 16, BEFORE_MANIFEST])
+def test_killed_first_install_is_finished_by_the_next_one(clone, point):
+    c = clone
+    work = c.home / ".claude-work"
+    work.mkdir()
+    (work / ".credentials.json").touch()
+    interrupt(c, "SIGKILL", point)
+    assert "skipped" not in c.install().stderr
+    labels = {e["label"] for e in manifest(c)["files"]}
+    assert {"bin/director-dev", "bin/director-watch", "skills/director/LEAD.md", "account/director"} <= labels
+    assert not leftovers(c)
+    c.install("--uninstall")
+    assert payload(c) == {} and not list(c.skills.iterdir()) and not list((work / "skills").iterdir())
+    assert "director" not in json.loads((c.app / "programs.json").read_text() if (c.app / "programs.json").exists()
+                                        else "{}").get("programs", {})
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_signal_during_an_update_restores_the_previous_install(clone, name):
+    c = clone
+    c.install()
+    original, old = payload(c), manifest(c)
+    change_every_tool(c)
+    # A test runner started in the background can pass on an ignored SIGINT. Caught ones are reset for the child.
+    inherited = signal.signal(getattr(signal, name), lambda *_: None)
+    try:
+        result = interrupt(c, name, 12)
+    finally:
+        signal.signal(getattr(signal, name), inherited)
+    assert "Install stopped: interrupted" in result.stderr and "Traceback" not in result.stderr
+    assert payload(c) == original and manifest(c) == old
+    assert not list(c.home.rglob(".stage-*"))
+    assert "skipped" not in c.install().stderr
+    assert (c.app / "mods/director/main.js").read_text() == "// updated" and not leftovers(c)
+
+
+@pytest.mark.parametrize("action", ["--uninstall", "--rollback"])
+def test_uninstall_and_rollback_after_a_killed_update(clone, action):
+    c = clone
+    c.install()
+    first = payload(c)
+    change_every_tool(c)
+    c.install()
+    (c.repo / "mods/director/main.js").write_text("// third")
+    for tool in (c.repo / "mods/director/bin").glob("director-*"):
+        tool.write_text(tool.read_text() + "\n# third release\n")
+    c.git("commit", "-qam", "third")
+    interrupt(c, "SIGKILL", 6)
+    c.install(action)
+    assert payload(c) == ({} if action == "--uninstall" else first)
+    assert not leftovers(c)
+
+
+def test_foreign_folder_in_place_of_an_account_link_never_blocks(clone):
+    c = clone
+    account = c.home / ".claude-work"
+    account.mkdir()
+    (account / ".credentials.json").touch()
+    c.install()
+    change_every_tool(c)
+    interrupt(c, "SIGKILL", BEFORE_MANIFEST.values[0])
+    link = account / "skills/director"
+    link.unlink()
+    link.mkdir()
+    (link / "mine").mkdir(mode=0)
+    try:
+        assert "command skipped" not in c.install().stderr
+        assert (link / "mine").is_dir() and str(link) not in {e["path"] for e in manifest(c)["files"]}
+    finally:
+        (link / "mine").chmod(0o700)
+
+
+def test_edits_made_after_a_killed_update_are_kept(clone):
+    c = clone
+    c.install()
+    change_every_tool(c)
+    interrupt(c, "SIGKILL", 12)
+    edited = c.tools / "director-accounts"
+    edited.write_text("my edits")
+    result = c.install()
+    assert result.stderr.count("skipped") == 1 and f"{edited} already exists or was edited" in result.stderr
+    assert edited.read_text() == "my edits"
+    assert "bin/director-dev" in {e["label"] for e in manifest(c)["files"]}
+
+
+def test_only_proven_leftovers_are_removed(clone):
+    c = clone
+    c.install()
+    change_every_tool(c)
+    interrupt(c, "SIGKILL", 12)
+    # A folder from an earlier installer has a random name. Its content is what proves it.
+    stages = sorted(c.tools.glob(".stage-*"))
+    match = next(p for p in stages if list(p.iterdir()))
+    old_name = match.rename(c.tools / ".stage-ab12cd34")
+    foreign = c.tools / ".stage-mystuff1"
+    foreign.mkdir()
+    (foreign / "payload").write_text("mine")
+    other = c.data / ".publish-mine"
+    other.mkdir()
+    (other / "notes").write_text("mine")
+    edited = next(c.data.glob(".publish-*/0"))
+    (edited / "added.txt").write_text("mine")
+    c.install()
+    assert not old_name.exists() and list(c.tools.glob(".stage-*")) == [foreign]
+    assert (other / "notes").read_text() == "mine" and (foreign / "payload").read_text() == "mine"
+    assert any(p.read_text() == "mine" for p in c.data.glob(".publish-*/0/added.txt"))
+
+
+def test_commands_dropped_by_an_earlier_installer_are_managed_again(clone):
+    c = clone
+    c.install()
+    change_every_tool(c)
+    interrupt(c, "SIGKILL", 12)
+    # That installer skipped the replaced commands on the next run and forgot them.
+    info = manifest(c)
+    info["files"] = [e for e in info["files"] if not e["label"].startswith("bin/")
+                     or "# next release" not in Path(e["path"]).read_text()]
+    assert "bin/director-accounts" not in {e["label"] for e in info["files"]}
+    (c.data / "install.json").write_text(json.dumps(info))
+    assert "skipped" not in c.install().stderr
+    assert {"bin/director-accounts", "bin/director-dev"} <= {e["label"] for e in manifest(c)["files"]}
+
+
+@pytest.mark.parametrize("flags", [["--link"], []])
+def test_killed_switch_between_copy_and_link(clone, flags):
+    c = clone
+    c.install(*([] if flags else ["--link"]))
+    interrupt(c, "SIGKILL", 6, *flags)
+    assert "skipped" not in c.install(*flags).stderr
+    assert manifest(c)["mode"] == ("link" if flags else "copy")
+    assert (c.app / "mods/director").is_symlink() == bool(flags) and not leftovers(c)
+    c.install("--uninstall")
+    assert payload(c) == {} and not leftovers(c)

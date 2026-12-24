@@ -153,7 +153,7 @@ fi
 
 # Files and JSON entries, planned in full (ownership, collisions, JSON validity) before the first change.
 python3 - "$action" "$here" "$herdr" "$bin" "$skills" "$mode" "$tools" "$backup" <<'PY'
-import ctypes, errno, fcntl, hashlib, json, os, runpy, shutil, subprocess, sys, tempfile, time
+import ctypes, errno, fcntl, hashlib, json, os, re, runpy, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 action, here, herdr, bindir, skills, mode, tools, backup = sys.argv[1:9]
@@ -269,6 +269,173 @@ def load_json(p):
     return raw, doc
 
 
+def verify(path, expected):
+    if fingerprint(path) != expected:
+        raise RuntimeError(f"{path} changed or failed verification")
+
+
+def copy_payload(src, dest, *, clean=False):
+    if src.is_dir() and not src.is_symlink():
+        ignore = (lambda d, names: [n for n in names if ignored(n)]) if clean else None
+        shutil.copytree(src, dest, symlinks=True, ignore=ignore)
+    else:
+        shutil.copy2(src, dest, follow_symlinks=False)
+
+
+def exchange(a, b):
+    """False only for a missing API or unsupported filesystem. Never mask I/O failures."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        swap, cwd = getattr(libc, "renameatx_np", None), -2
+    elif sys.platform.startswith("linux"):
+        swap, cwd = getattr(libc, "renameat2", None), -100
+    else:
+        return False
+    if not swap:
+        return False
+    # Darwin RENAME_SWAP and Linux RENAME_EXCHANGE both have value 2.
+    if swap(cwd, os.fsencode(a), cwd, os.fsencode(b), 2) == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+        return False
+    raise OSError(code, os.strerror(code), str(a))
+
+
+def swap_directory(dest, new):
+    if exchange(dest, new):
+        return
+    idle = runpy.run_path(str(here / "mods/director/bin/director-update"))["require_idle"]
+    idle(data, no_sessions=True)
+    displaced = new.with_name(new.name + ".displaced")
+    os.rename(dest, displaced)
+    try:
+        os.rename(new, dest)
+    except BaseException:
+        os.rename(displaced, dest)
+        raise
+    os.rename(displaced, new)
+
+
+def undo(folder, i, change):
+    """Put back what one step replaced. False if the path is neither as it was nor as that step left it."""
+    dest, before, after = Path(change["path"]), change["before"], change["after"]
+    now = fingerprint(dest)
+    if now == before:
+        return True
+    if now not in (after, None) or not dest.parent.is_dir() or str(dest.parent.resolve()) != change["parent"]:
+        return False
+    # Without an atomic exchange, a stop between the two renames leaves the old copy under the second name.
+    kept = next((p for p in (folder / str(i), folder / f"{i}.displaced") if before and fingerprint(p) == before), None)
+    if not before:
+        remove(dest)
+    elif kept and "dir" in (before["kind"], (now or {}).get("kind")):
+        if now:
+            swap_directory(dest, kept)
+        else:
+            os.rename(kept, dest)
+    elif kept or before["kind"] == "link":
+        stage = stage_path(folder, i, dest.parent)
+        stage.mkdir(mode=0o700, exist_ok=True)
+        old_copy = stage / "previous"
+        if os.path.lexists(old_copy):
+            remove(old_copy)
+        if kept:
+            copy_payload(kept, old_copy)
+        else:
+            os.symlink(before["target"], old_copy)
+        os.replace(old_copy, dest)
+        shutil.rmtree(stage)
+    else:
+        return False
+    verify(dest, before)
+    return True
+
+
+def stage_path(folder, i, parent):
+    return parent / f".stage-{folder.name[len('.publish-'):]}-{i}"
+
+
+def read_attempt(folder):
+    """The record a publication writes before it touches anything, or None."""
+    try:
+        attempt = json.loads((folder / "previous.json").read_bytes())
+        for change in attempt["changes"] + attempt.setdefault("links", []):
+            change["path"], change["parent"], change["before"], change["after"], change["entry"]
+        return attempt
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def discard(folder):
+    """Delete a finished attempt and its staging, only if everything there is a copy Director made."""
+    attempt = None if folder.is_symlink() else read_attempt(folder)
+    if not attempt:
+        return
+    changes = attempt["changes"]
+    try:
+        for parent in {folder} | {Path(change["path"]).parent for change in changes}:
+            for stage in parent.glob(".stage-*"):
+                if stage.is_symlink() or not stage.is_dir():
+                    continue
+                # Earlier installers used random names: there, only a known payload (or nothing) proves the folder.
+                if stage.name.startswith(stage_path(folder, "", parent).name) or (
+                        re.fullmatch(r"\.stage-[a-z0-9_]{8}", stage.name) and all(
+                            p.name == "payload" and fingerprint(p) in [change["after"] for change in changes]
+                            for p in stage.iterdir())):
+                    shutil.rmtree(stage)
+        copies = [p for p in folder.iterdir() if p.name != "previous.json"]
+        for p in copies:
+            change = changes[int(p.name.replace(".displaced", ""))]
+            if fingerprint(p) not in (change["before"], change["after"]):
+                return
+        for p in copies:
+            remove(p)
+        (folder / "previous.json").unlink()
+        folder.rmdir()
+    except (OSError, ValueError, IndexError):
+        pass
+
+
+def finish_interrupted():
+    """Undo a publication that stopped before its manifest was written, so the paths match the manifest again."""
+    attempts = []
+    for folder in data.glob(".publish-*"):
+        if folder.is_symlink() or folder.name == (old or {}).get("rollback"):
+            continue
+        attempt = read_attempt(folder)
+        if attempt:
+            attempts.append(((folder / "previous.json").stat().st_mtime, folder, attempt))
+        elif folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    restored = 0
+    for _, folder, attempt in sorted(attempts, key=lambda item: item[0], reverse=True):
+        steps = list(enumerate(attempt["changes"])) + [(f"link{i}", link) for i, link in enumerate(attempt["links"])]
+        for i, change in reversed(steps):
+            path, before = change["path"], change["before"]
+            rec = owned.get(path, {}).get("fp")
+            try:
+                now = fingerprint(Path(path))
+            except OSError:
+                continue  # an unreadable path is not something Director left there
+            # Leave what the manifest already describes, and what was removed since.
+            if now == before or now == rec or (now is None and rec != before):
+                continue
+            if undo(folder, i, change):
+                restored += 1
+                if change["entry"] and change["entry"].get("fp") == before:
+                    owned.setdefault(path, change["entry"])  # an earlier installer may have dropped it
+        discard(folder)
+        for change in attempt["changes"]:
+            if change["label"].startswith("skills/") and not change["before"]:
+                try:
+                    Path(change["path"]).parent.rmdir()  # made by that attempt, and only if empty
+                except OSError:
+                    pass
+    if restored:
+        print(f"  An earlier install was interrupted: {restored} replaced paths restored first")
+
+
 # Serialize manifest edits with account links added by a running lead or dev.
 if data.is_dir():
     data_fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY)
@@ -295,6 +462,11 @@ if not isinstance(recorded, dict):
 created = (old or {}).get("created", {}) if not legacy else {}
 if not isinstance(created, dict):
     created = {}
+
+try:
+    finish_interrupted()
+except (OSError, RuntimeError, ValueError, KeyboardInterrupt) as e:
+    fail(f"An earlier install was interrupted and could not be undone: {str(e) or 'interrupted'}. Rerun ./install.sh.")
 
 if action == "uninstall" and old is None:
     print(f"  Nothing to uninstall: no {manifest}.")
@@ -454,7 +626,7 @@ for name, section, mine, before in (("programs.json", "programs", PROGRAM, OLD_P
         if section:  # one entry, merged key by key: your own changes and extra fields stay
             written = {}
             for k, v in mine.items():
-                if k not in entry or entry[k] == prev.get(k):
+                if k not in entry or entry[k] in (prev.get(k), v):
                     entry[k] = written[k] = v
             if written != mine:
                 notes.append(f"  {p}: kept your changes to {key}")
@@ -531,60 +703,12 @@ for path, unchanged in prune:
 plan.sort(key=lambda item: item[0] not in ("mods/director", "data/director/lead"))
 staged = {}
 changes = []
+links = []
 created_skills = set()
-created_links = {}
 transaction = None
 backups = None
 can_rollback = (action == "install" and not link and old and old.get("mode") == "copy"
                 and (observed.get(herdr / "mods/director") or {}).get("kind") == "dir")
-
-
-def verify(path, expected):
-    if fingerprint(path) != expected:
-        raise RuntimeError(f"{path} changed or failed verification")
-
-
-def copy_payload(src, dest, *, clean=False):
-    if src.is_dir() and not src.is_symlink():
-        ignore = (lambda d, names: [n for n in names if ignored(n)]) if clean else None
-        shutil.copytree(src, dest, symlinks=True, ignore=ignore)
-    else:
-        shutil.copy2(src, dest, follow_symlinks=False)
-
-
-def exchange(a, b):
-    """False only for a missing API or unsupported filesystem. Never mask I/O failures."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    if sys.platform == "darwin":
-        swap, cwd = getattr(libc, "renameatx_np", None), -2
-    elif sys.platform.startswith("linux"):
-        swap, cwd = getattr(libc, "renameat2", None), -100
-    else:
-        return False
-    if not swap:
-        return False
-    # Darwin RENAME_SWAP and Linux RENAME_EXCHANGE both have value 2.
-    if swap(cwd, os.fsencode(a), cwd, os.fsencode(b), 2) == 0:
-        return True
-    code = ctypes.get_errno()
-    if code in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-        return False
-    raise OSError(code, os.strerror(code), str(a))
-
-
-def swap_directory(dest, new):
-    if exchange(dest, new):
-        return
-    idle = runpy.run_path(str(here / "mods/director/bin/director-update"))["require_idle"]
-    idle(data, no_sessions=True)
-    displaced = new.with_name(new.name + ".displaced")
-    os.rename(dest, displaced)
-    try:
-        os.rename(new, dest)
-    except BaseException:
-        os.rename(displaced, dest)
-        raise
-    os.rename(displaced, new)
 
 
 def git(*args):
@@ -593,6 +717,26 @@ def git(*args):
         return r.stdout.strip() if r.returncode == 0 else ""
     except OSError:
         return ""
+
+
+def recover():
+    """Undo this run. Paths it never reached are already as they were."""
+    steps = list(enumerate(changes)) + [(f"link{i}", change) for i, change in enumerate(links)]
+    for i, change in reversed(steps):
+        try:
+            if not undo(transaction, i, change):
+                print(f"Could not restore {change['path']}: it changed during the install", file=sys.stderr)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"Could not restore {change['path']}: {exc}", file=sys.stderr)
+
+
+def interrupted(*_):
+    raise KeyboardInterrupt("interrupted")
+
+
+def ignore_signals():
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_IGN)
 
 
 def save():
@@ -624,16 +768,27 @@ def save():
             info["rollback"] = transaction.name
         elif previous:
             info["rollback"] = previous
+    ignore_signals()  # from here on the install counts as done
     write_atomic(manifest, json.dumps(info, indent=2) + "\n")
 
 
 def prepare():
     global transaction, backups
-    for label, dest, src, want, step in plan:
-        if step == "keep":
-            continue
-        if transaction is None:
-            transaction = Path(tempfile.mkdtemp(dir=data, prefix=".publish-"))
+    steps = [item for item in plan if item[4] != "keep"]
+    if not steps:
+        return
+    transaction = Path(tempfile.mkdtemp(dir=data, prefix=".publish-"))
+    for label, dest, src, want, step in steps:
+        changes.append(dict(label=label, path=str(dest), parent=str(dest.parent.resolve()),
+                            before=observed[dest], after=want, entry=owned.get(str(dest))))
+    links.extend(dict(path=str(dest), parent=str(dest.parent.resolve()), before=fingerprint(dest),
+                      after={"kind": "link", "target": str(skills / dest.name)}, entry=owned.get(str(dest)))
+                 for dest in sorted(account_links) if dest.is_symlink() or not os.path.lexists(dest))
+    release = {k: v for k, v in (old or {}).items() if k in (
+        "version", "commit", "commit_date", "source", "dirty", "mode", "installed_at", "options", "destinations")}
+    # Written before anything moves: after a kill or a power cut, it proves which paths are Director's.
+    write_atomic(transaction / "previous.json", json.dumps(dict(release=release, changes=changes, links=links)))
+    for i, (label, dest, src, want, step) in enumerate(steps):
         if label.startswith("skills/") and not os.path.lexists(dest.parent):
             dest.parent.mkdir(parents=True)
             created_skills.add(dest.parent)
@@ -645,11 +800,13 @@ def prepare():
         parent = transaction if directory or label == "mods/director" else dest.parent
         if parent.stat().st_dev != dest.parent.stat().st_dev:
             raise RuntimeError(f"Cannot stage {dest} outside mods on the same filesystem")
-        saved = transaction / str(len(changes))
+        saved = transaction / str(i)
         # A successful directory exchange leaves the previous payload at its final
         # rollback path, even if the process stops immediately after the syscall.
-        new = saved if directory else Path(tempfile.mkdtemp(dir=parent, prefix=".stage-")) / "payload"
+        new = saved if directory else stage_path(transaction, i, parent) / "payload"
         staged[dest] = (new, saved, directory)
+        if not directory:
+            new.parent.mkdir(mode=0o700)
         if want:
             if link:
                 os.symlink(src, new)
@@ -668,15 +825,6 @@ def prepare():
             copy_payload(dest, target)
             verify(target, before)
             print(f"  {dest} backed up to {target}")
-        changes.append(dict(label=label, path=str(dest), parent=str(dest.parent.resolve()),
-                            before=before, after=want, entry=owned.get(str(dest))))
-    if transaction:
-        release = {k: v for k, v in (old or {}).items() if k in (
-            "version", "commit", "commit_date", "source", "dirty", "mode", "installed_at", "options", "destinations")}
-        write_atomic(transaction / "previous.json", json.dumps(dict(release=release, changes=changes)))
-
-
-published = []
 
 
 def publish():
@@ -700,7 +848,6 @@ def publish():
                 swap_directory(dest, new)
             else:
                 os.replace(new, dest)
-            published.append(dest)
             if directory and before:
                 verify(saved, before)
             verify(dest, want)
@@ -715,43 +862,9 @@ def publish():
         print(f"  {dest}" + (" (up to date)" if step == "keep" else ""))
 
 
-def recover():
-    for dest in reversed(published):
-        new, saved, directory = staged[dest]
-        change = changes[int(saved.name)]
-        try:
-            verify(dest, change["after"])
-            if not change["before"]:
-                remove(dest)
-            elif directory and change["after"] is None:
-                os.rename(saved, dest)
-            elif directory:
-                swap_directory(dest, saved)
-            else:
-                copy_payload(saved, new)
-                os.replace(new, dest)
-            verify(dest, change["before"])
-        except (OSError, RuntimeError, ValueError) as exc:
-            print(f"Could not restore {dest}: {exc}", file=sys.stderr)
-
-
-def retire_previous(folder):
-    """Only retire the previous known generation. Leave edits and interrupted attempts alone."""
-    try:
-        if folder.is_symlink():
-            return
-        items = json.loads((folder / "previous.json").read_bytes())["changes"]
-        for i, change in enumerate(items):
-            verify(folder / str(i), change["before"])
-        for i, change in enumerate(items):
-            if change["before"]:
-                remove(folder / str(i))
-        (folder / "previous.json").unlink()
-        folder.rmdir()
-    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
-        pass
-
-
+for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    if signal.getsignal(number) != signal.SIG_IGN:
+        signal.signal(number, interrupted)
 try:
     prepare()
     if action == "uninstall" and (data / "layout.json").exists():
@@ -772,8 +885,6 @@ try:
             print(f"  {dest} already exists: left in place")
         else:
             state[str(dest)] = entry
-            if target in created_skills and str(dest) not in owned:
-                created_links[dest] = entry["fp"]
             print(f"  {dest} -> {target}")
     for path, unchanged in prune:
         if unchanged and action == "install":
@@ -808,17 +919,12 @@ try:
     for change in changes:
         verify(Path(change["path"]), change["after"])
     save()
-except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired, KeyboardInterrupt) as e:
+    ignore_signals()  # a second Ctrl-C must not stop the restore
     if action == "uninstall":
         save()
     else:
         recover()
-        for path, fp in created_links.items():
-            try:
-                if path.is_symlink() and os.readlink(path) == fp["target"]:
-                    path.unlink()
-            except OSError as exc:
-                print(f"Could not remove {path}: {exc}", file=sys.stderr)
     if transaction:
         print(f"Staging retained at {transaction}", file=sys.stderr)
     fail(f"Install stopped: {e}")
@@ -837,7 +943,7 @@ finally:
 if transaction and not can_rollback:
     shutil.rmtree(transaction, ignore_errors=True)
 if previous and (transaction or action == "uninstall"):
-    retire_previous(data / previous)
+    discard(data / previous)
 print(f"  {manifest}")
 PY
 
