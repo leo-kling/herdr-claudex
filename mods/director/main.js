@@ -261,12 +261,13 @@ async function updateTool(command, args = []) {
 
 async function loadChangelog() {
   const request = updates.loading = {};
-  let releases;
+  let releases, failed = false;
   try {
     releases = (await updateTool("changelog")).releases;
-  } catch {} // The update action still works without release notes.
+  } catch { failed = true; } // The update action still works without release notes. Only the Changelog tab says so.
   if (updates.loading !== request) return;
   updates.loading = null;
+  updates.releasesFailed = failed;
   updates.releases = Array.isArray(releases) ? releases.filter(r => r?.version && Array.isArray(r.entries)) : [];
   redraw();
 }
@@ -313,7 +314,7 @@ function checkNow(cx) {
     updates.result = result;
     redraw();
     if (result) cx.timer?.after?.(CHECK_SHOWN_MS, () => { if (updates.result === result) { updates.result = null; redraw(); } });
-    if (updates.latest) await loadChangelog();
+    if (updates.latest || updates.releasesFailed) await loadChangelog();
   }, { owner: null });
 }
 
@@ -641,6 +642,12 @@ const commitDate = (iso) => {
   return `${month} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+// Release notes carry a day without a time. Read its parts: Date would take it as UTC and could show the day before.
+const releaseDate = text => {
+  const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text) || [];
+  const label = year && commitDate(new Date(year, month - 1, day)).split(",")[0];
+  return !label ? text : Number(year) === new Date(Date.now()).getFullYear() ? label : `${label}, ${year}`;
+};
 const awayActive = m => Boolean(m && m.stopped_at == null && m.until * 1000 > Date.now());
 const awayLimit = (limit, m) => awayActive(m) ? Math.min(limit || Infinity, m.max_concurrent) : limit;
 const awayTime = seconds => {
@@ -5295,7 +5302,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   renderChangelog(t, root) {
     const list = v_flex().p(16).gap(8);
     if (!updates.releases?.length) list.child(div().text_color(t.dim)
-      .child(updates.loading ? "Loading…" : "No release notes available."));
+      .child(updates.loading ? "Loading…" : updates.releasesFailed ? "Cannot load release notes. Check for updates to retry."
+        : "No release notes available."));
     const releases = updates.releases || [];
     const installed = releases.findIndex(release => release.installed);
     for (const [i, release] of releases.entries()) {
@@ -5306,7 +5314,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       }
       const heading = h_flex().gap(8).items_center()
         .child(div().font_semibold().child(`v${release.version}`))
-        .child(div().text_color(t.dim).child(release.date));
+        .child(div().text_color(t.dim).child(releaseDate(release.date)));
       if (release.installed) heading.child(badge(t, "installed", t.action));
       if (release.new) heading.child(badge(t, "new", t.working));
       const block = card(t).gap(8).child(heading);

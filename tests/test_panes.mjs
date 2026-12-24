@@ -1699,6 +1699,7 @@ async function updateHost() {
     if (action === "check" && h.checkFailure) return { code: 1, stderr: h.checkFailure + "\n" };
     const ok = value => ({ code: 0, stdout: JSON.stringify(value) });
     if (action === "check") return ok(h.check);
+    if (action === "changelog" && h.changelogFailure) return { code: 1, stderr: "offline" };
     if (action === "changelog") return ok({ releases: h.releases ?? [
       { version: "0.1.5", date: "2026-12-21", entries: ["Newest change"], new: h.check.available, installed: !h.check.available },
       { version: "0.1.4", date: "2026-12-20", entries: ["Another change"], new: h.check.available },
@@ -1860,6 +1861,47 @@ test("an apply started by an earlier copy of the module (reloaded by install.sh)
   assertRelease(labels, "v0.1.5", "Check for updates");
 });
 
+test("a failed load of the release notes says so, and Check for updates retries it", async () => {
+  const h = await updateHost();
+  h.check = { current: "0.1.5", latest: "0.1.5", checked_at: 123, available: false, error: null };
+  h.changelogFailure = true;
+  await h.poll(4000);
+  const popup = await h.settings();
+  h.render(popup);
+  h.click("s-changelog");
+  assert.ok(!h.render(popup).some(label => /^Cannot load release notes/.test(label)), "not before the load ends");
+  await h.drain();
+  const failed = h.render(popup);
+  assert.ok(failed.includes("Cannot load release notes. Check for updates to retry."));
+  assert.ok(!failed.includes("No release notes available."));
+  h.changelogFailure = false;
+  h.click("director-check");
+  await h.drain();
+  const labels = h.render(popup);
+  assert.ok(labels.includes("v0.1.5") && !labels.some(label => /^Cannot load/.test(label)));
+  // Without a failure a manual check still leaves the notes alone.
+  const loads = () => h.updates.filter(action => action === "changelog").length, before = loads();
+  h.now += 6000;
+  h.render(popup);
+  h.click("director-check");
+  await h.drain();
+  assert.equal(loads(), before);
+});
+
+test("release dates read like the other dates, with the year only when it is another one", async () => {
+  const h = await updateHost();
+  h.now = new Date(2026, 11, 24, 10, 0).getTime();
+  h.releases = [["0.1.5", "2026-12-08"], ["0.1.4", "2025-01-01"], ["0.1.3", "soon"]]
+    .map(([version, date]) => ({ version, date, entries: ["Change"] }));
+  await h.poll(4000);
+  const popup = await h.settings();
+  h.render(popup);
+  h.click("s-changelog");
+  await h.drain();
+  const labels = h.render(popup);
+  for (const date of ["Dec 8", "Jan 1, 2025", "soon"]) assert.ok(labels.includes(date), date);
+});
+
 test("a late hourly check cannot restore an update after a successful click", async () => {
   const h = await updateHost();
   await h.poll(4000);
@@ -1903,9 +1945,9 @@ test("Changelog keeps the draft, marks releases newest first and shares busy and
   assert.ok(!labels.includes("Save"));
   assert.equal(h.controls["s-changelog"].aria_selected, true);
   assert.deepEqual(labels.slice(labels.indexOf("v0.1.5")), [
-    "v0.1.5", "2026-12-21", "new", "• Newest change",
-    "v0.1.4", "2026-12-20", "new", "• Another change",
-    "v0.1.3", "2026-12-19", "installed", "• Old change",
+    "v0.1.5", "Dec 21, 2026", "new", "• Newest change",
+    "v0.1.4", "Dec 20, 2026", "new", "• Another change",
+    "v0.1.3", "Dec 19, 2026", "installed", "• Old change",
     "GitHub", "Report a problem", "MIT license", "Update to v0.1.5",
   ]);
   assert.deepEqual(h.updates, ["check", "changelog"]);
