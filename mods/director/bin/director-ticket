@@ -168,11 +168,18 @@ class Folder:
                 pass
 
 
+def load(text: str, where) -> object:
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"cannot read {where}: {exc}") from exc
+
+
 def parse_tickets(text: str | None, where: str) -> dict:
     """Only a missing file starts a new sequence of IDs."""
     if text is None:
         return {"version": 1, "next": 1, "tickets": []}
-    data = json.loads(text)
+    data = load(text, where)
     if (not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("tickets"), list)
             or type(data.get("next")) is not int or data["next"] < 1
             or not all(isinstance(t, dict) for t in data["tickets"])):
@@ -326,7 +333,7 @@ def elapsed(start: str | None, end: str | None) -> int:
 
 
 def status_changes(ticket: dict):
-    for entry in ticket.get("history", []):
+    for entry in (ticket.get("history") or []):
         if isinstance(entry, dict) and entry.get("field") == "status":
             yield entry.get("from"), entry.get("to"), entry.get("at")
 
@@ -337,7 +344,7 @@ def spent_min(ticket: dict, stamp: str) -> int:
     doing = next((before for before, _, _ in status_changes(ticket)), ticket.get("status")) == "doing"
     paused = False
     seconds = 0
-    for entry in ticket.get("history", []):
+    for entry in (ticket.get("history") or []):
         if not isinstance(entry, dict) or entry.get("field") not in ("status", "paused", "resumed"):
             continue
         at = entry.get("at")
@@ -595,6 +602,25 @@ def append_learned(meta: Folder, line: str) -> None:
     meta.write("learned.md", text + ("" if text.endswith("\n") else "\n") + line)
 
 
+# What text output needs from a stored ticket, with a stand-in when a hand edit removed it.
+LISTED = {"title": "(no title)", "assignee": "?", "status": "?", "dev": None}
+SHOWN = {**LISTED, "detail": "", "created_at": "?", "updated_at": "?", "history": []}
+
+
+def printable(ticket: dict, fields: dict, where: str) -> dict:
+    """Name what is missing instead of failing: board and set accept the same file."""
+    missing = [k for k in fields if ticket.get(k) is None and (k != "dev" or k not in ticket)]
+    if missing:
+        log.warning("%s in %s has no %s", ticket["id"], where, ", ".join(missing))
+    return {**ticket, **{k: fields[k] for k in missing}}
+
+
+def with_ids(tickets: list[dict], where: str) -> list[dict]:
+    if any("id" not in t for t in tickets):
+        raise ValueError(f"a ticket has no ID in {where}: fix the file by hand")
+    return tickets
+
+
 def summary(ticket: dict, index: TicketIndex) -> str:
     """One line per ticket, with the dev slug only when assigned."""
     title = " ".join(ticket["title"].splitlines())
@@ -680,10 +706,10 @@ class Queue:
     def events(self) -> list[dict]:
         # Mandates and notifications share one atomic write. Never discard an unreadable mandate.
         text = self.dir.read(self.path.name)
-        self.data = json.loads(text) if text is not None else {"version": 1, "events": []}
+        self.data = load(text, self.path) if text is not None else {"version": 1, "events": []}
         if (not isinstance(self.data, dict) or self.data.get("version") != 1
                 or not isinstance(self.data.get("events"), list) or not isinstance(self.data.get("away", {}), dict)):
-            raise ValueError("invalid private queue")
+            raise ValueError(f"invalid private queue: {self.path}")
         return [e for e in self.data["events"] if isinstance(e, dict)]
 
     def save(self, events: list[dict]) -> None:
@@ -1485,7 +1511,9 @@ def watch_status(directory: Path, root: str) -> dict:
 
 def board(meta: Folder | None, root: str, args: argparse.Namespace) -> int:
     """What the Tickets view shows, bounded: no history and only the most recently updated closed tickets."""
-    data = parse_tickets(meta.read("tickets.json") if meta else None, f"{root}/.director/tickets.json")
+    where = f"{root}/.director/tickets.json"
+    data = parse_tickets(meta.read("tickets.json") if meta else None, where)
+    with_ids(data["tickets"], where)
     queued, selected = read_queue(args.queue, root) if args.queue else ([], set())
     done = sorted((t for t in data["tickets"] if t.get("status") in CLOSED and not t.get("notify_lead")
                    and not any(d["status"] in ("open", "deferred", *LEAD_DECISIONS)
@@ -1609,7 +1637,8 @@ def stats(tickets: list[dict], as_json: bool) -> None:
 
 def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> int:
     """list, stats and show."""
-    data = parse_tickets(meta.read("tickets.json") if meta else None, f"{root}/.director/tickets.json")
+    where = f"{root}/.director/tickets.json"
+    data = parse_tickets(meta.read("tickets.json") if meta else None, where)
     tickets = data["tickets"]
     for ticket in tickets:
         if args.cmd in ("list", "show") and args.json and args.with_revision:
@@ -1627,11 +1656,11 @@ def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> in
     if args.cmd == "stats":
         stats(tickets, args.json)
         return 0
-    index = TicketIndex(tickets, now())
+    index = TicketIndex(with_ids(tickets, where), now())
     if args.cmd == "list":
         if not args.all:
             hidden = CLOSED if args.json else ("backlog", *CLOSED)
-            tickets = [t for t in tickets if t["status"] not in hidden]
+            tickets = [t for t in tickets if t.get("status") not in hidden]
         tickets = sorted(tickets, key=lambda t: t.get("priority") != "now")
         for ticket in tickets:
             ticket.setdefault("kind", "change")
@@ -1640,7 +1669,7 @@ def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> in
             print(json.dumps(tickets, ensure_ascii=False))
         else:
             for ticket in tickets:
-                print(summary(ticket, index))
+                print(summary(printable(ticket, LISTED, where), index))
         return 0
     ticket = index.by_id.get(args.id)
     if ticket is None:
@@ -1654,7 +1683,7 @@ def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> in
     if args.json:
         print(json.dumps(ticket, ensure_ascii=False))
     else:
-        show(ticket, index)
+        show(printable(ticket, SHOWN, where), index)
     return 0
 
 
@@ -1699,7 +1728,7 @@ def revision(value: str) -> int:
 def parser() -> argparse.ArgumentParser:
     """Accept --root both before and after the command."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--root", type=Path, default=Path.cwd(), metavar="DIR")
+    ap.add_argument("--root", type=Path, metavar="DIR")
     sub = ap.add_subparsers(dest="cmd", required=True)
     decide = sub.add_parser("decide", help="manage Board decisions")
     decide.add_argument("--root", type=Path, default=argparse.SUPPRESS)
@@ -1842,6 +1871,11 @@ def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
     meta = None
     try:
+        if args.root is None:
+            try:
+                args.root = Path.cwd()
+            except FileNotFoundError:
+                raise ValueError("The current folder no longer exists. Supply --root DIR.") from None
         if args.cmd == "comment":
             args.comment = " ".join(args.text)
         if getattr(args, "comment", None) is not None:

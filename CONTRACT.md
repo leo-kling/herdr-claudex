@@ -1198,6 +1198,9 @@ current folder). Outside Git, that folder is the root.
   path). Before any write the IDs must be unique and `next` above every ID number; otherwise the command
   fails and leaves the file untouched. `.director`, `tickets.json` and `learned.md` are never followed through
   a symbolic link (the command fails instead), and only regular files are read.
+- Text `list` and `show` accept a hand-edited ticket that lacks a displayed field. They print a stand-in and
+  a warning on stderr with the ticket ID, file and field. JSON keeps the stored record. An unreadable file, or
+  a ticket without an ID, fails with the file path.
 - Exit codes: 0 done, 1 error (invalid file, links, I/O), 2 usage, 3 unknown ticket, 4 refused by the
   ticket's state (forcing or pausing a closed ticket or one staying in backlog or blocked, an empty user
   title, or `enqueue` of a replaced notification).

@@ -196,7 +196,7 @@ def test_wakes_continue_after_the_clock_moves_back(project):
 
 def test_an_edit_keeps_an_undelivered_ready_hint(project):
     _, _, save, run, _, _ = project
-    save(item(status="todo"))
+    save(item(status="todo", history=None))
     assert run()["pending"] == 1
     save(item(status="todo", updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     assert run()["pending"] == 1

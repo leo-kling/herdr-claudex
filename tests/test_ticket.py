@@ -510,6 +510,66 @@ def test_invalid_file_is_never_reset(tmp_path):
         assert path.read_text() == text
 
 
+@pytest.mark.parametrize("field, everywhere", [
+    ("dev", True), ("assignee", True), ("title", True), ("status", True),
+    ("detail", False), ("history", False), ("created_at", False), ("updated_at", False)])
+def test_list_and_show_survive_a_hand_edited_ticket(tmp_path, field, everywhere):
+    """Board and set already accept these files. Text output must too, naming what to repair."""
+    for title in ("Edited", "Intact"):
+        ticket(tmp_path, "add", title)
+    data = json.loads((tmp_path / FILE).read_text())
+
+    def run(*args):
+        result = subprocess.run([CLI, *args], cwd=tmp_path, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return result
+
+    del data["tickets"][0][field]
+    for _ in range(2):
+        (tmp_path / FILE).write_text(json.dumps(data))
+        warning = f"director-ticket: T-1 in {tmp_path / FILE} has no {field}\n"
+        listed, shown = run("list"), run("show", "T-1")
+        assert "T-1  " in listed.stdout and "Intact" in listed.stdout and shown.stdout.startswith("T-1  ")
+        assert listed.stderr == (warning if everywhere else "") and shown.stderr == warning
+        assert run("show", "T-2").stderr == ""
+        # JSON keeps the stored record as it is.
+        for args in (("list",), ("show", "T-1")):
+            result = run(*args, "--json")
+            row = json.loads(result.stdout)
+            assert not (row[0] if args == ("list",) else row).get(field) and not result.stderr
+        assert json.loads((tmp_path / FILE).read_text()) == data
+        if field == "dev":  # null is its normal empty value
+            break
+        data["tickets"][0][field] = None
+
+
+def test_unreadable_files_are_named(tmp_path):
+    ticket(tmp_path, "add", "One")
+    queue = tmp_path / "ticket-queue.json"
+    queue.write_text("")
+    args = ["comment", "T-1", "Hi", "--by", "user", "--queue", queue]
+    result = subprocess.run([CLI, *args], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1 and str(queue) in result.stderr
+    for text in ("", '{"version": 1, "next": 2, "tickets": [{"title": "No ID"}]}'):
+        (tmp_path / FILE).write_text(text)
+        for args in (["list"], ["show", "T-1"], ["board"]):
+            result = subprocess.run([CLI, *args], cwd=tmp_path, capture_output=True, text=True)
+            assert result.returncode == 1 and str(tmp_path / FILE) in result.stderr
+    assert ticket(tmp_path, "decide", "list", "--json") == "[]\n"  # needs no ticket ID
+
+
+def test_a_deleted_current_folder_is_explained(tmp_path):
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    ticket(tmp_path, "add", "One")
+    script = 'cd "$1" && rmdir "$1" && shift && exec "$@"'
+    result = subprocess.run(["bash", "-c", script, "x", gone, CLI, "list"], capture_output=True, text=True)
+    assert result.returncode == 1 and "Traceback" not in result.stderr and "--root" in result.stderr
+    gone.mkdir()
+    result = subprocess.run(["bash", "-c", script, "x", gone, CLI, "list", "--root", tmp_path], capture_output=True, text=True)
+    assert result.returncode == 0 and result.stdout.startswith("T-1")
+
+
 def test_concurrent_adds(tmp_path, installed_runtime):
     with ThreadPoolExecutor(max_workers=4) as pool:
         ids = list(pool.map(lambda i: ticket(tmp_path, "add", str(i)).strip(), range(8)))

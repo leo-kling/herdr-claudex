@@ -124,7 +124,7 @@ def observe_tickets(data, now, meta, tickets):
             current["since"] = since
             # Edits keep this stay in todo. Moves and pauses start another, even between two scans.
             stay = current["stay"] = sum(isinstance(e, dict) and e.get("field") in ("status", "paused", "resumed")
-                                         for e in item.get("history", []))
+                                         for e in (item.get("history") or []))
             told = old.get("ready") and old.get("stay", stay) == stay
             if told or now - since >= GRACE:
                 current["ready"] = True
