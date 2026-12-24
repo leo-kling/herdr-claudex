@@ -250,7 +250,7 @@ export class EditorPart {
     this.code?.release(); this.code = null;
     this.gen = (this.gen ?? 0) + 1; // ends the previous follow() loop, even when the same file is reopened (Reload)
     if (root) this.root = norm(root);
-    Object.assign(this, { file, real: null, base: null, dirty: false, conflict: false, error: null, msg: null, pending: null, armed: 0, lang: null,
+    Object.assign(this, { file, real: null, base: null, dirty: false, conflict: false, missing: false, error: null, msg: null, pending: null, armed: 0, lang: null,
       draft: null, draftError: null, recovery: false, saving: false, discarding: false, saveError: null,
       text: "", starts: [0], sel: null, matches: [], idx: -1, findOpen: false, gotoOpen: false });
     this.where(cx);
@@ -425,7 +425,12 @@ except FileNotFoundError:
           continue;
         }
         if (this.gen !== gen || !this.code) return;
-        if (size !== null && size > MAX_BYTES) { this.msg = "The file on disk is now over 1 MB: not reloaded"; cx.notify(); continue; }
+        if (size === null) {
+          if (!this.missing && !this.recovery) { this.missing = true; this.conflict = false; cx.notify(); }
+          continue;
+        }
+        if (this.missing) { this.missing = false; cx.notify(); }
+        if (size > MAX_BYTES) { this.msg = "The file on disk is now over 1 MB: not reloaded"; cx.notify(); continue; }
         if (disk == null || disk.includes("\0") || disk === this.base) continue;
         if (!this.dirty) {
           const r = this.code.selected_range();
@@ -444,14 +449,20 @@ except FileNotFoundError:
   save(cx, force, then) {
     if (!this.code || this.saving || this.recovery || this.discarding) return;
     if (this.conflict && !force) { cx.notify(); return; }
-    const text = this.code.value(), file = this.file, gen = this.gen, draft = this.draft, base = this.base;
+    const text = this.code.value(), file = this.file, gen = this.gen, draft = this.draft;
+    if (!force && !this.missing && text === this.base) { // nothing to write
+      this.saveError = null;
+      if (then) this.discard(cx, then); else cx.notify();
+      return;
+    }
+    let expected = this.missing ? null : this.base; // null creates the file, and never replaces one that came back
     this.saving = true; cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const expected = force ? await readTextFile(file) : base;
+        if (force) expected = await readTextFile(file);
         await writeTextFile(file, text, expected); // keeps the file's mode
         if (this.gen !== gen) return;
-        this.base = text; this.dirty = this.code.value() !== text; this.conflict = false;
+        this.base = text; this.dirty = this.code.value() !== text; this.conflict = this.missing = false;
         this.saveError = null;
         this.msg = `Saved at ${new Date().toTimeString().slice(0, 5)}`;
         if (draft) {
@@ -464,8 +475,9 @@ except FileNotFoundError:
         }
         if (then && this.gen === gen && !this.dirty && !this.conflict && !(draft && this.draftError)) this.open(then.file, cx, then.root);
       } catch (e) {
+        const disk = await readTextFile(file).catch(() => undefined);
         if (this.gen !== gen) return;
-        if (/changed|stale|match/i.test(String(e))) this.conflict = true;
+        if (disk !== undefined && disk !== expected) { this.missing = disk === null; this.conflict = !this.missing; }
         this.saveError = `Failed: ${String(e).slice(0, 160)}`;
       } finally {
         if (this.gen === gen) this.saving = false;
@@ -684,6 +696,7 @@ except FileNotFoundError:
     if (this.saveError) return badge(t, "! Save failed", t.danger);
     if (this.recovery) return badge(t, "Draft", t.attention);
     if (this.conflict) return badge(t, "Disk changed", t.attention);
+    if (this.missing) return badge(t, "Deleted on disk", t.attention);
     if (this.dirty) return badge(t, "● Modified", t.attention);
     if (this.msg) return badge(t, this.msg);
     return badge(t, "✓ Saved", t.working);
@@ -710,10 +723,12 @@ except FileNotFoundError:
           .child(data(t, path, t.type.control).min_w(80).truncate().text_ellipsis_middle().tooltip(this.file || ""))
           .children(tags))
         .when(Boolean(this.code), el => el.child(this.saveState(t)))
-        .when(this.dirty && !this.recovery, el => el.child(this.btn(t, "director-editor-save", this.saving ? "Saving…" : "Save  Ctrl+S", cx => this.save(cx), true)))
+        .when((this.dirty || this.missing) && !this.recovery, el => el.child(this.btn(t, "director-editor-save", this.saving ? "Saving…" : "Save  Ctrl+S", cx => this.save(cx), true)))
         .child(this.btn(t, "director-editor-close", armed ? "Close without saving?" : "Close", cx => this.closeEditor(cx), armed, true)))
       .when(working, el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.attention)
         .border_b_1().border_color(t.divider).child("A dev is working in this worktree and may change this file while you edit it.")))
+      .when(this.missing, el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.attention)
+        .border_b_1().border_color(t.divider).child("This file was deleted on disk. Save creates it again.")))
       .when(Boolean(this.saveError), el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.danger).child(this.saveError)))
       .when(Boolean(this.draftError), (el) => el.child(div().flex_none().p(8).text_size(12).text_color(t.danger).child(this.draftError)))
       .when(this.recovery, (el) => el.child(banner(this.conflict ? "Unsaved draft. The file changed on disk." : "Unsaved draft for this file.",

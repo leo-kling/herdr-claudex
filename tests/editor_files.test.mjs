@@ -408,6 +408,70 @@ test("the open editor reads the disk only for changes to its file or a folder ab
   assert.ok(draw().includes("Reloaded: changed on disk"));
 });
 
+test("a failed save is a disk conflict only when the disk really changed, whatever the file is called", async t => {
+  const { file, controls, cx, until, start } = following(t, { name: "stale-match-changed.txt" });
+  const editor = await start();
+  editor.code.type("mine");
+  controls.beforeSave = () => { throw Error(`Permission denied: ${file}`); };
+  editor.save(cx);
+  await until(() => editor.saveError && !editor.saving, "failed");
+  assert.match(editor.saveError, /Permission denied/);
+  assert.equal(editor.conflict, false);
+  controls.beforeSave = () => { throw Error("Refused"); };
+  writeFileSync(file, "theirs");
+  editor.save(cx);
+  await until(() => /Refused/.test(editor.saveError) && !editor.saving, "failed again");
+  assert.equal(editor.conflict, true);
+});
+
+test("a file deleted on disk is announced, and Save recreates it", async t => {
+  const { file, controls, cx, read, until, fire, draw, start } = following(t);
+  const editor = await start(), notice = "This file was deleted on disk. Save creates it again.";
+  assert.ok(!draw().includes(notice));
+  rmSync(file);
+  fire(file);
+  await until(() => draw().includes(notice), "announced without edits");
+  assert.ok(draw().includes("Save  Ctrl+S"));
+  // A Git checkout or an atomic save can delete a file for a moment.
+  writeFileSync(file, "disk");
+  fire(file);
+  await until(() => !draw().includes(notice), "it is back");
+  rmSync(file);
+  editor.code.type("mine");
+  fire(file);
+  await until(() => draw().includes(notice), "announced with edits");
+  editor.save(cx);
+  await until(() => !editor.saving, "saved");
+  assert.equal(read(file), "mine");
+  assert.ok(!draw().includes(notice));
+  assert.equal(editor.conflict, false);
+  assert.equal(editor.dirty, false);
+  // Never replace a file that came back with other content.
+  rmSync(file);
+  fire(file);
+  await until(() => draw().includes(notice), "announced again");
+  writeFileSync(file, "theirs");
+  editor.code.type("mine 2");
+  editor.save(cx);
+  await until(() => !editor.saving && editor.conflict, "conflict");
+  assert.equal(read(file), "theirs");
+});
+
+test("Save leaves an unmodified file alone but still opens the waiting file", async t => {
+  const { file, dir, controls, cx, until, start } = following(t), other = dir + "/other.txt";
+  writeFileSync(other, "other");
+  const editor = await start();
+  editor.save(cx);
+  await until(() => !editor.saving, "done");
+  assert.equal(controls.writes, 0);
+  editor.code.type("mine");
+  editor.request(other, null, cx);
+  editor.code.type("disk");
+  editor.save(cx, false, editor.pending);
+  await until(() => editor.file === other && editor.code?.value() === "other", "the waiting file opens");
+  assert.equal(controls.writes, 0);
+});
+
 test("Tab inserts a tab character in Makefiles, Go and files already indented with tabs", async t => {
   for (const [name, text, hard] of [["Makefile", "", true], ["rules.mk", "all:\n", true], ["main.go", "package main\n", true],
     ["tabs.js", "if (a) {\n\tb();\n}\n", true], ["app.py", "def f():\n    pass\n", false], ["new.js", "", false],
