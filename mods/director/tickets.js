@@ -647,6 +647,12 @@ export class TicketsPart {
     }
   }
 
+  // Never edit from a snapshot that can no longer be read. An open draft waits for the next good read.
+  get locked() {
+    return this.error ? "Wait until tickets can be read again"
+      : this.form || this.saving ? "Finish editing the current ticket first" : null;
+  }
+
   setView(changes, cx) {
     if (changes.boardView && changes.boardView !== "decisions" && this.decisionDraft) {
       if (this.decisionModal || this.saving) return;
@@ -691,7 +697,8 @@ export class TicketsPart {
     if (this.layout === "board" && !this.scroll) {
       this.scroll = new Map([...STATUSES, "horizontal", "stack", "list"].map(key => [key, ScrollHandle.new()]));
       initControls(this, cx, ["view-board", "view-list", "view-decisions", "new", "done", "filters",
-        "menu-edit", "menu-comment", "menu-decision", "add-backlog", "add-todo", "new-decision", "all-decisions", "width-auto", "width-default"].map(key => "director-tickets-" + key));
+        "menu-edit", "menu-comment", "menu-decision", "add-backlog", "add-todo", "new-decision", "all-decisions", "width-auto", "width-default",
+        "dismiss-notice", "dismiss-error"].map(key => "director-tickets-" + key));
     }
     const now = Date.now();
     if (this.layout === "board" && this.watch && this.watchText !== watchLabel(this.watch)) {
@@ -787,7 +794,7 @@ export class TicketsPart {
   }
 
   startForm(ticket, cx, status = "backlog") {
-    if (this.saving || this.form) return;
+    if (this.locked) return;
     this.menuId = null;
     this.saveError = null;
     const form = this.form = {
@@ -890,7 +897,7 @@ export class TicketsPart {
   }
 
   submit(cx, confirmed = false) {
-    if (this.saving || !this.form) return;
+    if (this.saving || this.error || !this.form) return;
     const changes = this.formChanges(cx, confirmed);
     if (!changes) return;
     const { ticket } = this.form;
@@ -946,7 +953,7 @@ export class TicketsPart {
 
   postComment(cx) {
     const form = this.form, id = form.ticket.id, text = form.comment.value().trim();
-    if (!text || commentError(text) || commentRequired(form.ticket.status, form.status)) return;
+    if (this.error || !text || commentError(text) || commentRequired(form.ticket.status, form.status)) return;
     this.write(id, cx, async () => {
       await ticketCommand(["comment", id, "--root", this.root, "--by", "user", "--json", "--queue", ticketQueue(), "--", text]);
       if (this.form === form) form.comment.set_value("");
@@ -1082,7 +1089,7 @@ export class TicketsPart {
   }
 
   startDecision(mode, d, cx) {
-    if (this.decisionModal || this.saving) return;
+    if (this.decisionModal || this.saving || this.error) return;
     // Switching questions replaces an inline confirmation, never a typed answer.
     if (this.decisionDraft) this.closeDecision();
     this.saveError = null;
@@ -1308,7 +1315,7 @@ export class TicketsPart {
     const row = () => h_flex().min_w(0).flex_none().items_center().flex_wrap().gap(8);
     const actionButton = this.width < 480 ? smallButton : button;
     const act = (key, label, action, primary = false) => actionButton(t, this, `director-tickets-${d.id}-${key}`, label,
-      this.saving ? null : (_, cx) => action(cx), primary ? "primary" : "secondary");
+      this.saving || this.error ? null : (_, cx) => action(cx), primary ? "primary" : "secondary");
     const ticket = this.byId.get(d.linked_tickets[0]);
     const heading = lead ? "Decided by lead" : resolved ? d.status : "Your decision";
     const detail = lead ? age(d.answered_at) : d.kind === "external_wait" ? "External wait" : "User choice";
@@ -1352,8 +1359,8 @@ export class TicketsPart {
     const inline = editing && draft.d.revision === d.revision && (draft.mode === "drop" || draft.date);
     if (!inline) return item.child(row().when(this.width < 480, el => el.gap(buttonSize.gap))
       .child(act("make", "Make decision", cx => this.startDecision("answer", d, cx), true))
-      .child(actionButton(t, this, `director-tickets-${d.id}-open`, "Open ticket", ticket?.id && !this.form && !this.saving
-        ? (_, cx) => this.startForm(ticket, cx) : null).tooltip(this.form ? "Finish editing the current ticket first" : d.linked_tickets[0]))
+      .child(actionButton(t, this, `director-tickets-${d.id}-open`, "Open ticket", ticket?.id && !this.locked
+        ? (_, cx) => this.startForm(ticket, cx) : null).tooltip(this.locked || d.linked_tickets[0]))
       .child(act("text", "Add text", cx => this.startDecision("text", d, cx)))
       .child(act("later", "Later", cx => this.startDecision("later", d, cx)))
       .child(div().flex_1())
@@ -1427,11 +1434,11 @@ export class TicketsPart {
       .when(!form.confirmClose, el => el.child(h_flex().flex_none().items_center().gap(8).flex_wrap()
         .child(div().flex_1().min_w(0).text_size(type.section).font_semibold().child(id ? `Edit ${id}` : "New ticket"))
         .child(button(t, form, "director-tickets-cancel", "Cancel", (_, cx) => cancel(cx), "ghost").tooltip("Cancel (Esc)"))
-        .child(button(t, form, "director-tickets-save", this.saveError ? "Retry" : "Save", error ? null : (_, cx) => this.submit(cx), "primary")
-          .tooltip(error || "Save (Enter in title)"))))
+        .child(button(t, form, "director-tickets-save", this.saveError ? "Retry" : "Save", error || this.error ? null : (_, cx) => this.submit(cx), "primary")
+          .tooltip(error || (this.error ? this.locked : "Save (Enter in title)")))))
       .when(form.confirmClose, el => el.child(h_flex().flex_none().items_center().flex_wrap().gap(8)
         .child(div().text_color(t.attention).child(`Close ${id}? ${dev.label || "Its dev"} keeps running`))
-        .child(button(t, form, "director-tickets-confirm", "Confirm", (_, cx) => this.submit(cx, true), "primary"))
+        .child(button(t, form, "director-tickets-confirm", "Confirm", this.error ? null : (_, cx) => this.submit(cx, true), "primary"))
         .child(button(t, form, "director-tickets-keep", "Cancel", (_, cx) => {
           form.confirmClose = false; form.status = ticket.status; cx.notify();
         }))))
@@ -1525,8 +1532,8 @@ export class TicketsPart {
       .when(Boolean(id), (el) => el.child(h_flex().flex_none().items_center().gap(6)
         .child(div().flex_1().min_w(0).child(field("comment", form.comment, Textarea.new(form.comment), 52)))
         .when(required, (row) => row.child(div().text_size(11).text_color(t.ansi3).child("Required")))
-        .when(!required, (row) => row.child(!comment || error
-          ? disabledButton(t, "director-tickets-post", "Comment", error || "Type a comment first")
+        .when(!required, (row) => row.child(!comment || error || this.error
+          ? disabledButton(t, "director-tickets-post", "Comment", error || (this.error ? this.locked : "Type a comment first"))
           : seg(t, "director-tickets-post", "Comment", false, "Post just this comment", (cx) => this.postComment(cx))))));
   }
 
@@ -1564,13 +1571,13 @@ export class TicketsPart {
   }
 
   moveToTodoButton(t, id) {
-    const disabled = this.form || this.saving;
+    const disabled = this.locked;
     return h_flex().id(`director-tickets-${id}-todo`).size(buttonSize.small).flex_none().items_center().justify_center()
       .rounded(5).border_1().border_color(t.border).text_size(11).text_color(disabled ? t.dim : t.accent)
-      .tooltip(disabled ? "Finish editing the current ticket first" : "Move to todo")
+      .tooltip(disabled || "Move to todo")
       .when(!disabled, el => el.cursor_pointer().hover(s => s.bg(t.selected)).on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!this.form && this.byId.get(id)?.status === "backlog") this.save(id, { status: "todo", ifStatus: "backlog" }, cx);
+        if (!this.locked && this.byId.get(id)?.status === "backlog") this.save(id, { status: "todo", ifStatus: "backlog" }, cx);
       })).child("▶");
   }
 
@@ -1591,7 +1598,7 @@ export class TicketsPart {
       .id(`director-tickets-${id}-edit`).flex_none().px(grouped ? 16 : 8).border_b_1().border_color(t.divider)
       .when(grouped, el => el.text_size(type.control).bg(t.panel))
       .when(this.form?.ticket?.id === id, (el) => el.bg(t.selected))
-      .when(!this.form && !this.saving, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+      .when(!this.locked, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.startForm(ticket, cx)));
     const heading = narrow ? h_flex().items_center().gap(5) : row;
     heading
@@ -1670,7 +1677,7 @@ export class TicketsPart {
 
   cardMenu(t, ticket) {
     const id = ticket.id, key = `director-tickets-${id}-more`;
-    const trigger = iconButton(t, this, key, "⋯", "Ticket actions", this.form || this.saving ? null : (_, cx) => {
+    const trigger = iconButton(t, this, key, "⋯", "Ticket actions", this.locked ? null : (_, cx) => {
       cx.stop_propagation();
       this.menuId = this.menuId === id ? null : id;
       if (this.menuId) this.directorFocus.get("director-tickets-menu-edit").focus();
@@ -1734,7 +1741,7 @@ export class TicketsPart {
       .px(pad).py(12).gap(8).min_h(compact ? 132 : 152)
       .on_size_change(({ height }) => this.heights.set(id, height))
       .tooltip(detail ? `${title}\n${detail}` : title)
-      .when(!this.form && !this.saving, row => row.cursor_pointer().hover(s => s.bg(t.hover))
+      .when(!this.locked, row => row.cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_, cx) => this.startForm(ticket, cx)))
       .child(h_flex().gap(4).items_center().flex_wrap()
         .child(data(t, id).text_color(t.muted))
@@ -1756,7 +1763,7 @@ export class TicketsPart {
     if (flagged) badges.push(flagged);
     if (ticket.kind === "investigation") badges.push(pill("Investigation", t.review));
     if (badges.length) el.child(h_flex().gap(4).items_center().flex_wrap().children(badges));
-    if (investigationReview(ticket) && !this.form && !this.saving)
+    if (investigationReview(ticket) && !this.locked)
       el.child(TicketsPart.reportActions(t, this, this.root, ticket, cx => this.refresh(cx)));
     commentPreview(t, ticket, el, this);
     return ticketFooter(t, ticket, el, dev);
@@ -1850,7 +1857,7 @@ export class TicketsPart {
         .child(countPill(t, tickets.length).px(compact ? 4 : 8).py(2))
         .child(div().flex_1())
         .when(status === "backlog" || status === "todo", el => el.child(iconButton(t, this, "director-tickets-add-" + status,
-          directorIcon(t, "plus"), "New ticket in " + STATUS_LABEL[status], this.form || this.saving ? null : (_, cx) => {
+          directorIcon(t, "plus"), "New ticket in " + STATUS_LABEL[status], this.locked ? null : (_, cx) => {
             cx.stop_propagation();
             this.startForm(null, cx, status);
           }).size(compact ? buttonSize.small : buttonSize.height)))
@@ -1888,10 +1895,10 @@ export class TicketsPart {
     const modal = this.decisionModal;
     const header = h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8);
     const countLabel = () => div().text_color(t.secondary).tooltip(this.path).child(`${this.open.length} open`);
-    const busy = this.form || this.saving, add = cx => this.startForm(null, cx);
+    const busy = this.locked, add = cx => this.startForm(null, cx);
     if (!board) return header.px(8).py(8).border_b_1().border_color(t.divider)
       .child(countLabel().flex_1().min_w(0).truncate().text_size(12))
-      .child(busy ? disabledButton(t, "director-tickets-new", "+ New", "Finish editing the current ticket first")
+      .child(busy ? disabledButton(t, "director-tickets-new", "+ New", busy)
         : seg(t, "director-tickets-new", "+ New", true, "Add a ticket", add))
       .child(seg(t, "director-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, toggleDone));
 
@@ -1913,8 +1920,9 @@ export class TicketsPart {
       .child(button(t, this, "director-tickets-all-decisions", this.view.showDecisions ? "✓ Show all" : "Show all",
         (_, cx) => this.setView({ showDecisions: !this.view.showDecisions }, cx))
         .tooltip("Include deferred, answered, dropped, acknowledged and reverted decisions"))
-      .child(button(t, this, "director-tickets-new-decision", "Decision", (_, cx) => this.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
-        .tooltip("Ask a question about one or more tickets")));
+      .child(button(t, this, "director-tickets-new-decision", "Decision",
+        this.error ? null : (_, cx) => this.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
+        .tooltip(this.error ? this.locked : "Ask a question about one or more tickets")));
     return header
       .when(Boolean(this.watch), el => el.child(div().id("director-tickets-watch").min_w(0).truncate().text_size(12)
         .text_color(this.watch.error ? t.danger : this.watch.pending && this.watch.enabled ? t.attention : t.muted)
@@ -1936,7 +1944,7 @@ export class TicketsPart {
       .child(button(t, this, "director-tickets-done", showDone ? "✓ Show done" : "Show done", (_, cx) => toggleDone(cx), "ghost")
         .tooltip(doneTip).text_color(showDone ? t.action : t.secondary))
       .child(button(t, this, "director-tickets-new", "New ticket", busy ? null : (_, cx) => add(cx), "primary", directorIcon(t, "plus", t.ink))
-        .tooltip(busy ? "Finish editing the current ticket first" : "Add a ticket"));
+        .tooltip(busy || "Add a ticket"));
   }
 
   render(t, seg, live) {
@@ -1962,11 +1970,15 @@ export class TicketsPart {
     const choice = (...args) => seg(...args).h(buttonSize.small).rounded(radius.action).text_size(12);
     const editor = () => this.saving ? note("Saving…") : this.editor(t, choice, live);
     if (!board && editing) return root.child(editor());
-    if (this.closeNotice) root.child(note(this.closeNotice, t.ansi3));
+    const notice = (key, text, color, clear) => h_flex().flex_none().items_center().pr(8)
+      .child(note(text, color).flex_1().min_w(0))
+      .child(iconButton(t, this, "director-tickets-dismiss-" + key, directorIcon(t, "close"), "Dismiss", (_, cx) => { clear(); cx.notify(); }));
+    if (this.closeNotice) root.child(notice("notice", this.closeNotice, t.ansi3, () => { this.closeNotice = null; }));
     const modal = this.decisionModal;
-    if (!modal && (!editing || (board && this.view.boardView === "decisions")) && this.saveError) root.child(note(this.saveError, t.ansi1));
-    if (this.error && !editing && !modal) return root.child(note(this.error, t.ansi1));
-    if (!this.items) return root.child(note("Loading tickets…"));
+    if (!modal && (!editing || (board && this.view.boardView === "decisions")) && this.saveError)
+      root.child(notice("error", this.saveError, t.ansi1, () => { this.saveError = null; }));
+    if (this.error && (!this.items || (!editing && !modal))) root.child(note(this.error, t.ansi1));
+    if (!this.items) return this.error ? root : root.child(note("Loading tickets…"));
 
     const omitted = this.omitted ? ` (${this.omitted} older tickets omitted: director-ticket list --all)` : "";
     const header = this.header(t, seg, "Include done and canceled tickets" + omitted);

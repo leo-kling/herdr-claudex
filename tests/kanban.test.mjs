@@ -2203,3 +2203,81 @@ test("a failed read of the block reason is retried after a pause and List shows 
   const tip = h.tips.find(s => s.startsWith("Task 1\n"));
   assert.ok(tip.endsWith("\nWaiting for a quote"));
 });
+
+test("a failed read keeps the last tickets under the error and disables edits until it recovers", async () => {
+  for (const layout of ["board", "list", "panel"]) {
+    const h = host(), items = [ticket(1, "backlog"), ticket(2, "todo")];
+    h.items = items;
+    await h.open(layout === "panel" ? "panel" : "board");
+    if (layout === "list") await h.click("view-list");
+    const shown = () => layout === "board" ? h.cards() : h.rows();
+    const edits = layout === "board" ? ["card-T-1", "T-1-todo", "T-1-more", "new", "add-todo"]
+      : layout === "list" ? ["T-1-edit", "T-1-todo", "new", "add-todo"] : ["T-1-edit", "new"];
+    const before = shown();
+    for (const id of edits) assert.ok(h.clicks.has("director-tickets-" + id), id);
+    h.items = null;
+    h.part.refresh(h.cx);
+    await h.render();
+    assert.deepEqual(shown(), before);
+    assert.ok(h.labels.some(s => s.startsWith("Cannot read tickets.json:")));
+    for (const id of edits) assert.ok(!h.clicks.has("director-tickets-" + id), id);
+    h.part.startForm(items[0], h.cx);
+    assert.equal(h.part.form ?? null, null);
+    h.items = items;
+    h.part.refresh(h.cx);
+    await h.render();
+    assert.ok(!h.labels.some(s => s.startsWith("Cannot read")));
+    for (const id of edits) assert.ok(h.clicks.has("director-tickets-" + id), id);
+  }
+});
+
+test("an open draft survives a failed read and cannot be saved until tickets can be read", async () => {
+  const h = host(), items = [ticket(1, "todo")];
+  h.items = items;
+  await h.open("board");
+  await h.click("card-T-1");
+  h.part.form.title.set_value("Draft");
+  h.part.form.comment.set_value("Note");
+  h.items = null;
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(!h.clicks.has("director-tickets-save") && !h.clicks.has("director-tickets-post"));
+  h.part.form.title.submit();
+  await h.render();
+  assert.ok(!h.commands.some(c => c[2] === "set"));
+  h.items = items;
+  h.part.refresh(h.cx);
+  await h.render();
+  await h.click("save");
+  assert.ok(h.commands.some(c => c[2] === "set" && c.includes("--title=Draft")));
+});
+
+test("decision actions wait for a readable board", async () => {
+  const h = host();
+  h.items = [ticket(4, "review", { decisions: [decision] })];
+  await h.open("board");
+  await h.click("view-decisions");
+  h.items = null;
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(h.labels.includes(decision.question));
+  for (const id of ["D-1-make", "D-1-text", "D-1-later", "D-1-drop", "D-1-open", "new-decision"])
+    assert.ok(!h.clicks.has("director-tickets-" + id), id);
+  assert.ok(h.clicks.has("director-tickets-view-board"));
+});
+
+test("save errors and close notices can be dismissed", async () => {
+  for (const layout of ["board", "panel"]) {
+    const h = host();
+    h.items = [ticket(1, "backlog")];
+    await h.open(layout);
+    h.part.saveError = "Disk full";
+    h.part.closeNotice = "T-9 closed";
+    h.draw();
+    assert.ok(h.labels.includes("Disk full") && h.labels.includes("T-9 closed"));
+    await h.click("dismiss-error");
+    assert.ok(!h.labels.includes("Disk full") && h.labels.includes("T-9 closed"));
+    await h.click("dismiss-notice");
+    assert.ok(!h.labels.includes("T-9 closed"));
+  }
+});
