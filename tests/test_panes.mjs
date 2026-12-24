@@ -5653,6 +5653,58 @@ test("an update that installed nothing is not announced as done", async () => {
   }
 });
 
+// Build the tab from a lone bar, on a host that applies pane commands. `cut` happens when the build reaches step k.
+async function builtTab(k, cut) {
+  const h = host(), cols = [["bar"]]; // panes of each column, from top to bottom
+  h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
+  h.storage["director.files"] = '{"/project":false}';
+  let n = 0;
+  const col = (id) => cols.find((c) => c.includes(id));
+  h.run = (name, a) => {
+    if (name === "pane.split") {
+      const pane = { pane: "p" + ++n, tab: "tab" };
+      if (a.direction === "down") col(a.pane).splice(col(a.pane).indexOf(a.pane) + 1, 0, pane.pane);
+      else cols.push([pane.pane]);
+      if (a.mod) pane.mod = a.mod;
+      else {
+        Object.assign(pane, { terminal: "t-" + pane.pane, program: engine });
+        h.terms.push({ address: pane.terminal, created_ms: h.now, state: "live", status: null, argv: a.argv });
+      }
+      h.panes.push(pane);
+    }
+    if (name === "pane.rename") h.panes.find((p) => p.pane === a.pane).name = a.name;
+    if (name === "pane.swap") {
+      const x = col(a.pane), y = col(a.target), i = x.indexOf(a.pane), j = y.indexOf(a.target);
+      x[i] = a.target;
+      y[j] = a.pane;
+    }
+  };
+  let view = h.init(space), done = false;
+  await h.drain();
+  await elapse(h, 20000, () => {
+    if (done || !(view.building?.i >= k)) return;
+    done = true;
+    if (cut === "sleep") {
+      h.now += 600000;
+      for (const t of h.timers) t.next = h.now + t.ms;
+    } else {
+      for (const t of h.timers) t.done = true;
+      view.close(h.cx);
+      view = h.init(space);
+    }
+  });
+  await elapse(h, 25000);
+  const title = (id) => view.owned.lead?.pane === id ? "LEAD" : view.owned.feed?.pane === id ? "FEED" : h.panes.find((p) => p.pane === id).name ?? id;
+  return { done, building: Boolean(view.building), order: cols.map((c) => c.map(title).join(" / ")).join(" | ") };
+}
+
+test("a build cut by a reload or by sleep never leaves a header under its terminal", async () => {
+  const whole = await builtTab(Infinity);
+  assert.match(whole.order, /Tech lead \/ LEAD \| Dev team \/ FEED/);
+  for (const cut of ["sleep", "reload"]) for (let k = 4; k <= 12; k++)
+    assert.deepEqual(await builtTab(k, cut), { ...whole, done: true }, `${cut} at step ${k}`);
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

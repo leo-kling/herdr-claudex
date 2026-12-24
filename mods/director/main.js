@@ -982,7 +982,7 @@ export default class Director extends View {
       const has = Boolean(files); // Files column closed by hand: hidden, and kept hidden
       if (this.filesSeen && !has && this.filesWanted()) this.setFilesWanted(false);
       this.filesSeen = has;
-      const broken = !this.leadOf(t) || !this.feedOf(t) || !this.headOf(t, "lead") || !this.headOf(t, "feed")
+      const broken = !this.leadOf(t) || !this.feedOf(t) || !this.headOf(t, "lead") || !this.headOf(t, "feed") || this.lowHead(t)
         || localStorage.getItem("director.layout") !== LAYOUT || has !== this.filesWanted();
       if (!broken && this.notice === unverified) { this.notice = null; cx.notify(); }
       if (broken && Date.now() - (this.builtAt || 0) > 5000) { this.builtAt = Date.now(); this.ensure(false, cx); }
@@ -3541,6 +3541,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (size.zoom === base.zoom && Math.abs(size.width - base.width) < RESIZE_PX && Math.abs(size.height - base.height) < RESIZE_PX) return;
     this.ensure(false, cx, true);
   }
+  // A header still under its terminal: its build stopped before the swap.
+  lowHead(tab, slots = ["lead", "feed"]) {
+    return slots.some((slot) => this.owned[slot]?.swap && this.headOf(tab, slot)?.pane === this.owned[slot].swap);
+  }
   ensure(force, cx, resizeOnly = false) {
     const me = this.mine();
     if (!me || this.building || this.restarting || this.launching) return;
@@ -3563,7 +3567,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       return;
     }
     if (this.notice === unverified) this.notice = null;
-    const complete = lead() && feed() && head("lead") && head("feed") && Boolean(files()) === want
+    const complete = lead() && feed() && head("lead") && head("feed") && !this.lowHead(t()) && Boolean(files()) === want
       && localStorage.getItem("director.layout") === LAYOUT;
     // Leave missing panes and manual Files closures to the normal repair timer.
     const shown = () => this.onScreen() && (!resizeOnly || !t().some((p) => p.zoomed));
@@ -3618,8 +3622,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     // Headers: split below their pane, named at once, then swapped above it.
     for (const slot of ["lead", "feed"]) {
-      if (head(slot) && !(slot === "feed" && dropFeedHead)) continue;
       const under = slot === "lead" ? lead : feed;
+      const raise = () => {
+        const id = this.owned[slot];
+        run("pane.swap", { pane: id.swap, target: under().pane });
+        delete id.swap;
+        localStorage.setItem("director.panes", JSON.stringify(this.owned));
+      };
+      if (head(slot) && !(slot === "feed" && dropFeedHead)) {
+        if (this.lowHead(t(), [slot])) steps.push(raise, null);
+        continue;
+      }
       steps.push(() => {
         this.headBirth = new Set(t().map((p) => p.pane));
         run("pane.split", { direction: "down", pane: under().pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "head", slot } });
@@ -3628,9 +3641,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (!fresh) return false;
         run("pane.rename", { pane: fresh.pane, name: HEAD[slot] });
         this.headBirth = null;
-        this.swapping = fresh.pane;
+        this.owned[slot].swap = fresh.pane;
+        localStorage.setItem("director.panes", JSON.stringify(this.owned));
         return true;
-      }, () => run("pane.swap", { pane: this.swapping, target: under().pane }), null);
+      }, raise, null);
     }
     steps.push("shown",
       () => { if (this.mine()?.zoomed) run("pane.zoom", { pane: me.pane }); }, null,
@@ -3651,6 +3665,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown") };
     this.publishBuild(d, cx);
     const task = cx.timer.every(150, (cx) => {
+      // The computer slept: that time is not part of the build.
+      if (Date.now() - d.tick > 5000) { d.at += Date.now() - d.tick; d.tick = Date.now(); }
       if (Date.now() - d.at > 60000 || !panes().some((p) => p.pane === me.pane) || d.i >= steps.length) {
         this.building = null; this.headBirth = null; this.filesBirth = null; task.cancel();
         this.closeLoader();
