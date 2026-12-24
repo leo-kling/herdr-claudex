@@ -3,7 +3,7 @@ import test from "node:test";
 import { directorHost } from "./director-host.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as git from "../mods/director/gitstat.js";
 import * as terms from "../mods/director/terms.js";
@@ -333,7 +333,11 @@ function following(t, { name = "notes.txt", text = "disk" } = {}) {
         await controls.beforeSave?.();
       }
       if (read(path) !== expected) throw Error("The file changed outside Herdr. Reload before saving.");
-      writeFileSync(path, text);
+      // As Herdr does: a new file with the same mode takes the place of the old one.
+      const real = existsSync(path) ? realpathSync(path) : path;
+      writeFileSync(path + ".new", text);
+      if (existsSync(path)) chmodSync(path + ".new", statSync(path).mode);
+      renameSync(path + ".new", real);
     },
     watchFolder: () => {
       const next = batches.length ? Promise.resolve(batches.shift()) : new Promise(resolve => waiting.push(resolve));
@@ -470,6 +474,73 @@ test("Save leaves an unmodified file alone but still opens the waiting file", as
   editor.save(cx, false, editor.pending);
   await until(() => editor.file === other && editor.code?.value() === "other", "the waiting file opens");
   assert.equal(controls.writes, 0);
+});
+
+test("a CRLF file keeps CRLF on typed lines, in the file and in its draft; other files are untouched", async t => {
+  const { dir, file, controls, cx, read, until, fire, start } = following(t, { text: "a\r\nb\r\n" });
+  const editor = await start(), drafts = dir + "/home/data/director/drafts";
+  editor.code.type("a\nnew\r\nb\r\n"); // Enter inserts a bare line feed
+  await until(() => editor.draft.saved, "draft");
+  assert.equal(JSON.parse(read(drafts + "/" + readdirSync(drafts)[0])).text, "a\r\nnew\r\nb\r\n");
+  editor.save(cx);
+  await until(() => !editor.saving && !editor.dirty, "saved and clean");
+  assert.equal(read(file), "a\r\nnew\r\nb\r\n");
+  await until(() => !editor.draft.saved, "draft cleared");
+  editor.backup(cx);
+  editor.save(cx);
+  await until(() => !editor.saving, "nothing to save");
+  assert.equal(controls.writes, 1);
+  assert.deepEqual(readdirSync(drafts), []);
+  // Mixed and LF files keep exactly what was typed.
+  for (const text of ["a\r\nb\n", "a\nb\n"]) {
+    writeFileSync(file, text);
+    fire(file);
+    await until(() => editor.code.value() === text, "reloaded");
+    editor.code.type(text + "c\nd\r\n");
+    editor.save(cx);
+    await until(() => !editor.saving && !editor.dirty, "saved");
+    assert.equal(read(file), text + "c\nd\r\n");
+  }
+});
+
+test("Save keeps the file's extended attributes", async t => {
+  const { file, controls, cx, until, start } = following(t);
+  const attribute = value => process.platform === "darwin"
+    ? spawnSync("xattr", value ? ["-w", "org.example.tag", value, file] : ["-p", "org.example.tag", file], { encoding: "utf8" })
+    : spawnSync("python3", ["-c", value ? "import os,sys; os.setxattr(sys.argv[1], 'user.example.tag', sys.argv[2].encode())"
+      : "import os,sys; print(os.getxattr(sys.argv[1], 'user.example.tag').decode())", file, ...(value ? [value] : [])], { encoding: "utf8" });
+  if (attribute("blue é").status !== 0) return t.skip("no extended attributes here");
+  const editor = await start();
+  editor.code.type("mine");
+  editor.save(cx);
+  await until(() => !editor.saving && !editor.dirty, "saved");
+  assert.equal(attribute().stdout.trim(), "blue é");
+  assert.equal(controls.writes, 1);
+});
+
+test("the editor says when Save replaces a read-only file or separates hard links", async t => {
+  const { dir, file, cx, until, fire, draw, start } = following(t);
+  const editor = await start(), readonly = "This file is read-only. Save replaces it anyway.",
+    linked = "This file has other hard links. Save separates it from them.";
+  assert.ok(!draw().some(label => [readonly, linked].includes(label)));
+  linkSync(file, dir + "/other");
+  if (process.getuid() !== 0) chmodSync(file, 0o444);
+  fire(file);
+  await until(() => draw().includes(linked), "hard link");
+  if (process.getuid() !== 0) assert.ok(draw().includes(readonly));
+  editor.code.type("mine");
+  editor.save(cx);
+  await until(() => !editor.saving && !editor.dirty, "saved");
+  await until(() => !draw().includes(linked), "separated");
+  assert.equal(readFileSync(dir + "/other", "utf8"), "disk");
+});
+
+test("text that is not UTF-8 is refused in plain words", async t => {
+  const { file, cx, controls, editor, until } = following(t);
+  controls.afterRead = () => { throw Error("`herdr.readTextFile`: stream did not contain valid UTF-8"); };
+  editor.open(file, cx);
+  await until(() => editor.error, "refused");
+  assert.equal(editor.error, "Not UTF-8 text: not editable here");
 });
 
 test("Tab inserts a tab character in Makefiles, Go and files already indented with tabs", async t => {

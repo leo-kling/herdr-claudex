@@ -1129,7 +1129,8 @@ the main checkout's against `HEAD` (the empty tree before the first commit). Unt
 Files treats every path component literally, including `__proto__`. Changed and All draw only visible rows.
 
 The editor checks file size with Python 3 and distinguishes missing files from read errors. It refuses binary
-files and files over 1,000,000 bytes. While editing, it keeps a private local draft under
+files, text that is not UTF-8 and files over 1,000,000 bytes. Herdr saves by replacing the file, so Save sets the
+file's extended attributes again. Lines typed in a file that only has CRLF endings are saved with CRLF. While editing, it keeps a private local draft under
 `$HERDR_APP_HOME/data/director/drafts/` (mode 0700). Each draft records the absolute path, original disk text
 and edited text. Herdr closing the window or reloading the mod leaves the draft available on reopen.
 Recovering against a changed disk version requires Reload or explicit Overwrite. A failed save keeps the edits

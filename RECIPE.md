@@ -483,7 +483,9 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   to `42` or `42:7`, Esc closes the bar. Tab inserts a tab character in Makefiles, Go files and files already
   indented only with tabs, and spaces elsewhere. A file changed on disk reloads silently, or shows **Reload (discard my
   changes)** / **Overwrite with my version** when you have edits. If the file is deleted on disk, a line says so
-  and **Save** creates it again. Saving an unmodified file writes nothing. Files over 1 MB and binary files are refused.
+  and **Save** creates it again. Saving an unmodified file writes nothing.
+  Save writes through a symbolic link and keeps the file's mode, extended attributes and CRLF line endings. It
+  warns before replacing a read-only file or separating hard links. Text that is not UTF-8 is refused. Files over 1 MB and binary files are refused.
 - **Tickets**. Click a row or card to edit it, or **+ New** to create a ticket. In the side panel, the editor
   replaces the list. In Board, it opens in a drawer about 420 px wide to the right of the cards.
   Save or cancel before opening another ticket. **Esc** closes an untouched form or decision dialog at once.

@@ -37,6 +37,7 @@ const NAME = { python: "Python", sql: "SQL", bash: "Bash", json: "JSON", yaml: "
   rust: "Rust", css: "CSS", go: "Go", make: "Makefile", java: "Java", c: "C", lua: "Lua", ruby: "Ruby", html: "HTML", text: "Plain Text" };
 const KEYS = { "ctrl-s": "save", "cmd-s": "save", "ctrl-f": "find", "cmd-f": "find", "ctrl-g": "goto", "cmd-g": "goto",
   f3: "find-next", "shift-f3": "find-prev" };
+const onlyCRLF = (text) => text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
 const stop = (_e, cx) => cx.stop_propagation(); // a press on a control does not drag the window
 const norm = (p) => (p ?? "").replace(/\/+$/, "");
 const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
@@ -108,6 +109,45 @@ if action == "load":
     if latest:
         with open(os.path.join(folder, prefix + str(latest)), "rb") as f:
             sys.stdout.buffer.write(f.read())
+`;
+
+// Herdr saves by replacing the file: links, mode and text survive, extended attributes (Finder tags) do not.
+// Without values, print them as JSON, or nothing. With values, set them.
+const ATTRIBUTES = String.raw`
+import ctypes, json, os, sys
+path, values = os.fsencode(sys.argv[1]), sys.argv[2:]
+if sys.platform == "darwin":
+    libc, size, end = ctypes.CDLL(None, use_errno=True), ctypes.c_size_t, (ctypes.c_uint32(0), ctypes.c_int(0))
+    def fetch(call, *args):
+        call.restype = ctypes.c_ssize_t
+        count = call(*args[:-1], None, size(0), *args[-1])
+        data = ctypes.create_string_buffer(max(count, 1))
+        count = call(*args[:-1], data, size(max(count, 0)), *args[-1])
+        if count < 0:
+            raise OSError(ctypes.get_errno(), "Cannot read extended attributes")
+        return data.raw[:count]
+    def names():
+        return [n for n in fetch(libc.listxattr, path, end[1:]).split(b"\0") if n]
+    def get(name):
+        return fetch(libc.getxattr, path, name, end)
+    def put(name, value):
+        if libc.setxattr(path, name, value, size(len(value)), *end):
+            raise OSError(ctypes.get_errno(), "Cannot set extended attributes")
+else:
+    def names():
+        return [os.fsencode(n) for n in os.listxattr(path)]
+    def get(name):
+        return os.getxattr(path, name)
+    def put(name, value):
+        os.setxattr(path, name, value)
+if values:
+    for name, value in json.loads(values[0]).items():
+        put(name.encode(), bytes.fromhex(value))
+else:
+    # The system manages these itself.
+    kept = [n for n in names() if not n.startswith((b"com.apple.provenance", b"system.", b"security."))]
+    if kept:
+        print(json.dumps({n.decode(): get(n).hex() for n in kept}))
 `;
 
 async function python(script, ...args) {
@@ -227,7 +267,7 @@ export class EditorPart {
     if (this.directorFocus) releaseControls(this);
     // Herdr gives close a short, separate cleanup window. Start a fresh write here.
     const final = this.draft && (this.dirty || this.draft.saved) && !this.recovery && !this.discarding
-      ? checkpoint(this.draft, this.base, this.text) : null;
+      ? checkpoint(this.draft, this.base, this.content()) : null;
     if (this.reg && globalThis[REG] === this.reg) delete globalThis[REG];
     this.gen = (this.gen ?? 0) + 1;
     this.watch?.cancel(); this.watch = null;
@@ -250,7 +290,7 @@ export class EditorPart {
     this.code?.release(); this.code = null;
     this.gen = (this.gen ?? 0) + 1; // ends the previous follow() loop, even when the same file is reopened (Reload)
     if (root) this.root = norm(root);
-    Object.assign(this, { file, real: null, base: null, dirty: false, conflict: false, missing: false, error: null, msg: null, pending: null, armed: 0, lang: null,
+    Object.assign(this, { file, real: null, linked: false, readonly: false, crlf: false, base: null, dirty: false, conflict: false, missing: false, error: null, msg: null, pending: null, armed: 0, lang: null,
       draft: null, draftError: null, recovery: false, saving: false, discarding: false, saveError: null,
       text: "", starts: [0], sel: null, matches: [], idx: -1, findOpen: false, gotoOpen: false });
     this.where(cx);
@@ -274,13 +314,16 @@ export class EditorPart {
         this.recovery = Boolean(saved && saved.text !== disk);
         const text = this.recovery ? saved.text : disk;
         this.base = this.recovery ? saved.base : disk;
+        this.crlf = onlyCRLF(this.base);
         this.conflict = this.base !== disk;
         this.dirty = this.recovery;
         this.lang = language(file, text);
         this.setText(text);
         this.applyPalette(directorTheme(cx));
         this.follow(file, cx);
-      } catch (e) { if (this.gen === gen) this.error = `Could not read the file: ${String(e).slice(0, 160)}`; }
+      } catch (e) {
+        if (this.gen === gen) this.error = /valid UTF-8/.test(String(e)) ? "Not UTF-8 text: not editable here" : `Could not read the file: ${String(e).slice(0, 160)}`;
+      }
       finally { cx.notify(); }
     });
   }
@@ -299,7 +342,7 @@ export class EditorPart {
       this.setText(this.code.value());
       this.revealing = (this.revealing ?? 0) + 1; // typing cancels a scroll in progress (reveal)
       if (this.findOpen) this.search(false);
-      const d = this.text !== this.base;
+      const d = this.content() !== this.base;
       if (d !== this.dirty) { this.dirty = d; this.backup(cx); }
       cx.notify();
     });
@@ -314,18 +357,19 @@ export class EditorPart {
     }
   }
 
-  // Size on disk in bytes, or null when the file is missing. Also notes the file's real path.
+  // Size on disk in bytes, or null when the file is missing. Also notes its real path and what Save would change.
   async size(file) {
     const out = (await python(`import os, sys
 try:
-    print(os.stat(sys.argv[1]).st_size, flush=True)
+    info = os.stat(sys.argv[1])
+    print(info.st_size, info.st_nlink, int(os.access(sys.argv[1], os.W_OK)), flush=True)
     sys.stdout.buffer.write(os.fsencode(os.path.realpath(sys.argv[1])))
 except FileNotFoundError:
     print("missing")`, file)).trim();
     if (out === "missing") return null;
-    const [, size, real] = /^(\d+)\n(.+)$/s.exec(out) ?? [];
+    const [, size, links, writable, real] = /^(\d+) (\d+) ([01])\n(.+)$/s.exec(out) ?? [];
     if (!size) throw new Error("Invalid file size from python3");
-    if (file === this.file) this.real = real;
+    if (file === this.file) Object.assign(this, { real, linked: Number(links) > 1, readonly: writable === "0" });
     return Number(size);
   }
 
@@ -340,11 +384,11 @@ except FileNotFoundError:
   backup(cx) {
     const draft = this.draft;
     if (!draft || draft.writing || this.recovery || this.discarding || this.closed || this.saving) return;
-    if (this.dirty && draft.saved?.text === this.text && draft.saved.base === this.base) return;
+    if (this.dirty && draft.saved?.text === this.content() && draft.saved.base === this.base) return;
     if (!this.dirty && !draft.saved) return;
     cx.spawn(async (cx) => {
       if (this.draft !== draft || draft.writing || this.saving || this.discarding || this.closed) return;
-      draft.writing = checkpoint(draft, this.base, this.text);
+      draft.writing = checkpoint(draft, this.base, this.content());
       try {
         await draft.writing;
         if (this.draft === draft && this.draftError) { this.draftError = null; cx.notify(); }
@@ -378,6 +422,8 @@ except FileNotFoundError:
   }
 
   setText(text) { this.text = text; this.starts = lineStarts(text); }
+  // The text as it goes to disk and into drafts. Enter inserts a bare line feed, even in a CRLF file.
+  content(text = this.text) { return this.crlf ? text.replace(/\r?\n/g, "\r\n") : text; }
 
   // Where the file lives: the main checkout or a dev's worktree (git worktree list from the root, read-only).
   where(cx) {
@@ -410,6 +456,7 @@ except FileNotFoundError:
         } catch { await cx.sleep(5000); }
         if (this.gen !== gen || !this.code) return;
         if (paths && !this.touches(paths, file)) continue;
+        const { linked, readonly } = this;
         let size, disk, base;
         try {
           // A read that overlaps Save can return the text from before it: read again after the save.
@@ -429,12 +476,12 @@ except FileNotFoundError:
           if (!this.missing && !this.recovery) { this.missing = true; this.conflict = false; cx.notify(); }
           continue;
         }
-        if (this.missing) { this.missing = false; cx.notify(); }
+        if (this.missing || this.linked !== linked || this.readonly !== readonly) { this.missing = false; cx.notify(); }
         if (size > MAX_BYTES) { this.msg = "The file on disk is now over 1 MB: not reloaded"; cx.notify(); continue; }
         if (disk == null || disk.includes("\0") || disk === this.base) continue;
         if (!this.dirty) {
           const r = this.code.selected_range();
-          this.base = disk; this.code.set_value(disk); this.setText(disk);
+          this.base = disk; this.crlf = onlyCRLF(disk); this.code.set_value(disk); this.setText(disk);
           try { this.code.set_selected_range(r); } catch {}
           if (this.findOpen) this.search(false);
           this.msg = "Reloaded: changed on disk";
@@ -449,7 +496,7 @@ except FileNotFoundError:
   save(cx, force, then) {
     if (!this.code || this.saving || this.recovery || this.discarding) return;
     if (this.conflict && !force) { cx.notify(); return; }
-    const text = this.code.value(), file = this.file, gen = this.gen, draft = this.draft;
+    const text = this.content(this.code.value()), file = this.file, gen = this.gen, draft = this.draft;
     if (!force && !this.missing && text === this.base) { // nothing to write
       this.saveError = null;
       if (then) this.discard(cx, then); else cx.notify();
@@ -460,16 +507,18 @@ except FileNotFoundError:
     cx.spawn(async (cx) => {
       try {
         if (force) expected = await readTextFile(file);
-        await writeTextFile(file, text, expected); // keeps the file's mode
+        const attributes = expected === null ? "" : (await python(ATTRIBUTES, file).catch(() => "")).trim();
+        await writeTextFile(file, text, expected); // keeps the file's mode, and writes through a symlink
+        const lost = attributes && await python(ATTRIBUTES, file, attributes).then(() => false, () => true);
         if (this.gen !== gen) return;
-        this.base = text; this.dirty = this.code.value() !== text; this.conflict = this.missing = false;
+        this.base = text; this.dirty = this.content(this.code.value()) !== text; this.conflict = this.missing = this.linked = false;
         this.saveError = null;
-        this.msg = `Saved at ${new Date().toTimeString().slice(0, 5)}`;
+        this.msg = `Saved at ${new Date().toTimeString().slice(0, 5)}${lost ? ", without its extended attributes" : ""}`;
         if (draft) {
           await draft.writing?.catch(() => {});
           if (this.gen !== gen) return;
           try {
-            await checkpoint(draft, text, this.code.value());
+            await checkpoint(draft, text, this.content(this.code.value()));
             this.draftError = null;
           } catch (e) { this.draftError = `Draft failed: ${String(e).slice(0, 120)}`; }
         }
@@ -727,8 +776,10 @@ except FileNotFoundError:
         .child(this.btn(t, "director-editor-close", armed ? "Close without saving?" : "Close", cx => this.closeEditor(cx), armed, true)))
       .when(working, el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.attention)
         .border_b_1().border_color(t.divider).child("A dev is working in this worktree and may change this file while you edit it.")))
-      .when(this.missing, el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.attention)
-        .border_b_1().border_color(t.divider).child("This file was deleted on disk. Save creates it again.")))
+      .children([this.missing && "This file was deleted on disk. Save creates it again.",
+        this.readonly && !this.missing && "This file is read-only. Save replaces it anyway.",
+        this.linked && !this.missing && "This file has other hard links. Save separates it from them."].filter(Boolean)
+        .map(text => div().flex_none().px(16).py(8).text_size(13).text_color(t.attention).border_b_1().border_color(t.divider).child(text)))
       .when(Boolean(this.saveError), el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.danger).child(this.saveError)))
       .when(Boolean(this.draftError), (el) => el.child(div().flex_none().p(8).text_size(12).text_color(t.danger).child(this.draftError)))
       .when(this.recovery, (el) => el.child(banner(this.conflict ? "Unsaved draft. The file changed on disk." : "Unsaved draft for this file.",
