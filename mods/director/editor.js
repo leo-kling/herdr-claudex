@@ -217,7 +217,7 @@ export class EditorPart {
       for (;;) {
         const c = await nextCommand();
         if (this.closed) return;
-        this.key(c, cx);
+        this.key(c, cx, "keys.json");
         cx.notify();
       }
     });
@@ -239,12 +239,12 @@ export class EditorPart {
     });
   }
 
-  // A key command (keys.json or the window's key handler). Both may deliver the same press: a repeat of the same
-  // command within 250 ms is dropped.
-  key(name, cx) {
+  // A key command (keys.json or the window's key handler). Both may deliver the same press: the same command
+  // coming the other way within 250 ms is dropped.
+  key(name, cx, from) {
     const now = Date.now();
-    if (name === this.lastKey && now - this.lastKeyAt < 250) return;
-    this.lastKey = name; this.lastKeyAt = now;
+    if (name === this.lastKey && from !== this.lastFrom && now - this.lastKeyAt < 250) return;
+    this.lastKey = name; this.lastFrom = from; this.lastKeyAt = now;
     this.command(name, null, cx);
   }
 
@@ -764,7 +764,7 @@ except FileNotFoundError:
     const banner = (text, ...btns) => h_flex().flex_none().px(16).py(12).gap(8).items_center().flex_wrap().bg(t.tile)
       .child(div().flex_1().min_w(200).text_size(12).child(text)).children(btns);
     return root
-      .on_key_down((e, cx) => { const c = KEYS[e.keystroke]; if (c) { cx.stop_propagation(); this.key(c, cx); cx.notify(); } })
+      .on_key_down((e, cx) => { const c = KEYS[e.keystroke]; if (c) { cx.stop_propagation(); this.key(c, cx, "window"); cx.notify(); } })
       .child(h_flex().flex_none().px(16).py(12).gap(12).items_center().flex_wrap().border_b_1().border_color(t.divider).bg(t.panel)
         .child(h_flex().flex_1().min_w(160).gap(8).items_center().overflow_hidden()
           .child(directorMark(t, { size: 20 }))

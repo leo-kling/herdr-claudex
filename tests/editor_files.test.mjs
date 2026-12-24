@@ -543,6 +543,16 @@ test("text that is not UTF-8 is refused in plain words", async t => {
   assert.equal(editor.error, "Not UTF-8 text: not editable here");
 });
 
+test("every F3 press moves to the next match, and one press delivered twice moves once", async t => {
+  const { editor, cx } = following(t);
+  let moves = 0;
+  editor.command = () => { moves++; };
+  for (let i = 0; i < 5; i++) editor.key("find-next", cx, "window");
+  assert.equal(moves, 5);
+  for (let i = 0; i < 5; i++) { editor.key("find-prev", cx, "keys.json"); editor.key("find-prev", cx, "window"); }
+  assert.equal(moves, 10);
+});
+
 test("Tab inserts a tab character in Makefiles, Go and files already indented with tabs", async t => {
   for (const [name, text, hard] of [["Makefile", "", true], ["rules.mk", "all:\n", true], ["main.go", "package main\n", true],
     ["tabs.js", "if (a) {\n\tb();\n}\n", true], ["app.py", "def f():\n    pass\n", false], ["new.js", "", false],
