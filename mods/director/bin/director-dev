@@ -138,6 +138,7 @@ import runpy
 import secrets
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -3120,6 +3121,8 @@ def cli():
         # hc run starts with the core's PATH. Make milestone commands available even with --no-bin.
         os.environ["PATH"] = str(Path(__file__).resolve().parent) + os.pathsep + os.environ.get("PATH", os.defpath)
         feed_exec(sys.argv[2], sys.argv[3:])
+    # Ended by the caller's time limit: exit normally, so the previous report is restored or its new name printed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     sys.exit(main())
 
 

@@ -923,7 +923,8 @@ engine, working directory and launch settings.
   cannot be saved is left unchanged with a warning and the turn keeps its exit code. `stop --log`
   fails instead and keeps the dev. Stage an existing report beside the original before sending. Restore it on
   failed delivery unless a concurrent writer has taken the path. On a failed turn, keep the previous
-  report under the reported `.director-previous-*` name so `wait` cannot accept stale output.
+  report under the reported `.director-previous-*` name so `wait` cannot accept stale output. SIGTERM follows
+  the same rules, then exits 143.
 
 ### Per-dev inbox
 

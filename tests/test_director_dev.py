@@ -3461,3 +3461,38 @@ def test_a_mistyped_name_is_pointed_out(fake, tmp_path, caplog, capsys):
     assert cd.main(["note", "typo", "again"]) == 0 and cd.main(["note", "x", "hello"]) == 0
     assert cd.main(["note", "typo", "--cancel", "1"]) == 0
     assert not caplog.text and len(hc.calls) == calls
+
+
+@pytest.mark.parametrize("sent", [True, False])
+def test_sigterm_never_hides_the_previous_report(tmp_path, sent):
+    """Ended by its caller's time limit: the report is put back, or its new name is printed once the brief is out."""
+    tools, work = tmp_path / "bin", tmp_path / "work"
+    tools.mkdir()
+    work.mkdir()
+    info = {"state": "live", "name": "dr-x", "address": "t9", "cwd": str(work.resolve()), "turn": 1, "status": {"state": "idle"},
+            "labels": {"director.role": "dev", "director.project": str(work.resolve()), "director.slug": "x",
+                       "director.task": "T"}}
+    (tmp_path / "info").write_text(json.dumps(info))
+    # exec: a killed hc must not leave a child holding the pipes.
+    (tools / "hc").write_text(f"#!/bin/sh\ncase $1 in get) exec cat '{tmp_path}/info';;\n"
+                              f"send) touch '{tmp_path}/sent'; {'' if sent else 'exec sleep 30'};; esac\n")
+    (tools / "hc").chmod(0o755)
+    (work / "report.json").write_text("previous")
+    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+    ask = subprocess.Popen([sys.executable, str(_PATH), "ask", "x", "--file", _brief(tmp_path), "--expect", "report.json"],
+                           cwd=work, env=env, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not (tmp_path / "sent").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(1 if sent else 0)
+        ask.terminate()
+        errors = ask.communicate(timeout=30)[1]
+    finally:
+        ask.kill()
+    assert ask.returncode == 143
+    kept = [p.name for p in work.glob(".director-previous-*")]
+    if sent:
+        assert len(kept) == 1 and kept[0] in errors
+    else:
+        assert not kept and (work / "report.json").read_text() == "previous"
