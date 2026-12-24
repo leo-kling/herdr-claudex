@@ -1331,7 +1331,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       next.agents = { ...next.agents, [key]: agent };
     }
   }
-  async saveRoles(roles, original = this.draftBase || this.roles()) {
+  async saveRoles(roles, original = this.draftBase || this.roles(), retried = false) {
     // The bar edits only the chosen lead settings. Skip dev defaults and legacy agent migration.
     const barEdit = !roles.dev && this.part !== "settings";
     const folder = this.folder();
@@ -1386,7 +1386,15 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     const dir = settingsDir(), text = JSON.stringify(next, null, 2) + "\n";
     await exec("mkdir", ["-p", dir]);
     if (folder !== this.folder()) throw new Error("Project changed. Try again.");
-    await writeTextFile(`${dir}/state.json`, text, stateText);
+    try { await writeTextFile(`${dir}/state.json`, text, stateText); }
+    catch (error) {
+      // Another project's save can land between the read and this write. Merge once more onto it.
+      // If this project changed too, refuse: the user has not seen that change.
+      const now = retried ? stateText : await readTextFile(`${dir}/state.json`).catch(() => stateText);
+      const entry = text => JSON.stringify(JSON.parse(text ?? "{}").projects?.[stateKey]);
+      if (now === stateText || entry(now) !== entry(stateText)) throw error;
+      return this.saveRoles(roles, original, true);
+    }
     // Both Settings and the bar save here. Compare the net change across quick edits.
     const data = live.get(this.spaceId);
     if (data?.folder === folder && project.lead) {
@@ -5462,7 +5470,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child((stacked ? v_flex() : h_flex().items_start()).gap(12)
         .child(this.agentList(t, dev, stacked))
         .child(this.agentDetail(t, dev, row, stacked, modeLine, line, fullSettings)));
+    const saving = this.savingSettings;
     const save = (restart) => (cx) => {
+      if (this.savingSettings) return;
+      this.savingSettings = true;
+      this.error = null;
+      cx.notify();
       cx.spawn(async (cx) => {
         try {
           if (this.engines) {
@@ -5473,12 +5486,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           }
           await this.saveRoles(this.engines ? D : { lead });
           if (this.issueDraft != null && this.issueDraft !== this.issueSaved) {
-            const result = await issueTool("_set", this.issueDraft ? "on" : "off", "--root", this.project);
-            if (result.code !== 0) throw new Error("Could not save Auto issue.");
+            const result = await issueTool("_set", this.issueDraft ? "on" : "off", "--root", this.project).catch(() => null);
+            if (result?.code !== 0) throw new Error("Settings saved. Could not save Auto issue."
+              + (restart ? " The lead was not restarted." : ""));
           }
           if (restart) setShared("director.restart", { space: (props() || {}).space, folder: this.folder(), at: Date.now() });
           closeOverlay((props() || {}).overlay);
-        } catch (e) { this.error = String(e?.message ?? e); cx.notify(); }
+        } catch (e) { this.error = String(e?.message ?? e); }
+        finally { this.savingSettings = false; cx.notify(); }
       });
     };
     const layout = this.chrome || { busy: true };
@@ -5530,9 +5545,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           .children([...warnings].map(message => note(message).text_color(t.attention)))
           .child(this.error ? div().text_color(t.ansi1).child(this.error)
             : this.reloadError ? loadError(this.reloadError + ". Your edits are kept. Retrying…") : note(restartNote)))
-        .child(this.actionButton(t, "s-cancel", "Cancel", "Close without saving", () => closeOverlay(P.overlay)))
-        .child(this.actionButton(t, "s-save", "Save", "Save and keep the lead running", save(false), "primary"))
-        .child(this.actionButton(t, "s-apply", "Save and restart lead", "Save, then restart the lead with these settings", save(true))
+        .child(this.actionButton(t, "s-cancel", "Cancel", "Close without saving", saving ? null : () => closeOverlay(P.overlay)))
+        .child(this.actionButton(t, "s-save", saving ? "Saving…" : "Save", "Save and keep the lead running", saving ? null : save(false), "primary"))
+        .child(this.actionButton(t, "s-apply", "Save and restart lead", "Save, then restart the lead with these settings", saving ? null : save(true))
           .text_color(t.attention).border_color(t.attention)));
   }
 }

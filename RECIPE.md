@@ -407,6 +407,8 @@ The lead settings, project tag and accent are usable while the agent list loads.
 settings fails while the dialog is open, the form and its edits stay, the footer shows the reason and Director retries.
 
 The footer explains restart behavior beside **Cancel**, **Save** and **Save and restart lead** (`ansi3`).
+While a save runs, **Save** reads **Saving…** and the three buttons are disabled. If only Auto issue fails, the
+footer says that the other settings were saved.
 The **editor** is a 1100×760 window: the file, a
 status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and **Save  Ctrl+S** when edited.
 

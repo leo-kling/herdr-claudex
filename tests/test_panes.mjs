@@ -2709,6 +2709,87 @@ test("Settings that could not load offers Retry instead of a dead end", async ()
   assert.ok(h.labels.includes("Max concurrent devs"));
 });
 
+test("a failed Auto issue save says that the other settings were saved and the lead was not restarted", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  popup.renderSettings(ui);
+  h.clicks["s-lead-integration-push"]({}, h.cx);
+  h.controls["s-auto-issue"].on_change(true, h.cx);
+  h.issueFails = true;
+  h.clicks["s-apply"]({}, h.cx);
+  await h.drain();
+  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "push");
+  assert.equal(popup.error, "Settings saved. Could not save Auto issue. The lead was not restarted.");
+  assert.equal(h.shared["director.restart"], undefined);
+  assert.ok(!h.closed);
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.equal(popup.error, "Settings saved. Could not save Auto issue.");
+  h.issueFails = false;
+  h.clicks["s-apply"]({}, h.cx);
+  await h.drain();
+  assert.ok(h.closed && h.shared["director.restart"]);
+});
+
+test("Save shows its progress, ignores a second click and offers itself again after an error", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const popup = h.init({ ...space, part: "settings" });
+  const render = () => { h.labels.length = 0; for (const id of ["s-save", "s-apply", "s-cancel"]) delete h.clicks[id]; popup.renderSettings(ui); };
+  await h.drain();
+  render();
+  h.clicks["s-lead-integration-push"]({}, h.cx);
+  const save = h.clicks["s-save"], writes = () => h.writes.filter(([path]) => path === state).length;
+  save({}, h.cx);
+  save({}, h.cx);
+  render();
+  assert.ok(h.labels.includes("Saving…"));
+  for (const id of ["s-save", "s-apply", "s-cancel"]) assert.equal(h.clicks[id], undefined, id);
+  h.conflict = true;
+  await h.drain();
+  assert.equal(writes(), 1);
+  assert.equal(popup.error, "changed");
+  render();
+  assert.ok(h.labels.includes("Save"));
+  h.conflict = false;
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.ok(!popup.error, popup.error);
+  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "push");
+});
+
+test("Save merges once more when only another project was written meanwhile", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": { extra: 1 } } });
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  popup.renderSettings(ui);
+  h.clicks["s-lead-integration-push"]({}, h.cx);
+  const between = project => {
+    let once = true;
+    h.exec = cmd => {
+      if (cmd === "mkdir" && once) {
+        once = false;
+        h.files[state] = JSON.stringify({ projects: { "/project": project, "/other": { tag: "work" } } });
+      }
+      return { code: 0, stdout: "{}" };
+    };
+  };
+  between({ extra: 2 });
+  await assert.rejects(popup.saveRoles(popup.draft), /changed/, "this project changed: nothing is merged unseen");
+  between({ extra: 2 });
+  h.files[state] = JSON.stringify({ projects: { "/project": { extra: 2 } } });
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.ok(!popup.error, popup.error);
+  const { "/project": project, "/other": other } = JSON.parse(h.files[state]).projects;
+  assert.equal(project.lead.integration, "push");
+  assert.equal(project.extra, 2);
+  assert.deepEqual(other, { tag: "work" });
+});
+
 test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
   const h = host();
   const other = { dev: { max_concurrent: 7 } };
