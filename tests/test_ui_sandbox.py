@@ -58,3 +58,35 @@ def test_director_sandbox_env(tmp_path):
     out = subprocess.check_output([SCRIPT, "env"], env=env, text=True)
     assert f"export HOME={new.resolve()}/userhome" in out and "unset DIRECTOR_CODEX" in out
     assert f"export DIRECTOR_BIN={new.resolve()}/bin" in out
+
+
+def start_without_herdr(tmp_path, check):
+    """Run start with a stand-in Herdr: no window opens, so start always stops there at the latest."""
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, body in (("herdr-app", f'case "${{1:-}}" in check) {check} ;; esac'), ("hc", "exit 0")):
+        (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
+        (stubs / name).chmod(0o755)
+    folder = tmp_path / "sandbox"
+    env = dict(os.environ, DIRECTOR_UI_SANDBOX=str(folder), PATH=f"{stubs}:{os.environ['PATH']}")
+
+    def sandbox(*args):
+        return subprocess.run([SCRIPT, *args], env=env, capture_output=True, text=True, timeout=120)
+
+    first = sandbox("start", "--no-devs")
+    assert first.returncode
+    return folder, sandbox, first
+
+
+def test_start_after_a_failed_start_points_to_stop(tmp_path):
+    folder, sandbox, first = start_without_herdr(tmp_path, "exit 1")
+    try:
+        assert "install failed" in first.stderr
+        again = sandbox("start", "--no-devs")
+        assert again.returncode and "scripts/ui-sandbox stop" in again.stderr
+        assert "choose an unused" not in again.stderr
+    finally:
+        assert sandbox("stop").returncode == 0
+    assert not folder.exists()
+    folder.mkdir()  # not a sandbox: nothing to stop
+    assert "choose an unused" in sandbox("start").stderr

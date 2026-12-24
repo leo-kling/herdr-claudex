@@ -453,6 +453,7 @@ start() {
       *) usage >&2; exit 2 ;; esac
   done
   alive "$sb/app.pid" && die "already running (scripts/ui-sandbox stop first)"
+  [[ -L $short && -e $sb ]] && die "$sb is left from an earlier start; run scripts/ui-sandbox stop, then start again"
   [[ -e $sb ]] && die "$sb already exists; choose an unused DIRECTOR_UI_SANDBOX"
   [[ -e "$(git -C "$here" rev-parse --absolute-git-dir)/director-install" ]] \
     && die "auto-update hooks are on for this checkout; the sandbox install would rewrite their state. Run it from another worktree."
