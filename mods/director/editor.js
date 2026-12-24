@@ -114,7 +114,7 @@ if action == "load":
 // Herdr saves by replacing the file: links, mode and text survive, extended attributes (Finder tags) do not.
 // Without values, print them as JSON, or nothing. With values, set them.
 const ATTRIBUTES = String.raw`
-import ctypes, json, os, sys
+import ctypes, errno, json, os, sys
 path, values = os.fsencode(sys.argv[1]), sys.argv[2:]
 if sys.platform == "darwin":
     libc, size, end = ctypes.CDLL(None, use_errno=True), ctypes.c_size_t, (ctypes.c_uint32(0), ctypes.c_int(0))
@@ -144,8 +144,14 @@ if values:
     for name, value in json.loads(values[0]).items():
         put(name.encode(), bytes.fromhex(value))
 else:
-    # The system manages these itself.
-    kept = [n for n in names() if not n.startswith((b"com.apple.provenance", b"system.", b"security."))]
+    try:
+        found = names()
+    except OSError as e:
+        if e.errno != errno.ENOTSUP:
+            raise
+        found = [] # this disk has none
+    # The system manages the skipped ones itself.
+    kept = [n for n in found if not n.startswith((b"com.apple.provenance", b"system.", b"security."))]
     if kept:
         print(json.dumps({n.decode(): get(n).hex() for n in kept}))
 `;
@@ -290,7 +296,8 @@ export class EditorPart {
     this.code?.release(); this.code = null;
     this.gen = (this.gen ?? 0) + 1; // ends the previous follow() loop, even when the same file is reopened (Reload)
     if (root) this.root = norm(root);
-    Object.assign(this, { file, real: null, linked: false, readonly: false, crlf: false, base: null, dirty: false, conflict: false, missing: false, error: null, msg: null, pending: null, armed: 0, lang: null,
+    Object.assign(this, { file, real: null, linked: false, readonly: false, crlf: false, base: null,
+      dirty: false, conflict: false, missing: false, error: null, msg: null, pending: null, armed: 0, lang: null,
       draft: null, draftError: null, recovery: false, saving: false, discarding: false, saveError: null,
       text: "", starts: [0], sel: null, matches: [], idx: -1, findOpen: false, gotoOpen: false });
     this.where(cx);
@@ -379,7 +386,9 @@ except FileNotFoundError:
 
   // Whether a batch of folder events names the file or a folder above it. The watch covers the whole tree below the
   // file's folder. Letter case, Unicode form and /private are ignored: an extra read is harmless, a missed one is not.
+  // An empty batch names nothing, so it counts too.
   touches(paths, file) {
+    if (!paths.length) return true;
     const plain = (p) => norm(p).normalize("NFC").toLowerCase().replace(/^\/private\//, "/");
     const mine = [plain(file), plain(this.real || file)];
     return paths.some((p) => { const at = plain(p); return mine.some((m) => m === at || m.startsWith(at + "/")); });
@@ -457,7 +466,7 @@ except FileNotFoundError:
           // Watch again before reading, so a change during the read is not lost.
           next = this.watch = watchFolder(dir);
           next.catch(() => {}); // awaited above, on the next turn
-        } catch { await cx.sleep(5000); }
+        } catch { paths = null; await cx.sleep(5000); }
         if (this.gen !== gen || !this.code) return;
         if (paths && !this.touches(paths, file)) continue;
         const { linked, readonly } = this;
@@ -511,9 +520,10 @@ except FileNotFoundError:
     cx.spawn(async (cx) => {
       try {
         if (force) expected = await readTextFile(file);
-        const attributes = expected === null ? "" : (await python(ATTRIBUTES, file).catch(() => "")).trim();
+        const attributes = expected === null ? "" : await python(ATTRIBUTES, file).then(out => out.trim(), () => null);
         await writeTextFile(file, text, expected); // keeps the file's mode, and writes through a symlink
-        const lost = attributes && await python(ATTRIBUTES, file, attributes).then(() => false, () => true);
+        const lost = attributes === null
+          || (attributes !== "" && await python(ATTRIBUTES, file, attributes).then(() => false, () => true));
         if (this.gen !== gen) return;
         this.base = text; this.dirty = this.content(this.code.value()) !== text; this.conflict = this.missing = this.linked = false;
         this.saveError = null;

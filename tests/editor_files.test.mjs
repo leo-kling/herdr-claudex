@@ -322,6 +322,7 @@ function following(t, { name = "notes.txt", text = "disk" } = {}) {
     ...view.imports, appHome: () => dir + "/home", closeOverlay() {}, terminals: () => [],
     exec: async (cmd, args) => {
       controls.python++;
+      if (controls.attributes && args[2].includes("listxattr")) return controls.attributes;
       return { code: 0, stdout: execFileSync(cmd, args).toString() };
     },
     readTextFile: async path => {
@@ -518,6 +519,26 @@ test("Save keeps the file's extended attributes", async t => {
   await until(() => !editor.saving && !editor.dirty, "saved");
   assert.equal(attribute().stdout.trim(), "blue é");
   assert.equal(controls.writes, 1);
+});
+
+test("Save says so when the extended attributes cannot be read", async t => {
+  const { file, controls, cx, read, until, start } = following(t);
+  const editor = await start();
+  editor.code.type("mine");
+  controls.attributes = { code: 1, stdout: "", stderr: "busy" };
+  editor.save(cx);
+  await until(() => !editor.saving && !editor.dirty, "saved");
+  assert.equal(read(file), "mine");
+  assert.match(editor.msg, /, without its extended attributes$/);
+});
+
+test("the open editor reads the file again when a watch gives no path", async t => {
+  const { file, editor, until, fire, start } = following(t);
+  await start();
+  writeFileSync(file, "one");
+  fire();
+  await until(() => editor.code.value() === "one", "a batch without paths");
+  assert.equal(editor.touches([], file), true);
 });
 
 test("the editor says when Save replaces a read-only file or separates hard links", async t => {
