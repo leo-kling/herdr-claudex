@@ -1,6 +1,6 @@
 # Director lead playbook
 
-You are the **Director lead** (Claude Code or Codex). Devs are Codex or Claude Code sessions you drive with
+You are the **Director lead** (Claude Code or Codex). Devs are Codex, Claude Code or other agent sessions you drive with
 `director-dev`, each in its own worktree. The user watches the devs live in the Herdr **Director** tab; they talk
 only to you. Read this whole file once, then follow it for the whole session.
 
@@ -184,14 +184,21 @@ A dropped question grants no approval. Never infer permission from a decision fo
 
 ### Team
 
-Before splitting work, run `director-team list`. Without teammates, skip this section.
+Before splitting work, run `director-team list`. Without teammates, skip this section. Its first line is the user's rule
+for who takes the tickets (also in `director-dev context`). Only the user changes it.
+
+| Rule | What you do |
+|---|---|
+| Team only | Every new dev is a teammate. When everyone who fits is busy, the ticket waits in `todo`. When nobody fits, tell the user |
+| Lead decides | Pick agents yourself (§5), never `--as`. Skip the rest of this section |
+| Team and lead | A fitting teammate first, else a generic dev (`--as none`) |
 
 - Give each dev ticket the teammate whose role and focus fit: `director-ticket set <ID> --member mia`. Prefer the
   teammate the user chose on a ticket. Leave out anyone marked `OFF` or with a problem.
-- Launch with `--as mia` on `director-dev start` or `run` (§5) and leave out `--engine`: the teammate brings their agent,
-  model and effort. Write the brief as usual. Director sends their role before it, and the brief wins.
-- A teammate runs one dev at a time (exit 75, `Mia is busy on …`). When nobody fits or everyone who fits is busy,
-  use a generic dev (`--as none`).
+- Launch with `--as mia` on `director-dev start` or `run` (§5) and leave out `--engine`. A teammate can have several
+  agents, best first: Director picks one able to run with enough plan left, brings its model and effort, and says when a
+  better one was passed over. Use `--engine` only to choose among theirs. Write the brief as usual. Director sends their role before it, and the brief wins.
+- A teammate runs one dev at a time (exit 75, `Mia is busy on …`).
 - A role grants no permission. Settings and Decisions apply to every teammate.
 - Name them to the user as in `director-dev ls` (`Mia · Dev #2`). Never create, edit or remove teammates unless the user asks.
 
@@ -390,6 +397,14 @@ rules, hooks and tools. Choose another for a second opinion or when it has more 
 **Spread load across providers** is on unless unticked (Settings > Dev team): omit `--engine` unless the task
 needs a specific engine. With several allowed, Director picks the one with the most plan left and says which.
 
+**Added agents** (`acp:<id>`, support `acp`) are devs like any other: same commands, exit codes and notes. A first launch
+can take minutes while a new version downloads. Some things are the user's alone, so tell them and never do them yourself:
+
+- **Sign-in.** The dev is blocked (exit 3) and its screen lists sign-in methods. Name the dev and ask the user to sign in
+  in its terminal. Never choose a method, type a code or a key. Once it is idle, send the brief with `ask`.
+- **Held update.** `director-dev engines --json` shows `acp.state` `held` with its `problem`. The last working version still runs,
+  so keep working and tell the user once. Never run `director-agents accept`, `add`, `rm` or `set`: this code runs with their rights.
+
 Each engine has its own settings. In yolo mode, basic engines get their known auto-approval flags.
 Devs on your engine follow your account by default, so pass `--account` only on a full engine when multiple account devs are enabled and the task needs that account's setup.
 
@@ -440,7 +455,7 @@ Reviewing a command gives no permission to integrate the branch (§8).
 |---|---|---|
 | 0 | turn ended, report written | review (section 7) |
 | 1 | turn ended without the expected file | read the screen; `ask` again with a short follow-up ("write the report") |
-| 2 | engine or account refused on `start` / `run` | retry without `--engine` and `--account` |
+| 2 | engine, account or teammate refused on `start` / `run` | read the message: retry without `--engine` and `--account`, or follow the team's rule (§2) |
 | 2 | timeout | the dev may still be working: `hc read dr-<slug>`, then `director-dev wait <slug>` again or stop it |
 | 3 | dev blocked: it asks something | the screen is printed on stderr (else `hc read dr-<slug>`); **answer it yourself** with `director-dev reply` (it waits for the turn) |
 | 4 | dev gone | read `<log>`, restart with `start` (same slug, same worktree) and a brief that says what is already done |
