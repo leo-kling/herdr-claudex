@@ -1,4 +1,5 @@
 """Exercise the UI sandbox paths without starting Herdr."""
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -90,3 +91,16 @@ def test_start_after_a_failed_start_points_to_stop(tmp_path):
     assert not folder.exists()
     folder.mkdir()  # not a sandbox: nothing to stop
     assert "choose an unused" in sandbox("start").stderr
+
+
+def test_sandbox_offers_the_newer_release(tmp_path):
+    folder, sandbox, first = start_without_herdr(tmp_path, "exit 0")
+    try:
+        assert "could not confirm the window" in first.stderr, first.stderr
+        env = dict(os.environ, HOME=str(folder / "userhome"), HERDR_APP_HOME=str((folder / "home").resolve()))
+        update = SCRIPT.parents[1] / "mods/director/bin/director-update"
+        result = json.loads(subprocess.check_output([update, "check", "--max-age", "0"], env=env, text=True))
+        assert result["current"] == (SCRIPT.parents[1] / "VERSION").read_text().strip()
+        assert result["available"] and result["error"] is None
+    finally:
+        assert sandbox("stop").returncode == 0

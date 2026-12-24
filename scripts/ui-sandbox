@@ -154,6 +154,8 @@ make_update_source() { # $1: yes to publish a newer release
   if git -C "$here" show-ref --verify --quiet "refs/tags/v$version"; then
     git -C "$sb/origin.git" fetch -q --no-tags "$here" "refs/tags/v$version:refs/tags/v$version"
   fi
+  # Cloned first: the newer release must exist on origin only, or there is nothing to update to.
+  "${g[@]}" clone -q "$sb/origin.git" "$sb/director-clone"
   if [[ $newer == yes ]]; then
   "${g[@]}" clone -q "$sb/origin.git" "$sb/release-work"
   cd "$sb/release-work"
@@ -172,7 +174,6 @@ PY
   cd "$sb"
   rm -rf "$sb/release-work"
   fi
-  "${g[@]}" clone -q "$sb/origin.git" "$sb/director-clone"
   python3 - "$home/data/director/install.json" "$sb/director-clone" <<'PY'
 import json, sys
 path, source = sys.argv[1:3]
