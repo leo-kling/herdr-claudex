@@ -991,6 +991,8 @@ candidates. The launcher leaves the tab open if the choice remains ambiguous, th
 or the tab gains another pane. While it is open, its pane is never a main copy's bar: Herdr can run the
 new main copy's init before it lists the new tab, when the launcher's pane is the space's only Director pane.
 A main copy also forgets a bar whose pane has gone and looks for its own again.
+A launcher that finds another one already opening the space's tab waits up to five seconds for it, then
+selects it. If a space still gets two main copies, the newest owns it and the other takes over when it closes.
 
 The launcher passes the space folder as `props.folder` to the main copy. In a Git project,
 successful lead-side ticket writes (`add`, `set`, `done`) and dev launches or reuse (`start`, `run`)

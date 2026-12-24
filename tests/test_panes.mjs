@@ -5282,6 +5282,63 @@ test("a settings load that began before a save never brings the older values bac
   }
 });
 
+test("closing a second Director tab leaves the first one working", async () => {
+  const h = host(), { view, lead } = await settledTab(h);
+  const second = h.init(space);
+  await h.drain();
+  await second.close(h.cx);
+  await elapse(h, 1000);
+  assert.ok(view.onScreen() && view.leadOf(view.inTab()));
+  lead.pane.program = shell;
+  lead.term.status = null;
+  view.startLead(h.cx);
+  await elapse(h, 5000);
+  assert.equal(launches(h), 1);
+  // A copy that has itself closed never takes the space back.
+  await view.close(h.cx);
+  assert.equal(view.mine(), null);
+  const fresh = h.init(space);
+  await h.drain();
+  assert.equal(view.mine(), null);
+  assert.equal(fresh.mine()?.pane, "bar");
+});
+
+test("opening Director twice before the first tab is published opens one tab", async () => {
+  for (const [gap, publish] of [[600, 300], [600, 900], [100, 300], [2000, 100]]) {
+    const h = terminalOnly(), later = [];
+    let n = 0;
+    h.run = (name, a) => {
+      if (name === "tab.new") {
+        const id = "main" + ++n;
+        later.push([h.now + publish, () => { h.spaces[0].tabs.push({ id }); h.panes.push({ tab: id, pane: id, mod: "director" }); }]);
+        h.init(a.props); // Herdr can run the new copy before it lists its tab
+      }
+      if (name === "tab.close") {
+        h.panes = h.panes.filter((p) => p.tab !== a.id);
+        h.spaces[0].tabs = h.spaces[0].tabs.filter((t) => t.id !== a.id);
+      }
+    };
+    const open = (id) => {
+      h.spaces[0].tabs.push({ id });
+      h.panes.push({ tab: id, pane: id, mod: "director" });
+      h.focus = { tab: id, pane: id };
+      h.init({});
+    };
+    const step = async (ms) => {
+      for (const end = h.now + ms; h.now < end;) {
+        await elapse(h, 50);
+        for (const e of later) if (e[1] && h.now >= e[0]) { e[1](); e[1] = null; }
+      }
+    };
+    open("first");
+    await step(gap);
+    open("second");
+    await step(4000);
+    assert.equal(n, 1, `second click after ${gap} ms, tab listed after ${publish} ms`);
+    assert.deepEqual(h.spaces[0].tabs.map((t) => t.id), ["tab", "main1"]);
+  }
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

@@ -60,6 +60,8 @@ const live = new Map();
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
 // Herdr can publish the new tab after the main copy's init, when the launcher's pane is the only candidate.
 const launchers = new Set();
+// Spaces where a launcher has just asked for the Director tab, until its bar is found or this time passes.
+const opening = new Map();
 const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
 const localOnly = "Director needs a local space. Remote spaces are not supported.";
 const unverified = "Unverified panes. Wait for reconnection or use Layout to create new panes.";
@@ -1827,6 +1829,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const id = candidates.length === 1 ? candidates[0]
       : candidates.find((id) => id.tab === f?.tab && id.pane === f.pane);
     if (!id || this.excludedTabs.has(id.tab)) { this.lost = true; return null; }
+    launchers.add(this.launcherPane = id.pane);
     return id;
   }
   launch(cx, attempt = 1) {
@@ -1838,7 +1841,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       return;
     }
     const id = this.launcher;
-    if (id) launchers.add(this.launcherPane = id.pane);
     const current = () => {
       const sp = spaces().find((s) => s.id === id?.space);
       if (sp?.machine) { this.unavailable = localOnly; return null; }
@@ -1850,10 +1852,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const sp = id && current();
     if (!sp) { this.lost = true; cx.notify(); return; }
     const other = this.barIn(sp, id.tab);
+    // Another launcher is opening it: wait for that tab rather than open a second one.
+    if (!other && Date.now() < opening.get(sp.id)) { cx.timer.after(250, (cx) => this.launch(cx, attempt)); return; }
     // barIn's fallback can also match a second launcher on its own.
-    if (other && (live.get(sp.id)?.bar || panes().some((p) => p.tab === other.tab && p.pane !== other.pane)))
+    if (other && (live.has(sp.id) || panes().some((p) => p.tab === other.tab && p.pane !== other.pane)))
       run("tab.select", { id: other.tab });
     else {
+      opening.set(sp.id, Date.now() + 5000);
       const from = this.launcherFrom, folder = from?.cwd && (!from.space || from.space === sp.id) ? from.cwd : norm(sp.folder);
       // Herdr keys localStorage by serialized props. Match the key order it restores after a reboot.
       run("tab.new", { space: sp.id, mod: MOD, name: TAB_NAME, props: { folder, space: sp.id } });
@@ -1941,11 +1946,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   mine() {
     const s = !this.closed && this.space();
+    // The newest copy owns the space. When it closes, one still open takes the space back.
+    if (s && this.live && !live.has(s.id)) live.set(s.id, this.live);
     if (!s || (this.live && live.get(s.id) !== this.live)) return null;
     // A bar whose pane has gone (closed launcher, closed pane) is forgotten, so the tab's own pane is found again.
     if (this.live?.bar && !panes().some((p) => p.pane === this.live.bar.pane)) this.live.bar = null;
     const bar = this.barIn(s);
-    if (bar && this.live && !this.live.bar) this.live.bar = { tab: bar.tab, pane: bar.pane };
+    if (bar && this.live && !this.live.bar) {
+      this.live.bar = { tab: bar.tab, pane: bar.pane };
+      opening.delete(s.id);
+    }
     return bar;
   }
   inTab() {
