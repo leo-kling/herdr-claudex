@@ -380,7 +380,8 @@ as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
 - `--uninstall` removes the listed unchanged paths, the unchanged JSON entries, empty managed skill folders, the
   manifest and this checkout's hooks. It deletes a regular `programs.json` or `keys.json` only if the resulting
   object is empty and the manifest records `created: true` for that file. Older manifests without `created`
-  leave those files in place. It keeps `config.json`, `state.json`, tickets, backups, changed files
+  leave those files in place. The manifest goes last: a stopped uninstall keeps it, with the `files` that remain
+  (even none), so another `--uninstall` finishes. It keeps `config.json`, `state.json`, tickets, backups, changed files
   and the gpui-shell cache from `herdr-app check`.
 
 ```json

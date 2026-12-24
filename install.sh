@@ -713,6 +713,7 @@ plan.sort(key=lambda item: item[0] not in ("mods/director", "data/director/lead"
 staged = {}
 changes = []
 links = []
+json_done = False
 created_skills = set()
 transaction = None
 backups = None
@@ -750,7 +751,7 @@ def ignore_signals():
 
 def save():
     if action == "uninstall":
-        if state:
+        if state or not json_done:  # what remains is found again by the next --uninstall
             write_atomic(manifest, json.dumps({**old, "files": list(state.values())}, indent=2) + "\n")
         elif manifest.exists():
             manifest.unlink()
@@ -922,6 +923,7 @@ try:
         if raw is None:
             created[p.name] = True
         print(f"  {p} ({'Director entry' if action == 'install' else 'Director entry removed'})")
+    json_done = True
     json_state.update(json_rec)
     for line in notes:
         print(line)

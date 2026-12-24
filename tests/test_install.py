@@ -1195,7 +1195,8 @@ def interrupt(c, name, point, *flags):
         patch_installer(c, match, f"{match}            globals()['steps'] = globals().get('steps', 0) + 1\n"
                                   f"            if steps == {point}: {code}")
     else:
-        patch_installer(c, point, f"    {code}{point}")
+        indent = point[:len(point) - len(point.lstrip())]
+        patch_installer(c, point, f"{indent}{code}{point}")
     result = c.install(*flags, check=False)
     c.git("restore", "install.sh")
     assert result.returncode
@@ -1450,3 +1451,26 @@ def test_plain_reinstall_says_what_it_changes(clone):
     assert f"added to {c.tools}" in out and "--no-bin" in out
     again = c.install().stdout
     assert "Switched" not in again and "added to" not in again
+
+
+BEFORE_JSON = "    for p, raw, new in json_plan:\n"
+BETWEEN_JSON = "        if raw is None:\n            created[p.name] = True\n"
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM"])
+@pytest.mark.parametrize("point", [BEFORE_JSON, BETWEEN_JSON])
+def test_stopped_uninstall_is_finished_by_the_next_one(clone, name, point):
+    c = clone
+    for file in ("programs.json", "keys.json"):  # the user's own entries keep both files
+        (c.app / file).write_text('{"mine": {"a": 1}}')
+    c.install()
+    inherited = signal.signal(getattr(signal, name), lambda *_: None)  # a background test run may ignore it
+    try:
+        interrupt(c, name, point, "--uninstall")
+    finally:
+        signal.signal(getattr(signal, name), inherited)
+    assert payload(c) == {} and manifest(c)["files"] == []
+    assert "Nothing to uninstall" not in c.install("--uninstall").stdout
+    for file in ("programs.json", "keys.json"):
+        assert json.loads((c.app / file).read_text()) == {"mine": {"a": 1}}
+    assert not (c.data / "install.json").exists() and not leftovers(c)
