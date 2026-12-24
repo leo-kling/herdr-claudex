@@ -18,7 +18,7 @@ import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Inp
 import { exec, openOverlay, props, run, settings, terminals, watchFolder } from "herdr";
 import { READ, EMPTY_TREE, EMPTY_TREE_SHA256, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
-import { TicketsPart, ticketCommand } from "./tickets.js";
+import { TicketsPart, readBoard } from "./tickets.js";
 import { engineTint, limitName, usageBars, usageLevel, usageLine, usageStatus } from "./terms.js";
 
 const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": { sel, filter, base, usage } }
@@ -108,7 +108,7 @@ export class FilesPart {
   // Use the column's existing polls. With Files hidden, read only the board and, for reviews, the Git list.
   static async devCards(files, folder) {
     const tickets = files ? (files.tickets?.error ? [] : files.tickets?.open || [])
-      : JSON.parse(await ticketCommand(["board", "--root", folder, "--done", "0"])).tickets;
+      : JSON.parse(await readBoard(folder, { done: 0 })).tickets;
     const progress = Object.create(null);
     for (const { status, dev, dev_instance, progress: pct, progress_at } of tickets) {
       if ((status !== "doing" && status !== "blocked") || typeof dev !== "string" || !dev
@@ -176,7 +176,7 @@ export class FilesPart {
     this.treeScroll?.release();
     const state = this.view.reviewState();
     if (state?.files === this) delete state.files;
-    this.tickets?.closeForm();
+    this.tickets?.close();
     this.cancelWatch();
   }
 
@@ -325,7 +325,7 @@ export class FilesPart {
           this.endFile();
           this.cancelWatch();
           // A failed worktree lookup shouldn't discard a draft for the known checkout.
-          if (!this.tickets?.form) this.tickets = null;
+          if (!this.tickets?.form) { this.tickets?.close(); this.tickets = null; }
           // Keep the saved selection until a successful lookup can validate it.
           this.stats = null;
           this.error = wt.code === 0 ? "No worktree" : cut(wt.stderr.trim(), 200) || "git worktree list failed";
@@ -333,7 +333,7 @@ export class FilesPart {
         }
         this.error = null;
         if (this.tickets?.root !== project) {
-          this.tickets?.closeForm();
+          this.tickets?.close();
           this.tickets = new TicketsPart(project);
         }
         if (this.view.onScreen()) this.tickets.poll(cx);

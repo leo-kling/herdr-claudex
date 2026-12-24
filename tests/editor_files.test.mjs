@@ -882,6 +882,52 @@ test("Files keeps the ticket's dev number for review cards after exit", async ()
   assert.equal(reviews[0].dev_number, 3);
 });
 
+test("dev cards read the shared board, limited to open tickets, when Files is closed", async () => {
+  const reads = [];
+  const { part } = files(async () => assert.fail("no command of its own"), new Map(), {
+    readBoard: async (root, options) => {
+      reads.push([root, options]);
+      return JSON.stringify({ tickets: [{ id: "T-1", status: "doing", dev: "fix", progress: 40, progress_at: "2026-01-01T00:00:00Z" }] });
+    },
+  });
+  const { progress, reviews } = await part.constructor.devCards(null, "/repo");
+  assert.deepEqual(reads, [["/repo", { done: 0 }]]);
+  assert.equal(progress.fix.pct, 40);
+  assert.deepEqual(reviews, []);
+});
+
+test("Files closes its ticket view when it closes, changes project or loses the project, but keeps an open edit", async () => {
+  let git = { code: 0, stdout: "worktree /one\nbranch refs/heads/main\n" };
+  const events = [], tasks = [], cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
+  const { part } = files(async () => git, new Map(), {
+    TicketsPart: class {
+      constructor(root) { this.root = root; events.push("open " + root); }
+      poll() {}
+      closeForm() {}
+      close() { events.push("close " + this.root); }
+    },
+  });
+  Object.assign(part.view, { onScreen: () => true, reviewState: () => null });
+  Object.assign(part, { tickets: null, showTickets: true });
+  const refresh = async () => { events.length = 0; part.refresh(cx); while (tasks.length) await tasks.shift(); return events.slice(); };
+  assert.deepEqual(await refresh(), ["open /one"]);
+  assert.deepEqual(await refresh(), [], "the same project keeps its view");
+  git = { code: 0, stdout: "worktree /two\nbranch refs/heads/main\n" };
+  assert.deepEqual(await refresh(), ["close /one", "open /two"]);
+  git = { code: 1, stderr: "busy" };
+  part.tickets.form = {};
+  assert.deepEqual(await refresh(), []);
+  assert.equal(part.tickets.root, "/two");
+  part.tickets.form = null;
+  assert.deepEqual(await refresh(), ["close /two"]);
+  assert.equal(part.tickets, null);
+  git = { code: 0, stdout: "worktree /two\nbranch refs/heads/main\n" };
+  await refresh();
+  events.length = 0;
+  await part.close();
+  assert.deepEqual(events, ["close /two"]);
+});
+
 test("Files restores the saved worktree on startup, even after a failed initial Git lookup", async () => {
   const root = "/private/tmp/acme-shop", path = root + "/.director/worktrees/auth-refactor";
   const saved = JSON.stringify({ [root]: { sel: path, filter: "changed", base: "head" } });
