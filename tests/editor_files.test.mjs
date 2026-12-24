@@ -1,4 +1,5 @@
 // Run with node --test tests/editor_files.test.mjs. Filesystem and Git checks use temporary folders.
+import { AsyncLocalStorage } from "node:async_hooks";
 import test from "node:test";
 import { directorHost } from "./director-host.js";
 import assert from "node:assert/strict";
@@ -316,21 +317,31 @@ function following(t, { name = "notes.txt", text = "disk" } = {}) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(file, text);
   const sleep = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));
-  const cx = { notify() {}, stop_propagation() {}, sleep, spawn: fn => fn(cx), timer: { after() {} } };
+  // As Herdr does: a command goes on after its view closes, but the task that waits for it never hears back, unless
+  // that task has no owner. After a reload no task of the old module goes on. close() has its own cleanup window.
+  const scope = new AsyncLocalStorage(), alive = task => !task || !task.view.reloaded && (task.free || !task.view.closed);
+  const hosted = run => (...args) => {
+    const task = scope.getStore(), result = run(...args);
+    return new Promise((resolve, reject) => result.then(value => alive(task) && resolve(value), error => alive(task) && reject(error)));
+  };
+  controls.view = {};
+  const cx = { notify() {}, stop_propagation() {}, sleep, timer: { after() {} },
+    spawn: (fn, options) => scope.run({ view: controls.view, free: options?.owner === null }, fn, cx) };
   const read = path => existsSync(path) ? readFileSync(path, "utf8") : null;
-  const EditorPart = load("editor", "EditorPart", {
+  const module = () => load("editor", "EditorPart", {
     ...view.imports, appHome: () => dir + "/home", closeOverlay() {}, terminals: () => [],
-    exec: async (cmd, args) => {
+    exec: hosted(async (cmd, args) => {
       controls.python++;
+      if (args[2].includes("listxattr") && args.length === 4) await controls.beforeAttributes?.();
       if (controls.attributes && args[2].includes("listxattr")) return controls.attributes;
       return { code: 0, stdout: execFileSync(cmd, args).toString() };
-    },
-    readTextFile: async path => {
+    }),
+    readTextFile: hosted(async path => {
       const found = read(path);
       if (path === file) await controls.afterRead?.();
       return found;
-    },
-    writeTextFile: async (path, text, expected) => {
+    }),
+    writeTextFile: hosted(async (path, text, expected) => {
       if (path === file) {
         controls.writes++;
         await controls.beforeSave?.();
@@ -341,7 +352,7 @@ function following(t, { name = "notes.txt", text = "disk" } = {}) {
       writeFileSync(path + ".new", text);
       if (existsSync(path)) chmodSync(path + ".new", statSync(path).mode);
       renameSync(path + ".new", real);
-    },
+    }),
     watchFolder: () => {
       const next = batches.length ? Promise.resolve(batches.shift()) : new Promise(resolve => waiting.push(resolve));
       next.cancel = () => {};
@@ -354,8 +365,18 @@ function following(t, { name = "notes.txt", text = "disk" } = {}) {
         on(event, fn) { this[event] = fn; }, release() {}, type(v) { value = v; this.change(null, cx); } };
     } },
   });
-  const editor = new EditorPart();
-  editor.findInput = { release() {}, value: () => "" };
+  let EditorPart = module();
+  const create = () => Object.assign(new EditorPart(), { findInput: { release() {}, value: () => "" } });
+  const editor = create();
+  // The same file in a new editor, after a close or in a freshly loaded module.
+  function reopen(reloaded) {
+    if (reloaded) EditorPart = module();
+    controls.view = {};
+    const next = create();
+    t.after(() => { next.gen = -1; });
+    next.open(file, cx);
+    return next;
+  }
   async function until(check, what) {
     for (let i = 0; i < 2000 && !check(); i++) await sleep();
     assert.ok(check(), what);
@@ -364,7 +385,7 @@ function following(t, { name = "notes.txt", text = "disk" } = {}) {
   const draw = () => { view.labels.length = 0; view.clicks.clear(); editor.render(); return view.labels; };
   const start = async () => { editor.open(file, cx); await until(() => editor.code && waiting.length, "the file opens"); return editor; };
   t.after(() => { editor.gen = -1; });
-  return { ...view, dir, file, controls, cx, editor, read, until, fire, draw, start, sleep };
+  return { ...view, dir, file, controls, cx, editor, read, until, fire, draw, start, sleep, reopen };
 }
 
 test("a disk read that overlaps Save never brings the old text back", async t => {
@@ -519,6 +540,107 @@ test("Save keeps the file's extended attributes", async t => {
   await until(() => !editor.saving && !editor.dirty, "saved");
   assert.equal(attribute().stdout.trim(), "blue é");
   assert.equal(controls.writes, 1);
+});
+
+// The slow step of a save: it starts, then the test decides when it ends.
+function pauseSave(controls) {
+  let resume;
+  controls.beforeAttributes = () => new Promise(resolve => { resume = () => { controls.beforeAttributes = null; resolve(); }; });
+  return { started: () => Boolean(resume), resume: () => resume() };
+}
+const saves = {
+  "Ctrl+S": (editor, { cx }) => editor.key("save", cx, "window"),
+  "the Save button": (editor, { cx, draw, clicks }) => { draw(); clicks.get("director-editor-save")({}, cx); },
+};
+for (const [name, save] of Object.entries(saves)) {
+  test(`${name}, then closing the window at once, still writes the file with its attributes`, async t => {
+    const host = following(t), { file, controls, read, until, start, reopen } = host;
+    const editor = await start(), pause = pauseSave(controls);
+    const tag = process.platform === "darwin" && spawnSync("xattr", ["-w", "org.example.tag", "blue", file]).status === 0;
+    editor.code.type("mi");
+    editor.code.type("mine");
+    save(editor, host);
+    await until(pause.started, "the attributes are being read");
+    controls.view.closed = true;
+    await editor.close();
+    pause.resume();
+    await until(() => read(file) === "mine", "the file is written");
+    if (tag) await until(() => spawnSync("xattr", ["-p", "org.example.tag", file], { encoding: "utf8" }).stdout.trim() === "blue", "the attribute is back");
+    const next = reopen();
+    await until(() => next.code, "it opens again");
+    assert.equal(next.recovery, false);
+    assert.equal(next.code.value(), "mine");
+  });
+}
+
+test("a save that outlives its window never replaces another change, and its text is offered again", async t => {
+  const { file, controls, cx, read, until, start, sleep, reopen } = following(t);
+  const editor = await start(), pause = pauseSave(controls);
+  editor.code.type("mine");
+  editor.save(cx);
+  await until(pause.started, "the attributes are being read");
+  controls.view.closed = true;
+  await editor.close();
+  writeFileSync(file, "theirs");
+  pause.resume();
+  await until(() => controls.writes === 1, "the write is tried");
+  await sleep(50);
+  assert.equal(read(file), "theirs");
+  const next = reopen();
+  await until(() => next.code, "it opens again");
+  assert.deepEqual([next.recovery, next.conflict, next.code.value()], [true, true, "mine"]);
+});
+
+test("a file opened again during its save waits for it instead of offering the same text as a draft", async t => {
+  const { controls, cx, until, start, sleep, reopen } = following(t);
+  const editor = await start(), pause = pauseSave(controls);
+  editor.code.type("mine");
+  editor.save(cx);
+  await until(pause.started, "the attributes are being read");
+  controls.view.closed = true;
+  await editor.close();
+  const next = reopen();
+  await sleep(200);
+  pause.resume();
+  await until(() => next.code, "it opens again");
+  assert.deepEqual([next.recovery, next.conflict, next.code.value()], [false, false, "mine"]);
+});
+
+test("closing on another file during a save never mixes the two texts", async t => {
+  const { dir, file, controls, cx, read, until, start, sleep, reopen } = following(t), other = dir + "/other.txt";
+  writeFileSync(other, "other text");
+  const editor = await start(), pause = pauseSave(controls);
+  editor.code.type("mine");
+  editor.save(cx);
+  await until(pause.started, "the attributes are being read");
+  editor.code.type("disk"); // undone: nothing holds the editor on this file
+  editor.request(other, null, cx);
+  await until(() => editor.code?.value() === "other text", "the other file opens");
+  controls.view.closed = true;
+  await editor.close();
+  pause.resume();
+  await until(() => read(file) === "mine", "the file is written");
+  await sleep(200);
+  const next = reopen();
+  await until(() => next.code, "it opens again");
+  assert.deepEqual([next.recovery, next.code.value()], [false, "mine"]);
+});
+
+test("a save cut by a mod reload offers its latest text again", async t => {
+  const { file, controls, cx, read, until, start, sleep, reopen } = following(t);
+  const editor = await start(), pause = pauseSave(controls);
+  editor.code.type("mi");
+  await until(() => editor.draft.saved, "an earlier draft");
+  editor.code.type("mine");
+  editor.save(cx);
+  await until(pause.started, "the attributes are being read");
+  controls.view.reloaded = true; // Herdr does not call close()
+  pause.resume();
+  await sleep(100);
+  assert.equal(read(file), "disk");
+  const next = reopen(true);
+  await until(() => next.code, "it opens again");
+  assert.deepEqual([next.recovery, next.conflict, next.code.value()], [true, false, "mine"]);
 });
 
 test("Save says so when the extended attributes cannot be read", async t => {

@@ -189,6 +189,18 @@ async function checkpoint(draft, base, text) {
   draft.saved = saved;
 }
 
+// Saves still being written, by file. Herdr never answers a task whose view has closed, so a save belongs to no view:
+// it ends even if the window closes at once. Opening the file waits for it.
+const saves = new Map();
+function detached(cx, file, work) {
+  const save = new Promise((resolve, reject) => {
+    cx.spawn(async () => { try { resolve(await work()); } catch (error) { reject(error); } }, { owner: null });
+  });
+  const ended = save.then(() => {}, () => {}).then(() => { if (saves.get(file) === ended) saves.delete(file); });
+  saves.set(file, ended);
+  return save;
+}
+
 export class EditorPart {
   constructor(view) {
     this.view = view;
@@ -271,9 +283,11 @@ export class EditorPart {
   async close() {
     this.closed = true;
     if (this.directorFocus) releaseControls(this);
+    const text = this.content();
+    this.last = { draft: this.draft, text }; // for a save that is still running
     // Herdr gives close a short, separate cleanup window. Start a fresh write here.
     const final = this.draft && (this.dirty || this.draft.saved) && !this.recovery && !this.discarding
-      ? checkpoint(this.draft, this.base, this.content()) : null;
+      ? checkpoint(this.draft, this.base, text) : null;
     if (this.reg && globalThis[REG] === this.reg) delete globalThis[REG];
     this.gen = (this.gen ?? 0) + 1;
     this.watch?.cancel(); this.watch = null;
@@ -305,6 +319,8 @@ export class EditorPart {
     const gen = this.gen;
     cx.spawn(async (cx) => {
       try {
+        if (saves.has(file)) await saves.get(file);
+        if (this.gen !== gen) return;
         const size = await this.size(file);
         if (this.gen !== gen) return;
         if (size === "folder") { this.error = "This is a folder, not a file"; return; }
@@ -517,19 +533,28 @@ except FileNotFoundError:
     }
     let expected = this.missing ? null : this.base; // null creates the file, and never replaces one that came back
     this.saving = true; cx.notify();
+    // A mod reload can still cut the save, so the draft gets this exact text at once.
+    const kept = draft && text !== this.base ? checkpoint(draft, this.base, text).catch(() => {}) : null;
+    const written = detached(cx, file, async () => {
+      if (force) expected = await readTextFile(file);
+      const attributes = expected === null ? "" : await python(ATTRIBUTES, file).then(out => out.trim(), () => null);
+      await writeTextFile(file, text, expected); // keeps the file's mode, and writes through a symlink
+      const lost = attributes === null
+        || (attributes !== "" && await python(ATTRIBUTES, file, attributes).then(() => false, () => true));
+      // The closed window cannot do it: clear the draft, or keep what was typed after the save on top of it.
+      if (draft && this.last?.draft === draft) await checkpoint(draft, text, this.last.text).catch(() => {});
+      return lost;
+    });
     cx.spawn(async (cx) => {
       try {
-        if (force) expected = await readTextFile(file);
-        const attributes = expected === null ? "" : await python(ATTRIBUTES, file).then(out => out.trim(), () => null);
-        await writeTextFile(file, text, expected); // keeps the file's mode, and writes through a symlink
-        const lost = attributes === null
-          || (attributes !== "" && await python(ATTRIBUTES, file, attributes).then(() => false, () => true));
+        const lost = await written;
         if (this.gen !== gen) return;
         this.base = text; this.dirty = this.content(this.code.value()) !== text; this.conflict = this.missing = this.linked = false;
         this.saveError = null;
         this.msg = `Saved at ${new Date().toTimeString().slice(0, 5)}${lost ? ", without its extended attributes" : ""}`;
         if (draft) {
           await draft.writing?.catch(() => {});
+          await kept;
           if (this.gen !== gen) return;
           try {
             await checkpoint(draft, text, this.content(this.code.value()));
