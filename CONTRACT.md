@@ -485,6 +485,10 @@ need one reinstall to record the path. Commands print one JSON object on success
   by default. Use `--max-age 0` to refresh. Missing source, invalid clone or failed lookup still exit 0
   with `available: false`, `latest: null` and an error string. Git runs without prompts with a 15 s timeout,
   using the SSH command configured for the clone (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`).
+  In link mode the clone shows its new version even if `install.sh` then fails. `apply` records that install
+  as `install_pending: true` with `install_base` (the `commit` and `installed_at` of the manifest) before running it.
+  While both still match, a successful `check` returns `available: true`, with `latest` equal to `current` when
+  nothing newer exists. A completed install, by `apply` or by hand, ends it. A manual pull never sets it.
 - `changelog` returns `{current, latest, releases: [{version, date, entries, installed, new}]}`, newest first.
   Entries are bullet text from the clone's `CHANGELOG.md`. When the cache shows a newer release, a quiet
   fetch of origin main and tags adds missing sections from `origin/main:CHANGELOG.md` if possible.

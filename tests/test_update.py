@@ -411,3 +411,67 @@ def test_apply_still_takes_an_intermediate_release(clone):
     git(c.origin, "update-ref", "refs/heads/main", head)
     assert update("check")["latest"] == "1.0.11"
     assert update("apply")["to"] == "1.0.10"
+
+
+@pytest.fixture
+def broken(clone):
+    """A linked clone whose next release has an installer that fails while `broken` exists."""
+    c = clone
+    info = json.loads(c.manifest.read_text())
+    c.manifest.write_text(json.dumps({**info, "mode": "link", "installed_at": 100}))
+    (c.repo.parent / "broken").touch()
+    (c.seed / "install.sh").write_text(f"#!/bin/sh\n[ ! -e '{c.repo.parent}/broken' ] || {{ echo boom >&2; exit 3; }}\n"
+                                       'echo "$*" >> "$HERDR_APP_HOME/calls"\n')
+    release(c)
+    return c
+
+
+def test_link_offers_a_failed_install_again(broken):
+    c = broken
+    assert "available" in update("check") and "boom" in update("apply", exit_code=1)
+    assert (c.repo / "VERSION").read_text() == "1.0.10\n"
+    for args in ((), (), ("--max-age", "0"), ()):
+        result = update("check", *args)
+        assert result["available"] is True and result["install_pending"] is True
+        assert result["current"] == result["latest"] == "1.0.10" and result["error"] is None
+    assert "boom" in update("apply", exit_code=1)
+    assert update("check")["available"] is True
+    (c.repo.parent / "broken").unlink()
+    assert update("apply")["to"] == "1.0.10" and c.calls.read_text() == "--link\n"
+    for args in ((), ("--max-age", "0")):
+        result = update("check", *args)
+        assert result["available"] is False and "install_pending" not in result
+
+
+@pytest.mark.parametrize("repair", ["install", "release"])
+def test_link_forgets_a_failed_install_after_a_manual_one(broken, repair):
+    c = broken
+    update("apply", exit_code=1)
+    if repair == "install":  # ./install.sh by hand rewrites the manifest
+        info = json.loads(c.manifest.read_text())
+        c.manifest.write_text(json.dumps({**info, "installed_at": 200}))
+        assert update("check")["available"] is False
+    else:
+        release(c, "1.0.11")
+        result = update("check", "--max-age", "0")
+        assert result["available"] is True and result["latest"] == "1.0.11"
+
+
+def test_link_manual_pull_is_never_an_unfinished_install(broken):
+    """The checkout moves without an installer run: normal in link mode, nothing to offer."""
+    c = broken
+    git(c.repo, "pull", "-q", "--ff-only")
+    for args in ((), ("--max-age", "0"), ()):
+        result = update("check", *args)
+        assert result["current"] == "1.0.10" and result["available"] is False
+        assert "install_pending" not in result
+
+
+def test_link_unfinished_install_survives_an_offline_check(broken):
+    c = broken
+    update("apply", exit_code=1)
+    away = c.origin.with_name("offline")
+    c.origin.rename(away)
+    assert update("check", "--max-age", "0")["error"]
+    away.rename(c.origin)
+    assert update("check", "--max-age", "0")["available"] is True

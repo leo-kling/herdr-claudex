@@ -114,7 +114,18 @@ def require_clone(source: str) -> None:
         raise ValueError(f"Not a Git clone: {source}")
 
 
-def cached(path: Path, source: str, current: str) -> dict:
+def install_base(manifest: dict) -> list | None:
+    """The install a linked checkout runs on. A linked clone shows its new VERSION even when install.sh then failed."""
+    return [manifest.get("commit"), manifest.get("installed_at")] if manifest.get("mode") == "link" else None
+
+
+def unfinished(result: dict, source: str, current: str, base: list | None) -> bool:
+    """The last install of this version failed, and no install has completed since."""
+    return (base is not None and result.get("install_pending") is True and result.get("install_base") == base
+            and result.get("source") == source and result.get("current") == current)
+
+
+def cached(path: Path, source: str, current: str, base: list | None = None) -> dict:
     result = read_json(path)
     if result.get("source") != source or result.get("current") != current:
         return {}
@@ -127,16 +138,22 @@ def cached(path: Path, source: str, current: str) -> dict:
         return result if isinstance(error, str) and error and not result["available"] else {}
     if error is not None or not current or not isinstance(latest, str) or not re.fullmatch(VERSION, latest):
         return {}
-    return result if result["available"] == (version_key(latest) > version_key(current)) else {}
+    pending = unfinished(result, source, current, base)
+    if result.get("install_pending") and not pending:
+        return {}
+    return result if result["available"] == (pending or version_key(latest) > version_key(current)) else {}
 
 
-def check(path: Path, source: str, current: str, max_age: int) -> dict:
+def check(path: Path, source: str, current: str, max_age: int, base: list | None = None) -> dict:
+    pending = unfinished(read_json(path), source, current, base)
     if max_age > 0:
-        previous = cached(path, source, current)
+        previous = cached(path, source, current, base)
         if previous and 0 <= int(time.time()) - previous["checked_at"] < max_age:
             return previous
     result = {"checked_at": int(time.time()), "current": current, "latest": None,
               "available": False, "source": source, "error": None}
+    if pending:
+        result.update(install_pending=True, install_base=base)
     try:
         require_clone(source)
         if not current:
@@ -149,7 +166,7 @@ def check(path: Path, source: str, current: str, max_age: int) -> dict:
         if not versions:
             raise ValueError("No vX.Y.Z releases found on origin")
         latest = max(versions, key=version_key)
-        result.update(latest=latest, available=version_key(latest) > version_key(current))
+        result.update(latest=latest, available=pending or version_key(latest) > version_key(current))
     except ERRORS as exc:
         result["error"] = str(exc)
     try:
@@ -184,8 +201,8 @@ def sections(text: str, current: str) -> dict:
     return releases
 
 
-def changelog(path: Path, source: str, current: str) -> dict:
-    latest = cached(path, source, current).get("latest") or current
+def changelog(path: Path, source: str, current: str, base: list | None = None) -> dict:
+    latest = cached(path, source, current, base).get("latest") or current
     releases = {}
     if source and os.path.isabs(source):
         try:
@@ -394,7 +411,7 @@ def apply(path: Path, source: str, current: str, manifest: dict, gate_fd: int, l
                HERDR_APP_HOME=str(path.parents[2]))
     if namespace_change(source, previous, target):
         raise ValueError("The target uses a different installation schema. Review migration before changing the checkout.")
-    require_newer(source, target, branch, current, cached(path, source, current).get("latest"))
+    require_newer(source, target, branch, current, cached(path, source, current, install_base(manifest)).get("latest"))
     if "--link" in flags:
         require_idle(path.parent)
     git(source, "merge", "--ff-only", "--no-overwrite-ignore", target)
@@ -402,6 +419,14 @@ def apply(path: Path, source: str, current: str, manifest: dict, gate_fd: int, l
     version = (Path(source) / "VERSION").read_text(encoding="utf-8").strip()
     if not re.fullmatch(VERSION, version):
         raise ValueError("Invalid VERSION after git pull")
+    if "--link" in flags:
+        # Until this install completes, a later check must keep offering it.
+        try:
+            write_cache(path, {"checked_at": int(time.time()), "current": version, "latest": version, "available": True,
+                               "source": source, "error": None, "install_pending": True,
+                               "install_base": install_base(manifest)})
+        except OSError:
+            pass  # A lost reminder must not stop the install.
     # A GUI or shell may carry unrelated overrides. Use the installer's recorded destinations.
     if manifest.get("files") or manifest.get("destinations"):
         for key in ("DIRECTOR_BIN", "CLAUDE_SKILLS"):
@@ -446,9 +471,9 @@ def main() -> int:
     path = data / "update.json"
     try:
         if args.cmd == "check":
-            result = check(path, source, current, args.max_age)
+            result = check(path, source, current, args.max_age, install_base(manifest))
         elif args.cmd == "changelog":
-            result = changelog(path, source, current)
+            result = changelog(path, source, current, install_base(manifest))
         else:
             result = apply(path, source, current, manifest, gate_fd, lock_fd)
     except ERRORS as exc:
