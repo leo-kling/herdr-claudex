@@ -39,7 +39,7 @@ import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHand
 import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
 import { agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
-import { buttonSize, devEngine, devTerminalName, paneHeader, radius, validDevSlug } from "./director.js";
+import { buttonSize, devEngine, devTerminalName, outlive, paneHeader, radius, validDevSlug } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
 import { directorTheme } from "./theme.js";
@@ -213,10 +213,6 @@ const updates = globalThis[Symbol.for("director.updates")] ??= {};
 let nextUpdateCheck = 0;
 let installation;
 const pendingProjects = new Map();
-// Herdr never settles a promise whose view has closed. A result that several views wait for must belong to none.
-const outlive = (cx, work) => new Promise((resolve, reject) => {
-  cx.spawn(async () => { try { resolve(await work()); } catch (error) { reject(error); } }, { owner: null });
-});
 // runtime.py's answer while an installer holds the home lock: install.sh reloads this mod before releasing it.
 // An interrupted upgrade ("... Resume it before opening projects.") does not clear by itself.
 const PROJECT_BUSY = /Director installation or maintenance in progress|Director maintenance in progress$/;
@@ -2484,7 +2480,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (!files) {
           // Share the Devs poll with the bar when Files is closed. Even --done 0 includes pending closures.
           const done = live.get(this.spaceId)?.brief ? "10" : "0";
-          const { tickets, root } = JSON.parse(await outlive(cx, () => readBoard(folder, { done })));
+          const { tickets, root } = JSON.parse(await readBoard(folder, { done }, cx));
           const open = tickets.filter(t => t.status !== "done" && t.status !== "canceled");
           const worktrees = open.some(t => t.status === "review" && t.dev && t.kind !== "investigation")
             ? await projectWorktrees(folder).catch(() => []) : [];
@@ -2498,7 +2494,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
         count = openCount(files.tickets);
         decisions = decisionCount(files.tickets);
-        cards = await FilesPart.devCards(files, folder);
+        cards = await FilesPart.devCards(files, folder, cx);
         if (!files.tickets?.error) TicketsPart.addInvestigations(cards, files.tickets?.open || []);
         if (!files.tickets?.error) for (const ticket of files.tickets?.open || []) {
           if (ticket.status !== "review" || !ticket.ci || !/^T-\d+$/.test(ticket.id)) continue;

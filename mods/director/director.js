@@ -63,6 +63,11 @@ export const devTerminalName = slug => `dr-${slug}`;
 // A role default describes future launches. It cannot identify a running or past dev.
 export const devEngine = (dev, status) => status?.engine || dev.labels?.["director.engine"];
 
+// Herdr never settles a promise whose view has closed. A result that several views wait for must belong to none.
+export const outlive = (cx, work) => new Promise((resolve, reject) => {
+  cx.spawn(async () => { try { resolve(await work()); } catch (error) { reject(error); } }, { owner: null });
+});
+
 export function agentIdentity(t, engine) {
   if (engine === "claude") return { symbol: "asterisk", color: t.appearance === "light" ? light.action : dark.action, name: "Claude Code" };
   if (engine === "codex") return { symbol: "slashes", color: t.doing, name: "Codex" };

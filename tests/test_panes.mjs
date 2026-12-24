@@ -6136,6 +6136,30 @@ test("a Dev Team header closed while it reads the tickets never leaves the next 
   }
 });
 
+test("a Board or side panel closed during its first ticket read never leaves the next one loading", async () => {
+  for (const first of ["board", "files"]) for (const next of ["board", "files"]) {
+    const h = host();
+    await h.main();
+    h.cx.sleep = () => new Promise(() => {}); // the panel's wait for a file to watch
+    h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
+    const tickets = [{ id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01" }];
+    h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ root: "/project", tickets }) } : undefined;
+    publishBoard(h);
+    ownedCommands(h, (args) => args[1] === "board");
+    const open = async (part) => {
+      const view = h.init({ ...space, part });
+      await settle(h);
+      (view.board ?? view.sub.tickets).poll(h.cx);
+      await settle(h);
+      return view;
+    };
+    const closed = await open(first);
+    await closed.close(h.cx);
+    const view = await open(next);
+    assert.equal((view.board ?? view.sub.tickets).items?.map(t => t.id).join(), "T-1", `${next} after ${first}`);
+  }
+});
+
 test("the wait is bounded and leaves the error, and other errors show at once", async () => {
   for (const part of ["main", "files"]) {
     let h = gated(() => ({ code: 1, stderr: installing }));

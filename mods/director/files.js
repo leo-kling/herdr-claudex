@@ -106,9 +106,9 @@ async function worktreeList(folder) {
 
 export class FilesPart {
   // Use the column's existing polls. With Files hidden, read only the board and, for reviews, the Git list.
-  static async devCards(files, folder) {
+  static async devCards(files, folder, cx) {
     const tickets = files ? (files.tickets?.error ? [] : files.tickets?.open || [])
-      : JSON.parse(await readBoard(folder, { done: 0 })).tickets;
+      : JSON.parse(await readBoard(folder, { done: 0 }, cx)).tickets;
     const progress = Object.create(null);
     for (const { status, dev, dev_instance, progress: pct, progress_at } of tickets) {
       if ((status !== "doing" && status !== "blocked") || typeof dev !== "string" || !dev
