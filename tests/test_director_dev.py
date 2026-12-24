@@ -2,10 +2,12 @@
 import importlib.machinery
 import importlib.util
 import json
+import logging
 import os
 import shlex
 import subprocess
 import sys
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -3215,3 +3217,91 @@ def test_plan_used_reads_director_status(tmp_path, monkeypatch):
         {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": limits}}) + "\n")
     assert cd.plan_used(_spec("codex", account=str(account))) == 63.5
     assert cd.plan_used(_spec("codex")) is None
+
+
+# ---------------------------------------------------------------- hc trouble, slow launches, interrupted commands
+
+
+def hc_hook(monkeypatch, hook):
+    """Answer some calls before the fake hc: a hook returning None leaves the call to it."""
+    run = cd.subprocess.run
+
+    def dispatch(argv, **kwargs):
+        result = hook(argv, kwargs)
+        return run(argv, **kwargs) if result is None else result
+    monkeypatch.setattr(cd.subprocess, "run", dispatch)
+
+
+def failing_gets(monkeypatch, turns, kind):
+    """The hc gets numbered in turns time out or fail without saying the terminal is unknown."""
+    seen = []
+
+    def hook(argv, kwargs):
+        if argv[:2] != ["hc", "get"]:
+            return None
+        seen.append(argv)
+        if len(seen) not in turns:
+            return None
+        if kind == "slow":
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(argv, 1, "", "cannot reach the core")
+    hc_hook(monkeypatch, hook)
+
+
+@pytest.mark.parametrize("kind", ["slow", "failed"])
+@pytest.mark.parametrize("cmd", ["ask", "wait", "reply"])
+def test_a_short_run_of_hc_failures_does_not_end_the_wait(fake, tmp_path, monkeypatch, cmd, kind):
+    store = bound_tickets(tmp_path, {})
+    first = "working" if cmd == "wait" else "idle"
+    hc = fake([(first, 1), ("working", 1), ("idle", 2)])
+    failing_gets(monkeypatch, {1, 3, 4, 5}, kind)
+    args = {"ask": ["ask", "x", "--file", _brief(tmp_path)], "wait": ["wait", "x"], "reply": ["reply", "x", "go"]}[cmd]
+    assert cd.main(args) == 0
+    assert not hc.states
+    item = json.loads(store.read_text())["tickets"][0]
+    assert item["status"] == "review" and not item.get("comments")
+
+
+@pytest.mark.parametrize("kind", ["slow", "failed"])
+def test_lasting_hc_failures_never_report_the_dev_as_gone(fake, tmp_path, monkeypatch, caplog, kind):
+    store = bound_tickets(tmp_path, {})
+    before = store.read_bytes()
+    fake([("idle", 1), ("working", 1)])
+    failing_gets(monkeypatch, set(range(3, 100)), kind)
+    assert cd.main(["ask", "x", "--file", _brief(tmp_path)]) == 1
+    assert "5 times in a row" in caplog.text and "may still be running" in caplog.text
+    assert store.read_bytes() == before
+
+
+def test_an_empty_hc_answer_is_not_a_closed_dev(fake, tmp_path, monkeypatch, caplog):
+    store = bound_tickets(tmp_path, {})
+    before = store.read_bytes()
+    fake([("working", 1)])
+    hc_hook(monkeypatch, lambda argv, _kw: subprocess.CompletedProcess(argv, 0, "{}", "") if argv[:2] == ["hc", "get"] else None)
+    assert cd.main(["wait", "x"]) == 1
+    assert "identity mismatch" in caplog.text and store.read_bytes() == before
+
+
+def test_startup_survives_a_short_run_of_hc_failures(started, settings, monkeypatch):
+    hc = started([None, "starting", "starting", ("idle", 0)])
+    failing_gets(monkeypatch, {2, 4, 5}, "slow")
+    assert cd.start("x", settings.root).fresh and len(hc.sent("run")) == 1
+
+
+def test_a_blocked_dev_is_reported_even_if_its_screen_cannot_be_read(fake, monkeypatch, caplog):
+    fake([("blocked", 1)])
+
+    def hook(argv, kwargs):
+        if argv[:2] == ["hc", "read"]:
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+    hc_hook(monkeypatch, hook)
+    assert cd.main(["wait", "x"]) == 3
+    assert "screen unavailable" in caplog.text
+
+
+def test_successful_run_keeps_its_exit_code_when_the_dev_cannot_be_checked_for_cleanup(
+        fake, settings, tmp_path, monkeypatch, caplog):
+    hc = fake([None, ("idle", 0), ("idle", 0), ("done", 1)])
+    failing_gets(monkeypatch, set(range(5, 100)), "failed")
+    assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path)]) == 0
+    assert "left open" in caplog.text and not hc.sent("kill")

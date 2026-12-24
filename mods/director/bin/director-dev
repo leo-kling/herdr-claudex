@@ -153,6 +153,7 @@ log = logging.getLogger("director-dev")
 PREFIX = "dr-"
 READY_S = 90
 POLL_S = 3.0
+HC_RETRIES = 5  # a wait gives up on hc after this many failed reads in a row
 QUIET_S = 60  # an idle dev whose turn counter did not move is taken as finished after this
 SEND_TIMEOUT_S = 5.0  # hc send waits for the agent's screen to settle: one attempt may take this long
 SEND_CHECK_WAITS = (2.0, 3.0, 3.0)  # after each timed-out send, the pause before checking whether it landed
@@ -1031,7 +1032,11 @@ def term_name(name: str) -> str:
     return PREFIX + ticket_api().validate_slug(name)
 
 
-class HcTimeout(RuntimeError):
+class HcFailure(RuntimeError):
+    """hc could not answer: that says nothing about the terminal."""
+
+
+class HcTimeout(HcFailure):
     """hc did not answer in time: what it was asked to do may still have happened."""
 
 
@@ -1060,7 +1065,9 @@ def hc(*args: str, strict: bool = True, timeout: float = 2) -> dict:
 
 
 def get(term: str, include_dead: bool = False, *, required: bool = False) -> dict | None:
-    """The terminal as `hc get` describes it, optionally including an exited terminal."""
+    """The terminal as `hc get` describes it, optionally including an exited terminal.
+
+    None only when hc says so: exit 3 is its not_found. Any other failure proves nothing."""
     res = hc_call("get", term, "--json")
     try:
         info = json.loads(res.stdout) if not res.returncode else None
@@ -1068,6 +1075,8 @@ def get(term: str, include_dead: bool = False, *, required: bool = False) -> dic
         info = None
     if required and (not isinstance(info, dict) or not info.get("state")):
         raise RuntimeError(f"cannot check live dev numbers: hc get failed for {term}")
+    if not isinstance(info, dict) and res.returncode != 3:
+        raise HcFailure(f"hc get failed: exit {res.returncode}" if res.returncode else "hc get gave no usable answer")
     return info if isinstance(info, dict) and (include_dead or info.get("state") == "live") else None
 
 
@@ -1115,6 +1124,17 @@ class DevTerminal:
         self.number = dev_number(labels)
         return info if include_dead or info["state"] == "live" else None
 
+    def poll(self, include_dead: bool = False) -> dict | None:
+        """lookup through a short run of hc failures, e.g. on a loaded machine: a turn can last an hour."""
+        for attempt in range(1, HC_RETRIES + 1):
+            try:
+                return self.lookup(include_dead)
+            except HcFailure as exc:
+                if attempt == HC_RETRIES:
+                    raise HcFailure(f"{exc}, {attempt} times in a row. {self.display()} may still be running: "
+                                    f"check it with director-dev wait {self.name}") from exc
+            time.sleep(POLL_S)
+
 
 def state(info: dict | None) -> str:
     """working | idle | done | blocked | error | starting | gone."""
@@ -1131,7 +1151,10 @@ def state(info: dict | None) -> str:
 
 def screen(term: str, lines: int = 25) -> str:
     """The last lines of the dev's screen."""
-    res = hc_call("read", term)
+    try:
+        res = hc_call("read", term)
+    except HcFailure as exc:
+        return f"(screen unavailable: {exc})"  # it only illustrates a message: keep that message and its exit code
     tail = res.stdout.rstrip().splitlines()[-lines:]
     private = re.compile(r"(\b[A-Za-z_][A-Za-z0-9_]*=|--[\w-]*(?:token|secret|password|api[-_]?key)\s+).*", re.I)
     return "\n".join(private.sub(r"\1<redacted>", line) for line in tail)
@@ -2231,7 +2254,7 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
         if spec.engine == "claude":
             ensure_claude_skill(SETTINGS_DIR, spec.account)
         hc(*args)
-        info = dev.lookup()
+        info = dev.poll()
         if info is None:
             raise StartupGone(f"{term_name(name)} exited at startup")
         if dev.number != number:
@@ -2295,7 +2318,7 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
         if st in STUCK:
             raise StartupBlocked(f"{term} is {st} at startup:\n{screen(dev.address)}")
         time.sleep(1)
-        info = dev.lookup()
+        info = dev.poll()
     raise TimeoutError(f"{term} not ready after {READY_S}s:\n{screen(dev.address)}")
 
 
@@ -2323,7 +2346,7 @@ def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: st
     working = False
     while True:
         time.sleep(POLL_S)
-        info = dev.lookup()
+        info = dev.poll()
         st = state(info)
         if st in STUCK or st == "gone" or (st == "working" and not working):
             observe_turn(dev, info)
@@ -2495,7 +2518,7 @@ def ask(name: str, prompt_file: str, expect: str = "", log_path: str = "", timeo
     """Send the prompt file to the dev, wait for its turn to end, check the expected output."""
     dev = run_dev or DevTerminal(name, project_root(cwd or os.getcwd()))
     items = assigned_tickets(dev)
-    info = dev.lookup()
+    info = dev.poll()
     term = dev.address or term_name(name)
     if info is None:
         log.error("%s is not running", term)
@@ -2523,7 +2546,7 @@ def ask(name: str, prompt_file: str, expect: str = "", log_path: str = "", timeo
 def wait(name: str, expect: str = "", log_path: str = "", timeout: float = 3600) -> int:
     """Wait for the dev's current turn to end (at once when it is already idle)."""
     dev = DevTerminal(name, project_root(os.getcwd()))
-    info = dev.lookup()
+    info = dev.poll()
     term = dev.address or term_name(name)
     st = state(info)
     if st == "gone":
@@ -2546,7 +2569,7 @@ def reply(name: str, text: str = "", file: str = "", keys: list[str] | None = No
     """Answer a blocked or idle dev (text, a file pointer, or keys), then wait for the turn it resumes."""
     dev = DevTerminal(name, project_root(os.getcwd()))
     items = assigned_tickets(dev)
-    info = dev.lookup()
+    info = dev.poll()
     term = dev.address or term_name(name)
     st = state(info)
     if st == "gone":
@@ -2677,7 +2700,12 @@ class Inbox:
                 or type(target.get("created_ms")) is not int or type(target.get("turn")) is not int):
             raise ValueError("invalid delivery target")
         dev = DevTerminal(self.slug, self.root, target["address"], instance=target["instance"])
-        info = dev.lookup()
+        try:
+            info = dev.lookup()
+        except HcTimeout:
+            raise
+        except HcFailure:
+            return False
         if (state(info) != "idle" or info.get("machine") or (info.get("program") or {}).get("shell")
                 or info.get("turn") != target["turn"] or info.get("created_ms") != target["created_ms"]
                 or (target.get("pid") and (info.get("foreground") or {}).get("pid") != target["pid"])):
@@ -2753,7 +2781,13 @@ def inbox_command(args: argparse.Namespace) -> int:
 def stop(name: str, log_path: str = "", *, finished: DevTerminal | None = None) -> None:
     """Only automatic cleanup requires a fresh, still-idle dev without a pause."""
     dev = finished or DevTerminal(name, project_root(os.getcwd()))
-    info = dev.lookup(include_dead=True)
+    try:
+        info = dev.poll(include_dead=True)
+    except HcFailure as exc:
+        if not finished:
+            raise
+        log.warning("%s left open: %s", dev.display(), exc)  # the turn succeeded: keep its exit code
+        return
     if not info:
         return
     if finished and (not dev.fresh or state(info) not in IDLE or paused_ticket(dev)):
