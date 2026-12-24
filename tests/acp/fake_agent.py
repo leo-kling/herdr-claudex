@@ -21,6 +21,7 @@ A step is an object with one of these keys:
   reply: result                 error: {code, message}                quiet: end without answering
   exit: code                    signal: name, sent to itself          spawn: true, start a child that ignores signals
   close: true, close stdout but stay alive
+  write: path, with text        run: argv, run in the current folder (output goes to the log)
   after: steps run after the turn has ended
 Any step takes times: N. In a text, {n} is the repeat number and {prompt} the text received.
 """
@@ -115,6 +116,12 @@ def run(steps, ident=None, prompt=""):
             elif "exit" in step:
                 log(event="exit")
                 os._exit(step["exit"])
+            elif "write" in step:
+                with open(step["write"], "w") as file:
+                    file.write(step.get("text", ""))
+            elif "run" in step:
+                ran = subprocess.run(step["run"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                log(event="ran", code=ran.returncode, out=ran.stdout[-2000:], err=ran.stderr[-500:])
             elif "close" in step:
                 os.close(1)
             elif "signal" in step:
