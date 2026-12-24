@@ -2101,7 +2101,40 @@ def basic_names() -> dict[str, str]:
         if key in names or (isinstance(command, str) and command.strip()):
             names[key] = name if isinstance(name, str) and name.strip() else names.get(key, key)
     names.pop("director", None)
+    names.update({f"acp:{key}": agent.get("name") or key for key, agent in added_agents().items()})
     return names
+
+
+def added_agents() -> dict[str, dict]:
+    """The ACP agents added with director-agents, by id."""
+    agents = _read_json(_herdr_data() / "acp/agents.json").get("agents")
+    return {a["id"]: a for a in agents if isinstance(a, dict) and isinstance(a.get("id"), str)} if isinstance(agents, list) else {}
+
+
+def acp_status(addr: str, info: dict, engine: str) -> dict:
+    """What director-acp says of the session it runs in this terminal. The agent decides what it reports."""
+    st = {**empty_status(), "engine": engine, "engine_name": basic_names().get(engine, engine)}
+    argv = info.get("argv") if isinstance(info.get("argv"), list) else []
+    st["mode"] = _flag_value(argv, "--mode") or None
+    live = _read_json(_herdr_data() / "acp/live" / f"{addr}.json") if "/" not in addr else {}
+    if live.get("engine") != engine:  # an address can serve another terminal later
+        return st
+    options = _dict(_dict(added_agents().get(engine[4:])).get("options"))
+
+    def label(rows: object, wanted: object) -> str | None:
+        return next((r.get("name") or wanted for r in map(_dict, rows if isinstance(rows, list) else []) if r.get("id") == wanted), None)
+
+    model, session, effort = live.get("model"), live.get("session"), _flag_value(argv, "--effort")
+    if isinstance(model, str) and model:
+        st["model"], st["model_label"] = model, label(options.get("models"), model) or model
+    st["effort"] = effort if effort and label(options.get("efforts"), effort) else None
+    st["session_id"] = session if isinstance(session, str) and session else None
+    used, size = _num(_dict(live.get("context")).get("used")), _num(_dict(live.get("context")).get("size"))
+    if used is not None and size:
+        st["context"] = {"used": used, "window": size, "percent": round(100 * used / size, 1)}
+    cost = _dict(live.get("cost"))
+    st["cost_usd"] = _num(cost.get("amount")) if cost.get("currency") == "USD" else None
+    return st
 
 
 def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
@@ -2122,6 +2155,8 @@ def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
             st = codex_status(addr, info, procs, cache)
         elif engine in ("agy", "antigravity"):
             st = agy_status(info, procs)
+        elif engine and engine.startswith("acp:"):
+            st = acp_status(addr, info, engine)
         else:
             st = empty_status()
             if engine:

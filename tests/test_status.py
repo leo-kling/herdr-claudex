@@ -654,6 +654,32 @@ def test_basic_status_and_profile_skip_accounts(env, monkeypatch):
     assert _run_status("t1")["t1"]["engine_name"] == "cursor"
 
 
+def test_acp_status_reads_what_the_session_reports(env, monkeypatch):
+    acp = env["tmp"] / "herdr/data/director/acp"
+    (acp / "live").mkdir(parents=True)
+    (acp / "agents.json").write_text(json.dumps({"agents": [{"id": "opencode", "name": "OpenCode", "options": {
+        "models": [{"id": "local/qwen", "name": "Qwen"}], "efforts": [{"id": "high", "name": "High"}]}}, None]}))
+    _claude_term(env, labels={"director.engine": "acp:opencode"})
+    env["terms"]["t1"]["argv"] = ["python3", "director-acp", "run", "opencode", "--effort", "high", "--mode", "safe"]
+    monkeypatch.setattr(cs, "process_tree", lambda pid: pytest.fail("no process inspection for added agents"))
+    st = _run_status("t1")["t1"]
+    assert (st["engine"], st["engine_name"], st["state"], st["mode"]) == ("acp:opencode", "OpenCode", "working", "safe")
+    assert all(st[k] is None for k in ("model", "effort", "context", "cost_usd", "limits", "account"))
+    live = {"engine": "acp:opencode", "version": "1.2.0", "model": "local/qwen", "context": {"used": 50, "size": 200},
+            "cost": {"amount": 0.5, "currency": "USD"}, "session": "s1"}
+    (acp / "live/t1.json").write_text(json.dumps(live))
+    st = _run_status("t1")["t1"]
+    assert (st["model"], st["model_label"], st["effort"], st["session_id"]) == ("local/qwen", "Qwen", "high", "s1")
+    assert st["context"] == {"used": 50, "window": 200, "percent": 25.0} and st["cost_usd"] == 0.5
+    for odd in ({**live, "model": 3, "context": [], "cost": {"amount": 4, "currency": "credits"}, "session": None},
+                {**live, "engine": "acp:goose"}, []):
+        (acp / "live/t1.json").write_text(json.dumps(odd))
+        st = _run_status("t1")["t1"]
+        assert all(st[k] is None for k in ("model", "context", "cost_usd", "session_id"))
+    assert _run_status("--profile", "acp:opencode") == {
+        "engine": "acp:opencode", "engine_name": "OpenCode", "account": None, "limits": None}
+
+
 def test_engine_proc_skips_wrappers():
     """`mise claude` is a wrapper: the claude process is the one below it."""
     procs = [(1, ["bash", "-c", "mise claude"]), (2, ["mise", "claude"]), (3, ["claude", "--effort", "high"])]
