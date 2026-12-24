@@ -215,6 +215,7 @@ Follow each ticket from the backlog through review.
 | `done` / `canceled` | Closed. Shown with **Show done**. |
 
 In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo` and notify the lead without opening the editor.
+If the ticket has already left the backlog, nothing changes and the Board says so.
 Click a ticket to edit its title, detail, estimate, dependencies, owner and status, or to post a comment.
 Expand **History** to read earlier changes. Press **Esc** to close the editor without saving.
 Cards show the estimate, the time spent in `doing`, the progress the dev reports and the comment count.

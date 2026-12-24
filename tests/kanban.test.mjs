@@ -205,6 +205,7 @@ function host() {
           return { code: 4, stderr: args[2] + " no longer matches the requested conditions" };
         if (h.refusal) return { code: 4, stderr: h.refusal };
       }
+      if (args[1] === "set" && args.includes("--if-status") && h.refusal) return { code: 4, stderr: h.refusal };
       if (cmd === "hc") return { code: h.interruptError ? 1 : 0 };
       if (args[1] === "set" && args.includes("--paused") && args.includes("yes")) return { code: 0,
         stdout: JSON.stringify({ notify: { kind: "pause", revision: 3 }, root: "/repo", dev: "fix" }) };
@@ -733,11 +734,27 @@ test("Board and List move only backlog tickets to todo without opening the drawe
     assert.ok(!h.elements.has("director-tickets-drawer") && !h.clicks.has("director-tickets-T-5-todo"));
     await h.render();
     assert.deepEqual(h.commands[1], ["python3", "/app/mods/director/bin/director-ticket", "set", "T-5",
-      "--root", "/repo", "--by", "user", "--json", "--status=todo", "--queue", "/app/data/director/ticket-queue.json"]);
+      "--root", "/repo", "--by", "user", "--json", "--if-status", "backlog", "--status=todo",
+      "--queue", "/app/data/director/ticket-queue.json"]);
     assert.deepEqual(h.commands.map(cmd => cmd[2]), ["board", "set", "board"]);
     assert.ok(!h.elements.has("director-tickets-drawer") && !h.elements.has("director-tickets-T-5-todo"));
     assert.ok(h.clicks.has("director-tickets-T-1-todo"));
   }
+});
+
+test("Move to todo leaves a ticket that already left the backlog alone and says so", async () => {
+  const h = host();
+  h.items = [ticket(5, "backlog", { assignee: "dev" })];
+  await h.open("board");
+  h.items = [ticket(5, "doing", { assignee: "dev" })];
+  h.refusal = "T-5 no longer matches the requested conditions";
+  await h.click("T-5-todo");
+  const set = h.commands.find(c => c[2] === "set");
+  assert.equal(set[set.indexOf("--if-status") + 1], "backlog");
+  assert.ok(h.labels.includes("T-5 already left the backlog. Nothing was changed."));
+  assert.ok(!h.labels.includes(h.refusal));
+  assert.equal(h.part.byId.get("T-5").status, "doing");
+  assert.equal(h.commands.filter(c => c[2] === "set").length, 1);
 });
 
 test("a failed move shows the error and keeps the backlog shortcut available", async () => {
@@ -2139,4 +2156,28 @@ test("the Board uses the comment from the latest block, even after a later note"
   for (let i = 0; i < 2; i++) { h.part.poll(h.cx); await h.render(); }
   assert.equal(h.reads.length, 1);
   assert.ok(h.styles.some(([label, color]) => label === "Waiting for a quote" && color === "warning"));
+});
+
+test("a note of only spaces does not block the selected option, and other notes stay exact", async () => {
+  for (const [note, expected] of [["   ", []], [" Keep it ", ["--text= Keep it "]]]) {
+    const h = host();
+    h.items = [ticket(4, "review", { decisions: [decision] })];
+    await h.open("board");
+    await h.click("view-decisions");
+    await h.click("D-1-make");
+    h.part.decisionDraft.text.set_value(note);
+    h.draw();
+    await h.click("answer-send");
+    const cmd = h.commands.find(c => c[2] === "decide");
+    assert.ok(cmd.some(s => s.startsWith("--option=")));
+    assert.deepEqual(cmd.filter(s => s.startsWith("--text")), expected);
+  }
+});
+
+test("a comment from an unknown author keeps the editor open and shows the stored name", async () => {
+  const h = host();
+  h.items = [ticket(1, "todo", { comments: [{ at: today, by: "bot", text: "Imported note" }] })];
+  await h.open();
+  await h.click("T-1-edit");
+  assert.ok(h.labels.includes("bot") && h.labels.includes("Imported note"));
 });

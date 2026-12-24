@@ -126,6 +126,7 @@ export async function ticketCommand(args, run = exec) {
 export function saveArgs(root, id, changes, queue) {
   const by = ["--root", root, "--by", "user", "--json"];
   if (id && changes.ifRevision) by.push("--if-revision", changes.ifRevision);
+  if (id && changes.ifStatus) by.push("--if-status", changes.ifStatus);
   if (changes.kind) by.push(`--kind=${changes.kind}`);
   if (changes.estimate_min !== undefined) by.push("--estimate", String(changes.estimate_min ?? "none"));
   if (changes.depends_on !== undefined) by.push(`--depends-on=${changes.depends_on || "none"}`);
@@ -924,6 +925,7 @@ export class TicketsPart {
             ? `${id} closed. Still unresolved in To decide: ${out.unresolved_decisions.join(", ")}` : null;
         } });
       } catch (e) {
+        if (e.code === 4 && changes.ifStatus) throw new Error(`${id} already left the ${changes.ifStatus}. Nothing was changed.`);
         // Exit 4 also covers unrelated refusals. Only a different revision indicates a lost race.
         if (e.code !== 4 || !changes.ifRevision || this.form !== form) throw e;
         const latest = await this.readTicket(id);
@@ -1057,7 +1059,7 @@ export class TicketsPart {
         .child(v_flex().id(`director-tickets-comments-${id}`).flex_none().gap(8).on_size_change(measure("contentHeight"))
           .children(comments.map(({ by, at, text }) => v_flex().flex_none().gap(4).bg(t.tile).rounded(radius.card).p(8)
             .child(h_flex().items_center().gap(5).text_size(11)
-              .child(div().font_semibold().child(OWNERS.find(([key]) => key === by)[1]))
+              .child(div().font_semibold().child(OWNERS.find(([key]) => key === by)?.[1] || String(by || "Unknown")))
               .child(div().text_color(t.dim).tooltip(at).child(age(at, true))))
             .child(decisionText().child(text))))));
   }
@@ -1144,7 +1146,7 @@ export class TicketsPart {
     }
     const options = ["--root", this.root, "--json"];
     if (d) options.push(d.id, "--revision", String(d.revision), "--queue", ticketQueue());
-    if (draft?.text?.value()) options.push(`--text=${draft.text.value()}`);
+    if (draft?.text?.value().trim()) options.push(`--text=${draft.text.value()}`);
     this.write(d?.id || "decision", cx, async () => {
       await ticketCommand(["decide", action, ...options, ...args]);
       this.closeDecision();
@@ -1563,7 +1565,7 @@ export class TicketsPart {
       .tooltip(disabled ? "Finish editing the current ticket first" : "Move to todo")
       .when(!disabled, el => el.cursor_pointer().hover(s => s.bg(t.selected)).on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!this.form && this.byId.get(id)?.status === "backlog") this.save(id, { status: "todo" }, cx);
+        if (!this.form && this.byId.get(id)?.status === "backlog") this.save(id, { status: "todo", ifStatus: "backlog" }, cx);
       })).child("▶");
   }
 
