@@ -307,21 +307,118 @@ def test_apply_reports_installer_failure(clone):
     assert not c.cache.exists()
 
 
+def terminal(address, argv, *, front=None, status=None, **labels):
+    """What `hc get` shows of a live terminal. `front` is another program the terminal's own one started."""
+    pid = 100 + int(address[1:])
+    return {"address": address, "state": "live", "pid": pid, "argv": argv, "status": status,
+            "labels": {f"director.{key}": value for key, value in labels.items()},
+            "foreground": {"pid": pid + 1 if front else pid, "argv": front or argv}}
+
+
+def director_tab():
+    """An idle lead, its Dev Team feed, which never reports a status, and a finished dev."""
+    lead, feed = "director-lead-123-abc", "director-feed-123-def"
+    loop = "trap : INT TERM HUP QUIT TSTP; while :; do hc events --json | python3 -I activity.py; sleep 5; done"
+    return SimpleNamespace(
+        lead=terminal("t1", ["bash", "-c", "start the agent", lead], front=["bash", "-c", "source lead"],
+                      status={"app": "claude-code", "state": "idle"}, marker=lead, project="/shop"),
+        feed=terminal("t2", ["bash", "-c", loop, feed], marker=feed),
+        dev=terminal("t3", ["python3", "wrapper"], front=["claude"], status={"app": "claude-code", "state": "done"},
+                     role="dev", project="/shop"))
+
+
+def linked(c):
+    c.manifest.write_text(json.dumps({**json.loads(c.manifest.read_text()), "mode": "link"}))
+    release(c)
+
+
+def left_by_its_agent(lead):
+    """The launcher ends in an interactive shell, in the same process, once the agent has quit."""
+    lead.update(status=None, foreground={"pid": lead["pid"], "argv": ["/bin/bash", "-i"]})
+
+
+def recovered(term, shell="/bin/bash"):
+    """A core restart gives a kept terminal back as a plain shell: only the label still names it."""
+    term.update(status=None, argv=[shell], foreground={"pid": term["pid"], "argv": [shell]})
+
+
+@pytest.mark.parametrize("rest", ["open", "agent quit", "core restarted", "feed restarted", "hidden lead"])
+def test_link_updates_while_a_director_tab_is_at_rest(clone, monkeypatch, rest):
+    c, tab = clone, director_tab()
+    linked(c)
+    if rest == "agent quit":
+        left_by_its_agent(tab.lead)
+    elif rest in ("core restarted", "feed restarted"):
+        monkeypatch.setenv("SHELL", "/opt/bin/zsh")
+        recovered(tab.lead, "/opt/bin/zsh")
+        recovered(tab.feed)
+        if rest == "feed restarted":  # Director then starts the loop again from that shell
+            tab.feed["foreground"]["argv"] = ["bash", "-c", "while :; do hc events; done"]
+    elif rest == "hidden lead":  # known by leads.json alone
+        left_by_its_agent(tab.lead)
+        tab.lead.update(argv=["/bin/bash"], labels={})
+        (c.manifest.parent / "leads.json").write_text('{"t1": {}}')
+    monkeypatch.setenv("TEST_TERMS", json.dumps(list(vars(tab).values())))
+    assert update("apply")["to"] == "1.0.10"
+    assert c.calls.read_text() == "--link\n"
+
+
+@pytest.mark.parametrize("case", ["lead starting", "command in the lead shell", "no program in front", "status without state",
+                                  "other shell", "command in the feed", "agent in the feed", "pending send to the feed",
+                                  "dev at a shell", "dev in a feed"])
+def test_link_defers_when_a_terminal_without_a_status_may_be_working(clone, monkeypatch, case):
+    c, tab = clone, director_tab()
+    linked(c)
+    if case.startswith("dev"):
+        recovered(tab.dev)
+        if case == "dev in a feed":
+            tab.dev["labels"]["director.marker"] = "director-feed-1"
+    elif case.endswith("feed"):
+        recovered(tab.feed)
+        if case == "command in the feed":
+            tab.feed["foreground"] = {"pid": 999, "argv": ["bash", "-c", "make"]}
+        elif case == "agent in the feed":
+            tab.feed["foreground"]["argv"] = ["codex"]
+        else:
+            tab.feed["pending_send"] = True
+    else:
+        left_by_its_agent(tab.lead)
+        if case == "lead starting":
+            tab.lead["foreground"]["argv"] = tab.lead["argv"]
+        elif case == "command in the lead shell":
+            tab.lead["foreground"] = {"pid": 999, "argv": ["bash"]}
+        elif case == "no program in front":
+            tab.lead["foreground"] = None
+        elif case == "status without state":
+            tab.lead["status"] = {"app": "claude-code"}
+        else:
+            monkeypatch.setenv("SHELL", "/bin/zsh")
+            tab.lead["foreground"]["argv"] = ["fish", "-i"]
+    monkeypatch.setenv("TEST_TERMS", json.dumps(list(vars(tab).values())))
+    assert "deferred, retry when idle (a Director session is busy)" in update("apply", exit_code=1)
+    assert (c.repo / "VERSION").read_text() == "1.0.9\n" and not c.calls.exists()
+
+
+@pytest.mark.parametrize("only", ["lead", "feed", "dev"])
+def test_no_sessions_refuses_every_live_session_even_at_rest(clone, monkeypatch, only):
+    import runpy
+    tab = director_tab()
+    left_by_its_agent(tab.lead)
+    monkeypatch.setenv("TEST_TERMS", json.dumps([getattr(tab, only)]))
+    idle = runpy.run_path(str(CLI))["require_idle"]
+    with pytest.raises(ValueError, match="a Director session is running"):
+        idle(clone.manifest.parent, no_sessions=True)
+
+
 @pytest.mark.parametrize("busy", ["dev", "lead", "feed", "queue", "claim", "pending", "unknown"])
 def test_link_defers_before_touching_checkout(clone, monkeypatch, busy):
-    c = clone
-    release(c)
-    info = json.loads(c.manifest.read_text())
-    c.manifest.write_text(json.dumps({**info, "mode": "link"}))
-    data = c.manifest.parent
-    lead = {"address": "t1", "state": "live", "labels": {"director.marker": "director-lead-root"},
-            "status": {"state": "idle"}}
-    dev = {"address": "t2", "state": "live", "labels": {"director.role": "dev"},
-           "name": "dr-other", "status": {"state": "done"}}
+    c, tab = clone, director_tab()
+    linked(c)
+    data, lead, dev = c.manifest.parent, tab.lead, tab.dev
     if busy in ("dev", "lead"):
         (dev if busy == "dev" else lead)["status"]["state"] = "working"
     elif busy == "feed":
-        lead.update(labels={}, argv=["bash", "director-feed-123-456"], status={"state": "working"})
+        tab.feed.update(labels={}, status={"state": "working"})  # the report of an older feed
     elif busy == "pending":
         lead["pending_send"] = True
     elif busy == "queue":
@@ -331,7 +428,7 @@ def test_link_defers_before_touching_checkout(clone, monkeypatch, busy):
         (data / "events/test.json").write_text(json.dumps({"claim": {"until": time.time() + 120}}))
     else:
         dev.pop("status")
-    monkeypatch.setenv("TEST_TERMS", json.dumps([lead, dev]))
+    monkeypatch.setenv("TEST_TERMS", json.dumps([lead, tab.feed, dev]))
     before = git(c.repo, "rev-parse", "HEAD")
     assert "deferred, retry when idle" in update("apply", exit_code=1)
     assert git(c.repo, "rev-parse", "HEAD") == git(c.repo, "rev-parse", "origin/main") == before
@@ -339,7 +436,7 @@ def test_link_defers_before_touching_checkout(clone, monkeypatch, busy):
     assert not c.calls.exists()
     if busy == "dev":
         dev["status"]["state"] = "idle"
-        monkeypatch.setenv("TEST_TERMS", json.dumps([lead, dev]))
+        monkeypatch.setenv("TEST_TERMS", json.dumps([lead, tab.feed, dev]))
         assert update("apply")["to"] == "1.0.10"
 
 

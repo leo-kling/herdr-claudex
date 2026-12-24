@@ -513,6 +513,8 @@ need one reinstall to record the path. Commands print one JSON object on success
 - The Update button defers for pending UI sends across spaces. In link mode `apply` checks
   local `hc` terminals, lead markers and dev roles, queued notifications and active event claims
   before pulling. A busy or uncertain result exits 1 with a retry message. No automatic retry.
+  A dev without a status counts as busy. A lead or feed terminal without one is idle only while its own bare
+  shell, or the feed's own loop, is in front.
   This is a point-in-time check. An older updater, a manual pull and Git post-hooks cannot
   protect the linked checkout before Git writes it. Keep those operations for idle periods.
 - `apply` requires a branch with no tracked edits. It runs `git pull --ff-only` with Director auto-update

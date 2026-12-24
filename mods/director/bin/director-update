@@ -274,6 +274,22 @@ def merge_failure(source: str, target: str, error: ValueError) -> str:
     return "Could not apply the update to this clone. Run git pull there to see why."
 
 
+def at_rest(term: dict, *, feed: bool) -> bool:
+    """Whether a lead or feed terminal that reports no status runs nothing but its own shell or feed loop.
+
+    The feed never reports a status. A lead's terminal has none once its agent has quit. The launcher of a
+    starting lead can hold the terminal's PID too, so its command must be a bare shell, as before Start lead.
+    """
+    front = term.get("foreground") or {}
+    argv = front.get("argv") or []
+    if term.get("status") is not None or not argv or not term.get("pid") or front.get("pid") != term["pid"]:
+        return False
+    if feed and argv[:2] == ["bash", "-c"]:
+        return True
+    shells = ("bash", os.path.basename(os.environ.get("SHELL") or "bash"))
+    return os.path.basename(argv[0]) in shells and argv[1:] in ([], ["-i"], ["-l"], ["--login"])
+
+
 def require_idle(data: Path, *, no_sessions=False) -> None:
     """Scan all local projects, including hidden leads and pane-less devs. Fail closed."""
     deadline = time.monotonic() + 10
@@ -316,13 +332,17 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
                 break
             labels = term.get("labels") or {}
             markers = [labels.get("director.marker"), *(term.get("argv") or [])]
-            if not (labels.get("director.role") in ("dev", "lead", "feed")
-                    or any(str(m).startswith(("director-lead-", "director-feed-")) for m in markers)
-                    or term.get("address", address) in leads):
+            role = labels.get("director.role")
+            lead = (role == "lead" or any(str(m).startswith("director-lead-") for m in markers)
+                    or term.get("address", address) in leads)
+            feed = role == "feed" or any(str(m).startswith("director-feed-") for m in markers)
+            if not (role == "dev" or lead or feed):
                 continue
             status = term.get("status") or {}
-            if (no_sessions or status.get("state") not in ("idle", "done")
-                    or term.get("pending_send") or status.get("pending_send")):
+            # A dev without a status is unknown, never at rest.
+            idle = (status.get("state") in ("idle", "done")
+                    or role != "dev" and at_rest(term, feed=feed and not lead))
+            if no_sessions or not idle or term.get("pending_send") or status.get("pending_send"):
                 reason = "a Director session is running" if no_sessions else "a Director session is busy"
                 break
         if not no_sessions and (private(data / "ticket-queue.json").get("events") or any(
