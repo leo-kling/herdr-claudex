@@ -420,7 +420,8 @@ choices and JSON customizations. When rollback removes a newly introduced skill,
 unchanged managed links to it and remove its directory only if empty. Identical reruns preserve
 the previous payload.
 The rollback directory contains `previous.json` with release metadata, ordered `changes` and the
-account `links` of that attempt. Write it before staging anything. Each numbered item holds the displaced
+account `links` of that attempt. Write it before staging anything. A run that only adds account links writes
+one too, deletes it at the end and keeps the saved rollback. Each numbered item holds the displaced
 payload for that zero-based index. On failure, or on SIGINT, SIGTERM or SIGHUP before the manifest is
 written, restore already published paths only if they still match the attempted update. Keep the
 staging directory for inspection until the next run. Retire the last verified rollback after a successful

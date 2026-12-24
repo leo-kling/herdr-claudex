@@ -1474,3 +1474,44 @@ def test_stopped_uninstall_is_finished_by_the_next_one(clone, name, point):
     for file in ("programs.json", "keys.json"):
         assert json.loads((c.app / file).read_text()) == {"mine": {"a": 1}}
     assert not (c.data / "install.json").exists() and not leftovers(c)
+
+
+@pytest.mark.parametrize("name", ["SIGKILL", "SIGTERM"])
+def test_links_into_a_new_account_are_recorded_first(clone, name):
+    c = clone
+    c.install()
+    original = payload(c)
+    change_every_tool(c)
+    c.install()
+    current, rollback = payload(c), manifest(c)["rollback"]
+    links = c.home / ".claude-work/skills"
+    links.parent.mkdir()
+    (links.parent / ".credentials.json").touch()
+    interrupt(c, name, BEFORE_MANIFEST.values[0])  # nothing else to do in this run
+    assert payload(c) == current and (name == "SIGKILL") == bool(list(links.iterdir()))
+    assert "left in place" not in c.install().stdout
+    assert {"account/director", "account/director-issues"} <= {e["label"] for e in manifest(c)["files"]}
+    assert manifest(c)["rollback"] == rollback and not leftovers(c)
+    assert c.install().returncode == 0 and not leftovers(c)  # nothing to do at all
+    c.install("--rollback")
+    assert payload(c) == original
+    c.install("--uninstall")
+    assert not list(links.iterdir())
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("update", [False, True])
+def test_unreadable_account_folder_never_blocks(clone, update):
+    c = clone
+    c.install()
+    links = c.home / ".claude-work/skills"
+    links.mkdir(parents=True)
+    (links.parent / ".credentials.json").touch()
+    if update:
+        change_every_tool(c)
+    links.chmod(0)
+    try:
+        result = c.install(check=False)
+    finally:
+        links.chmod(0o755)
+    assert result.returncode == 0 and "Could not link" in result.stderr, result.stderr

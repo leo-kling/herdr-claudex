@@ -785,15 +785,21 @@ def save():
 def prepare():
     global transaction, backups
     steps = [item for item in plan if item[4] != "keep"]
-    if not steps:
+    for path in sorted(account_links):
+        after = {"kind": "link", "target": str(skills / path.name)}
+        entry = owned.get(str(path))
+        try:
+            before = fingerprint(path)
+        except OSError:
+            continue  # link_skill reports it
+        if before is None or (entry and entry.get("fp") == before != after):
+            links.append(dict(path=str(path), parent=str(path.parent.resolve()), before=before, after=after, entry=entry))
+    if not steps and not links:
         return
     transaction = Path(tempfile.mkdtemp(dir=data, prefix=".publish-"))
     for label, dest, src, want, step in steps:
         changes.append(dict(label=label, path=str(dest), parent=str(dest.parent.resolve()),
                             before=observed[dest], after=want, entry=owned.get(str(dest))))
-    links.extend(dict(path=str(dest), parent=str(dest.parent.resolve()), before=fingerprint(dest),
-                      after={"kind": "link", "target": str(skills / dest.name)}, entry=owned.get(str(dest)))
-                 for dest in sorted(account_links) if dest.is_symlink() or not os.path.lexists(dest))
     release = {k: v for k, v in (old or {}).items() if k in (
         "version", "commit", "commit_date", "source", "dirty", "mode", "installed_at", "options", "destinations")}
     # Written before anything moves: after a kill or a power cut, it proves which paths are Director's.
@@ -951,9 +957,9 @@ finally:
             folder.rmdir()
         except OSError:
             pass
-if transaction and not can_rollback:
+if transaction and not (can_rollback and changes):
     shutil.rmtree(transaction, ignore_errors=True)
-if previous and (transaction or action == "uninstall"):
+if previous and (changes or action == "uninstall"):
     discard(data / previous)
 print(f"  {manifest}")
 PY
