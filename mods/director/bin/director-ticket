@@ -726,7 +726,11 @@ def matches(event: dict, ticket: dict | None) -> bool:
 
 def enqueue(queue: Queue, root: str, ticket: dict, event: dict | None, comment: str | None,
             outcome: str | None = None) -> list[dict]:
-    """Replace or withdraw the pending event. Return the prior queue for rollback."""
+    """Replace or withdraw the pending event. Return the prior queue for rollback.
+
+    The new entry keeps the event it replaces: if the command dies before the ticket is saved, that is still
+    the current request (see next_event). Revisions tell the two apart, so a saved ticket never matches it.
+    """
     previous = queue.events()
     events = [e for e in previous if not (e.get("root") == root and e.get("id") == ticket["id"])]
     if event:
@@ -736,6 +740,13 @@ def enqueue(queue: Queue, root: str, ticket: dict, event: dict | None, comment: 
             entry["outcome"] = outcome
         if comment:
             entry["comment"] = comment
+        for old in previous:
+            if old.get("root") == root and old.get("id") == ticket["id"]:
+                # After an earlier crash, the current request is itself the kept one.
+                kept = next((e for e in (old, old.get("replaces"))
+                             if isinstance(e, dict) and e.get("revision") == event["revision"] - 1), None)
+                if kept:
+                    entry["replaces"] = {k: v for k, v in kept.items() if k != "replaces"}
         events.append(entry)
     queue.save(events)
     return previous
@@ -1405,9 +1416,17 @@ def next_event(meta: Folder | None, root: str, args: argparse.Namespace) -> int:
         data = parse_tickets(meta.read("tickets.json") if meta else None, f"{root}/.director/tickets.json")
         by_id = {t.get("id"): t for t in data["tickets"]}
         by_decision = {d["id"]: d for d in decisions(data["tickets"])}
-        live = [e for e in ours if matches(e, by_id.get(e.get("id"))) and e.get("kind") in KINDS]
+        live = []
+        for event in ours:
+            old = event.get("replaces")
+            # Its ticket was never saved: the request it replaced is still the current one.
+            if (not matches(event, by_id.get(event.get("id"))) and isinstance(old, dict)
+                    and (old.get("root"), old.get("id")) == (root, event.get("id"))):
+                event = old
+            if matches(event, by_id.get(event.get("id"))) and event.get("kind") in KINDS:
+                live.append(event)
         live.extend(e for e in ours if matches_decision(e, by_decision.get(e.get("id"))))
-        if len(live) != len(ours):
+        if len(live) != len(ours) or any(e not in ours for e in live):
             q.save([e for e in events if e.get("root") != root] + live)
     order = {t.get("id"): i for i, t in enumerate(data["tickets"])}
     live.sort(key=lambda e: (len(KINDS), e.get("at", "")) if e["kind"] in DECISION_EVENTS

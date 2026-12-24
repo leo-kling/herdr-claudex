@@ -3,7 +3,9 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1141,6 +1143,49 @@ def test_add_saves_nothing_when_either_write_fails(tmp_path, monkeypatch, fail):
         assert json.loads(queue.read_text())["events"] == []
     assert view(tmp_path, queue, "add", "New")["id"] == "T-2"
     assert pending(tmp_path, queue)["id"] == "T-2"
+
+
+KILLED_BEFORE_TICKETS = """
+import os, runpy, signal, sys
+cli = runpy.run_path(sys.argv[1])
+write = cli["Folder"].write
+
+def killed(folder, name, text):
+    if name == "tickets.json":
+        os.kill(os.getpid(), signal.SIGKILL)
+    write(folder, name, text)
+
+cli["Folder"].write = killed
+sys.exit(cli["main"](sys.argv[2:]))
+"""
+
+
+def test_request_survives_a_command_killed_between_its_two_writes(tmp_path):
+    queue = tmp_path / "ticket-queue.json"
+    view(tmp_path, queue, "add", "Important", "--assignee", "dev")
+    first = pending(tmp_path, queue)
+
+    def killed(text):
+        args = ["comment", "T-1", text, "--by", "user", "--queue", str(queue), "--root", str(tmp_path)]
+        result = subprocess.run([sys.executable, "-c", KILLED_BEFORE_TICKETS, CLI, *args], capture_output=True)
+        assert result.returncode == -signal.SIGKILL
+        assert json.loads(queue.read_text())["events"][0]["comment"] == text
+
+    killed("lost")
+    killed("lost again")  # a retry that dies too
+    # The comment was never saved, so the earlier request is still the current one.
+    assert pending(tmp_path, queue) == first
+    assert json.loads(queue.read_text())["events"][0]["kind"] == "new"
+    assert ack(tmp_path, queue, first) == {"acked": True}
+    assert pending(tmp_path, queue) is None
+
+    # Once both files are saved, the replaced request can never come back.
+    view(tmp_path, queue, "comment", "T-1", "one")
+    view(tmp_path, queue, "comment", "T-1", "two")
+    second = pending(tmp_path, queue)
+    assert second["comment"] == "two"
+    assert ack(tmp_path, queue, second) == {"acked": True}
+    assert pending(tmp_path, queue) is None and json.loads(queue.read_text())["events"] == []
 
 
 def test_project_files_never_message_the_lead(tmp_path):
