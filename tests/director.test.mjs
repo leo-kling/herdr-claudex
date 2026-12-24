@@ -62,6 +62,14 @@ test("picker coordinates round-trip RGB and retain hue and saturation at the ach
   assert.deepEqual(accentHSV("#000000", blue), { h: 240, s: 1, v: 0 });
 });
 
+test("the light theme greys the window behind a decision instead of blacking it out", () => {
+  // Share of the surface's light that the backdrop removes.
+  const veil = t => parseInt(t.scrim.slice(7), 16) / 255;
+  assert.equal(palette("dark").scrim, dark.backdrop + "B0");
+  assert.ok(veil(palette("light")) >= 0.3 && veil(palette("light")) <= 0.45);
+  assert.equal(palette("light", true, "#539BFF").scrim, palette("light").scrim);
+});
+
 test("custom accents preserve AA contrast, semantic colors and the original orange reset", () => {
   const semantic = ["working", "attention", "doing", "review", "danger"];
   for (const mode of ["dark", "light"]) {

@@ -23,7 +23,8 @@ function tokens(c, reducedMotion, swatch = defaultAccent) {
   // The dense surfaces still use the old role names. Keep the mapping here during their migration.
   return Object.freeze({
     ...c, type, reducedMotion, appearance: isLight ? "light" : "dark",
-    swatch, action, primary, ink, hover, selected, mark: custom ? action : null, scrim: dark.backdrop + "B0",
+    swatch, action, primary, ink, hover, selected, mark: custom ? action : null,
+    scrim: dark.backdrop + (isLight ? "66" : "B0"), // Herdr greys a light window by about 40%
     primaryHover: custom ? mix(primary, isLight ? "#000000" : "#FFFFFF", 0.24) : "#FF997A",
     background: c.backdrop, foreground: c.text, chrome: c.panel, popover: c.panel,
     border: c.stroke, input: c.stroke, dim: c.muted, accent: action, accent_foreground: custom ? ink : c.backdrop,
