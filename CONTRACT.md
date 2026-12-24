@@ -1192,6 +1192,8 @@ current folder). Outside Git, that folder is the root.
   with `--by user`). Pause and resume use fields `paused` and `resumed` with the old and new `paused_at`
   values. `--by user` also records title and detail changes. Times use UTC ISO-8601 seconds with
   `Z`. Replace the file atomically, preserving unknown keys, two-space indentation and final newline.
+  Sync its content first, as for the private queue. A writer removes `.tickets.json.<12 hex>.tmp` files left by
+  a killed one, since only the lock holder can own them.
 - **One writer protocol.** Every change, the lead's and the view's, is a `director-ticket` command holding an
   exclusive `flock` on the `.director` directory across read, change and replace; the view never writes
   `tickets.json` or `learned.md` itself (it runs `python3 <appHome>/mods/director/bin/director-ticket` by absolute

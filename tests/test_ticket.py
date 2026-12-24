@@ -1,4 +1,6 @@
 """Exercise the installed-style CLI in isolated folders and real Git worktrees."""
+import errno
+import fcntl
 import json
 import os
 import re
@@ -6,6 +8,7 @@ import runpy
 import signal
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1265,6 +1268,65 @@ def test_request_survives_a_command_killed_between_its_two_writes(tmp_path):
     assert second["comment"] == "two"
     assert ack(tmp_path, queue, second) == {"acked": True}
     assert pending(tmp_path, queue) is None and json.loads(queue.read_text())["events"] == []
+
+
+def test_tickets_and_queue_reach_the_disk_before_replacing_the_old_files(tmp_path, monkeypatch):
+    """Without this a power cut can leave an empty file under the final name."""
+    queue = tmp_path / "ticket-queue.json"
+    ticket(tmp_path, "add", "One")
+    cli = runpy.run_path(str(CLI))
+    synced, order = set(), []
+    fsync, replace = os.fsync, os.replace
+
+    def spy_sync(fd):
+        assert os.fstat(fd).st_size > 0  # already flushed
+        synced.add(os.fstat(fd).st_ino)
+        fsync(fd)
+
+    def spy_replace(src, dst, **kw):
+        order.append((dst, os.stat(src, dir_fd=kw["src_dir_fd"]).st_ino in synced))
+        replace(src, dst, **kw)
+
+    monkeypatch.setattr(os, "fsync", spy_sync)
+    monkeypatch.setattr(os, "replace", spy_replace)
+    args = ["comment", "T-1", "Hi", "--by", "user", "--queue", str(queue), "--root", str(tmp_path)]
+    assert cli["main"](args) == 0
+    assert order == [("ticket-queue.json", True), ("tickets.json", True)]
+
+    # Some network and virtual disks have no fsync. Saving there works as before.
+    def unsupported(_fd):
+        raise OSError(errno.ENOTSUP, "not supported")
+
+    monkeypatch.setattr(os, "fsync", unsupported)
+    assert cli["main"](args) == 0
+    # A disk that fails to store the data must not replace the good file.
+    before = (tmp_path / FILE).read_bytes(), queue.read_bytes()
+    monkeypatch.setattr(os, "fsync", lambda _fd: (_ for _ in ()).throw(OSError(errno.EIO, "I/O error")))
+    assert cli["main"](args) == 1
+    assert before == ((tmp_path / FILE).read_bytes(), queue.read_bytes())
+    assert not list(tmp_path.glob("**/.*.tmp"))
+
+
+def test_a_writer_removes_only_abandoned_ticket_files(tmp_path):
+    ticket(tmp_path, "add", "One")
+    folder = tmp_path / ".director"
+    stale = folder / ".tickets.json.0123456789ab.tmp"
+    kept = [folder / name for name in (".tickets.json.mine.tmp", ".learned.md.0123456789ab.tmp",
+                                       "tickets.json.0123456789ab.tmp", ".tickets.json.0123456789ab.tmp2")]
+    for path in (stale, *kept):
+        path.write_text("{")
+    ticket(tmp_path, "list")
+    assert stale.exists()  # a reader does not hold the writer lock
+    # While another writer holds the lock, the file may be its own.
+    with open(tmp_path / "log", "w") as log:
+        fd = os.open(folder, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        writer = subprocess.Popen([CLI, "comment", "T-1", "Hi"], cwd=tmp_path, stderr=log)
+        time.sleep(1)
+        assert stale.exists() and writer.poll() is None
+        os.close(fd)
+        assert writer.wait(timeout=30) == 0
+    assert not stale.exists() and all(p.exists() for p in kept)
 
 
 def test_project_files_never_message_the_lead(tmp_path):
