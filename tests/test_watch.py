@@ -1,6 +1,7 @@
 """The event queue survives independent invocations. No real agents or Herdr sockets."""
 import json
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -129,6 +130,51 @@ def test_ticket_transitions_grace_staleness_and_toggle(project):
     state.unlink()
     assert run(claim=True)["pending"] == 0
     assert board()["enabled"]
+
+
+def test_ready_wakes_the_lead_once_per_stay_in_todo(project):
+    _, _, save, run, _, path = project
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    started = [dict(at=OLD, by="lead", field="status", **{"from": "todo", "to": "doing"}),
+               dict(at=OLD, by="lead", field="status", **{"from": "doing", "to": "todo"})]
+
+    def woken():
+        batch = run(claim=True)
+        if "token" in batch:
+            run(cmd="ack", token=batch["token"])
+        return [e["kind"] for e in batch.get("events", [])]
+
+    save(item(status="todo"))
+    assert woken() == ["ready"]
+    # An edit, then two quiet minutes: still the same stay.
+    save(item(status="todo", updated_at=now, comments=[dict(at=now, by="lead", text="Plan")]))
+    assert woken() == []
+    save(item(status="todo", history=[dict(at=OLD, by="lead", field="estimate_min", **{"from": None, "to": 20})]))
+    assert woken() == []
+    # The state written by the previous version has no stay marker and must not wake the lead again.
+    data = json.loads(path().read_text())
+    data["watch"]["tickets"]["T-1"].pop("stay", None)
+    path().write_text(json.dumps(data))
+    assert woken() == []
+    # Leaving todo re-arms the hint, even when both moves fall between two scans.
+    save(item(status="todo", history=started))
+    assert woken() == []  # its own two quiet minutes first
+    data = json.loads(path().read_text())
+    data["watch"]["tickets"]["T-1"]["since"] = 0
+    path().write_text(json.dumps(data))
+    assert woken() == ["ready"]
+    save(item(status="todo", history=started, paused_at=now))
+    assert woken() == []
+    save(item(status="todo", history=started))
+    assert woken() == ["ready"]
+
+
+def test_an_edit_keeps_an_undelivered_ready_hint(project):
+    _, _, save, run, _, _ = project
+    save(item(status="todo"))
+    assert run()["pending"] == 1
+    save(item(status="todo", updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+    assert run()["pending"] == 1
 
 
 def test_partial_observation_and_project_isolation(project):

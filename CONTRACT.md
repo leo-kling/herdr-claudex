@@ -1498,7 +1498,8 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
   `dev-asking` a blocked dev, `dev-gone` a lost instance or a doing ticket without its dev for
   two minutes. `unblocked` means a nonempty computed `waiting_on` became empty, including when
   a decision was the last wait. The answer stays in the user's queue. `ready` fires once after
-  two minutes without an edit on an unpaused, dependency-free `todo`. Skip parked,
+  two minutes without an edit on an unpaused, dependency-free `todo`. Later edits do not repeat or
+  drop it. A status move, a pause or a new wait re-arms it. Skip parked,
   paused, blocked and closed tickets. Drop obsolete signals before claiming.
 - `scan --claim` reserves up to 64 hints under one random token for 130 seconds (longer than the
   send timeout). Snapshot the claimed events so concurrent replacements keep their own revisions.

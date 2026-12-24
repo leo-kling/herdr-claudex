@@ -120,9 +120,13 @@ def observe_tickets(data, now, meta, tickets):
             # A dependency may have just cleared on a ticket that was created weeks ago.
             since = max(old.get("since", now if old else now - age), now - age)
             current["since"] = since
-            if now - since >= GRACE:
+            # Edits keep this stay in todo. Moves and pauses start another, even between two scans.
+            stay = current["stay"] = sum(isinstance(e, dict) and e.get("field") in ("status", "paused", "resumed")
+                                         for e in item.get("history", []))
+            told = old.get("ready") and old.get("stay", stay) == stay
+            if told or now - since >= GRACE:
                 current["ready"] = True
-                if not old.get("ready"):
+                if not told:
                     enqueue(data, now, "ready", id_)
         if item["status"] == "doing" and slug:
             instance = live.get(slug) or recent.get((id_, slug))
