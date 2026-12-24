@@ -276,8 +276,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      `NOW` comes first, then `blocked`, `review`, `doing`, `todo` and `backlog`,
      newest first in each group. Hover over the title for details, time and comment count.
    - **Plan usage** card, at the bottom (top border, 11px text, at most 4 rows and 190px). One row per account
-     with usage data, from the main copy's 4 s poll (the accounts the Dev Team header reads, then the lead's
-     own when it is another one), generic over engines: the engine name in its tint, the account label dim
+     with usage data, from the main copy's poll (the accounts the Dev Team header reads, every 16 s and as soon as
+     the account changes or a limit resets, then the lead's own when it is another one), generic over engines: the engine name in its tint, the account label dim
      (`default` when unknown) and the short verdict on the right (dim while ok, `ansi3` for **Getting high** or
      **Burning fast**, `ansi1` for **Nearly out**); below, its first two windows (`5h`, `Day`, then `wk`) with a
      56×4px bar and the percentage, colored `ansi2`, `ansi3` or `ansi1` by that window's verdict level, pace included.

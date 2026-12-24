@@ -104,7 +104,7 @@ const CARD_W = 640, CARD_H = 148;
 const FILES_W = 320;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
-const POLL_MS = 4000;
+const POLL_MS = 4000, PROFILE_MS = 16000, REDRAW_MS = 20000;
 const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
@@ -2559,6 +2559,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const team = roles && !this.teamMulti(roles) ? this.teamEngines(roles).filter((a) => a.allowed && fullEngine(a.key))
       .map((a) => [a.key, this.teamAccount(a.key, roles)]) : [];
     const root = this.project;
+    // Account usage moves slowly. Read it less often, but at once for another account or after a limit resets.
+    const asked = Date.now(), key = JSON.stringify([root, team]);
+    const kept = this.profiles?.key === key && asked < this.profiles.until ? this.profiles.rows : null;
     this.polling = true;
     cx.spawn(async (cx) => {
       try {
@@ -2573,13 +2576,23 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (dir && dir !== "default" && (await exec("test", ["-d", dir], { timeout: 1000 })).code !== 0) dir = "";
           return [engine, { account, profile: await ask(["--profile", engine, ...(dir && dir !== "default" ? ["--account", dir] : [])]) }];
         };
-        const [got, ...profiles] = await Promise.all([addrs.length ? ask(addrs) : {}, ...team.map(profile)]);
+        const [got, ...read] = await Promise.all([addrs.length ? ask(addrs) : {}, ...(kept ? [] : team.map(profile))]);
         if (got === null) throw new Error("director-status failed");
         if (this.exiting || live.get(this.spaceId) !== this.live || this.folder() !== folder) return;
         const current = this.leadOf(this.inTab());
         if (current?.terminal !== lead?.terminal) return;
-        this.live.batch = { lead: lead?.terminal, status: got, profiles: Object.fromEntries(profiles) };
-        redraw();
+        if (!kept) {
+          const resets = read.flatMap(([, entry]) => entry.profile?.limits ?? []).map(l => l?.resets_at * 1000);
+          this.profiles = { key, rows: read, until: Math.min(asked + PROFILE_MS, ...resets.filter(ms => ms > asked)) };
+        }
+        const batch = { lead: lead?.terminal, status: got, profiles: Object.fromEntries(kept ?? read) };
+        // Each redraw reaches every mod. Without news, only the ages in minutes need one.
+        const text = JSON.stringify([batch, this.devs(terminals()).map(d => [d.address, stateOf(d)])],
+          (k, v) => k === "updated_at" ? undefined : v); // the time of the call itself
+        const news = !this.live.batch || text !== this.batchText || Date.now() - this.batchDrawn >= REDRAW_MS;
+        this.live.batch = batch;
+        this.batchText = text;
+        if (news) { this.batchDrawn = Date.now(); redraw(); }
         this.statusMissing = false;
         const st = got[lead?.terminal];
         if (target?.marker && target === this.owned.lead && engineIn(current) === st?.engine)

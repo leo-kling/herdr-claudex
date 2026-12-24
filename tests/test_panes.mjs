@@ -5474,6 +5474,63 @@ test("closing the dev notes releases its text field", async () => {
   assert.equal(view.noteInput.released, true);
 });
 
+// Fake director-status for the lead's terminal and each account profile, with the times of the calls.
+function statusHost(h, answers = {}) {
+  h.asked = [];
+  h.exec = (cmd, args) => {
+    if (cmd !== "python3" || !args[0]?.endsWith("director-status")) return;
+    const kind = args[1] === "--profile" ? args[2] : "lead";
+    h.asked.push([kind, h.now]);
+    const answer = (answers[kind] ?? (() => kind === "lead" ? { "t-lead": { engine: "claude", session_id: null } } : { engine: kind }))(args);
+    return answer instanceof Promise || answer?.code != null ? answer : { code: 0, stdout: JSON.stringify(answer) };
+  };
+  return (kind) => h.asked.filter(([k]) => k === kind).map(([, at]) => at);
+}
+
+test("account profiles are read every 16 s, and at once for a new account or a passed reset", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "codex", engines: ["codex"] } } } });
+  let reset = Infinity; // then the limit starts again, with a later reset
+  const at = statusHost(h, { codex: () => ({ engine: "codex", limits: [{ label: "5h", percent: 40, resets_at: reset === Infinity ? null : h.now < reset ? reset / 1000 : reset / 1000 + 18000 }] }) });
+  const { view } = await settledTab(h);
+  await elapse(h, 5000);
+  assert.equal(at("codex").length, 1, "read as soon as the tab is shown");
+  const polls = at("lead").length;
+  await elapse(h, 60000);
+  assert.equal(at("lead").length, polls + 15, "the terminals are still read every 4 s");
+  const gaps = at("codex").slice(1).map((t, i) => t - at("codex")[i]);
+  assert.ok(gaps.length >= 3 && gaps.every((g) => g >= 15000 && g <= 20000), gaps.join());
+  assert.equal(view.live.batch.profiles.codex.profile.limits[0].percent, 40, "kept between two reads");
+  // A reset passes before the next read is due: read it right then.
+  reset = (Math.floor(h.now / 1000) + 26) * 1000;
+  await elapse(h, 30100);
+  const after = at("codex").find((t) => t >= reset), before = at("codex").findLast((t) => t < reset);
+  assert.ok(after - reset < 4000 && after - before < 16000, `${before} ${reset} ${after}`);
+  // Another account is read at the next poll, not up to 16 s later.
+  const count = at("codex").length;
+  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "codex", engines: ["codex"], account: "/other" } } } });
+  h.shared["director.settings.rev"] = h.now + 1;
+  await elapse(h, 4500);
+  assert.equal(at("codex").length, count + 1);
+  assert.equal(view.live.batch.profiles.codex.account, "/other");
+});
+
+test("an unchanged status does not redraw every mod at each poll, a change does at once", async () => {
+  const h = host();
+  let percent = 10;
+  statusHost(h, { lead: () => ({ "t-lead": { engine: "claude", session_id: null, context: { percent }, updated_at: h.now } }) });
+  await settledTab(h);
+  await elapse(h, 5000);
+  const redraws = () => h.published.filter(([k]) => k === "director.rev").length;
+  let n = redraws();
+  await elapse(h, 60000);
+  assert.ok(redraws() - n >= 2 && redraws() - n <= 4, "still often enough for the ages in minutes");
+  n = redraws();
+  percent = 20;
+  await elapse(h, 4100);
+  assert.equal(redraws(), n + 1);
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();
