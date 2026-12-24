@@ -899,6 +899,7 @@ engine, working directory and launch settings.
   Basic status includes the engine key, `engine_name` and state. Account and limits stay null.
 - Only hc's `not_found` (exit 3) or an exited terminal means the dev is gone. Startup and waits repeat a timed-out or
   failed `hc get`. After 5 failures in a row they exit 1, send nothing more and leave the dev and its tickets alone.
+- After a timed-out `hc run`, a terminal that appears within 10 s with this launch's instance label counts as started.
 - A dev that exits at startup is reported with its last screen lines, and with the engine's program when it is not
   found from the lead's environment.
 - `run` checks its brief, `--expect` and `--log` before launching. A refused file exits 1 and starts nothing.

@@ -3411,3 +3411,37 @@ def test_feed_says_why_the_engine_cannot_start(tmp_path):
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 127
     assert done.stderr.startswith("director-dev: cannot start nope: ") and "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize("landed", ["at once", "late", ""])
+def test_a_slow_launch_is_looked_up_before_it_is_called_a_failure(started, settings, monkeypatch, landed):
+    store = bound_tickets(Path(settings.root), {})
+    hc = started([None, *[None] * (3 if landed == "late" else 0), ("idle", 0)] if landed else [None])
+
+    def hook(argv, kwargs):
+        if argv[:2] == ["hc", "run"]:
+            hc.calls.append(argv)
+            if landed:
+                hc.launched(argv)
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+    hc_hook(monkeypatch, hook)
+    if landed:
+        dev = cd.start("x", settings.root)
+        assert dev.fresh and json.loads(store.read_text())["tickets"][0]["dev_number"] == dev.number == 1
+    else:
+        with pytest.raises(cd.HcTimeout, match="hc run timed out"):
+            cd.start("x", settings.root)
+    assert len(hc.sent("run")) == 1
+
+
+def test_a_slow_launch_never_adopts_another_terminal(started, settings, monkeypatch):
+    hc = started([None, ("idle", 0)])
+
+    def hook(argv, kwargs):
+        if argv[:2] == ["hc", "run"]:
+            hc.launched(argv)
+            hc.labels["director.instance"] = "someone else"
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+    hc_hook(monkeypatch, hook)
+    with pytest.raises(RuntimeError, match="identity mismatch"):
+        cd.start("x", settings.root)

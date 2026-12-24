@@ -155,6 +155,7 @@ READY_S = 90
 POLL_S = 3.0
 HC_RETRIES = 5  # a wait gives up on hc after this many failed reads in a row
 QUIET_S = 60  # an idle dev whose turn counter did not move is taken as finished after this
+RUN_LANDS_S = 10  # after a timed-out hc run, how long its terminal may take to appear
 SEND_TIMEOUT_S = 5.0  # hc send waits for the agent's screen to settle: one attempt may take this long
 SEND_CHECK_WAITS = (2.0, 3.0, 3.0)  # after each timed-out send, the pause before checking whether it landed
 SEND_TAIL_LINES = 12  # the bottom of the screen, where an agent's prompt shows pasted text
@@ -2281,8 +2282,16 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
         dev = DevTerminal(name, root, launch=launch, instance=instance, fresh=True)
         if spec.engine == "claude":
             ensure_claude_skill(SETTINGS_DIR, spec.account)
-        hc(*args)
-        info = dev.poll()
+        try:
+            hc(*args)
+            info = dev.poll()
+        except HcTimeout:
+            # It may start all the same: its instance label tells it is this launch.
+            deadline = time.monotonic() + RUN_LANDS_S
+            while not (info := dev.poll()) and not dev.address:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(1)
         if info is None:
             raise StartupGone(term_name(name), dev, spec)
         if dev.number != number:
