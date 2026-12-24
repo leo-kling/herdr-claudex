@@ -1640,7 +1640,9 @@ Status cache and snapshot writes use private, unique files in the destination di
   Codex: the `email` claim of `auth.json`'s `id_token`, never printed), else the dir name without its dot, else
   `default`. The `default` field indicates `~/.claude` / `~/.codex`. Read the engine process tree, start
   time and environment from Linux `/proc` or the user's own processes via `ps` on macOS. An unset account
-  variable in a readable environment uses that process's home. An unreadable engine environment (Codex makes
+  variable in a readable environment uses that process's home. On macOS the status cache keeps the
+  config, model and home variables of a process, and nothing else from its environment, until its PID,
+  start time or command changes. An unreadable engine environment (Codex makes
   its process non-dumpable) is read from its nearest readable ancestor in the terminal's own tree, through
   wrappers that launch the engine (`mise codex`) only, never a shell. Without verified process information the
   account is `null` and resume is disabled. The status reader's own account never supplies the live identity.

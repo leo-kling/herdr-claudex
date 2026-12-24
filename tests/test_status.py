@@ -1083,6 +1083,45 @@ def test_macos_ps_non_dumpable_engine_uses_wrapper(tmp_path, monkeypatch, engine
         cs._ps_table.cache_clear()
 
 
+def test_macos_reads_a_process_environment_once_until_the_process_changes(tmp_path, monkeypatch):
+    """The environment of a running process cannot change: one `ps eww`, kept between refreshes, until exec or exit."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cs, "HAS_PROC", False)
+    monkeypatch.setattr(cs, "hc_get", lambda addr: {"pid": 20, "cwd": "/work"})
+    live = {"start": "Thu Dec 17 10:11:12 2026", "command": "claude --model custom", "dir": tmp_path / "one"}
+    asked = []
+
+    def run(args, **kw):
+        if args[1] != "eww":
+            return subprocess.CompletedProcess(args, 0, f" 20 1 {live['start']} {live['command']}\n")
+        asked.append(args[-1])
+        if live.get("late"):
+            raise subprocess.TimeoutExpired(args, 2)
+        return subprocess.CompletedProcess(args, 0, f"PID TT STAT TIME COMMAND\n 20 s003 S+ 0:02.03 {live['command']} "
+                                           f"HOME={tmp_path} CLAUDE_CONFIG_DIR={live['dir']} SECRET_TOKEN=hidden")
+    monkeypatch.setattr(cs.subprocess, "run", run)
+
+    def account():
+        return (_run_status("t")["t"]["account"] or {}).get("dir")
+    assert [account(), account()] == [str(tmp_path / "one")] * 2
+    assert asked == ["20"]
+    live.update(command="claude --model other", dir=tmp_path / "two")  # exec keeps the PID and the start time
+    assert account() == str(tmp_path / "two") and len(asked) == 2
+    live.update(start="Thu Dec 17 11:11:12 2026", dir=tmp_path / "three", late=True)  # a reused PID, no answer
+    assert account() is None
+    live["late"] = False  # a missing answer is not kept
+    assert account() == str(tmp_path / "three")
+    saved = (tmp_path / "cache/director/status-cache.json").read_text()
+    assert "hidden" not in saved and "--model" not in saved
+    data = json.loads(saved)
+    assert list(data["env"]) == ["20"]
+    # A damaged or foreign entry is asked again.
+    data["env"] = {"20": {"values": 3}, "x": None}
+    (tmp_path / "cache/director/status-cache.json").write_text(json.dumps(data))
+    assert account() == str(tmp_path / "three")
+
+
 @pytest.mark.parametrize("engine, key", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
 def test_macos_ps(tmp_path, monkeypatch, engine, key):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1109,9 +1148,10 @@ def test_macos_ps(tmp_path, monkeypatch, engine, key):
     assert st["model"] == "custom" and st["account"]["dir"] == str(account)
     assert cs._proc_start(21) == time.mktime(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
     assert cs._proc_env(123, key) is None
-    environ = f"HOME={tmp_path} PATH=/bin"
+    # Another environment means another process: a running one keeps its own.
+    rows, environ = rows.replace("10:11:12", "10:11:13"), f"HOME={tmp_path} PATH=/bin"
     assert _run_status("t")["t"]["account"]["default"]
-    environ = ""
+    rows, environ = rows.replace("10:11:13", "10:11:14"), ""
     assert _run_status("t")["t"]["account"] is None
 
 

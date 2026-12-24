@@ -279,22 +279,46 @@ def _ps_table() -> dict[int, tuple[int, float, str]]:
     return rows
 
 
+ENV_KEYS = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_MODEL", "HOME")  # never keep another variable
+_environs: dict[int, dict] = {}  # this invocation's answers, including the missing ones
+_env_cache: Cache | None = None  # the batch's cache: a process keeps the environment it was launched with
+
+
 def _ps_env(pid: int, key: str) -> str | None:
     row = _ps_table().get(pid)
     if not row:
         return None
+    if pid not in _environs:
+        # exec keeps the PID and start time but changes the command, which can hold a prompt: keep its hash only.
+        stamp = [row[1], hashlib.sha256(row[2].encode("utf-8", "replace")).hexdigest()[:16]]
+        kept = _dict(_env_cache.env.get(str(pid))) if _env_cache else {}
+        values = _dict(kept.get("values")) if kept.get("stamp") == stamp else {}
+        if not values:
+            values = _ps_environ(pid, row[2])
+            if values and _env_cache:
+                _env_cache.env[str(pid)] = {"stamp": stamp, "values": values}
+                _env_cache.dirty = True
+        _environs[pid] = values
+    value = _environs[pid].get(key)
+    return value if isinstance(value, str) else None
+
+
+def _ps_environ(pid: int, command: str) -> dict[str, str | None]:
+    """The ENV_KEYS of a process: empty when known unset, None when ambiguous. {} when nothing is readable."""
     # BSD ps appends the environment after argv. Never take a command-line assignment for a live variable.
     for line in _ps("eww", "-p", str(pid)).splitlines():
         fields = line.split(None, 4)
-        if len(fields) != 5 or fields[0] != str(pid) or not fields[4].startswith(row[2] + " "):
+        if len(fields) != 5 or fields[0] != str(pid) or not fields[4].startswith(command + " "):
             continue
-        env = fields[4][len(row[2]) + 1:]
-        values = re.findall(r"(?:^| )" + key + r"=(.*?)(?= [A-Za-z_][A-Za-z_0-9]*=|$)", env)
-        if len(values) == 1:
-            return values[0]
-        if not values and re.search(r"(?:^| )HOME=/", env):
-            return ""
-    return None
+        env = fields[4][len(command) + 1:]
+        readable = re.search(r"(?:^| )HOME=/", env)
+        found = {}
+        for key in ENV_KEYS:
+            values = re.findall(r"(?:^| )" + key + r"=(.*?)(?= [A-Za-z_][A-Za-z_0-9]*=|$)", env)
+            found[key] = values[0] if len(values) == 1 else "" if not values and readable else None
+        if any(v is not None for v in found.values()):
+            return found
+    return {}
 
 
 def _proc_argv(pid: int) -> list[str]:
@@ -466,7 +490,9 @@ class Cache:
     def __init__(self) -> None:
         self.path = cache_root() / "status-cache.json"
         data = _read_json(self.path)
-        self.files: dict = data.get("files") if data.get("v") == CACHE_VERSION and isinstance(data.get("files"), dict) else {}
+        data = data if data.get("v") == CACHE_VERSION else {}
+        self.files: dict = _dict(data.get("files"))
+        self.env: dict = _dict(data.get("env"))  # {pid: {stamp, values}} (macOS), dropped with the process
         self.dirty = False
 
     def get(self, key: str) -> dict:
@@ -481,13 +507,15 @@ class Cache:
     def save(self) -> None:
         if not self.dirty:
             return
+        if self.env and _ps_table.cache_info().currsize and _ps_table():
+            self.env = {pid: entry for pid, entry in self.env.items() if pid.isdigit() and int(pid) in _ps_table()}
         files = dict(sorted(self.files.items(), key=lambda kv: _dict(kv[1]).get("used") or 0)[-CACHE_MAX_FILES:])
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             tmp = tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent, delete=False)
             try:
                 with tmp:
-                    json.dump({"v": CACHE_VERSION, "files": files}, tmp)
+                    json.dump({"v": CACHE_VERSION, "files": files, "env": self.env}, tmp)
                 os.replace(tmp.name, self.path)
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
@@ -2091,6 +2119,7 @@ def profile_of(engine: str, account: str, cache: Cache | None) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    global _env_cache
     usage = ("usage: director-status TERMINAL... | --profile ENGINE [--account DIR|default]\n"
              "       director-status defaults --engine claude|codex|agy [--account DIR|default] [--no-identity] [--json]\n"
              "       director-status models --engine claude|codex|agy [--account DIR|default] [--refresh] [--details] [--json]")
@@ -2135,6 +2164,7 @@ def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.DEBUG if os.environ.get("DIRECTOR_DEBUG") else logging.WARNING,
                         format="director-status: %(message)s")
     _ps_table.cache_clear()
+    _environs.clear()
     basic_names.cache_clear()
     out: dict = {}
     try:
@@ -2142,6 +2172,7 @@ def main(argv: list[str]) -> int:
     except Exception as exc:  # noqa: BLE001
         report_crash(exc)
         cache = None
+    _env_cache = cache
     if argv[:1] == ["--profile"]:
         # director-status --profile <engine> [--account DIR]: {"engine", "account", "limits"} (see CONTRACT.md)
         account = argv[argv.index("--account") + 1] if "--account" in argv[:-1] else ""
