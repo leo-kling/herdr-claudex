@@ -30,7 +30,7 @@ STATUSES = ("backlog", "todo", "doing", "blocked", "review", "done", "canceled")
 CLOSED = ("done", "canceled")
 REASON_KINDS = {"blocked": "blocked", "canceled": "cancel"}  # statuses that require a comment
 TICKET_KINDS = ("change", "investigation")
-TRACKED = ("assignee", "status", "dev", "priority", "estimate_min", "depends_on", "kind")
+TRACKED = ("assignee", "status", "dev", "member", "priority", "estimate_min", "depends_on", "kind")
 # Delivery order of the user's notifications, most urgent first.
 KINDS = ("now", "cancel", "pause", "blocked", "close", "resume", "reopen", "implement", "comment", "new")
 PICKUPS = ("new", "now", "reopen", "implement")
@@ -438,6 +438,10 @@ def add_ticket(data: dict, args: argparse.Namespace) -> tuple[dict, dict | None]
         "created_at": stamp, "updated_at": stamp, "history": [],
     }
     append_comment(ticket, args, stamp)
+    member = getattr(args, "member", None)
+    if member not in (None, "none"):
+        ticket["member"] = member
+        ticket["history"].append({"at": stamp, "by": args.by, "field": "member", "from": None, "to": member})
     if args.estimate_min is not None and args.estimate_min != "none":
         ticket["estimate_min"] = args.estimate_min
     if args.depends_on is not None:
@@ -537,12 +541,14 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
         if not args.title.strip():
             raise Refused("Title is required")
         args.title = args.title.strip()
+    if ticket.get("member") and getattr(args, "assignee", None) in ("lead", "user"):
+        args.member = "none"  # a teammate is a dev: the ticket is no longer theirs
     changes = []
     for field in ("title", "detail", *TRACKED):
         value = getattr(args, field, None)
         if value is None:
             continue
-        if field in ("dev", "priority", "estimate_min") and value == "none":
+        if field in ("dev", "member", "priority", "estimate_min") and value == "none":
             value = None
         previous = ticket.get(field, {"detail": "", "depends_on": [], "kind": "change"}.get(field))
         if previous == value:
@@ -641,8 +647,8 @@ def with_ids(tickets: list[dict], where: str) -> list[dict]:
     return tickets
 
 
-def summary(ticket: dict, index: TicketIndex) -> str:
-    """One line per ticket, with the dev slug only when assigned."""
+def summary(ticket: dict, index: TicketIndex, names: dict[str, str]) -> str:
+    """One line per ticket, with the teammate and the dev slug only when assigned."""
     title = " ".join(ticket["title"].splitlines())
     priority = "NOW  " if ticket.get("priority") == "now" else ""
     paused = "PAUSED  " if ticket.get("paused_at") else ""
@@ -654,7 +660,11 @@ def summary(ticket: dict, index: TicketIndex) -> str:
             owner += " (stale)"
     number = ticket.get("dev_number")
     prefix = f"Dev #{number} · " if type(number) is int and number > 0 else "dev: "
-    dev = f'  ({prefix}{ticket["dev"]})' if ticket["dev"] else ""
+    member = member_of(ticket)
+    who = [names.get(member, member)] if member else []
+    if ticket["dev"]:
+        who.append(prefix + ticket["dev"])
+    dev = f'  ({" · ".join(who)})' if who else ""
     details = [f'time in doing {ticket["spent_min"]}m']
     if ticket.get("estimate_min") is not None:
         details.insert(0, f'est {ticket["estimate_min"]}m')
@@ -671,9 +681,9 @@ def summary(ticket: dict, index: TicketIndex) -> str:
             + "  " + " · ".join(details))
 
 
-def show(ticket: dict, index: TicketIndex) -> None:
+def show(ticket: dict, index: TicketIndex, names: dict[str, str]) -> None:
     """The list entry followed by the detail, timestamps and history."""
-    print(summary(ticket, index))
+    print(summary(ticket, index, names))
     if ticket["blocks"]:
         print("blocks " + ", ".join(ticket["blocks"]))
     if ticket["detail"]:
@@ -770,6 +780,21 @@ def member_names(root: str, tickets: list[dict]) -> dict[str, str]:
         return {}
     return {m["id"]: m["name"] for m in (*team.get("retired", []), *team["members"])
             if isinstance(m.get("id"), str) and isinstance(m.get("name"), str)}
+
+
+def check_member(root: str, args: argparse.Namespace) -> None:
+    """Only the private team decides who exists. Naming a teammate hands the ticket to a dev."""
+    if args.member == "none":
+        return
+    team = read_team(args.queue.parent if args.queue else data_dir(), root)
+    member = next((m for m in (team or {"members": []})["members"] if m["id"] == args.member), None)
+    if not member:
+        raise ValueError(f"unknown teammate: {args.member} (see director-team list)")
+    if args.assignee in ("lead", "user"):
+        raise ValueError("a teammate is a dev: use --assignee dev, or --member none")
+    args.assignee = "dev"
+    if member.get("active") is False:
+        log.warning("%s gets no work for now: no dev starts as this teammate until they are active", member["name"])
 
 
 # ---------------------------------------------------------------- the user's private delivery queue
@@ -1520,7 +1545,7 @@ def result(root: str, data: dict, ticket: dict, changed: bool, event: dict | Non
     index = TicketIndex(data["tickets"], now())
     return {"id": ticket["id"], "root": root, "changed": changed, "notify": event,
             "queued": bool(event and queue), "dev": ticket.get("dev"),
-            **({"dev_number": ticket["dev_number"]} if "dev_number" in ticket else {}), **index.computed(ticket)}
+            **{k: ticket[k] for k in ("dev_number", "member") if k in ticket}, **index.computed(ticket)}
 
 
 def next_event(meta: Folder | None, root: str, args: argparse.Namespace) -> int:
@@ -1767,8 +1792,9 @@ def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> in
         if args.json:
             print(json.dumps(tickets, ensure_ascii=False))
         else:
+            names = member_names(root, tickets)
             for ticket in tickets:
-                print(summary(printable(ticket, LISTED, where), index))
+                print(summary(printable(ticket, LISTED, where), index, names))
         return 0
     ticket = index.by_id.get(args.id)
     if ticket is None:
@@ -1782,7 +1808,7 @@ def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> in
     if args.json:
         print(json.dumps(ticket, ensure_ascii=False))
     else:
-        show(printable(ticket, SHOWN, where), index)
+        show(printable(ticket, SHOWN, where), index, member_names(root, [ticket]))
     return 0
 
 
@@ -1885,6 +1911,7 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--assignee", choices=ASSIGNEES)
             p.add_argument("--status", choices=STATUSES, help="blocked and canceled require --comment")
             p.add_argument("--dev", type=slug, metavar="SLUG" if cmd == "add" else "SLUG|none")
+            p.add_argument("--member", metavar="ID|none", help="the teammate for this ticket (director-team list)")
             p.add_argument("--estimate", dest="estimate_min", type=estimate, metavar="MINUTES|none")
             p.add_argument("--depends-on", metavar="ID[,ID...]|none", help="replace or clear ticket dependencies")
         if cmd in ("add", "set", "enqueue"):
@@ -2012,6 +2039,8 @@ def main(argv: list[str]) -> int:
                     raise Refused("Dev handoff requires a guarded open Dev ticket")
                 if args.dev is not None:
                     args.dev_number = None if args.dev == "none" else live_dev_number(root, args.dev)
+            if getattr(args, "member", None) is not None:
+                check_member(root, args)
             # One lock for every writer (the lead's CLI and the view, which calls this CLI too).
             meta.lock()
             meta.sweep("tickets.json")

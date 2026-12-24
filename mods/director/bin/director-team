@@ -244,8 +244,9 @@ def computed(store: Store, members: list[dict]) -> list[dict]:
             settings = settings or dev_api(store.data).DevSettings(store.root)
             problem = settings.unusable(m["engine"], store.root)
             allowed = not problem
-            if allowed and (m.get("model") or m.get("effort")) and m["engine"] not in dev_api(store.data).FULL_ENGINES:
-                problem = f"{settings.engines[m['engine']].name} takes no model or effort. Clear them."
+            extra = dev_api(store.data).unsupported(m["engine"], m)
+            if allowed and extra:
+                problem = f"{settings.engines[m['engine']].name} takes no {extra}. Clear it."
         rows.append({**m, "allowed": allowed, "problem": problem or None})
     return rows
 
@@ -281,8 +282,9 @@ def check_engine(store: Store, member: dict) -> None:
     settings = dev.DevSettings(store.root)
     if member["engine"] not in settings.engines:
         raise Invalid(f"Unknown agent: {member['engine']}. See director-dev engines.")
-    if (member["model"] or member["effort"]) and member["engine"] not in dev.FULL_ENGINES:
-        raise Invalid(f"{settings.engines[member['engine']].name} takes no model or effort.")
+    extra = dev.unsupported(member["engine"], member)
+    if extra:
+        raise Invalid(f"{settings.engines[member['engine']].name} takes no {extra}.")
 
 
 def given(args: argparse.Namespace, data: Path) -> dict:

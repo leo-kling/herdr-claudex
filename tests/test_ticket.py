@@ -5,6 +5,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import signal
 import subprocess
 import sys
@@ -2143,3 +2144,81 @@ def test_lead_decision_validation_and_concurrent_revert(tmp_path):
                             cwd=tmp_path, capture_output=True) for _ in range(2)]
         assert sorted(job.result().returncode for job in jobs) == [0, 4]
     assert len(json.loads(ticket(tmp_path, "list", "--json"))) == 2
+
+
+# ---------------------------------------------------------------- teammates
+
+
+@pytest.fixture
+def team(tmp_path):
+    def cli(*args):
+        return json.loads(subprocess.run([CLI.with_name("director-team"), "--root", tmp_path, "--json", *args],
+                                         capture_output=True, text=True, check=True).stdout)
+    cli("add", "Mia", "--role", "Frontend")
+    cli("add", "Sam", "--role", "Tester")
+    return cli
+
+
+def stored(tmp_path):
+    return json.loads((tmp_path / FILE).read_text())["tickets"]
+
+
+def test_member_is_checked_and_implies_dev(tmp_path, team):
+    assert ticket(tmp_path, "add", "Menu", "--member", "mia") == "T-1\n"
+    ticket(tmp_path, "add", "Orders")
+    ticket(tmp_path, "set", "T-2", "--member", "sam", "--dev", "orders")
+    first, second = stored(tmp_path)
+    assert (first["member"], first["assignee"]) == ("mia", "dev")
+    assert [(h["field"], h["from"], h["to"]) for h in first["history"]] == [("member", None, "mia")]
+    assert (second["member"], second["assignee"]) == ("sam", "dev")
+    assert [h["field"] for h in second["history"]] == ["assignee", "dev", "member"]
+    before = (tmp_path / FILE).read_bytes()
+    for value in ("eve", "Mia", "../mia", ""):
+        ticket(tmp_path, "set", "T-1", "--member", value, exit_code=1)
+        ticket(tmp_path, "add", "x", "--member", value, exit_code=1)
+    ticket(tmp_path, "set", "T-1", "--member", "sam", "--assignee", "lead", exit_code=1)
+    assert (tmp_path / FILE).read_bytes() == before
+
+
+@pytest.mark.parametrize("args", [("--assignee", "lead"), ("--assignee", "user", "--by", "user"), ("--member", "none")])
+def test_member_is_cleared(tmp_path, team, args):
+    ticket(tmp_path, "add", "Menu", "--member", "mia")
+    ticket(tmp_path, "set", "T-1", *args)
+    item = stored(tmp_path)[0]
+    assert item["member"] is None
+    assert ("member", "mia", None) in [(h["field"], h["from"], h["to"]) for h in item["history"]]
+
+
+def test_member_change_keeps_progress(tmp_path, team):
+    ticket(tmp_path, "add", "Menu", "--member", "mia", "--status", "doing")
+    ticket(tmp_path, "progress", "40", "--ticket", "T-1")
+    ticket(tmp_path, "set", "T-1", "--member", "sam")
+    assert stored(tmp_path)[0]["progress"] == 40
+
+
+def test_member_in_text_and_json(tmp_path, team):
+    ticket(tmp_path, "add", "Menu", "--member", "mia", "--dev", "menu")
+    ticket(tmp_path, "add", "Later", "--member", "sam")
+    path = tmp_path / FILE
+    data = json.loads(path.read_text())
+    data["tickets"][0]["dev_number"] = 2
+    data["tickets"] += [dict(data["tickets"][0], id=f"T-{i}", member=m) for i, m in ((3, "eve"), (4, "\x1b[1m"), (5, ["mia"]))]
+    data["next"] = 6
+    path.write_text(json.dumps(data))
+    Path(shutil.which("hc")).write_text("#!/bin/sh\necho '{\"terminals\": []}'\n")  # no live dev: sam can go
+    team("rm", "sam")
+    text = ticket(tmp_path, "list")
+    assert [re.search(r"\((.*?)\)", line)[1] for line in text.splitlines()] == [
+        "Mia · Dev #2 · menu", "Sam", "eve · Dev #2 · menu", "Dev #2 · menu", "Dev #2 · menu"]
+    assert "(Mia · Dev #2 · menu)" in ticket(tmp_path, "show", "T-1")
+    assert json.loads(ticket(tmp_path, "show", "T-1", "--json"))["member"] == "mia"
+    assert json.loads(ticket(tmp_path, "board"))["tickets"][0]["member"] == "mia"
+    assert json.loads(ticket(tmp_path, "set", "T-1", "--detail", "x", "--json"))["member"] == "mia"
+
+
+def test_view_checks_the_team_beside_its_queue(tmp_path, team, tmp_path_factory):
+    queue = tmp_path_factory.mktemp("elsewhere") / "ticket-queue.json"
+    ticket(tmp_path, "add", "Menu", "--by", "user", "--member", "mia", "--queue", queue, exit_code=1)
+    home = Path(os.environ["HERDR_APP_HOME"]) / "data/director/ticket-queue.json"
+    ticket(tmp_path, "add", "Menu", "--by", "user", "--member", "mia", "--queue", home)
+    assert stored(tmp_path)[0]["history"][0]["by"] == "user"

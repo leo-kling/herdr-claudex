@@ -7,7 +7,7 @@ lead talks to it with `hc send` / `hc keys` and follows its agent status (`hc ge
 is the source of truth for settings, commands and labels.
 
     director-dev start <name> --cwd DIR [--task T] [--engine KEY] [--model M] [--effort E]
-                      [--mode yolo|safe|auto] [--account DIR|default] [--dry-run]
+                      [--mode yolo|safe|auto] [--account DIR|default] [--as ID|none] [--dry-run]
     director-dev ask   <name> --file PROMPT.md [--if-clean BASE_OID] [--expect OUT] [--log LOG] [--timeout S]
     director-dev run   <name> --cwd DIR --file PROMPT.md [start options] [--expect OUT] [--log LOG]
                       [--timeout S] [--keep]
@@ -48,6 +48,12 @@ start and run exit 2 for disallowed engines, accounts or unsupported options, in
 New launches exit 75 when all dev slots are taken. Retry when a dev exits.
 start --dry-run defaults to the current directory when --cwd is omitted. It previews Dev #1 without querying hc
 (when Spread load has a choice to make, hc is read to count the live devs).
+
+Teammates (director-team): --as ID (or the exact name) runs the dev as that teammate. Without it, the open dev ticket
+for the slug may name one (`director-ticket set T-n --member ID`); --as none ignores it and clears it there. Their agent,
+model and effort sit between the flags and Settings, which keep every permission. An unknown or inactive teammate,
+an agent Settings does not allow or a different --engine exits 2. A teammate runs one dev at a time: another slug
+exits 75. Their role is written to .director/runs/<slug>/role.md and read before the first brief of the launch.
 
 Spread load (on unless dev.spread_load is false, per project only) picks the engine of a new dev when --engine, --model,
 --effort and --account are all absent: the allowed, installed full-support engines and the default, the lowest
@@ -123,7 +129,7 @@ All modes trust the new dev's --cwd. Interactive Claude Code can remember this d
 brings its own --settings) is answered the same way. Only yolo answers the Bypass Permissions warning.
 
 Labels (read by the mod): director.role=dev, director.number, director.engine, director.task, director.slug, director.lead (the lead's
-$HC_TERMINAL_ID, omitted when unset), director.project. Terminal name: dr-<name>, at most 32 chars of [a-z0-9-_].
+$HC_TERMINAL_ID, omitted when unset), director.project, director.member (the teammate's id, if any). Terminal name: dr-<name>, at most 32 chars of [a-z0-9-_].
 """
 from __future__ import annotations
 
@@ -325,6 +331,17 @@ class Engine:
 
 def _text(value: object) -> str:
     return value if isinstance(value, str) and value.strip() and "\0" not in value else ""
+
+
+def supports(key: str) -> dict[str, bool]:
+    """What an engine accepts from Settings, flags and teammates. The one place that knows."""
+    full = key in FULL_ENGINES
+    return {"model": full, "effort": full, "account": key in ACCOUNT_ENV}
+
+
+def unsupported(key: str, values: dict) -> str:
+    """The chosen model or effort this engine cannot take, in words, or ''."""
+    return " or ".join(k for k in ("model", "effort") if values.get(k) and not supports(key)[k])
 
 
 def engine_catalog(cfg: dict) -> dict[str, Engine]:
@@ -627,7 +644,9 @@ class DevSettings:
         agent = entry if isinstance(entry, dict) else None
         if not listing:
             self.check_engine(key)
-        if key not in FULL_ENGINES and any(v is not None for v in (model, effort, account)):
+        can = supports(key)
+        if ((model is not None and not can["model"]) or (effort is not None and not can["effort"])
+                or (account is not None and key not in FULL_ENGINES)):
             raise EngineMismatch(f"director-dev: basic engine {key} does not support --model, --effort or --account")
         mode = mode or (agent or {}).get("mode", dev.get("mode", "yolo"))
         if mode not in MODES and not listing:
@@ -1117,6 +1136,8 @@ class DevTerminal:
     fresh: bool = False
     number: int | None = None
     investigation: str | None = None
+    member: str = ""  # the teammate this launch runs as
+    briefed: bool = False  # their role was already sent
 
     def display(self) -> str:
         return f"(Dev #{self.number} · {self.name})" if self.number else self.name
@@ -1140,6 +1161,8 @@ class DevTerminal:
         self.address = address
         self.instance = labels.get("director.instance", "")
         self.number = dev_number(labels)
+        self.member = labels.get("director.member") or ""
+        self.briefed = bool(labels.get("director.role-sent"))
         return info if include_dead or info["state"] == "live" else None
 
     def poll(self, include_dead: bool = False) -> dict | None:
@@ -1491,7 +1514,8 @@ def feed_exec(engine: str, argv: list[str]) -> None:
         sys.exit(127)
 
 
-def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance: str = "", number: int = 1) -> list[str]:
+def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance: str = "", number: int = 1,
+             member: str = "") -> list[str]:
     """The `hc run` arguments that start the dev."""
     argv = build_argv(spec)
     # Keep one check for the actual launch, including overrides that Settings won't know about.
@@ -1522,6 +1546,7 @@ def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance:
     return ["run", "--bg", "--no-parent", "--name", term_name(name), *labels_for(spec, task or name, root),
             "--label", f"director.slug={name}", "--label", f"director.number={number}",
             "--label", f"director.launch={launch_id}",
+            *(["--label", f"director.member={member}"] if member else []),
             *(["--label", f"director.wrapper={check}:{program}"] if wrapper else []),
             *(["--label", f"director.instance={instance}"] if instance else []), "--cwd", cwd, "--", *launch, *argv]
 
@@ -1631,7 +1656,7 @@ def list_engines(root: str, cwd: str = "") -> list[dict]:
         rows.append({"key": key, "name": entry.name, "installed": spec.installed,
                      "allowed": key in settings.allowed, "default": key == settings.default,
                      "support": "full" if key in FULL_ENGINES else "basic", "command": command,
-                     "yolo_flags": YOLO_FLAGS.get(key, []), **review,
+                     "yolo_flags": YOLO_FLAGS.get(key, []), "supports": supports(key), **review,
                      "settings": {"model": spec.model, "effort": spec.effort, "mode": spec.mode,
                                   "account": spec.account, "command": shlex.join(command)}})
     return rows
@@ -1733,7 +1758,121 @@ def assigned_tickets(dev: DevTerminal) -> list[dict]:
 
 
 class DevSlotsFull(RuntimeError):
-    """The project's running devs occupy all available slots."""
+    """The project's running devs occupy all available slots, or the teammate already has a dev."""
+
+
+# ---------------------------------------------------------------- teammates
+
+
+class TeammateMismatch(ValueError):
+    """The requested teammate cannot run this dev."""
+
+
+@dataclass
+class Teammate:
+    """Who a launch runs as. Without an id, a generic dev."""
+    id: str = ""
+    name: str = ""
+    engine: str = ""
+    model: str = ""
+    effort: str = ""
+    explicit: bool = False  # chosen for this launch, by --as or a ticket: store it on the tickets
+
+    def options(self, engine: str, model: str | None, effort: str | None) -> tuple[str, str | None, str | None]:
+        """Flags win over the teammate's choice, which wins over Settings. Permissions are checked later, as ever."""
+        if self.engine and engine and canon(engine) != self.engine:
+            raise TeammateMismatch(f"{self.name} runs on {self.engine}, not {canon(engine)}. Omit --engine or use --as none.")
+        return (engine or self.engine, self.model or None if model is None else model,
+                self.effort or None if effort is None else effort)
+
+    def recheck(self, root: str) -> None:
+        """Under number_lock: the team may have changed since the choice, e.g. while usage was looked up."""
+        now = teammate_from(find_member(root, self.id), self.id)
+        if (now.engine, now.model, now.effort) != (self.engine, self.model, self.effort):
+            raise TeammateMismatch(f"{self.name} changed during the launch. Start again.")
+
+
+def find_member(root: str, wanted: str, *, by_name: bool = False) -> dict | None:
+    """By id, else, for what a person typed, by exact name without case."""
+    team = ticket_api().read_team(SETTINGS_DIR, root)
+    members = team["members"] if team else []
+    found = next((m for m in members if m["id"] == wanted), None)
+    if found or not by_name:
+        return found
+    from unicodedata import normalize  # an accent can be typed as one character or two
+    name = normalize("NFC", wanted).casefold()
+    return next((m for m in members if normalize("NFC", m["name"]).casefold() == name), None)
+
+
+def teammate_from(member: dict | None, wanted: str) -> Teammate:
+    if not member:
+        raise TeammateMismatch(f"Unknown teammate: {wanted}. See director-team list.")
+    if member.get("active") is False:
+        raise TeammateMismatch(f"{member['name']} gets no work for now (see director-team list). "
+                               "Choose another teammate or --as none.")
+    engine = canon(member.get("engine") or "")
+    return Teammate(member["id"], member["name"], engine, member.get("model") or "", member.get("effort") or "", True)
+
+
+def pick_teammate(root: str, slug: str, wanted: str) -> Teammate:
+    """--as, else the open dev ticket's teammate. An id the private team does not hold brings nothing along."""
+    if wanted == "none":
+        return Teammate(explicit=True)
+    if wanted:
+        return teammate_from(find_member(root, wanted, by_name=True), wanted)
+    api = ticket_api()
+    try:
+        named = [(t["id"], api.member_of(t)) for t in ticket_rows(root)
+                 if t.get("dev") == slug and t.get("assignee") == "dev" and api.member_of(t)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return Teammate()  # check_dispatch reports unreadable tickets
+    found = {}
+    for ticket_id, member_id in named:
+        try:
+            member = find_member(root, member_id)
+        except (OSError, ValueError) as exc:
+            log.warning("%s: teammate %s ignored, cannot read the team: %s", ticket_id, member_id, exc)
+            continue
+        if member:
+            found.setdefault(member_id, (ticket_id, member))
+        else:
+            log.warning("%s names the teammate %s, who is not in this project's team: ignored", ticket_id, member_id)
+    if len(found) > 1:
+        raise TeammateMismatch(f"Tickets for {slug} name different teammates "
+                               f"({', '.join(f'{t} {m}' for m, (t, _) in found.items())}). Choose one with --as.")
+    for member_id, (_, member) in found.items():
+        return teammate_from(member, member_id)
+    return Teammate()
+
+
+def teammate_name(root: str, member_id: str) -> str:
+    return ticket_api().member_names(root, [{"member": member_id}]).get(member_id, member_id)
+
+
+def write_role(dev: DevTerminal) -> Path | None:
+    """The private role as a file the dev can read. Whatever the checkout holds under that name is replaced."""
+    member = find_member(dev.root, dev.member)
+    if not member:
+        log.warning("%s: teammate %s is no longer in the team, no role sent", dev.display(), dev.member)
+        return None
+    team = runpy.run_path(str(Path(__file__).resolve().with_name("director-team")))
+    path = Path(dev.root) / ".director" / "runs" / dev.name / "role.md"
+    with output_file(str(path)) as (parent, name, _):
+        folder = ticket_api().Folder(os.dup(parent))
+        try:
+            folder.write(name, team["role_text"](member))
+        finally:
+            folder.close()
+    return path
+
+
+def mark_briefed(dev: DevTerminal) -> None:
+    """Later briefs of this launch skip the role. Without the mark they only point to it again."""
+    try:
+        hc_call("label", dev.address, "director.role-sent=yes")
+        dev.briefed = True
+    except (OSError, RuntimeError) as exc:
+        log.debug("cannot mark the role as sent: %s", exc)
 
 
 def away_parser(sub) -> None:
@@ -2271,22 +2410,32 @@ def spread_spec(name: str, cwd: str, root: str, mode: str, options: dict[str, Sp
 
 
 def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate: str = "",
-               devs: list[dict] | None = None) -> tuple[DevTerminal, dict]:
+               devs: list[dict] | None = None, choice: Teammate | None = None) -> tuple[DevTerminal, dict]:
     """Called under number_lock. Verify the launch before publishing its number on tickets.
 
     devs, when given, are the live devs of every project, read under this lock."""
+    choice = choice or Teammate()
     dev = DevTerminal(name, root)
     old = dev.lookup(include_dead=True)
     peers = list_devs(root) if devs is None else [d for d in devs if d["labels"]["director.project"] == root]
     reuse = old and old.get("state") == "live"
     items = check_dispatch(dev, mandate, None if reuse else len(peers))
+    if choice.id:
+        choice.recheck(root)
+        busy = next((p["labels"]["director.slug"] for p in peers if p["labels"].get("director.member") == choice.id
+                     and p["labels"]["director.slug"] != name), None)
+        if busy:
+            raise DevSlotsFull(f"{choice.name} is busy on {busy}")
     if not reuse:
         check_dev_slots(root, len(peers))
     number = choose_number(dev, peers, items)
     instance = secrets.token_hex(16)
-    args = run_args(name, cwd, spec, task, root, instance, number)
+    args = run_args(name, cwd, spec, task, root, instance, number, choice.id)
     launch = next(a.partition("=")[2] for a in args if a.startswith("director.launch="))
     if reuse:
+        if dev.member != choice.id:
+            raise RuntimeError(f"{dev.display()} is already running {'as ' + dev.member if dev.member else 'without a teammate'}: "
+                               f"keep it with --as {dev.member or 'none'}, or stop it first")
         if (old["labels"].get("director.engine") != spec.engine or old["labels"].get("director.launch") != launch
                 or old.get("cwd") != cwd):
             raise RuntimeError(f"{dev.display()}: incompatible launch settings, refusing to reuse it")
@@ -2320,20 +2469,25 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
             raise StartupGone(term_name(name), dev, spec)
         if dev.number != number:
             raise RuntimeError(f"{term_name(name)}: dev number mismatch after launch")
-    handoff_tickets(dev, items, number)
+    handoff_tickets(dev, items, number, choice)
     return dev, info
 
 
 def start(name: str, cwd: str, task: str = "", effort: str | None = None, model: str | None = None,
           engine: str = "", mode: str = "", dry_run: bool = False, account: str | None = None,
-          mandate: str = "") -> DevTerminal | str:
+          mandate: str = "", teammate: str = "") -> DevTerminal | str:
     """Return a verified terminal, or a redacted command preview for --dry-run."""
     cwd = str(Path(cwd).resolve())
     root = project_root(cwd)
+    choice = pick_teammate(root, name, teammate)
+    engine, model, effort = choice.options(engine, model, effort)
     # A model, effort or account belongs to one engine: they keep the default.
     options = spread_options(root, cwd, mode) if not engine and (model, effort, account) == (None, None, None) else {}
     # With no usable option, resolving the default reports why.
-    spec = None if options else resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
+    try:
+        spec = None if options else resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
+    except EngineMismatch as exc:
+        raise EngineMismatch(f"{choice.name}: {exc}" if choice.id else str(exc)) from exc
     if dry_run:
         assigned_tickets(DevTerminal(name, root))
         if options:
@@ -2342,13 +2496,13 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
             except (RuntimeError, OSError, subprocess.SubprocessError):
                 devs = []  # a preview outside Herdr still works
             spec = spread_spec(name, cwd, root, mode, options, devs)
-        return preview(run_args(name, cwd, spec, task, root))
+        return preview(run_args(name, cwd, spec, task, root, member=choice.id))
     with number_lock(root):
         # Picked under the slot lock, so the next start counts this dev. All projects share a plan.
         devs = list_devs() if options else None
         if options:
             spec = spread_spec(name, cwd, root, mode, options, devs)
-        dev, info = launch_dev(name, cwd, task, root, spec, mandate, devs)
+        dev, info = launch_dev(name, cwd, task, root, spec, mandate, devs, choice)
     label_project(root)
     term = dev.display()
     if not dev.fresh:
@@ -2466,13 +2620,16 @@ def update_bound_ticket(dev: DevTerminal, item: dict, *changes: str) -> None:
         log.warning("cannot update %s: %s", ticket_id, getattr(exc, "stderr", None) or exc)
 
 
-def handoff_tickets(dev: DevTerminal, items: list[dict], number: int | None = None) -> None:
+def handoff_tickets(dev: DevTerminal, items: list[dict], number: int | None = None,
+                    choice: Teammate | None = None) -> None:
     """Publish a verified launch number or a successfully delivered turn."""
     for item in items:
         changes = []
         if number is not None:
             if type(item.get("dev_number")) is not int or item["dev_number"] != number:
                 changes.extend(["--dev-number", str(number)])
+            if choice and choice.explicit and (item.get("member") or "") != choice.id:
+                changes.extend(["--member", choice.id or "none"])
         elif item.get("status") == "review" and not item.get("waiting_on"):
             changes.extend(["--status", "doing", "--if-ready"])
         new_round = dev.fresh if number is not None else item.get("status") == "doing"
@@ -2558,7 +2715,7 @@ def finish_turn(dev: DevTerminal, code: int, expect: str, *, missing_at_start: b
 
 
 def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: str, timeout: float,
-              mandate: str, keys: list[str] | None = None) -> int:
+              mandate: str, keys: list[str] | None = None, *, role: bool = False) -> int:
     """Use the last pre-send snapshot only after hc confirms delivery."""
     items = []
 
@@ -2574,6 +2731,8 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
             send_line(dev.address, text, force=state(info) in STUCK, seen=info, check=check)
 
     def finish():
+        if role:
+            mark_briefed(dev)
         handoff_tickets(dev, items)
         code = await_turn(dev, info.get("turn") or 0, timeout, log_path, before=state(info))
         return finish_turn(dev, code, expect)
@@ -2617,7 +2776,10 @@ def ask(name: str, prompt_file: str, expect: str = "", log_path: str = "", timeo
 
     text = (f"Read the file {prompt} and follow it exactly: it is your complete brief "
             "(ignore its first line if it is an HTML comment).")
-    return send_turn(dev, info, text, expect, log_path, timeout, mandate)
+    role = write_role(dev) if dev.member and not dev.briefed else None
+    if role:
+        text = f"Read the file {role} first: it is your role in this team. Then r{text[1:]}"
+    return send_turn(dev, info, text, expect, log_path, timeout, mandate, role=bool(role))
 
 
 def wait(name: str, expect: str = "", log_path: str = "", timeout: float = 3600) -> int:
@@ -2922,6 +3084,8 @@ def ls_lines(devs: list[dict], here: str, show_all: bool) -> list[str]:
             continue
         number = dev_number(labels)
         display = f"Dev #{number}" if number else "-"
+        if labels.get("director.member"):
+            display = f"{teammate_name(labels.get('director.project') or here, labels['director.member'])} · {display}"
         rows.append(f"{t.get('name')}\t{t.get('address')}\t{state(t)}\t{labels.get('director.engine') or '-'}"
                     f"\t{labels.get('director.task', '')}\t{t.get('cwd', '')}\t{display}")
     return rows
@@ -2946,6 +3110,8 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--mode", choices=MODES, default="")
             p.add_argument("--account",
                            help="a config folder for CLAUDE_CONFIG_DIR / CODEX_HOME, or 'default'")
+            p.add_argument("--as", dest="teammate", default="", metavar="ID|none",
+                           help="run as this teammate (see director-team list), none ignores the ticket's")
             p.add_argument("--dry-run", action="store_true", help="preview hc run with redacted environment values, start nothing")
         if cmd in {"ask", "run"}:
             p.add_argument("--file", required=True)
@@ -3045,7 +3211,8 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                     return 1
                 target = DevTerminal(a.name, project_root(a.cwd))
                 validate_outputs(a.file, investigation_expect(target, a.expect, open_tickets(target)), a.log)
-            dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.mode, a.dry_run, a.account, a.mandate)
+            dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.mode, a.dry_run, a.account, a.mandate,
+                        a.teammate)
             if isinstance(dev, str) or a.cmd == "start":
                 print(dev if isinstance(dev, str) else term_name(a.name))
                 return 0
@@ -3121,7 +3288,7 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
     except DevSlotsFull as exc:
         log.error("%s", exc)
         return 75
-    except (AccountMismatch, EngineMismatch, AssignmentMismatch) as exc:
+    except (AccountMismatch, EngineMismatch, AssignmentMismatch, TeammateMismatch) as exc:
         log.error("%s", exc)
         return 2
     except (StartupBlocked, StartupGone, TimeoutError) as exc:
