@@ -3312,8 +3312,9 @@ def test_ticket_rows_match_the_cli_list(tmp_path):
     store = bound_tickets(
         tmp_path, {}, dict(priority="now", dev="y", kind="investigation"), dict(status="review", depends_on=["T-1", "T-4"]),
         dict(status="done"), dict(status="canceled"), dict(status="backlog", assignee="user", paused_at="2026-12-20T10:00:00Z"),
-        dict(title="Été ✓", activity={"phase": "fixing", "at": "2026-12-20T10:00:00Z"}, progress=40))
+        dict(title="Été ✓", activity={"phase": "fixing", "at": "2026-12-20T10:00:00Z"}, progress=40), dict(dev="z"))
     data = json.loads(store.read_text())
+    del data["tickets"][-1]["status"]  # a hand edit
     decision = {"id": "D-1", "revision": 1, "kind": "user_choice", "status": "deferred", "defer_until": "2026-01-02",
                 "wait": True, "linked_tickets": ["T-1", "T-2"], "question": "Which?", "why": "Both work",
                 "options": [{"label": "a", "cost": "low"}, {"label": "b", "cost": "high"}], "recommended": "a"}
@@ -3325,8 +3326,25 @@ def test_ticket_rows_match_the_cli_list(tmp_path):
     # Time spent is counted to the minute from now: it can tick between the two reads.
     for a, b in zip(rows, listed):
         assert abs(a.pop("spent_min") - b.pop("spent_min")) <= 1
-    assert rows == listed and [t["id"] for t in rows] == ["T-2", "T-1", "T-3", "T-6", "T-7"]
+    assert rows == listed and [t["id"] for t in rows] == ["T-2", "T-1", "T-3", "T-6", "T-7", "T-8"]
     assert rows[0]["waiting_on"] == ["D-1"] and rows[1]["decisions"][0]["status"] == "open"  # its deferral is over
+    del data["tickets"][-1]["id"]
+    store.write_text(json.dumps(data))
+    with pytest.raises(subprocess.CalledProcessError) as listed:
+        cd.ticket(str(tmp_path), "list", "--json", "--with-revision")
+    with pytest.raises(ValueError, match="a ticket has no ID in .*tickets.json: fix the file by hand") as read:
+        cd.ticket_rows(str(tmp_path))
+    assert str(read.value) in listed.value.stderr
+
+
+def test_owner_check_survives_another_ticket_without_a_status(fake, tmp_path, caplog):
+    store = bound_tickets(tmp_path, {"assignee": "user"}, dict(dev="y"))
+    data = json.loads(store.read_text())
+    del data["tickets"][1]["status"]
+    store.write_text(json.dumps(data))
+    hc = fake([("idle", 1), ("working", 1), ("idle", 2)])
+    assert cd.main(["ask", "x", "--file", _brief(tmp_path)]) == 2
+    assert "T-1 is assigned to user" in caplog.text and not hc.sent("send")
 
 
 def test_owner_check_starts_no_ticket_process(fake, tmp_path, monkeypatch, caplog):

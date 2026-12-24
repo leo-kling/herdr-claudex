@@ -1677,19 +1677,20 @@ def ticket(root: str, *args: str) -> str:
 def ticket_rows(root: str) -> list[dict]:
     """The rows of `director-ticket list --json --with-revision`, without starting it: these reads guard each dispatch."""
     api = ticket_api()
+    where = f"{root}/.director/tickets.json"
     meta = api.Folder.metadata(Path(root), create=False)
     if not meta:
         return []
     try:
-        tickets = api.parse_tickets(meta.read("tickets.json"), f"{root}/.director/tickets.json")["tickets"]
+        tickets = api.parse_tickets(meta.read("tickets.json"), where)["tickets"]
     finally:
         meta.close()
     for item in tickets:
         item["revision"] = api.ticket_revision(item)  # the stored record, before the computed fields
         if "decisions" in item:
             item["decisions"] = [api.current_decision(d) for d in item["decisions"]]
-    index = api.TicketIndex(tickets, api.now())
-    rows = sorted((t for t in tickets if t["status"] not in api.CLOSED), key=lambda t: t.get("priority") != "now")
+    index = api.TicketIndex(api.with_ids(tickets, where), api.now())
+    rows = sorted((t for t in tickets if t.get("status") not in api.CLOSED), key=lambda t: t.get("priority") != "now")
     for item in rows:
         item.setdefault("kind", "change")
         item.update(index.computed(item))
