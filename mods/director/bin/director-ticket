@@ -40,7 +40,8 @@ INTEGRATION_LEVELS = ("ask", "merge", "push", "auto")
 LEAD_DECISIONS = ("decided_by_lead", "reverted")
 OUTCOMES = ("interrupted", "not-working", "not-running", "unverified", "failed")
 DONE_SHOWN = 100  # closed tickets the view's board carries, most recently updated first
-# The user's work and requests. A power cut must leave the old file or the new one, never an empty one.
+# The user's work and requests, synced before they replace the old file so that a power cut is less likely to leave an
+# empty one. No guarantee on macOS: fsync does not flush the drive's own cache there (F_FULLFSYNC would).
 DURABLE = ("tickets.json", "ticket-queue.json")
 LEARNED_HEAD = "# What Director learned\n\n"
 
