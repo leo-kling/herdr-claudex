@@ -5806,14 +5806,21 @@ test("a restart never interrupts the lead before its session is known", async ()
   for (let [name, answers, want] of [
     ["on time", [known], "resume"],
     ["late once, then known", [late, known], "resume"],
-    ["incomplete once, then known", [{ engine: "claude", session_id: null, account: null }, { ...known, engine: null }, known], "resume"],
+    ["incomplete once, then known", [{ engine: "claude", session_id: null, account: null, late: true }, { ...known, engine: null }, known], "resume"],
     ["always late", [late], "kept"],
     ["always failing", [() => ({ code: 1, stdout: "" })], "kept"],
+    ["account always unknown because of late lookups", [{ ...known, account: null, late: true }], "kept"],
+    ["engine always unknown", [{ ...known, engine: null }], "kept"],
+    // Some wrappers and Codex on Linux never show their account: the answer is final, not slow.
+    ["account that cannot be read", [{ ...known, account: null }], "lost"],
+    ["neither account nor session", [{ ...known, account: null, session_id: null }], "lost"],
     ["another account", [{ ...known, account: { dir: "/elsewhere" } }], "fresh"],
     ["no session yet", [{ ...known, session_id: null }], "fresh"],
     ["session unknown because of a late lookup, then known", [{ ...known, session_id: null, late: true }, known], "resume"],
   ]) {
-    const h = host(), { view, pane } = await h.main(), exec = h.exec;
+    const h = host();
+    h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
+    const { view, pane } = await h.main(), exec = h.exec;
     let asked = 0;
     h.exec = (cmd, args) => {
       if (cmd === "test" && args[1] === "-ef") return { code: args[0] === args[2] ? 0 : 1 };
@@ -5838,7 +5845,10 @@ test("a restart never interrupts the lead before its session is known", async ()
     }
     assert.deepEqual(h.keys.map((k) => k[0]), ["keys", "send"], name);
     const sent = h.files[h.keys.at(-1)[2].match(/source (\/tmp\/director\.\w+\/lead)/)[1]];
-    assert.equal(/session-1/.test(sent), want !== "fresh", name);
+    assert.equal(/session-1/.test(sent), !["fresh", "lost"].includes(want), name);
+    assert.equal(view.notice, want === "lost"
+      ? "The lead restarted on a new session. Its previous conversation could not be resumed because its account could not be read." : null, name);
+    if (want === "lost") assert.equal(asked, 1, "a final answer is not asked again");
   }
 });
 

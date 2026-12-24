@@ -835,8 +835,10 @@ keeps the pick (`account`), the mod and `director-dev` apply it.
 - **Resume**. Before stopping the lead, read its live `director-status`. Resume only with a known session ID
   when the running engine and resolved `account.dir` match the selected engine and effective config folder.
   If there is no session yet, either changed, or the resume command fails, start a new session with the lead prompt.
-  When the status is late, fails or lacks the engine or account, ask up to three times (5 s each). Without an answer,
-  cancel the restart with a notice and never interrupt the lead.
+  When the status fails, lacks the engine, or has `late: true` without the account or session, ask up to three times
+  (5 s each). Without an answer, cancel the restart with a notice and never interrupt the lead.
+  An answer with the engine, no account and no `late` is final: start a new session, and say in the bar that the
+  previous conversation could not be resumed.
 - **Dev engines and accounts**. `director-dev start` and `run` apply the same rules on `--dry-run`.
   On the lead engine (default or additional), devs use the effective lead folder. With multiple accounts
   off, Settings shows a read-only **Same as lead · <label>** and ignores saved dev accounts without
@@ -1683,7 +1685,7 @@ rollout is read only from where it stopped. Earlier releases can read the file a
 - Optional `late: true` marks a status whose terminal or process lookup did not answer in time. Its `null`
   fields can be known at the next refresh. Without it they are unknown. Terminals are looked up eight at a time.
   Until then the mod shows the last known value of each such field, for the same engine and session, and a
-  restart asks again before it gives up on the session.
+  restart asks again when the account or session is missing. Without `late`, a missing account only disables resume.
 - Optional `dropped_args` names a launcher when a recognizable running engine lacks the argument
   recorded at launch. The check uses the outermost engine CLI in the terminal process tree. A lead
   also needs a live registration for that terminal and launcher. Unreadable or unrecognized processes,

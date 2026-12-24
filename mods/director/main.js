@@ -3188,11 +3188,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     } catch { return null; }
   }
   // The session to resume, null to start fresh (another account, no session yet), false when the answer never came.
+  // undefined also starts fresh: some wrappers and Codex on Linux never show their account, however often it is asked.
   async leadSession(terminal, roles, waiting = () => true) {
     for (let attempt = 0; attempt < 3 && waiting(); attempt++) {
       const st = await this.leadStatus(terminal, 5000);
-      // Under load the answer can also come without its engine, account or session.
-      if (st === null || (st && (!st.engine || !st.account?.dir || (st.late && !st.session_id)))) continue;
+      // A late answer can lack its account or session for now. Without the mark, what it lacks is final.
+      if (st === null || (st && (!st.engine || (st.late && !(st.account?.dir && st.session_id))))) continue;
+      if (st?.engine === roles.lead.engine && !st.account?.dir) return;
       try { return await this.matchingSession(st, roles.lead.engine); } catch {}
     }
     return false;
@@ -3317,6 +3319,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
             }
             if (!this.restartPending) this.notice = null;
             await this.launchLead(target, resume, cx);
+            if (resume === undefined) this.notice ??= "The lead restarted on a new session. Its previous conversation could not be resumed because its account could not be read.";
             return;
           }
           await cx.sleep(75);
