@@ -1445,8 +1445,8 @@ a decision. Its revision starts at 1 and increases on every change.
   project files) and never delivers it.
   The view checks every 2 s but runs this command only when something may have changed. `readBoard`
   (tickets.js) compares the text of `tickets.json`, the delivery queue, `state.json` and the project's
-  event queue, and shares one result between views that ask for the same root and options. The read belongs
-  to no view, so closing the first one that asked does not leave the others waiting. It runs the
+  event queue, and shares one result between views that ask for the same root and options. If the
+  view that started the read closes first, the next one to ask or to wait starts it again. It runs the
   command after any write by the app's ticket commands, at each completed minute of a running `doing`
   ticket, at local midnight if a decision is deferred, and at least every 30 s. If a file cannot be read or
   parsed, or `tickets.json` exceeds the host's 1 MiB read limit, it runs the command at every check. A project without

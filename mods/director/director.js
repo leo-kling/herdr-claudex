@@ -63,10 +63,26 @@ export const devTerminalName = slug => `dr-${slug}`;
 // A role default describes future launches. It cannot identify a running or past dev.
 export const devEngine = (dev, status) => status?.engine || dev.labels?.["director.engine"];
 
-// Herdr never settles a promise whose view has closed. A result that several views wait for must belong to none.
-export const outlive = (cx, work) => new Promise((resolve, reject) => {
-  cx.spawn(async () => { try { resolve(await work()); } catch (error) { reject(error); } }, { owner: null });
-});
+/* Work that several views wait for: the first one that asks starts it, the others share its answer.
+ * Herdr drops the answers a view waits for when it closes, even in a task without an owner. So a job knows
+ * the view that started it: once that view is gone, the next one that asks starts the work again, and one
+ * already waiting takes over. */
+// A view that asks is there, whatever the clock says after the machine slept.
+export const lostJob = (job, view) => Boolean(job && !job.settled && job.view !== view && job.view?.gone?.());
+export async function shareWork(jobs, key, view, cx, start) {
+  for (;;) {
+    let job = jobs.get(key);
+    if (!job || lostJob(job, view)) {
+      jobs.set(key, job = { view });
+      const settled = () => { job.settled = true; if (jobs.get(key) === job) jobs.delete(key); };
+      job.answer = (async () => start())();
+      job.answer.then(settled, settled);
+    }
+    if (job.view === view) return job.answer;
+    while (!job.settled && !lostJob(job, view)) await cx.sleep(50);
+    if (job.settled) return job.answer;
+  }
+}
 
 export function agentIdentity(t, engine) {
   if (engine === "claude") return { symbol: "asterisk", color: t.appearance === "light" ? light.action : dark.action, name: "Claude Code" };

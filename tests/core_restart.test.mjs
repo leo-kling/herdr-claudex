@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { paneHeader } from "../mods/director/director.js";
+import { lostJob, paneHeader, shareWork } from "../mods/director/director.js";
 
 const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
@@ -91,7 +91,7 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const { Director, FEED_ARGV, feedCommand } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, feedCommand })", {
-    paneHeader, View: class {}, checking: () => false, props: () => h.props,
+    lostJob, paneHeader, shareWork, View: class {}, checking: () => false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => h.terms, panes: () => h.panes, focused: () => ({ pane: h.focus || "bar", tab: "tab" }),
     window: () => ({ visible: true }), Date: { now: () => h.now },
     home: () => "/home/test", appHome: () => "/app",

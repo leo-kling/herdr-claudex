@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { lostJob, shareWork } from "../mods/director/director.js";
 
 const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
@@ -59,7 +60,7 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const { Director } = vm.runInNewContext(source + "\n({ Director })", {
-    View: class {}, checking: () => false, props: () => h.props,
+    lostJob, shareWork, View: class {}, checking: () => false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => [], panes: () => h.panes, focused: () => h.focus,
     window: () => ({ visible: true }), Date: { now: () => h.now }, redraw() {},
     home: () => "/home/test", appHome: () => "/app",

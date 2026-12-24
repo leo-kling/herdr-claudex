@@ -1,7 +1,7 @@
 // node --test tests/test_panes.mjs — real mod callbacks with a fake clock and no Herdr or hc process.
 import test from "node:test";
-import { directorHost } from "./director-host.js";
-import { palette } from "../mods/director/director.js";
+import { directorHost, viewScope } from "./director-host.js";
+import { palette, shareWork } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -24,7 +24,7 @@ const anonHc = (args, hc) => {
 
 function host() {
   const timers = [], tasks = [], calls = [], keys = [], reads = [], writes = [], published = [];
-  const storage = {}, shared = {}, files = {};
+  const storage = {}, shared = {}, files = {}, scope = viewScope();
   const tab = { id: "tab", active: true };
   const h = {
     now: 10000, calls, keys, reads, writes, shared, files, storage, published, timers,
@@ -53,7 +53,8 @@ function host() {
     },
   };
   function register(ms, fn) {
-    const t = { ms, fn, cancel() { this.done = true; }, is_done() { return this.done; } };
+    const closed = scope.closed();
+    const t = { ms, fn: scope.bind(fn), cancel() { this.done = true; }, set done(on) { this.stopped = on; }, get done() { return this.stopped || closed(); }, is_done() { return this.done; } };
     timers.push(t);
     return t;
   }
@@ -69,8 +70,8 @@ function host() {
       return { is_focused: () => false, focus() {}, release() {} };
     },
     // Herdr runs the body at once, even inside a render, up to its first await.
-    spawn(fn) { tasks.push((async () => fn(cx))()); },
-    async sleep(ms) { h.now += ms; },
+    spawn(fn) { tasks.push(scope.task(async () => fn(cx))); },
+    sleep: scope.host(async (ms) => { h.now += ms; await new Promise(setImmediate); }),
   };
   const controls = h.controls = {};
   const ids = new WeakMap(), owns = new WeakMap(), childIds = h.childIds = {};
@@ -98,7 +99,7 @@ function host() {
       }
       if (method === "when" && args[0]) args[1](el);
       if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
-      if (method === "on_click") clicks[id] = args[0];
+      if (method === "on_click") clicks[id] = scope.bind(args[0]);
       if (["on_mouse_down", "on_window_mouse_up", "on_window_mouse_move"].includes(method))
         (controls[id] ??= {})[method] = args.at(-1);
       if (method === "tooltip") { tips[id] = args[0]; tooltips.push(args[0]); }
@@ -170,6 +171,7 @@ function host() {
       files[path] = text;
     },
   };
+  for (const name of ["exec", "hc", "knownAgents"]) imports[name] = scope.host(imports[name]);
   const load = (name, exports, extra = {}) => {
     const code = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8")
       .replace(/^import .*$/gm, "").replace(/^export /gm, "");
@@ -192,9 +194,10 @@ function host() {
     const view = new Director(), render = view.render;
     view.render = function (...args) {
       h.rendering = true;
-      try { return render.apply(this, args); } finally { h.rendering = false; }
+      try { return view.scoped(() => render.apply(this, args)); } finally { h.rendering = false; }
     };
-    view.init(props, cx);
+    view.scoped = fn => scope.run(view, fn); // for a method a test calls itself instead of a timer
+    view.scoped(() => view.init(props, cx));
     return view;
   };
   return h;
@@ -1827,12 +1830,11 @@ async function updateHost() {
   h.render = (copy = view) => {
     h.labels.length = 0;
     h.props = copy === view ? space : h.overlay.props;
-    if (copy === view) view.renderBar(ui);
-    else copy.renderSettings(ui);
+    copy.scoped(() => copy === view ? view.renderBar(ui) : copy.renderSettings(ui));
     return [...h.labels];
   };
   h.click = id => h.clicks[id]({}, h.cx);
-  h.poll = async ms => { h.now += ms; h.tick(4000); await h.drain(); };
+  h.poll = async ms => { h.now += ms; for (const every of [900, 4000]) if (h.timers.some(t => t.ms === every)) h.tick(every); await h.drain(); };
   h.settings = async () => {
     h.render();
     h.controls["director-actions"].on_open_change(true, h.cx);
@@ -6092,72 +6094,301 @@ test("every pane waits out an installation, says so, then shows its normal view"
   }
 });
 
-// Herdr never settles a command whose task belonged to a view that has closed. Only a task without an owner outlives it.
-function ownedCommands(h, slow) {
-  const spawn = h.cx.spawn, exec = h.exec;
-  let free = false;
-  h.cx.spawn = (fn, options) => spawn((cx) => {
-    const before = free;
-    free = options?.owner === null;
-    try { return fn(cx); } finally { free = before; }
-  });
-  h.exec = (cmd, args) => !slow(args) || free ? exec(cmd, args) : new Promise(() => {});
+// Commands that match wait until release(). A view can close in the meantime.
+function hold(h, match) {
+  const exec = h.exec, held = [];
+  let released = false;
+  h.exec = (cmd, args, opts) => !released && match(args)
+    ? new Promise(done => { held.push(() => done(exec?.(cmd, args, opts))); }) : exec?.(cmd, args, opts);
+  return { held, release() { released = true; for (const done of held.splice(0)) done(); } };
 }
-const settle = async (h) => { for (let i = 0; i < 50; i++) { await Promise.race([h.drain(), new Promise(setImmediate)]); } };
+// Every open view gives its sign of life while time passes. A dropped one no longer does.
+const alive = h => { for (const t of h.timers) if (t.ms === 700 && !t.done) t.fn(h.cx); };
+const settle = async (h) => { for (let i = 0; i < 30; i++) { alive(h); h.drain(); await new Promise(setImmediate); } };
+const checksProject = args => args[1]?.endsWith("migration/runtime.py");
 
 test("a view closed while it checks the project never leaves the others loading", async () => {
-  for (const first of ["settings", "board", "main"]) {
-    const h = gated(() => verified);
-    ownedCommands(h, (args) => args[1]?.endsWith("migration/runtime.py"));
-    const closed = h.init({ ...space, part: first });
-    await closed.close(h.cx);
+  for (const first of ["settings", "board", "main"]) for (const waiting of [true, false]) {
+    const h = gated(() => verified), parts = ["head", "board", "settings"];
+    const open = () => parts.map(part => [part, h.init({ ...space, part, slot: "feed" })]);
+    const check = hold(h, checksProject), closed = h.init({ ...space, part: first });
+    // The others either wait for that check already or open once it is lost.
+    const early = waiting ? open() : [];
     await settle(h);
-    for (const part of ["head", "board", "settings"]) {
-      const view = h.init({ ...space, part, slot: "feed" });
+    assert.equal(check.held.length, 1, "one check for every view");
+    await closed.close(h.cx);
+    check.release();
+    await settle(h);
+    for (const [part, view] of waiting ? early : open()) {
       await settle(h);
       assert.ok(!view.unavailable && !view.waiting, `${part} after ${first}`);
       if (part !== "board") assert.equal(view.ready, true, `${part} after ${first}`);
     }
+    assert.ok(h.gates <= 4, "at most one more check for each of the others");
   }
+});
+
+test("Settings closed while it looks up the agents never leaves the next one loading", async () => {
+  const h = host();
+  await h.main();
+  await settle(h);
+  let answer;
+  h.agents = () => new Promise(done => { answer = () => done([]); });
+  h.now += 600000;
+  const closed = h.init({ ...space, part: "settings" });
+  await settle(h);
+  assert.ok(answer && !closed.ready);
+  await closed.close(h.cx);
+  answer();
+  h.agents = async () => [];
+  const next = h.init({ ...space, part: "settings" });
+  await settle(h);
+  assert.equal(next.ready, true);
+});
+
+test("an open bar repeats an agent lookup lost with Settings, without waiting for the next one due", async () => {
+  const h = host();
+  await h.main();
+  await settle(h);
+  let asked = 0, answer;
+  h.agents = () => (asked++, new Promise(done => { answer = () => done([]); }));
+  const popup = h.init({ ...space, part: "settings" });
+  await settle(h);
+  await popup.close(h.cx);
+  answer();
+  assert.equal(asked, 1);
+  h.now += 4000;
+  h.tick(4000);
+  await settle(h);
+  assert.equal(asked, 2);
+  answer();
+  await settle(h);
+});
+
+test("a view replaced by a reload without being closed never leaves the others loading", async () => {
+  const h = gated(() => verified), check = hold(h, checksProject);
+  const dropped = h.init({ ...space, part: "settings" });
+  await settle(h);
+  dropped.dropped = true;
+  check.release();
+  const views = ["head", "settings"].map(part => h.init({ ...space, part, slot: "feed" }));
+  for (let i = 0; i < 5; i++) { h.now += 700; await settle(h); }
+  assert.deepEqual(views.map(view => view.ready), [true, true]);
+});
+
+test("the bar replaced while it follows an update leaves it to the new one", async () => {
+  const { h, popup, look } = await closingUpdate("none"), work = hold(h, args => args[1] === "apply");
+  h.click("director-update");
+  await settle(h);
+  await popup.close(h.cx);
+  const lock = hold(h, args => args[1] === "check");
+  await look(8);
+  assert.equal(lock.held.length, 1);
+  h.view.dropped = true;
+  const next = h.init(space);
+  work.release();
+  lock.release();
+  await look(8);
+  assert.ok(!h.updatesStore.busy);
+  assert.equal(h.updatesStore.notice, "Updated to v0.1.5. Restart the lead to use it.");
+  assert.equal(h.updates.filter(command => command === "apply").length, 1);
+  assert.ok(next.ready);
+});
+
+test("shared work that fails at once fails for its caller and can start again", async () => {
+  const jobs = new Map(), view = {}, start = () => { throw new Error("refused"); };
+  await assert.rejects(shareWork(jobs, "a", view, {}, start), /refused/);
+  assert.equal(jobs.size, 0);
+  assert.equal(await shareWork(jobs, "a", view, {}, async () => "ok"), "ok");
 });
 
 test("a Dev Team header closed while it reads the tickets never leaves the next one without cards", async () => {
   const h = host();
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ root: "/project", tickets: [] }) } : undefined;
   await h.main();
-  ownedCommands(h, (args) => args[1] === "board");
-  for (let i = 0; i < 2; i++) {
-    const feed = h.init({ ...space, part: "head", slot: "feed" });
-    await settle(h);
-    feed.pollDevCards(h.cx);
-    await settle(h);
-    assert.ok(!feed.readingCards);
-    assert.equal(feed.reviewState().cards.root, "/project");
-  }
+  const feeds = [0, 1].map(() => h.init({ ...space, part: "head", slot: "feed" }));
+  await settle(h);
+  const read = hold(h, args => args[1] === "board");
+  for (const feed of feeds) feed.scoped(() => feed.pollDevCards(h.cx));
+  await settle(h);
+  assert.equal(read.held.length, 1);
+  await feeds[0].close(h.cx);
+  read.release();
+  await settle(h);
+  assert.ok(!feeds[1].readingCards);
+  assert.equal(feeds[1].reviewState().cards.root, "/project");
 });
 
 test("a Board or side panel closed during its first ticket read never leaves the next one loading", async () => {
   for (const first of ["board", "files"]) for (const next of ["board", "files"]) {
     const h = host();
     await h.main();
-    h.cx.sleep = () => new Promise(() => {}); // the panel's wait for a file to watch
     h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
     const tickets = [{ id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01" }];
     h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ root: "/project", tickets }) } : undefined;
     publishBoard(h);
-    ownedCommands(h, (args) => args[1] === "board");
     const open = async (part) => {
       const view = h.init({ ...space, part });
       await settle(h);
-      (view.board ?? view.sub.tickets).poll(h.cx);
+      view.scoped(() => (view.board ?? view.sub.tickets).poll(h.cx));
       await settle(h);
       return view;
     };
-    const closed = await open(first);
+    const read = hold(h, args => args[1] === "board"), closed = await open(first);
+    assert.equal(read.held.length, 1, first);
     await closed.close(h.cx);
+    read.release();
     const view = await open(next);
     assert.equal((view.board ?? view.sub.tickets).items?.map(t => t.id).join(), "T-1", `${next} after ${first}`);
+    await view.close(h.cx); // ends the panel's watch
   }
+});
+
+// The bar and an open Settings with its Changelog. The command named here waits until release().
+async function closingUpdate(command) {
+  const h = await updateHost();
+  await h.poll(4000);
+  const popup = await h.settings();
+  h.render(popup);
+  h.click("s-changelog");
+  await h.drain();
+  h.render(popup);
+  const work = hold(h, args => args[1] === command);
+  return { h, popup, work, async look(n = 1) { for (let i = 0; i < n; i++) { h.now += 900; alive(h); h.tick(900); await settle(h); } } };
+}
+
+test("Settings closed during Check for updates: the bar finishes the check", async () => {
+  const { h, popup, work, look } = await closingUpdate("check");
+  h.updatesStore.latest = null;
+  h.render(popup);
+  h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 9, available: false, error: null };
+  h.click("director-check");
+  await settle(h);
+  assert.ok(h.render().includes("Checking…"));
+  await popup.close(h.cx);
+  work.release();
+  await settle(h);
+  assert.ok(h.render().includes("Checking…"), "the answer went with Settings");
+  await look();
+  assertRelease(h.render(), "v0.1.3", "✓ Up to date");
+});
+
+test("Settings closed just after Check for updates: its result still goes away by itself", async () => {
+  const { h, popup, work, look } = await closingUpdate("none");
+  work.release();
+  h.updatesStore.latest = null;
+  h.render(popup);
+  h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 9, available: false, error: null };
+  h.click("director-check");
+  await settle(h);
+  await popup.close(h.cx);
+  const redraws = () => h.published.filter(([key]) => key === "director.rev").length, before = redraws();
+  await look(6);
+  assert.equal(h.updatesStore.result, null);
+  assert.ok(redraws() > before);
+});
+
+test("a check and release notes lost together both start again", async () => {
+  const { h, popup, look } = await closingUpdate("none");
+  const work = hold(h, args => ["check", "changelog"].includes(args[1]));
+  Object.assign(h.updatesStore, { latest: null, releases: null });
+  h.click("s-changelog");
+  h.render(popup);
+  h.click("director-check");
+  await settle(h);
+  assert.equal(work.held.length, 2);
+  await popup.close(h.cx);
+  h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 9, available: false, error: null };
+  work.release();
+  await look();
+  assert.ok(!h.updatesStore.checking && !h.updatesStore.loading);
+  assert.ok(h.updatesStore.releases?.length);
+});
+
+test("a view closed while it reads an account's defaults leaves them to the next draw", async () => {
+  const h = await updateHost(), asks = args => args[0]?.endsWith("director-status") && args[1] === "defaults";
+  const exec = h.exec;
+  let asked = 0;
+  h.exec = (cmd, args) => asks(args) ? (asked++, { code: 0, stdout: "{}" }) : exec(cmd, args);
+  h.now += 600000;
+  const work = hold(h, asks), feed = h.init({ ...space, part: "head", slot: "feed" });
+  await settle(h);
+  feed.render(h.cx);
+  await settle(h);
+  const lost = work.held.length;
+  assert.ok(lost > 0, "the header asks for the defaults");
+  await feed.close(h.cx);
+  work.release();
+  await settle(h);
+  asked = 0;
+  const next = h.init({ ...space, part: "head", slot: "feed" });
+  await settle(h);
+  next.render(h.cx);
+  await settle(h);
+  assert.equal(asked, lost);
+});
+
+test("Settings closed while the release notes load: the bar loads them", async () => {
+  const { h, popup, work, look } = await closingUpdate("changelog");
+  h.updatesStore.releases = null;
+  h.click("s-changelog");
+  await settle(h);
+  assert.ok(h.updatesStore.loading);
+  await popup.close(h.cx);
+  work.release();
+  await look();
+  assert.ok(!h.updatesStore.loading);
+  assert.ok(h.updatesStore.releases.length);
+});
+
+test("Settings closed during an update: it runs once, and the bar tells how it ended", async () => {
+  for (const [result, notice, button] of [
+    [{ current: "0.1.5", latest: "0.1.5", checked_at: 9, available: false, error: null },
+      "Updated to v0.1.5. Restart the lead to use it.", "Check for updates"],
+    [{ current: "0.1.3", latest: "0.1.5", checked_at: 9, available: true, error: null },
+      "The update did not finish. Try again.", "Update to v0.1.5"],
+    // The clone moved on, then install.sh failed: the version is new but its install is still pending.
+    [{ current: "0.1.5", latest: "0.1.5", checked_at: 9, available: true, install_pending: true, error: null },
+      "The update did not finish. Try again.", "Update to v0.1.5"],
+    [null, "The update did not finish. Try again.", "Update to v0.1.5"],
+  ]) {
+    const { h, popup, work, look } = await closingUpdate("apply");
+    h.click("director-update");
+    await settle(h);
+    await popup.close(h.cx);
+    // Every command waits for the installation lock, which the update holds.
+    const lock = hold(h, args => args[1] === "check");
+    await look(8);
+    assert.ok(h.render().includes("Updating…"));
+    assert.equal(lock.held.length, 1, "one check waits for the end of the update");
+    h.click("director-update");
+    work.release();
+    if (result) h.check = result; else h.checkFailure = "director-update: timed out";
+    lock.release();
+    await look(2);
+    const labels = h.render();
+    assert.ok(!labels.includes("Updating…"));
+    assert.ok(labels.includes(button), labels.join(" | "));
+    assert.ok(labels.includes(notice), labels.join(" | "));
+    assert.equal(h.updates.filter(command => command === "apply").length, 1);
+  }
+});
+
+test("a bar closed during its hourly check leaves it to the next one", async () => {
+  const h = await updateHost(), checks = () => h.updates.filter(command => command === "check").length;
+  const work = hold(h, args => args[1] === "check");
+  h.tick(4000);
+  await settle(h);
+  assert.equal(work.held.length, 1);
+  await h.view.close(h.cx);
+  work.release();
+  const next = h.init(space), before = checks();
+  await settle(h);
+  h.now += 4000;
+  h.tick(4000);
+  await settle(h);
+  assert.equal(checks(), before + 1);
+  assert.ok(!next.closed && h.updatesStore.latest);
 });
 
 test("the wait is bounded and leaves the error, and other errors show at once", async () => {

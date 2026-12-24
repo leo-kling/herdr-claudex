@@ -11,7 +11,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
-import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, outlive, radius, type, validDevSlug } from "./director.js";
+import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, shareWork, type, validDevSlug } from "./director.js";
 import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
 import { openEditor } from "./editor.js";
 
@@ -171,20 +171,20 @@ async function boardFiles({ root, path }, queue) {
 
 /* The CLI's board JSON text, shared by every view that asks for the same root and options.
  * The CLI runs only if one of its files changed, a displayed time is due, 30 seconds passed, a command
- * of this process wrote since, or a file cannot be read. It belongs to no view: closing the first one that
- * asked must not strand the others. */
-const boards = new Map();
-export function readBoard(root, { queue, done }, cx) {
+ * of this process wrote since, or a file cannot be read. */
+const boards = new Map(), boardReads = new Map();
+export function readBoard(root, { queue, done }, view, cx) {
   const args = ["board", "--root", root, ...(queue ? ["--queue", queue] : []), ...(done == null ? [] : ["--done", String(done)])];
-  const key = JSON.stringify(args), entry = boards.get(key) ?? {};
+  const key = JSON.stringify(args), writes = ticketWrites, entry = boards.get(key) ?? {};
   boards.set(key, entry);
-  if (entry.reading?.writes === ticketWrites) return entry.reading.text;
-  const reading = entry.reading = { writes: ticketWrites };
-  const read = async () => {
+  // A read started before a write can miss it: whoever asks later gets another one.
+  if (entry.writes !== writes) boardReads.delete(key);
+  entry.writes = writes;
+  return shareWork(boardReads, key, view, cx, async () => {
     const now = Date.now(), last = entry.last;
     // The CLI resolves the main checkout, so the first read has no files to compare yet.
     const files = entry.place && await boardFiles(entry.place, queue);
-    if (files && last?.writes === reading.writes && now >= last.at && now < last.until
+    if (files && last?.writes === writes && now >= last.at && now < last.until
         && files.every((text, i) => text === last.files[i])) return last.text;
     entry.last = null;
     const text = await ticketCommand(args);
@@ -192,12 +192,10 @@ export function readBoard(root, { queue, done }, cx) {
     try { board = JSON.parse(text); } catch {} // the caller reports it
     entry.place = board?.path && board.root ? { root: board.root, path: board.path } : null;
     // The files were read first: a change during the command is seen by the next call.
-    if (files && entry.place && entry.reading === reading)
-      entry.last = { files, text, at: now, until: boardUntil(board, files, now), writes: reading.writes };
+    if (files && entry.place && writes === ticketWrites)
+      entry.last = { files, text, at: now, until: boardUntil(board, files, now), writes };
     return text;
-  };
-  reading.text = outlive(cx, read).finally(() => { if (entry.reading === reading) entry.reading = null; });
-  return reading.text;
+  });
 }
 
 // The CLI arguments for the user's change. A pause is queued only once its interrupt is settled.
@@ -689,8 +687,10 @@ export class TicketsPart {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
   }
 
-  constructor(root, { layout = "panel" } = {}) {
+  // owner: the Herdr view this part is drawn in.
+  constructor(root, { layout = "panel", owner } = {}) {
     this.root = root;
+    this.owner = owner;
     this.layout = layout;
     this.path = `${root}/.director/tickets.json`;
     this.viewKey = `director.tickets.view.${root}`;
@@ -827,7 +827,7 @@ export class TicketsPart {
     cx.spawn(async (cx) => {
       try {
         // Through the CLI: the whole store is read there, the view gets a bounded board.
-        const text = await readBoard(this.root, { queue: ticketQueue() }, cx);
+        const text = await readBoard(this.root, { queue: ticketQueue() }, this.owner, cx);
         if (this.lastAt == null || this.saving) return; // a save started while this read was in flight
         if (text !== this.text || this.error || this.savedMove) {
           const board = JSON.parse(text), items = board?.tickets;
