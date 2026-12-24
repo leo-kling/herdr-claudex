@@ -5202,6 +5202,61 @@ async function elapse(h, ms, each) {
   h.now = Math.max(h.now, end);
 }
 
+// Another project saves its settings now: every open bar notices the shared revision and reloads.
+function savedElsewhere(h) {
+  h.shared["director.settings.rev"] = h.now + 1;
+  h.timers.filter((t) => t.ms === 200 && !t.done).forEach((t) => t.fn(h.cx));
+}
+const launches = (h) => h.keys.filter((k) => k[0] === "send" && /source/.test(k.join(" "))).length;
+const interrupts = (h) => h.keys.filter((k) => k[0] === "keys").length;
+async function idleUntilRestarting(h, view) {
+  for (let i = 0; i < 6 && !view.restarting; i++) {
+    h.now += 500;
+    h.timers.filter((t) => t.ms === 500 && !t.done).forEach((t) => t.fn(h.cx));
+    if (!view.restarting) await h.drain();
+  }
+  assert.ok(view.restarting);
+}
+
+test("Start lead still launches once when settings are saved elsewhere while it loads them", async () => {
+  const h = host(), { view, lead } = await settledTab(h);
+  lead.pane.program = shell;
+  lead.term.status = null;
+  view.startLead(h.cx);
+  savedElsewhere(h);
+  await h.drain();
+  await elapse(h, 5000);
+  assert.equal(launches(h), 1);
+  assert.equal(view.launching, false);
+});
+
+test("a queued restart survives a settings save during its load or its session lookup", async () => {
+  for (const during of ["load", "lookup"]) {
+    const h = host(), { view } = await settledTab(h);
+    if (during === "lookup") {
+      const lookup = view.leadSession;
+      view.leadSession = async function (...args) { view.leadSession = lookup; savedElsewhere(h); return lookup.apply(this, args); };
+    }
+    assert.equal(view.restartLead(h.cx, "Settings applied"), true);
+    await idleUntilRestarting(h, view);
+    if (during === "load") savedElsewhere(h);
+    await h.drain();
+    await elapse(h, 6000);
+    assert.equal(interrupts(h), 1, during);
+    assert.ok(!view.restartPending && !/^Restart queued/.test(view.notice), during);
+  }
+});
+
+test("a restart stops without interrupting the lead when its settings cannot be read, and says so", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.restartLead(h.cx, "Settings applied");
+  h.files["/app/data/director/state.json"] = "broken";
+  await elapse(h, 5000);
+  assert.equal(interrupts(h), 0);
+  assert.match(view.settingsError, /state.json/);
+  assert.equal(view.notice, "Restart cancelled. Settings could not be loaded.");
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

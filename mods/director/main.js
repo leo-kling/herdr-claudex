@@ -1277,14 +1277,19 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     }
     return { config, stateFile, stateText, stateKey, commands };
   }
-  async loadSettings(cx) {
+  // True once the newest settings are in place, false when they cannot be read. A load overtaken by
+  // another one answers for that one, so a start or a restart waiting for its settings is not lost.
+  loadSettings(cx) {
+    return this.settingsLoad = this.publishSettings(cx).then(done => done ?? this.settingsLoad);
+  }
+  async publishSettings(cx) {
     // A restart and a settings notification can overlap. Publish only one complete snapshot.
     const request = this.loadingSettings = {};
     try {
       const snapshot = await this.readSettings(undefined, cx);
       if (this.part === "main" || this.part === "settings") await refreshInstall();
       if (this.part === "main") await this.prepareLead(snapshot);
-      if (request !== this.loadingSettings) return false;
+      if (request !== this.loadingSettings) return;
       Object.assign(this, snapshot);
       if (this.live) {
         this.live.engines = snapshot.config.engines;
@@ -1294,7 +1299,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       this.settingsError = null;
       return true;
     } catch (e) {
-      if (request !== this.loadingSettings) return false;
+      if (request !== this.loadingSettings) return;
       modFault(this.project, "settings", e);
       this.settingsError = `Lead paused. ${e.message}`;
       this.restartPending = null;
@@ -3127,18 +3132,28 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.restartPending = null;
     this.restarting = req;
     const { target, engine, since } = req, root = this.project;
+    const requeue = () => {
+      if (!this.restartPending && attached()) this.restartPending = { target, why: req.why, deadline: req.deadline };
+    };
     const valid = (cx) => {
       if (this.cancelIfStale(req, cx)) return false;
       if (req.since != null && req.since === since && this.restartIdle(req)) return true;
-      if (!this.restartPending && attached()) this.restartPending = { target, why: req.why, deadline: req.deadline };
+      requeue();
       return false;
     };
     cx.spawn(async (cx) => {
       try {
-        if (req.cancelled || await this.loadSettings(cx) === false || !valid(cx)) return;
+        if (req.cancelled) return;
+        if (await this.loadSettings(cx) === false) {
+          if (this.notice === restartQueued) this.notice = "Restart cancelled. Settings could not be loaded.";
+          return;
+        }
+        if (!valid(cx)) return;
         const roles = this.roles(), prepared = this.leadBase;
         const resume = engine === roles.lead.engine ? await this.leadSession(target.terminal, roles) : null;
-        if (!valid(cx) || this.settingsError || this.loadingSettings || !prepared || prepared !== this.leadBase) return;
+        if (!valid(cx)) return;
+        // The settings moved on during the lookup: start over with the new ones.
+        if (this.settingsError || this.loadingSettings || !prepared || prepared !== this.leadBase) { requeue(); return; }
         req.stopping = true;
         this.notice = `${req.why}. Restarting the lead…`;
         cx.notify();
