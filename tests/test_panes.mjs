@@ -113,7 +113,7 @@ function host() {
       type(text) { this.set_value(text); }, set_step() {}, focus() {}, blur() {}, release() { this.released = true; },
     }) },
     Input: { new(input) { h.input = input; return element(); } },
-    TextareaState: { new: () => ({ value: () => "", set_value() {}, release() {} }) }, Textarea: { new: () => element() },
+    get TextareaState() { return imports.InputState; }, Textarea: { new: () => element() },
     notify(n) { (h.notices ??= []).push(n); },
     closeOverlay() { h.closed = true; },
     knownAgents() { return h.agents?.() ?? Promise.reject(Error("offline")); },
@@ -5463,6 +5463,15 @@ test("a lead pane whose project folder is gone keeps a shell and says why, inste
   // Panes started by earlier versions are still recognised.
   assert.ok(view.legacyLead(view.leadArgv()));
   assert.ok(view.legacyLead(["bash", "-c", view.leadArgv()[2].replace(/ \|\| .*/, " || exit 1")]));
+});
+
+test("closing the dev notes releases its text field", async () => {
+  const h = host();
+  h.exec = () => ({ code: 0, stdout: "/notes" });
+  const view = h.init({ ...space, part: "inbox", slug: "dev-a", label: "A" });
+  await h.drain();
+  await view.close(h.cx);
+  assert.equal(view.noteInput.released, true);
 });
 
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";

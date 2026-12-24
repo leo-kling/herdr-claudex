@@ -1039,6 +1039,7 @@ export default class Director extends View {
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
+    this.noteInput?.release();
     for (const input of this.commandInputs?.values() || []) input.release();
     this.closeLoader();
     await this.sub?.close?.(cx);
