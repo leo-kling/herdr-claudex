@@ -1282,10 +1282,11 @@ def write_command(meta: Folder, root: str, args: argparse.Namespace) -> int:
         ticket, event = add_ticket(data, args)
         if ticket["status"] == "review":
             remember_report(meta, root, ticket)
-        meta.write("tickets.json", dump(data))
         if event and queue:
             with queue as q:
-                enqueue(q, root, ticket, event, args.comment)
+                save_user_request(meta, root, data, q, ticket, event, args.comment)
+        else:
+            meta.write("tickets.json", dump(data))
         print(json.dumps(result(root, data, ticket, True, event, queue)) if args.json else ticket["id"])
         return 0
     ticket = next((t for t in data["tickets"] if t["id"] == args.id), None)

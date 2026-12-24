@@ -1114,6 +1114,35 @@ def test_view_add_is_delivered_once(tmp_path):
     assert ack(project, queue, event) == {"acked": False}
 
 
+@pytest.mark.parametrize("fail", ["queue", "tickets.json"])
+def test_add_saves_nothing_when_either_write_fails(tmp_path, monkeypatch, fail):
+    """The form stays open with Retry: a failed add that kept its ticket would add another one each time."""
+    queue = tmp_path / "ticket-queue.json"
+    ticket(tmp_path, "add", "Existing")
+    if fail == "queue":
+        queue.write_text('{"version": 1, "events": [')
+    before = (tmp_path / FILE).read_bytes(), queue.read_bytes() if queue.exists() else None
+    cli = runpy.run_path(str(CLI))
+    write = cli["Folder"].write
+
+    def fail_write(folder, name, text):
+        if name == fail:
+            raise OSError("disk full")
+        write(folder, name, text)
+
+    monkeypatch.setattr(cli["Folder"], "write", fail_write)
+    args = ["add", "New", "--root", str(tmp_path), "--by", "user", "--queue", str(queue), "--json"]
+    assert cli["main"](args) == 1
+    assert (tmp_path / FILE).read_bytes() == before[0]
+    if fail == "queue":
+        assert queue.read_bytes() == before[1]
+        queue.unlink()
+    else:
+        assert json.loads(queue.read_text())["events"] == []
+    assert view(tmp_path, queue, "add", "New")["id"] == "T-2"
+    assert pending(tmp_path, queue)["id"] == "T-2"
+
+
 def test_project_files_never_message_the_lead(tmp_path):
     """A tickets.json from a clone or pull with pending notifications is never delivered."""
     project, queue = tmp_path / "p", tmp_path / "q.json"

@@ -1344,6 +1344,8 @@ a decision. Its revision starts at 1 and increases on every change.
   `{"version": 1, "events": [{root, id, kind, revision, title, assignee, at, outcome?, comment?}]}`, at most one per
   `root` + `id`. `--queue FILE` on `add`/`set`/`done`/`comment` records the event under both locks (tickets, then queue).
   The message uses the queued title, assignee and optional comment from that action.
+  Queue first, then save the ticket. If either write fails, exit 1 and keep both files as they were, so a
+  retried `add` never leaves a duplicate.
 - Before pickup, a user edit with `--queue` supersedes a matching private `new`, `now`, `reopen` or
   `implement` request. Reassigning between Dev and Lead keeps the request under a new revision with
   the new assignee. Keep the private title and comment unless the user supplies replacements.
