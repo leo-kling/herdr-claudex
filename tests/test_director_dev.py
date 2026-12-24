@@ -3507,3 +3507,14 @@ def test_a_handoff_cut_inside_a_character_is_reported_as_too_long(tmp_path, monk
         assert caplog.messages == [f"lead-state.md exceeds {cd.CONTEXT_BYTES} bytes"]
     (tmp_path / "handoff").write_bytes(b"\xff")
     assert cd.main(["state", "--file", "handoff"]) == 1 and "utf-8" in caplog.text
+
+
+def test_usage_lookups_run_together(spread, monkeypatch):
+    """Each lookup waits for the others: one after another they would never meet."""
+    options = SPREAD_OPTIONS(cd.project_root("."), "", "")
+    assert len(options) > 1
+    meet = Barrier(len(options), timeout=20)
+    seen = {"codex": 11, "claude": 22, "agy": 33}
+    monkeypatch.setattr(cd, "plan_used", lambda spec: meet.wait() * 0 + seen[spec.engine])
+    again = SPREAD_OPTIONS(cd.project_root("."), "", "")
+    assert list(again) == list(options) and {k: o.used for k, o in again.items()} == {k: seen[k] for k in options}

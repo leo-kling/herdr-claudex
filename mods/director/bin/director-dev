@@ -2203,9 +2203,12 @@ def spread_options(root: str, cwd: str, mode: str) -> dict[str, SpreadOption]:
             log.removeFilter(hold)
         if key == settings.default or spec.installed:
             resolved[key] = spec, held
-    if list(resolved) == [settings.default]:
+    if not resolved or list(resolved) == [settings.default]:
         return {}
-    return {key: SpreadOption(spec, plan_used(spec), held) for key, (spec, held) in resolved.items()}
+    from concurrent.futures import ThreadPoolExecutor  # only a spread launch pays for this import
+    with ThreadPoolExecutor(len(resolved)) as pool:  # each lookup may take USAGE_TIMEOUT_S
+        used = list(pool.map(plan_used, [spec for spec, _ in resolved.values()]))
+    return {key: SpreadOption(spec, percent, held) for (key, (spec, held)), percent in zip(resolved.items(), used)}
 
 
 def spread_pick(options: dict[str, SpreadOption], devs: list[dict]) -> tuple[str, str]:
