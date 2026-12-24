@@ -295,6 +295,30 @@ def test_claude_context_names_the_limit_its_percentage_is_measured_against(env, 
     assert ctx["percent"] == (round(used / 10_000, 1) if percent is None else percent)
 
 
+def test_claude_context_shrinks_as_soon_as_the_session_is_compacted(env):
+    """Until the next answer, the statusline has no usage and the last one in the transcript predates the compaction."""
+    marker = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto", "postTokens": 54_000}}
+    entries = [_assistant("m1", read=360_000)]
+    tr = _jsonl(env["tmp"] / "t.jsonl", entries)
+    folder = env["cache"] / "director/claude"
+    folder.mkdir(parents=True)
+    _claude_term(env, argv=["claude"])
+    (folder / "t1.json").write_text(json.dumps({"saved_at": time.time(), "session_id": "s", "transcript_path": str(tr),
+        "context_window": {"context_window_size": 1_000_000, "used_percentage": None, "current_usage": None}}))
+    before = _run_status("t1")["t1"]
+    assert before["context"]["used"] == 360_002
+    for metadata in ({}, None, {"postTokens": "many"}):  # nothing usable: the last known size stays
+        entries.append({**marker, "compactMetadata": metadata})
+    _jsonl(tr, entries)
+    assert _run_status("t1")["t1"]["context"]["used"] == 360_002
+    _jsonl(tr, entries + [marker])
+    after = _run_status("t1")["t1"]
+    assert after["context"] == {"used": 54_000, "window": 1_000_000, "percent": 5.4}
+    assert after["tokens"] == before["tokens"]
+    _jsonl(tr, entries + [marker, _assistant("m2", read=60_000)])
+    assert _run_status("t1")["t1"]["context"]["used"] == 60_002
+
+
 def test_claude_window_priority():
     """Snapshot, explicit context suffix, account catalog, then a legacy estimate."""
     assert cs.claude_window("claude-sonnet-4-5", "Sonnet 4.5", 1000) == 200_000

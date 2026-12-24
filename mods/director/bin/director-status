@@ -27,7 +27,7 @@ Sources
     Claude Code pipes to it): model, cost, context_window, rate_limits, effort, session_id, transcript_path;
   * else the session file Claude Code keeps per process (`<config>/sessions/<pid>.json`: sessionId, cwd) to find the
     transcript (`<config>/projects/<cwd with non-alphanumerics as '-'>/<sessionId>.jsonl`);
-  * the transcript, parsed incrementally (offset cached): last assistant usage (context), token totals, model,
+  * the transcript, parsed incrementally (offset cached): last assistant usage or compaction (context), token totals, model,
     per-turn `effort`, last permission mode (a `permission-mode` entry, or the `permissionMode` of a prompt entry:
     default, acceptEdits, plan, auto, bypassPermissions, dontAsk…), last skill (Skill tool_use, or a /slash command
     that is not a built-in, like ccstatusline's skills hook).
@@ -769,7 +769,8 @@ def parse_transcript(path: str, cache: Cache) -> dict:
         return state
     committed = state.get("committed") or {"input": 0, "output": 0, "read": 0, "creation": 0}
     for line in data[:end].split(b"\n"):
-        if not (b'"assistant"' in line or b'"user"' in line or b"permission-mode" in line):
+        if not (b'"assistant"' in line or b'"user"' in line or b"permission-mode" in line
+                or b"compact_boundary" in line):
             continue
         try:
             entry = json.loads(line)
@@ -781,6 +782,11 @@ def parse_transcript(path: str, cache: Cache) -> dict:
         if kind == "permission-mode":
             if isinstance(entry.get("permissionMode"), str):
                 state["permission_mode"] = entry["permissionMode"]
+            continue
+        if kind == "system" and entry.get("subtype") == "compact_boundary":
+            size = _dict(entry.get("compactMetadata")).get("postTokens")
+            if type(size) is int and size >= 0:
+                state["compacted"] = {"after": state.get("last_id"), "tokens": size}
             continue
         if kind not in ("assistant", "user"):
             continue
@@ -1160,6 +1166,9 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
     last = tr.get("last_usage")
     if used is None and isinstance(last, dict):
         used = (last.get("input") or 0) + (last.get("read") or 0) + (last.get("creation") or 0)
+        compacted = _dict(tr.get("compacted"))
+        if compacted and compacted.get("after") == tr.get("last_id"):  # no answer since
+            used = _int(compacted.get("tokens"))
     if used is None and cw and not last and not _int(cw.get("total_input_tokens")):
         used = 0  # a session that has not sent anything yet: an empty window, not an unknown one
     window = claude_window(model_id, st["model_label"], used, cw.get("context_window_size"),

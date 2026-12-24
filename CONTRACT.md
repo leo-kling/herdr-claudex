@@ -1617,6 +1617,8 @@ Parallel calls merge their changes to the caches under `status-cache.lock`, and 
 The cache keeps the last 128 transcripts, 128 rollouts and 256 entries of each other kind. A cached transcript or
 rollout is read only from where it stopped. Earlier releases can read the file and ignore what they do not know.
 
+- Claude `context.used` comes from the snapshot, else from the transcript: the last answer's prompt, or the size
+  recorded by a compaction with no answer since.
 - `context.percent` is Claude Code's own `used_percentage` when the snapshot has one, else `used` / `window`.
   Claude Code can measure it against a smaller limit than the window. Optional `context.limit` then gives
   that limit in tokens, estimated from `used` and the rounded percentage. It is absent when the percentage
