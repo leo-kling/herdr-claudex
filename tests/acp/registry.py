@@ -51,8 +51,9 @@ class Registry:
     def close(self):
         self.mode = "ok"
         for server in (self.plain, self.safe):
-            server.shutdown()
-            server.server_close()
+            if server.socket.fileno() >= 0:
+                server.shutdown()
+                server.server_close()
 
     def fetches(self):
         return [headers for path, headers in self.hits if path == "/registry.json"]
@@ -95,7 +96,7 @@ class Registry:
                 pass
             return
         etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
-        if code == 200 and request.headers.get("If-None-Match") == etag:
+        if code == 200 and self.mode != "cut" and request.headers.get("If-None-Match") == etag:
             return self.reply(request, 304, b"", {"ETag": etag})
         self.reply(request, code, body, {"ETag": etag, **extra}, cut=self.mode == "cut")
 
