@@ -481,7 +481,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   changes)** / **Overwrite with my version** when you have edits. Files over 1 MB and binary files are refused.
 - **Tickets**. Click a row or card to edit it, or **+ New** to create a ticket. In the side panel, the editor
   replaces the list. In Board, it opens in a drawer about 420 px wide to the right of the cards.
-  Save or cancel before opening another ticket. Both forms have a title, detail, estimate in minutes,
+  Save or cancel before opening another ticket. **Esc** closes an untouched form or decision dialog at once.
+  After a change it shows **Discard changes?** and only a second **Esc** discards. Both forms have a title, detail, estimate in minutes,
   dependencies, a status menu and **Lead / Dev / You** assignment. Each known dependency shows its title
   and status below the field. **+ New** defaults to **Dev** and `backlog` (no lead notification); **▶** on a backlog card moves it to `todo`. Creating a `blocked` or `canceled`
   ticket uses the required detail as its reason. Existing tickets show a counted, scrollable comment

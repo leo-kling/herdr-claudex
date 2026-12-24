@@ -2122,7 +2122,10 @@ test("decision cards link other tickets, preserve a pending answer across a stal
   await h.render();
   assert.ok(!h.clicks.has("director-tickets-answer-send"));
   assert.equal(h.part.decisionDraft.text.value(), "Still editing");
-  h.keys.get("director-tickets-answer")({ key: "escape" }, h.cx);
+  const escape = () => { h.keys.get("director-tickets-answer")({ key: "escape" }, h.cx); h.draw(); };
+  escape();
+  assert.equal(h.part.decisionDraft.text.value(), "Still editing");
+  escape();
   assert.equal(h.part.decisionDraft, null);
   assert.ok(!h.commands.some(c => c[2] === "decide"));
 });
@@ -2280,6 +2283,77 @@ test("save errors and close notices can be dismissed", async () => {
     await h.click("dismiss-notice");
     assert.ok(!h.labels.includes("T-9 closed"));
   }
+});
+
+const discardHint = "Discard changes? Press Esc again to discard them.";
+
+test("Esc closes an untouched editor at once and asks before discarding each kind of change", async () => {
+  for (const layout of ["board", "panel"]) {
+    const h = host();
+    h.items = [ticket(1, "todo", { detail: "Details", estimate_min: 5, ci: { revision: "a".repeat(40), pr: "url", state: "passed" } })];
+    await h.open(layout);
+    const open = () => h.click(layout === "board" ? "card-T-1" : "T-1-edit");
+    const escape = () => { h.keys.get("director-tickets-form")({ key: "escape" }, h.cx); h.draw(); };
+    await open();
+    escape();
+    assert.equal(h.part.form, null);
+    const edits = {
+      ...Object.fromEntries(["title", "detail", "estimate", "dependsOn", "revision", "pr", "comment"]
+        .map(key => [key, () => h.part.form[key].set_value("9")])),
+      kind: () => h.click("kind-investigation"), assignee: () => h.click("form-user"),
+      status: () => h.status("review"), action: () => h.click("T-1-force"),
+    };
+    for (const [name, edit] of Object.entries(edits)) {
+      await open();
+      await edit();
+      h.draw();
+      assert.ok(!h.labels.includes(discardHint));
+      escape();
+      assert.ok(h.part.form && h.labels.includes(discardHint), name);
+      h.part.form.comment.set_value("More text");
+      h.draw();
+      assert.ok(!h.labels.includes(discardHint), name);
+      escape();
+      assert.ok(h.part.form, name);
+      escape();
+      assert.equal(h.part.form, null, name);
+    }
+    await h.click("new");
+    escape();
+    assert.equal(h.part.form, null);
+    await h.click("new");
+    h.part.form.title.set_value("Idea");
+    escape();
+    assert.equal(h.part.form.title.value(), "Idea");
+    await h.click("cancel");
+    assert.equal(h.part.form, null);
+    assert.equal(h.commands.length, 1);
+  }
+});
+
+test("Esc in a decision dialog asks only after an answer or question was changed", async () => {
+  const h = host();
+  h.items = [ticket(4, "review", { decisions: [decision] })];
+  await h.open("board");
+  await h.click("view-decisions");
+  const escape = () => { h.keys.get("director-tickets-answer")({ key: "escape" }, h.cx); h.draw(); };
+  for (const id of ["D-1-make", "D-1-text", "new-decision"]) {
+    await h.click(id);
+    escape();
+    assert.equal(h.part.decisionDraft, null, id);
+  }
+  const edits = { "D-1-make": () => h.click("D-1-option-1"), "D-1-text": () => h.part.decisionDraft.text.set_value("Neither"),
+    "new-decision": () => h.click("add-option") };
+  for (const [id, edit] of Object.entries(edits)) {
+    await h.click(id);
+    await edit();
+    h.draw();
+    escape();
+    assert.ok(h.part.decisionDraft && h.labels.includes(discardHint), id);
+    escape();
+    assert.equal(h.part.decisionDraft, null, id);
+  }
+  assert.ok(!h.commands.some(c => c[2] === "decide"));
 });
 
 test("clearing a CI target explains that it can only be replaced and keeps the other edits", async () => {

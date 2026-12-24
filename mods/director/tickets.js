@@ -411,6 +411,15 @@ function editorFields(ticket) {
 
 const fieldName = { estimate: "estimate_min", dependsOn: "depends_on", revision: "ci.revision", pr: "ci.pr" };
 const draftValue = (form, key) => typeof form[key] === "string" ? form[key] : form[key].value();
+// A new ticket has no CI fields or comment.
+const formDirty = form => Boolean(form.action || form.comment?.value())
+  || Object.entries(form.ticket ? editorFields(form.ticket) : form.blank)
+    .some(([key, value]) => form[key] != null && draftValue(form, key) !== value);
+const formState = form => JSON.stringify([form.action, form.comment?.value(),
+  ...Object.keys(form.blank).map(key => form[key] != null && draftValue(form, key))]);
+const decisionState = draft => JSON.stringify([draft.selected, Boolean(draft.external), draft.wait, draft.recommended,
+  draft.fields.map(field => field.value())]);
+const discardHint = "Discard changes? Press Esc again to discard them.";
 
 function mergeForm(form, current) {
   const previous = form.ticket, before = editorFields(previous), after = editorFields(current);
@@ -798,6 +807,7 @@ export class TicketsPart {
     this.menuId = null;
     this.saveError = null;
     const form = this.form = {
+      blank: editorFields({ title: "", assignee: "dev", status }),
       kind: ticket?.kind ?? "change", ticket, assignee: ticket?.assignee ?? "dev", conflicts: new Map(),
       status: ticket?.status ?? status, focus: cx.focus_handle(),
       trigger: cx.focus_handle(), menu: cx.focus_handle(), statusScroll: ScrollHandle.new(), thread: ticket ? ScrollHandle.new() : null,
@@ -1144,13 +1154,10 @@ export class TicketsPart {
       draft.text = input("Optional note or your own answer");
       draft.text.on("change", (_, cx) => cx.notify());
       draft.text.on("focus", (_, cx) => { draft.reveal(d.options.length + 1); cx.notify(); });
-      if (mode === "answer") {
-        draft.directorFocus.get("director-tickets-answer").focus();
-        cx.notify();
-        return;
-      }
     }
-    fields[0]?.focus();
+    draft.initial = decisionState(draft);
+    if (mode === "answer") draft.directorFocus.get("director-tickets-answer").focus();
+    else fields[0]?.focus();
     cx.notify();
   }
 
@@ -1295,7 +1302,9 @@ export class TicketsPart {
       .track_scroll(draft.scroll).overflow_y_scrollbar().when(tiny, el => el.child(head));
     const submit = adding ? this.newDecision(t, seg, draft, body) : this.answerDialog(t, draft, body, compact);
     if (this.saveError || this.error) body.child(decisionText().flex_none().text_color(t.danger).child(this.saveError || this.error));
+    const asking = draft.discard === decisionState(draft);
     const actions = h_flex().flex_none().items_center().flex_wrap().justify_end().gap(8)
+      .when(asking, el => el.child(decisionText().flex_1().text_color(t.attention).child(discardHint)))
       .child(action(t, draft, "director-tickets-decision-cancel", "Cancel", this.saving ? null : cancel))
       .child(action(t, draft, adding ? "director-tickets-create-decision" : "director-tickets-answer-send",
         this.saving ? "Sending…" : adding ? "Add decision" : "Send decision", this.saving || this.error ? null : submit, "primary"));
@@ -1305,7 +1314,12 @@ export class TicketsPart {
       .rounded(radius.dialog).shadow_md().p(tiny ? 4 : compact ? 8 : 24).gap(compact ? 8 : 16)
       .border_1().border_color(t.stroke).bg(t.panel).text_size(type.control)
       .on_key_down((e, cx) => {
-        if (e.key === "escape") { cx.stop_propagation(); cancel(e, cx); }
+        if (e.key !== "escape") return;
+        cx.stop_propagation();
+        const state = decisionState(draft);
+        if (this.saving || state === draft.initial || state === draft.discard) return cancel(e, cx);
+        draft.discard = state;
+        cx.notify();
       })
       .when(!tiny, el => el.child(head)).child(body).when(!tiny, el => el.child(actions));
     return v_flex().absolute().inset_0().p(tiny ? 0 : compact ? 4 : 16).items_center().justify_center().bg(t.scrim)
@@ -1428,6 +1442,12 @@ export class TicketsPart {
       this.directorFocus?.get("director-tickets-view-" + this.view.boardView)?.focus();
       cx.notify();
     };
+    const escape = cx => {
+      const state = formState(form);
+      if (!formDirty(form) || state === form.discard) return cancel(cx);
+      form.discard = state;
+      cx.notify();
+    };
     const field = (name, state, input, height) => div().id(`director-tickets-${name}`).h(height).px(8).flex_none().flex().items_center()
       .rounded(radius.action).border_1().border_color(t.input).bg(t.tile).cursor_text()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1435,7 +1455,7 @@ export class TicketsPart {
     return v_flex().id("director-tickets-form").track_focus(form.focus).flex_1().min_h(0).overflow_y_scrollbar()
       .p(this.layout === "board" ? 16 : 12).gap(8).bg(t.panel).text_size(13)
       .border_b_1().border_color(t.border)
-      .on_key_down((e, cx) => { if (e.key === "escape" && !form.menuOpen) { cx.stop_propagation(); cancel(cx); } })
+      .on_key_down((e, cx) => { if (e.key === "escape" && !form.menuOpen) { cx.stop_propagation(); escape(cx); } })
       .when(!form.confirmClose, el => el.child(h_flex().flex_none().items_center().gap(8).flex_wrap()
         .child(div().flex_1().min_w(0).text_size(type.section).font_semibold().child(id ? `Edit ${id}` : "New ticket"))
         .child(button(t, form, "director-tickets-cancel", "Cancel", (_, cx) => cancel(cx), "ghost").tooltip("Cancel (Esc)"))
@@ -1447,6 +1467,7 @@ export class TicketsPart {
         .child(button(t, form, "director-tickets-keep", "Cancel", (_, cx) => {
           form.confirmClose = false; form.status = ticket.status; cx.notify();
         }))))
+      .when(form.discard === formState(form), el => el.child(div().flex_none().text_color(t.attention).child(discardHint)))
       .children(conflicts.map(key => div().flex_none().text_size(11.5).text_color(t.ansi3)
         .child(`Changed by ${form.conflicts.get(key) || "someone else"} meanwhile: ${fieldName[key] || key}`)))
       .when(Boolean(conflicts.length && form.overwrite), el => el.child(div().flex_none().text_size(11.5)
@@ -1464,14 +1485,10 @@ export class TicketsPart {
             ? disabledButton(t, "director-tickets-kind-change", label, "Use Implement to approve a change")
             : seg(t, `director-tickets-kind-${value}`, label, form.kind === value, tip, cx => { form.kind = value; cx.notify(); }))))
       .when(investigationReview(ticket), el => {
-        const dirty = () => form.action || form.status !== ticket.status || form.assignee !== ticket.assignee
-          || form.kind !== ticket.kind || form.comment.value() || form.title.value() !== ticket.title
-          || form.detail.value() !== (ticket.detail ?? "") || form.estimate.value() !== String(ticket.estimate_min ?? "")
-          || form.dependsOn.value() !== (ticket.depends_on?.join(", ") ?? "");
         return el.child(TicketsPart.reportActions(t, this, this.root, ticket, cx => {
-          if (this.form === form && !dirty()) this.closeForm();
+          if (this.form === form && !formDirty(form)) this.closeForm();
           this.refresh(cx);
-        }, dirty() ? "Save or cancel your edits first" : ""));
+        }, formDirty(form) ? "Save or cancel your edits first" : ""));
       })
       .when(!id && required, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi3)
         .child("Detail is required and will also be posted as the reason.")))
