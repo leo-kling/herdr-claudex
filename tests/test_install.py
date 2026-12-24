@@ -1408,3 +1408,35 @@ def test_hook_left_aside_by_an_interrupted_install_runs_again(clone, flag, name,
         assert "mine" in (c.home / "ran").read_text()
     c.install("--uninstall")
     assert hook.read_bytes() == original and not hook.with_name(name + ".pre-director").exists()
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_waiting_for_another_install_is_announced_in_a_terminal(clone, terminal):
+    import fcntl
+    import pty
+    import select
+    import time
+
+    c = clone
+    c.install()
+    helper = c.repo / "migration/upgrade.py"
+    reader, writer = pty.openpty() if terminal else os.pipe()
+    message = "Waiting for another Director installation to finish…"
+    with (c.app / "data/.director-install.lock").open() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        proc = subprocess.Popen(["python3", "-B", helper, "--guard", "install", c.app], stderr=writer,
+                                stdout=subprocess.PIPE, env={**os.environ, "HOME": str(c.home)})
+        os.close(writer)
+        if terminal:
+            ready = select.select([reader], [], [], 30)[0]
+            if not ready:
+                proc.kill()
+            assert ready and message in os.read(reader, 4096).decode()
+        else:
+            time.sleep(1)
+        assert proc.poll() is None
+    out, _ = proc.communicate(timeout=60)
+    assert proc.returncode == 0 and out == b""
+    if not terminal:
+        assert os.read(reader, 4096) == b""  # programs read this text as an error message
+    os.close(reader)

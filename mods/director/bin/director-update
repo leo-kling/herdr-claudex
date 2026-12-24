@@ -340,7 +340,15 @@ def installation_locks(data: Path, *, inherit=False, maintenance=False):
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
                     or not os.path.samestat(info, path.lstat())):
                 raise ValueError(f"Wrong installation lock: {path}")
-            fcntl.flock(fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if inherited is not None else 0))
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if inherited is not None:
+                    raise
+                # Only for a person watching: Director shows this command's stderr as an error message.
+                if sys.stderr.isatty():
+                    print("Waiting for another Director installation to finish…", file=sys.stderr, flush=True)
+                fcntl.flock(fd, fcntl.LOCK_EX)
             if not os.path.samestat(info, path.lstat()):
                 raise ValueError(f"Changed installation lock: {path}")
             return fd

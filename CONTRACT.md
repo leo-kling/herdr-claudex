@@ -402,7 +402,8 @@ remains a snapshot of the last install.
 
 **Publication during use.** Installer, automatic reinstall and updater take an exclusive advisory
 lock on `data/.director-install.lock`, then `data/director/install.lock` before reading installation state. Keep it through the pull,
-publication and hook writes. Nested installs inherit the locked descriptor. The separate data
+publication and hook writes. Nested installs inherit the locked descriptor.
+A run that has to wait says so on stderr, only when that is a terminal. The separate data
 directory lock still serializes account registrations with manifest writes. Save absolute
 `destinations.bin` and `destinations.skills`. Recover older paths from consistent manifest entries.
 
