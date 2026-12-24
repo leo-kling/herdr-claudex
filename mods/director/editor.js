@@ -300,6 +300,7 @@ export class EditorPart {
       try {
         const size = await this.size(file);
         if (this.gen !== gen) return;
+        if (size === "folder") { this.error = "This is a folder, not a file"; return; }
         if (size > MAX_BYTES) { this.error = "Too large to edit here (over 1 MB)"; return; }
         const disk = size === null ? null : await readTextFile(file);
         if (this.gen !== gen) return;
@@ -357,16 +358,19 @@ export class EditorPart {
     }
   }
 
-  // Size on disk in bytes, or null when the file is missing. Also notes its real path and what Save would change.
+  // Size on disk in bytes, "folder", or null when the file is missing. Also notes its real path and what Save would change.
   async size(file) {
-    const out = (await python(`import os, sys
+    const out = (await python(`import os, stat, sys
 try:
     info = os.stat(sys.argv[1])
+    if stat.S_ISDIR(info.st_mode):
+        sys.exit(print("folder"))
     print(info.st_size, info.st_nlink, int(os.access(sys.argv[1], os.W_OK)), flush=True)
     sys.stdout.buffer.write(os.fsencode(os.path.realpath(sys.argv[1])))
 except FileNotFoundError:
     print("missing")`, file)).trim();
     if (out === "missing") return null;
+    if (out === "folder") return out;
     const [, size, links, writable, real] = /^(\d+) (\d+) ([01])\n(.+)$/s.exec(out) ?? [];
     if (!size) throw new Error("Invalid file size from python3");
     if (file === this.file) Object.assign(this, { real, linked: Number(links) > 1, readonly: writable === "0" });

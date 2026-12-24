@@ -49,12 +49,14 @@ export function parseNumstatZ(out) {
   return res;
 }
 
-// `git diff --name-status -z [-M]` → { "<rel>": "M"|"A"|"D"|"R"|"C"|"T"|"U"|… }. "R100\0old\0new" is keyed by new.
+// `git diff --name-status -z [-M]` or `--raw -z [-M]` → { "<rel>": "M"|"A"|"D"|"R"|"C"|"T"|"U"|… }. "R100\0old\0new" is
+// keyed by new. Raw entries start with ":<old mode> <new mode> <old id> <new id> ".
+const RAW = /^:(\d+) (\d+) \S+ \S+ (?=[A-Z])/;
 export function parseNameStatusZ(out) {
   const res = Object.create(null);
   const f = String(out ?? "").split("\0");
   for (let i = 0; i < f.length; i++) {
-    const code = f[i];
+    const code = f[i].replace(RAW, "");
     if (!/^[A-Z][0-9]*$/.test(code)) continue;
     const letter = code[0];
     if (letter === "R" || letter === "C") {
@@ -66,6 +68,18 @@ export function parseNameStatusZ(out) {
       i += 1;
       if (rel) res[rel] = letter;
     }
+  }
+  return res;
+}
+
+// `git diff --raw -z [-M]` → the changed paths that are submodules (mode 160000).
+export function parseSubmodulesZ(out) {
+  const res = new Set(), f = String(out ?? "").split("\0");
+  for (let i = 0; i < f.length; i++) {
+    const m = RAW.exec(f[i]);
+    if (!m) continue;
+    i += /^[RC]/.test(f[i].slice(m[0].length)) ? 2 : 1;
+    if (m[1] === "160000" || m[2] === "160000") res.add(f[i]);
   }
   return res;
 }

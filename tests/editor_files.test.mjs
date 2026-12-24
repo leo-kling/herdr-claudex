@@ -553,6 +553,14 @@ test("every F3 press moves to the next match, and one press delivered twice move
   assert.equal(moves, 10);
 });
 
+test("a folder is refused with its reason", async t => {
+  const { dir, cx, editor, until } = following(t);
+  mkdirSync(dir + "/module");
+  editor.open(dir + "/module", cx);
+  await until(() => editor.error, "refused");
+  assert.equal(editor.error, "This is a folder, not a file");
+});
+
 test("Tab inserts a tab character in Makefiles, Go and files already indented with tabs", async t => {
   for (const [name, text, hard] of [["Makefile", "", true], ["rules.mk", "all:\n", true], ["main.go", "package main\n", true],
     ["tabs.js", "if (a) {\n\tb();\n}\n", true], ["app.py", "def f():\n    pass\n", false], ["new.js", "", false],
@@ -1010,6 +1018,37 @@ test("the main checkout ignores files inside dev worktrees and Git's object stor
   }
   const own = await scanning({ root: "/repo/.director/worktrees/fix", until: 9900, events: { 5000: ["/repo/.director/worktrees/fix/src/a.js"] } });
   assert.equal(own.scans.length, 2, "its own files");
+});
+
+test("submodules and nested repositories are shown as folders and never open in the editor", async t => {
+  const { part, root, home, run, runIn, measure, lists, tooltips, clicks, opened, calls } = repository(t, "-b", "main");
+  mkdirSync(home + "/lib");
+  runIn(home + "/lib", "init", "-q");
+  writeFileSync(home + "/lib/a", "a\n");
+  runIn(home + "/lib", "add", "a");
+  runIn(home + "/lib", "commit", "-qm", "Library");
+  writeFileSync(root + "/old name", "same\n");
+  run("add", ".");
+  run("commit", "-qm", "Shop");
+  run("submodule", "add", "-q", home + "/lib", "vendor lib");
+  run("commit", "-qm", "Submodule");
+  writeFileSync(root + "/vendor lib/a", "changed\n");
+  mkdirSync(root + "/nested");
+  runIn(root + "/nested", "init", "-q");
+  writeFileSync(root + "/nested/b", "b\n");
+  run("mv", "old name", "new name");
+  part.stats = await measure();
+  assert.deepEqual(part.stats.items.map(({ rel, code, dir }) => [rel, code, Boolean(dir)]),
+    [["nested/", "?", true], ["new name", "R", false], ["vendor lib", "M", true]]);
+  assert.equal(calls.filter(([, ...args]) => args.includes("diff")).length, 2, "no extra process");
+  Object.assign(part, { sel: root, mainPath: root, worktrees: [{ path: root, branch: "main" }] });
+  part.tickets = { root };
+  part.render();
+  const list = lists.at(-1);
+  list.draw(0, 3);
+  for (const rel of ["nested/", "vendor lib"]) assert.ok(tooltips.includes(rel + " · Another Git repository"), rel);
+  for (let i = 0; i < 3; i++) clicks.get("director-files-changed")(list.key(i));
+  assert.deepEqual(opened, [root + "/new name"]);
 });
 
 test("Changed draws only visible rows, uses one font lookup, ignores deleted and stale clicks", () => {

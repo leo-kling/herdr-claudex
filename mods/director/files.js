@@ -16,7 +16,7 @@ import { directorTheme } from "./theme.js";
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Input, InputState } from "gpui-base";
 import { exec, openOverlay, props, run, settings, terminals, watchFolder } from "herdr";
-import { READ, EMPTY_TREE, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
+import { READ, EMPTY_TREE, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart, ticketCommand } from "./tickets.js";
 import { engineTint, limitName, usageBars, usageLevel, usageLine, usageStatus } from "./terms.js";
@@ -381,7 +381,7 @@ export class FilesPart {
     }
     const [ns, st, us] = await Promise.all([
       git(["diff", "--numstat", "-z", "-M", against, "--"]),
-      git(["diff", "--name-status", "-z", "-M", against, "--"]),
+      git(["diff", "--raw", "-z", "-M", against, "--"]),
       git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
     ]);
     if (ns.code !== 0) return { root, label, items: [], error: cut(ns.stderr.trim(), 200) || "git diff failed" };
@@ -406,6 +406,9 @@ export class FilesPart {
       const n = counts[rel];
       items.set(rel, { rel, code: "?", ...(n == null ? {} : binary.has(rel) ? { bin: true } : { a: n, d: 0 }) });
     }
+    // Another repository: a changed submodule, or an untracked folder with its own .git ("<rel>/").
+    for (const rel of st.code === 0 ? parseSubmodulesZ(st.stdout) : []) if (items.has(rel)) items.get(rel).dir = true;
+    for (const rel of untracked) if (rel.endsWith("/")) items.get(rel).dir = true;
     const list = [...items.values()].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
     const dirLines = Object.create(null), dirStates = Object.create(null);
     for (const it of list) {
@@ -675,8 +678,8 @@ export class FilesPart {
   fileRow(t, it) {
     const color = gitColor(fileState(it.code), t), deleted = it.code === "D", nums = this.counts(t, it);
     return h_flex().id(`director-files-f-${it.rel}`).h(CHANGE_HEIGHT).flex_none().px(8).gap(8).items_center().rounded(radius.action)
-      .tooltip(deleted ? `${it.rel} · Deleted` : it.from ? `${it.rel}\nRenamed from ${it.from}` : it.rel)
-      .when(!deleted, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
+      .tooltip(deleted ? `${it.rel} · Deleted` : it.dir ? `${it.rel} · Another Git repository` : it.from ? `${it.rel}\nRenamed from ${it.from}` : it.rel)
+      .when(!deleted && !it.dir, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
       .child(fileIcon(t))
       .child(data(t, it.rel, 12).flex_1().min_w(0).truncate().text_ellipsis_middle().when(deleted, el => el.line_through()))
       .child(data(t, MARK[it.code] || it.code, 11).flex_none().text_color(color || t.muted))
@@ -715,7 +718,7 @@ export class FilesPart {
   fileList(t, tree, S, rows, count) {
     const root = this.sel, s = settings(), id = tree ? "director-files-tree" : "director-files-changed";
     const key = (i) => tree ? (rows[i].entry.dir ? "d" : "f") + rows[i].path
-      : (rows[i].code === "D" ? "x" : "f") + rows[i].rel;
+      : (rows[i].code === "D" || rows[i].dir ? "x" : "f") + rows[i].rel;
     // Lazy lists need an explicit height. Measure the space left by the header and any limit notes.
     return v_flex().id("director-files-viewport").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change(({ height }, cx) => {
