@@ -402,6 +402,10 @@ of allowed agents and copies the original default's settings to its entry in `de
 - **Gemini CLI** is not listed: Antigravity replaces it. A saved Gemini default or allowed entry is ignored (the
   default falls back to `roles.dev`, else Codex) unless `config.json`'s `engines` has a `gemini` entry.
 
+The lead settings, project tag and accent are usable while the agent list loads. If the list fails, only the
+**Dev team** panel shows the error, with **Retry**, and Save leaves the dev settings alone. If a reload of the saved
+settings fails while the dialog is open, the form and its edits stay, the footer shows the reason and Director retries.
+
 The footer explains restart behavior beside **Cancel**, **Save** and **Save and restart lead** (`ansi3`).
 The **editor** is a 1100×760 window: the file, a
 status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and **Save  Ctrl+S** when edited.

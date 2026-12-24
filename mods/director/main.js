@@ -666,7 +666,7 @@ export default class Director extends View {
         board: tabs,
         settings: [...presets.map(([name]) => "s-accent-" + name), "s-accent-picker", "s-accent-field", "s-accent-hue",
           ...Object.keys(projectTags).map(key => "s-tag-" + key),
-          "s-lead-effort", "s-dev-effort", "s-settings", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply",
+          "s-lead-effort", "s-dev-effort", "s-settings", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply", "s-retry",
           ...CHANGELOG_LINKS.map(link => link.id), "director-check", "director-update"],
         away: ["close", "start", "stop", "resume", "new", "1h", "4h", "tomorrow", "custom"].map(key => "away-" + key),
         exit: ["exit-cancel", "exit-confirm"],
@@ -772,7 +772,7 @@ export default class Director extends View {
       if (this.part === "away") await this.loadAway();
       if (this.part === "settings") {
         await refreshingAgents;
-        if (!this.settingsError) await this.loadEngines();
+        if (!this.settingsError) await this.loadEngines(cx);
       }
       if (this.part === "main") {
         this.spaceRoot = this.project;
@@ -793,7 +793,8 @@ export default class Director extends View {
       cx.timer.every(500, cx => {
         if (!this.ready || this.closed || (this.part === "settings" && !this.draft)) return;
         const rev = shared("director.settings.rev") || 0;
-        if (rev === this.settingsRev && folder === this.folder()) return;
+        const retry = this.reloadError && !this.loadingSettings && Date.now() >= this.reloadAt;
+        if (rev === this.settingsRev && folder === this.folder() && !retry) return;
         folder = this.folder();
         if (this.composer && this.composerFolder !== folder) {
           this.composerFolder = folder;
@@ -802,7 +803,14 @@ export default class Director extends View {
         this.settingsRev = rev;
         cx.spawn(async cx => {
           // Keep unsaved edits and their original conflict checks in an open Settings dialog.
-          if (await this.loadSettings(cx) && this.draft) {
+          const loaded = await this.loadSettings(cx);
+          if (this.draft && (loaded || this.settingsError)) {
+            // A failed reload must not hide the form. Save reads the file again anyway.
+            this.reloadError = this.settingsError;
+            this.reloadAt = Date.now() + 2000;
+            this.settingsError = null;
+          }
+          if (loaded && this.draft) {
             const { lead } = this.roles();
             for (const k of DELIVERY_KEYS)
               if (this.draft.lead[k] === this.draftBase.lead[k]) this.draft.lead[k] = this.draftBase.lead[k] = lead[k];
@@ -1039,18 +1047,26 @@ export default class Director extends View {
     } finally { await exec("rm", ["-f", stage]); }
   }
 
-  async loadEngines() {
+  async loadEngines(cx) {
+    this.enginesError = null;
+    if (!this.draft) {
+      // The lead, project tag and accent stay editable while the list loads and without it.
+      this.tagBase = this.tagDraft = projectTag(this);
+      this.draftBase = this.roles();
+      this.draft = JSON.parse(JSON.stringify(this.draftBase));
+      this.ready = true;
+      cx.notify();
+    }
     try {
       const result = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", toolPath("director-dev"), "engines", "--json"],
-        { cwd: this.folder(), timeout: 5000 });
+        { cwd: this.folder(), timeout: 20000 });
       const rows = result.code === 0 && JSON.parse(result.stdout);
       if (!Array.isArray(rows) || !rows.some((e) => e.default)) throw new Error();
       if (this.closed) return;
       this.engines = rows.sort((a, b) => Number(b.installed) - Number(a.installed));
-      this.tagBase = this.tagDraft = projectTag(this);
-      this.draftBase = this.roles();
-      this.draft = JSON.parse(JSON.stringify(this.draftBase));
-      const dev = this.draft.dev;
+      // The list resolves the dev settings. Unsaved lead edits stay.
+      this.draftBase.dev = this.roles().dev;
+      const dev = this.draft.dev = JSON.parse(JSON.stringify(this.draftBase.dev));
       this.devLimitInput = InputState.new({ placeholder: "No limit", value: String(dev.max_concurrent ?? "") });
       this.devLimitInput.on("change", (_e, cx) => {
         if (this.error) { this.error = null; cx.notify(); }
@@ -1069,7 +1085,21 @@ export default class Director extends View {
         input.on("change", () => { agent.command = input.value().trim(); });
         this.commandInputs.set(key, input);
       }
-    } catch { this.settingsError = "Cannot list dev engines. Check director-dev engines --json and reopen Settings."; }
+    } catch {
+      this.engines = null;
+      this.enginesError = "Cannot list dev engines. Retry, or check director-dev engines --json.";
+    }
+  }
+  retrySettings(cx) {
+    if (this.retrying) return;
+    this.retrying = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        if (!this.draft) await this.loadSettings(cx);
+        if (!this.settingsError) await this.loadEngines(cx);
+      } finally { this.retrying = false; cx.notify(); }
+    });
   }
   engineName(key, reported) {
     const configured = this.config?.engines ?? live.get(this.spaceId)?.engines;
@@ -1303,7 +1333,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
   }
   async saveRoles(roles, original = this.draftBase || this.roles()) {
     // The bar edits only the chosen lead settings. Skip dev defaults and legacy agent migration.
-    const barEdit = !roles.dev;
+    const barEdit = !roles.dev && this.part !== "settings";
     const folder = this.folder();
     const latest = await this.readSettings(), current = this.roles(latest);
     const { stateFile, stateText, stateKey } = latest;
@@ -1428,12 +1458,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (this.activeModels?.get(role) !== key) requested.set(key, [engine, account]);
     };
     add("lead", lead.engine, this.leadAccountDir(lead));
-    add("dev", this.selectedAgent, this.teamAccount(this.selectedAgent, draft));
-    if (!this.activeModels) {
+    if (this.engines) add("dev", this.selectedAgent, this.teamAccount(this.selectedAgent, draft));
+    if (this.engines && !this.primedModels) {
+      this.primedModels = true;
       for (const { key, installed } of this.engines) {
         if (installed && fullEngine(key)) {
           const account = this.teamAccount(key, draft);
-          requested.set(catalogKey(key, account), [key, account]);
+          const id = catalogKey(key, account);
+          if (!this.catalogs.has(id)) requested.set(id, [key, account]);
         }
       }
     }
@@ -5322,7 +5354,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(iconButton(t, this, "s-close", directorIcon(t, "close"), "Close without saving", () => closeOverlay(P.overlay))));
     if (this.showChangelog) return this.renderChangelog(t, root);
     if (!this.ready) return root.child(div().p(16).text_color(t.dim).child("Loading…"));
-    if (this.settingsError) return root.child(div().p(16).text_color(t.ansi1).child(this.settingsError));
+    const loadError = text => div().text_color(t.ansi1).child(text.replace(/^Lead paused\. /, ""));
+    const retry = () => h_flex().child(this.actionButton(t, "s-retry", this.retrying ? "Retrying…" : "Retry", "Try again",
+      this.retrying ? null : cx => this.retrySettings(cx)));
+    if (this.settingsError) return root.child(v_flex().p(16).gap(12).child(loadError(this.settingsError)).child(retry()));
     const accentRow = this.accentRow(t);
     const D = this.draft, { dev, lead } = D, wide = this.sw >= 1040, stacked = (this.sw || 0) < 680;
     this.syncModelChoices(cx, D);
@@ -5406,8 +5441,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         value => { lead.follow_ci = value; }, lead.watch === false))
       .child(note(lead.watch === false ? "Enable Wake on events to follow GitHub CI."
         : "Use signed-in gh to check pushed commits every 2 min for up to 24 h. Failures wake the lead."));
-    const row = this.engines.find(e => e.key === this.selectedAgent);
-    const devPanel = panel("Dev team").when(wide, el => el.flex_1())
+    const row = this.engines?.find(e => e.key === this.selectedAgent);
+    const devPanel = !this.engines ? panel("Dev team").when(wide, el => el.flex_1())
+      .when(!this.enginesError, el => el.child(note("Loading agents…")))
+      .when(this.enginesError, el => el.child(loadError(this.enginesError)).child(retry()))
+      : panel("Dev team").when(wide, el => el.flex_1())
       .child(note("Devs use these settings at their next start."))
       .child(h_flex().items_center().gap(8).flex_wrap()
         .child(div().child("Max concurrent devs"))
@@ -5427,11 +5465,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const save = (restart) => (cx) => {
       cx.spawn(async (cx) => {
         try {
-          const value = this.devLimitInput.value().trim();
-          if (value && (!/^\d+$/.test(value) || !validDevLimit(Number(value))))
-            throw new Error("Max concurrent devs must be a positive whole number or empty.");
-          dev.max_concurrent = value ? Number(value) : undefined;
-          await this.saveRoles(D);
+          if (this.engines) {
+            const value = this.devLimitInput.value().trim();
+            if (value && (!/^\d+$/.test(value) || !validDevLimit(Number(value))))
+              throw new Error("Max concurrent devs must be a positive whole number or empty.");
+            D.dev.max_concurrent = value ? Number(value) : undefined;
+          }
+          await this.saveRoles(this.engines ? D : { lead });
           if (this.issueDraft != null && this.issueDraft !== this.issueSaved) {
             const result = await issueTool("_set", this.issueDraft ? "on" : "off", "--root", this.project);
             if (result.code !== 0) throw new Error("Could not save Auto issue.");
@@ -5488,7 +5528,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(h_flex().id("s-foot").flex_none().px(16).py(10).gap(8).items_center().flex_wrap().border_t_1().border_color(t.border)
         .child(v_flex().id("s-error").flex_1().min_w(210)
           .children([...warnings].map(message => note(message).text_color(t.attention)))
-          .child(this.error ? div().text_color(t.ansi1).child(this.error) : note(restartNote)))
+          .child(this.error ? div().text_color(t.ansi1).child(this.error)
+            : this.reloadError ? loadError(this.reloadError + ". Your edits are kept. Retrying…") : note(restartNote)))
         .child(this.actionButton(t, "s-cancel", "Cancel", "Close without saving", () => closeOverlay(P.overlay)))
         .child(this.actionButton(t, "s-save", "Save", "Save and keep the lead running", save(false), "primary"))
         .child(this.actionButton(t, "s-apply", "Save and restart lead", "Save, then restart the lead with these settings", save(true))

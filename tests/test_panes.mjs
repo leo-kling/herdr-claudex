@@ -127,7 +127,7 @@ function host() {
       if (cmd === "env" && args[4] === "hc") return anonHc(args, async (a) => { keys.push(a); return h.hc?.(a) ?? { code: 0 }; });
       if (cmd === "env" && args[3] === "/app/mods/director/bin/director-issue") {
         (h.issues ??= []).push(args.slice(4));
-        return { code: 0 };
+        return { code: h.issueFails ? 1 : 0 };
       }
       if (cmd === "env" && args[3] === "engines") {
         h.engineCall = { args, opts };
@@ -2639,6 +2639,74 @@ test("trying the other lead engine and coming back keeps the saved model, effort
   await h.drain();
   assert.ok(!popup.error, popup.error);
   assert.deepEqual(JSON.parse(h.files[state]).projects["/project"].lead, lead);
+});
+
+test("a failed reload keeps the open Settings form and its edits, then retries by itself", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const popup = h.init({ ...space, part: "settings" });
+  const poll = h.timers.findLast(t => t.ms === 500);
+  const render = () => { h.labels.length = 0; popup.renderSettings(ui); return h.labels.join("\n"); };
+  const tick = async () => { h.now += 500; poll.fn(h.cx); await h.drain(); };
+  await h.drain();
+  render();
+  h.clicks["s-lead-o-safe"]({}, h.cx);
+  const good = h.files[state];
+  h.files[state] = "{";
+  h.shared["director.settings.rev"] = 50000;
+  await tick();
+  assert.match(render(), /Cannot read or parse state\.json/);
+  assert.doesNotMatch(render(), /Lead paused/);
+  assert.ok(h.labels.includes("Save"));
+  h.files[state] = good;
+  for (let i = 0; i < 6; i++) await tick();
+  assert.doesNotMatch(render(), /Cannot read/);
+  assert.equal(popup.draft.lead.mode, "safe");
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.mode, "safe");
+});
+
+test("without the engine list Settings still saves the lead and tag, and Retry brings the devs back", async () => {
+  const h = host();
+  const dev = { engine: "claude", max_concurrent: 3, extra: true };
+  h.files[state] = JSON.stringify({ projects: { "/project": { dev } } });
+  h.engines = [];
+  const popup = h.init({ ...space, part: "settings" });
+  const render = () => { h.labels.length = 0; popup.renderSettings(ui); return h.labels.join("\n"); };
+  render();
+  await h.drain();
+  assert.match(render(), /Cannot list dev engines/);
+  assert.ok(h.labels.includes("Tech lead") && h.labels.includes("Project tag"));
+  assert.ok(!h.labels.includes("Max concurrent devs"));
+  h.clicks["s-tag-work"]({}, h.cx);
+  h.clicks["s-lead-integration-push"]({}, h.cx);
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.ok(!popup.error, popup.error);
+  assert.deepEqual(JSON.parse(h.files[state]).projects["/project"], { dev, tag: "work", lead: { integration: "push" } });
+  h.clicks["s-lead-o-safe"]({}, h.cx);
+  delete h.engines;
+  h.clicks["s-retry"]({}, h.cx);
+  await h.drain();
+  assert.doesNotMatch(render(), /Cannot list/);
+  assert.equal(popup.devLimitInput.value(), "3");
+  assert.equal(popup.draft.lead.mode, "safe", "Retry keeps unsaved lead edits");
+  assert.equal(h.engineCall.opts.timeout, 20000);
+});
+
+test("Settings that could not load offers Retry instead of a dead end", async () => {
+  const h = host();
+  h.files[state] = "{";
+  const popup = h.init({ ...space, part: "settings" });
+  const render = () => { h.labels.length = 0; popup.renderSettings(ui); return h.labels.join("\n"); };
+  await h.drain();
+  assert.match(render(), /Cannot read or parse state\.json/);
+  h.files[state] = JSON.stringify({ projects: {} });
+  h.clicks["s-retry"]({}, h.cx);
+  await h.drain();
+  assert.doesNotMatch(render(), /Cannot read/);
+  assert.ok(h.labels.includes("Max concurrent devs"));
 });
 
 test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
