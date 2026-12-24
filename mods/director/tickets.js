@@ -879,6 +879,11 @@ export class TicketsPart {
     if (comment) changes.comment = comment;
     if (!ticket) return { ...changes, title, detail, assignee, status };
     const revision = this.form.revision.value().trim(), pr = this.form.pr.value().trim();
+    if (ticket.ci && !revision) {
+      this.form.ciOpen = true;
+      this.saveError = "Enter a commit SHA. A CI target can be replaced, not removed.";
+      this.form.revision.focus(); cx.notify(); return;
+    }
     if (revision !== (ticket.ci?.revision ?? "") || pr !== (ticket.ci?.pr ?? ""))
       changes.ci = { revision, pr };
     if (assignee !== ticket.assignee) changes.assignee = assignee;
@@ -1488,6 +1493,8 @@ export class TicketsPart {
         if (editable && form.ciOpen) el
           .child(field("revision", form.revision, Input.new(form.revision), 24))
           .child(field("pr", form.pr, Input.new(form.pr), 24))
+          .when(Boolean(ticket.ci), row => row.child(div().text_size(11).text_color(t.dim)
+            .child("A CI target can be replaced, not removed.")))
           .when(!ticket.ci || ticket.ci.state === "not_followed", row => row.child(div()
             .text_size(11).text_color(t.dim).child("Check Follow GitHub CI in Settings → Lead.")));
         return el;

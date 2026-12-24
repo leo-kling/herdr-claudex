@@ -264,6 +264,7 @@ the ticket on the Board or in **Tickets**, expand **GitHub CI**, paste the full 
 the PR URL, then save. Keep the ticket in **review** and the Director tab open. Director checks
 about every two minutes and waits longer after errors. It stops when all checks finish, the
 PR moves to another SHA, the ticket closes or 24 hours pass. Save the new SHA after another push.
+A saved SHA can be replaced, not removed.
 
 **CI pending** includes commits with no checks yet. **CI not followed** means tracking is off,
 has stopped or cannot reach the checks. Click **CI failed** to open the failing check on GitHub.

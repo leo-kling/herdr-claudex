@@ -2281,3 +2281,20 @@ test("save errors and close notices can be dismissed", async () => {
     assert.ok(!h.labels.includes("T-9 closed"));
   }
 });
+
+test("clearing a CI target explains that it can only be replaced and keeps the other edits", async () => {
+  const h = host(), hint = "Enter a commit SHA. A CI target can be replaced, not removed.";
+  h.items = [ticket(1, "review", { ci: { revision: "a".repeat(40), pr: "url", state: "passed" } })];
+  await h.open();
+  await h.click("T-1-edit");
+  assert.ok(h.labels.includes("A CI target can be replaced, not removed."));
+  h.part.form.title.set_value("Renamed");
+  h.part.form.revision.set_value(" ");
+  await h.click("save");
+  assert.ok(h.labels.includes(hint));
+  assert.ok(!h.commands.some(c => c[2] === "set"));
+  assert.equal(h.part.form.title.value(), "Renamed");
+  h.part.form.revision.set_value("b".repeat(40));
+  await h.click("save");
+  assert.ok(h.commands.some(c => c[2] === "set" && c.includes("--ci-revision=" + "b".repeat(40))));
+});
