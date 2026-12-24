@@ -227,7 +227,9 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      the limit Claude Code measures against when it is not the full window), the session cost
      (`$1.60`, Claude only), up to two usage bars for reported windows with 38×7px tracks showing what is
      left, then the token total (Codex) or a `skill: <name>` pill (Claude). Narrow banners prioritize usage
-     and show percentages used instead of bars. Limits stay dim below 70% usage and turn amber at 70% and red at 90%.
+     and show percentages used instead of bars. A tag that does not fit is left out, never cut: first the skill,
+     then the effort (still in the model's tooltip), then the access. Limits stay dim below 70% usage and turn
+     amber at 70% and red at 90%.
 3. **Dev team** (right half, balanced with the lead in terminal columns). The `Dev team` header
    shows the live count and engine filters. Click an engine to see its live devs and click it again
    to clear the filter. There is one badge per agent allowed for new devs

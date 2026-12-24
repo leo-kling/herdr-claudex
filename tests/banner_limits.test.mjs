@@ -585,6 +585,41 @@ test("the narrow lead header leaves the project and branch out instead of cuttin
     assert.equal(header(width, status)[0].kids[0].kids.filter(kid => kid.attrs?.flex_1).length, 1, `${status?.engine} ${width}`);
 });
 
+test("model and access tags show whole or not at all, at every header and card width", () => {
+  const place = { cwd: "/work/acme-shop", repo_name: "acme-shop", branch: "main" };
+  const limits = [{ ...five, percent: 41 }, { ...week, percent: 38 }];
+  const claude = { ...lead, model_label: "Opus 5.5", effort: "high", mode: null, permission_mode: "bypassPermissions", limits, place, context: { percent: 34 } };
+  const sonnet = { ...claude, model_label: "Sonnet 5.5", effort: "medium", permission_mode: "default" };
+  const codex = { ...dev, model_label: "GPT-6.3 Astra", effort: "high", mode: "yolo", limits, context: { percent: 22 }, cost_usd: null };
+  const figures = (slot, width, status) => {
+    const nodes = render(slot, width, true, slot === "lead" ? { status } : { session: status })(slot === "lead" ? "director-head-lead" : "director-dev-t2");
+    return nodes[0].kids.at(-1);
+  };
+  const tags = (...args) => figures(...args).kids.filter(kid => kid.attrs.min_w === 40).map(kid => labels(tree(kid))[0]);
+  // A 1420 px window: a 400 px lead header and 398 px of dev cards.
+  assert.deepEqual(tags("lead", 400, claude), ["Opus 5.5", "Bypass permissions"]);
+  assert.deepEqual(tags("feed", 398, codex), ["GPT-6.3 Astra", "Full access"]);
+  assert.deepEqual(tags("feed", 398, sonnet), ["Sonnet 5.5 · medium"], "no room for the access even beside the model alone");
+  // 1280 px stays as it was, and a wide header has everything.
+  assert.deepEqual(tags("lead", 337, claude), ["Opus 5.5 · high"]);
+  assert.deepEqual(tags("feed", 321, codex), ["GPT-6.3 Astra"]);
+  assert.deepEqual(tags("feed", 321, claude), ["Opus 5.5 · high"]);
+  assert.deepEqual(tags("lead", 700, claude), ["Opus 5.5 · high", "Bypass permissions", "skill: director"]);
+  // Text widths measured in a real window: 5.3 px a character in a tag, up to 7 px in a compact limit, 6 px elsewhere.
+  const size = kid => {
+    const text = labels(tree(kid)).join("");
+    return kid.attrs.min_w === 40 ? text.length * 5.3 + 14 : text.length * (/^(5h|wk) \d/.test(text) ? 7 : 6) + (tree(kid).some(el => [38, 46].includes(el.attrs.w)) ? 46 : 0);
+  };
+  const long = { ...claude, skill: "a-very-long-skill-name-here", cost_usd: 123.45 };
+  for (const [slot, status] of [["lead", claude], ["lead", long], ["lead", { ...codex, place }], ["feed", claude], ["feed", sonnet], ["feed", codex]])
+    for (let width = 300; width <= 1000; width += 5) {
+      const { kids } = figures(slot, width, status);
+      const inside = slot === "lead" ? width - 16 : Math.min(width - 48, 640);
+      const used = kids.reduce((sum, kid) => sum + size(kid), 6 * (kids.length - 1));
+      assert.ok(used <= inside, `${slot} ${status.model_label} ${width}: ${Math.round(used)} > ${inside}: ${labels(kids.flatMap(tree))}`);
+    }
+});
+
 test("session banners use reported windows even when the engine adds a new one", () => {
   const status = { ...dev, limits: [{ label: "2h", percent: 22 }, five] };
   const labelsShown = labels(render("lead", 380, true, { status })("director-head-lead"));

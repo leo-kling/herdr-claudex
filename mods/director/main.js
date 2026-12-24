@@ -557,6 +557,7 @@ const devAge = (d) => {
 };
 const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 const bannerLine = () => h_flex().w_full().min_w(0).gap(6).items_center();
+const limitTag = l => `${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`;
 const metricsLine = () => bannerLine().h(paneHeader.metrics).flex_none();
 const launcherWarning = name => `⚠ ${name} drops arguments. Forward "$@".`;
 
@@ -4339,7 +4340,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const color = heat < 0.7 ? t.dim : heat < 0.9 ? t.ansi3 : t.ansi1;
     const chip = h_flex().flex_none().items_center().tooltip(this.limitText(l));
     if (compact) return chip.whitespace_nowrap().text_color(color)
-      .child(`${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`);
+      .child(limitTag(l));
     const track = div().flex_none().w(38).h(7).rounded(3).bg(heat < 0.7 ? t.selected : color + "32");
     if (used < 1) track.child(div().h_full().rounded(3).w(Math.max(2, 38 * (1 - used))).bg(color));
     return chip.gap(4).text_color(t.dim).child(l.label).child(track);
@@ -5265,29 +5266,40 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const compact = budget < 540;
     const limitWidth = limits.length * (compact ? compactWidth : 70 + gap);
     const w = budget - limitWidth;
-    const tk = st.tokens;
-    const model = st.model_label || st.model;
+    const tk = st.tokens, claude = engine === "claude";
+    const meter = pct != null && w >= 150, cost = claude && st.cost_usd != null && budget >= 440;
+    const unknown = st.limits == null && w >= 440 && claude, tokens = codex && Boolean(tk?.total) && budget >= 640;
+    const model = st.model_label || st.model, effort = fullEngine(engine) && st.effort;
+    const accessLabel = access && w >= 240 && cut(access.label, 34);
+    // A tag that does not fit is dropped, never cut: first the skill, then the effort (the model's tooltip has it), then
+    // the access. A character takes about 5.3 px in a tag, 7 in a compact limit and 6 elsewhere, and the context meter 74 px.
+    const tag = text => text ? String(text).length * 5.3 + 14 + gap : 0, figure = text => text.length * 6 + gap;
+    const full = model && modelTag(engine, model, effort), short = model && modelTag(engine, model, effort, true);
+    const limitsWidth = limits.reduce((sum, l) => sum + (compact ? limitTag(l).length * 7 : 70) + gap, 0);
+    const left = budget - limitsWidth + gap - (stacked && slot !== "dev" ? 2 * paneHeader.inset : 0) - (meter ? 74 + gap : 0)
+      - (cost ? figure(money(st.cost_usd)) : 0) - (unknown ? figure("limits: n/a") : 0) - (tokens ? figure(`${tok(tk.total)} tok`) : 0);
+    const shownAccess = accessLabel && (!model || tag(short) + tag(accessLabel) <= left) ? accessLabel : null;
+    const label = w < 150 || tag(full) + tag(shownAccess) > left ? short : full;
+    // The skill is semibold and has a gear while it works.
+    const skill = claude && st.skill && budget >= 640
+      && tag(label) + tag(shownAccess) + cut(st.skill, 24).length * 6 + 77 <= left;
     if (model && w >= 80) {
-      const effort = fullEngine(engine) && st.effort;
-      // Drop the effort when the tag would cut it. The context meter takes about 70 px, a character about 5.3.
-      const full = modelTag(engine, model, effort), room = pct == null ? w : w - 70;
-      const label = w < 150 || (w < 240 && full.length * 5.3 + 14 > room) ? modelTag(engine, model, effort, true) : full;
       const tip = [`Model: ${model} · ${st.modelSource}`];
       if (effort) tip.push(`${this.termsFor(engine).effort}: ${effort} · ${st.effortSource}`);
       figures.child(this.pill(t, label, t.secondary, tip.join("\n")));
     }
-    figures.when(Boolean(access) && w >= 240, (el) => el.child(this.pill(t, cut(access.label, 34), access.danger ? t.ansi1 : null, access.tip)))
-      .when(pct != null && w >= 150, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(contextTip(engine, ctx))
+    figures.when(Boolean(shownAccess), (el) => el.child(this.pill(t, shownAccess, access.danger ? t.ansi1 : null, access.tip)))
+      .when(meter, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(contextTip(engine, ctx))
         .child(this.meter(t, pct)).child(div().text_color(t.dim).child(`${Math.round(pct)}%`))))
-      .when(engine === "claude" && st.cost_usd != null && budget >= 440, (el) => el.child(div().flex_none().text_color(t.dim)
+      .when(cost, (el) => el.child(div().flex_none().text_color(t.dim)
         .tooltip("Session cost, as Claude Code reports it").child(money(st.cost_usd))))
       .children(limits.map((l) => this.limitChip(t, l, compact)))
-      .when(st.limits == null && w >= 440 && engine === "claude", (el) => el.child(div().flex_none().text_color(t.dim)
+      .when(unknown, (el) => el.child(div().flex_none().text_color(t.dim)
         .tooltip(slot === "dev" ? "No usage limits reported for this dev yet"
           : "Restart the lead from Director to see its usage limits").child("limits: n/a")))
-      .when(codex && Boolean(tk?.total) && budget >= 640, (el) => el.child(div().flex_none().text_color(t.dim)
+      .when(tokens, (el) => el.child(div().flex_none().text_color(t.dim)
         .tooltip(`Session tokens: input ${tok(tk.input)} (cached ${tok(tk.cached)}), output ${tok(tk.output)}`).child(`${tok(tk.total)} tok`)))
-      .when(engine === "claude" && Boolean(st.skill) && budget >= 640, (el) => el.child(this.skillPill(t, st.skill, st.state === "working")));
+      .when(skill, (el) => el.child(this.skillPill(t, st.skill, st.state === "working")));
     if (slot !== "dev") controls(line);
     return root.child(line).when(stacked, (el) => el.child(figures));
   }
