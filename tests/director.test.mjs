@@ -148,6 +148,27 @@ test("popup lists keep whole rows and frame margins in short and zoomed windows"
   assert.equal(wrapping.max_h, 112);
 });
 
+test("a control drawn again before the handles are synced keeps its focus handle", async () => {
+  const el = new Proxy({}, { get: (_, method) => (...args) => { if (method === "when" && args[0]) args[1](el); return el; } });
+  const { initControls, syncControls, pressable } = directorHost(() => el);
+  const tasks = [], view = {}, t = palette("dark");
+  const cx = { focus_handle: () => ({ release() { this.released = true; } }), notify() {}, spawn: fn => { tasks.push(fn); } };
+  const drain = async () => { while (tasks.length) await tasks.shift()(cx); };
+  const draw = (...ids) => { for (const id of ids) pressable(t, view, el, id, () => {}); syncControls(view, cx); };
+  initControls(view, cx, [], true);
+  draw("a", "b");
+  await drain();
+  const handle = view.directorFocus.get("b");
+  draw("a");
+  draw("a", "b"); // back before the first draw's cleanup ran
+  await drain();
+  assert.equal(view.directorFocus.get("b"), handle);
+  assert.ok(!handle.released);
+  draw("a");
+  await drain();
+  assert.ok(handle.released && !view.directorFocus.has("b"));
+});
+
 test("compact buttons, tabs and popover triggers share desktop sizes and focus rings", () => {
   assert.deepEqual(buttonSize, { height: 28, small: 24, padding: 8, smallPadding: 5, gap: 4, icon: 16 });
   assert.equal(type.control, 13);

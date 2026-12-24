@@ -46,12 +46,14 @@ export function syncControls(view, cx) {
   const drawn = view.directorDrawn, focus = view.directorFocus;
   if (!drawn || !cx?.spawn) return;
   view.directorDrawn = new Set();
+  view.directorShown = drawn;
   const added = [...drawn].filter(id => !focus.has(id));
   const gone = [...focus.keys()].filter(id => !drawn.has(id) && !view.directorFixed.has(id));
   if (!added.length && !gone.length) return;
   cx.spawn(async cx => {
     if (!view.directorDrawn) return; // released meanwhile
     for (const id of gone) {
+      if (view.directorShown.has(id)) continue; // drawn again meanwhile
       focus.get(id)?.release();
       focus.delete(id);
     }
