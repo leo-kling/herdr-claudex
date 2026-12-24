@@ -22,6 +22,7 @@ const closed = (status) => status === "done" || status === "canceled";
 const needsReason = (status) => status === "blocked" || status === "canceled";
 const LIST_ORDER = { blocked: 0, review: 1, doing: 2, todo: 3, backlog: 4, done: 5, canceled: 5 };
 const POLL_MS = 2000;
+const REASON_RETRY_MS = 10000;
 const DEV_START_MS = 2 * 60 * 1000;
 const message = (e) => String(e?.message ?? e).slice(0, 200);
 const norm = (p) => String(p || "").replace(/\/+$/, "");
@@ -230,10 +231,13 @@ const nowBadge = (t) => div().flex_none().px(5).rounded(5).text_size(10.5)
 const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5)
   .border_1().border_color(t.border).text_size(11).text_color(t.dim).opacity(0.6).tooltip(tip).child(label);
 
+// A later comment can follow the reason. Fall back to it until the full ticket is read.
+const reasonText = (ticket, view) => view.reasons.get(ticket.id)?.text || ticket.comments?.at(-1)?.text;
+
 function commentPreview(t, ticket, el, view) {
   const comments = ticket.comments;
   if (!needsReason(ticket.status) || !comments?.length) return el;
-  const text = view.reasons.get(ticket.id)?.text || comments[comments.length - 1].text;
+  const text = reasonText(ticket, view);
   const line = text.split(/[\r\n]/, 1)[0];
   const color = ticket.status === "blocked" ? t.attention : t.muted;
   return el.child(h_flex().min_w(0).gap(4).items_center().text_color(color)
@@ -599,6 +603,7 @@ export class TicketsPart {
     this.bindings = new Map();
     this.heights = new Map();
     this.reasons = new Map();
+    this.reasonRetryAt = 0;
   }
 
   binding(ticket) {
@@ -699,7 +704,7 @@ export class TicketsPart {
       cx.notify();
     }
     if (!this.reading && !this.saving && (this.lastAt == null || now - this.lastAt >= POLL_MS)) this.refresh(cx);
-    else if (!this.saving && !this.reading && !this.loadingReason && this.layout === "board"
+    else if (!this.saving && !this.reading && !this.loadingReason && now >= this.reasonRetryAt && this.layout === "board"
       && this.view.boardView === "board" && this.view.columns.includes("blocked")
       && (this.wide || !this.collapsed.has("blocked"))) {
       // Resolve at most one ambiguous reason per tick, independent of layout callbacks.
@@ -1581,7 +1586,7 @@ export class TicketsPart {
     const count = ticket.comments?.length;
     const info = [estimate && `est ${estimate}`, spent && `Time in doing ${spent} (excluding pauses)`,
       count && `${count} comment${count > 1 ? "s" : ""}`, age(updated_at)].filter(Boolean).join(" · ");
-    const tip = [title, detail, info, needsReason(status) && ticket.comments?.[count - 1]?.text].filter(Boolean).join("\n");
+    const tip = [title, detail, info, needsReason(status) && reasonText(ticket, this)].filter(Boolean).join("\n");
     const row = (narrow ? v_flex().py(8).gap(4) : h_flex().items_center().h(grouped ? 48 : 32).gap(grouped ? 12 : 5))
       .id(`director-tickets-${id}-edit`).flex_none().px(grouped ? 16 : 8).border_b_1().border_color(t.divider)
       .when(grouped, el => el.text_size(type.control).bg(t.panel))
@@ -1708,7 +1713,12 @@ export class TicketsPart {
     cx.spawn(async cx => {
       const current = await this.readTicket(ticket.id).catch(() => null);
       this.loadingReason = false;
-      if (current?.status !== "blocked" || this.reasons.get(ticket.id) !== state) return;
+      if (this.reasons.get(ticket.id) !== state) return;
+      if (!current) {
+        this.reasons.delete(ticket.id);
+        this.reasonRetryAt = Date.now() + REASON_RETRY_MS;
+      }
+      if (current?.status !== "blocked") return;
       const change = current.history?.slice().reverse().find(e => e?.field === "status" && e.to === "blocked");
       state.text = current.comments?.find(c => c.at === (change?.at || current.created_at))?.text;
       if (state.text) cx.notify();

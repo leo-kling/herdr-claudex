@@ -2181,3 +2181,25 @@ test("a comment from an unknown author keeps the editor open and shows the store
   await h.click("T-1-edit");
   assert.ok(h.labels.includes("bot") && h.labels.includes("Imported note"));
 });
+
+test("a failed read of the block reason is retried after a pause and List shows the same reason", async () => {
+  const h = host();
+  const blocked = ticket(1, "blocked", { comments: [
+    { at: earlier, text: "Waiting for a quote", by: "lead" }, { at: today, text: "Reminder", by: "lead" },
+  ], history: [{ field: "status", from: "doing", to: "blocked", at: earlier }] });
+  h.items = [blocked];
+  await h.open("board");
+  const read = h.part.readTicket;
+  let failed = 0;
+  h.part.readTicket = async () => { failed++; throw new Error("timed out"); };
+  for (let i = 0; i < 4; i++) { h.part.poll(h.cx); await h.render(); }
+  assert.equal(failed, 1);
+  h.part.readTicket = read;
+  h.now += 10000;
+  for (let i = 0; i < 2; i++) { h.part.poll(h.cx); await h.render(); }
+  assert.equal(h.reads.length, 1);
+  assert.ok(h.labels.includes("Waiting for a quote") && !h.labels.includes("Reminder"));
+  await h.click("view-list");
+  const tip = h.tips.find(s => s.startsWith("Task 1\n"));
+  assert.ok(tip.endsWith("\nWaiting for a quote"));
+});
