@@ -4024,7 +4024,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   btn(t, id, label, tip, action, color) {
     return this.buttonFrame(t, id, tip, Boolean(action), color)
-      .when(Boolean(action), el => pressable(t, this, el, id, (_e, cx) => action(cx))).child(label);
+      .when(Boolean(action), el => pressable(t, this, el, id, (_e, cx) => action(cx), label, 6)).child(label);
   }
   pill(t, label, color, tip) {
     return h_flex().min_w(40).px(6).h(18).items_center().rounded(5).text_size(11).border_1().border_color(color || t.border)
@@ -4593,11 +4593,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .when(Boolean(outdated), el => el.child(this.playbookMenu(t, width < 1280)))
       .child(h_flex().flex_1().min_w(notice ? 48 : 0).items_center().justify_end()
         .when(Boolean(notice), el => el.child(pressable(t, this, div().id("director-notice").min_w(0).max_w(540).truncate()
-          .rounded(4).border_1().border_color("#00000000")
           .text_size(13).text_color(noticeColor).tooltip(notice), "director-notice", (_e, cx) => {
             if (updateNotice) { updates.notice = null; redraw(); }
             else { this.notice = null; cx.notify(); }
-          }).child(label))))
+          }, `Dismiss: ${notice}`, 4).child(label))))
       .when(Boolean(updateNotice && !updates.failed && !issue && engineIn(lead)), el =>
         el.child(this.actionButton(t, "director-update-restart", "Restart lead", "Restart when the lead is idle", cx => {
           if (this.restartLead(cx, "Director updated")) { updates.notice = null; redraw(); }
@@ -4688,8 +4687,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const key = `director-review-${id}`;
     const selected = branch && this.reviewState()?.cards?.selectedBranch === branch;
     const root = card(t, selected).id(key).flex_none().gap(4).px(12).py(8);
-    if (branch) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickReview(branch))
-      .accessibility_label(`${id} · ${title}`)
+    if (branch) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickReview(branch),
+      `${id} · ${title}. Show in Files`, radius.card)
       .tooltip([`${id} · ${title}`, last, `Show ${branch} in Files`].filter(Boolean).join("\n"));
     const engine = terminal?.engine || task?.engine;
     const caption = engine ? this.paneEngine(engine) : branch || dev || "Dev";
@@ -4788,7 +4787,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const active = this.teamFilter === a.key;
     const id = "director-filter-" + a.key;
     return pressable(t, this, chip(t, this.engineName(a.key), active).id(id), id,
-      (_event, cx) => { this.teamFilter = active ? null : a.key; cx.notify(); }).aria_selected(active).h(20).py(0).px(6).flex().items_center()
+      (_event, cx) => { this.teamFilter = active ? null : a.key; cx.notify(); },
+      active ? "Show all devs" : `Show ${this.engineName(a.key)} devs only`).h(20).py(0).px(6).flex().items_center()
       .text_size(11).max_w(160).hover(s => s.bg(t.hover))
       .child(engineIcon(t, a.key, 14))
       .when(!active && a.default, el => el.border_color(t.muted))
@@ -4885,8 +4885,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .when(dense, el => el.py(4).gap(2).line_height("16px"));
     const age = devAge(dev);
     const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
-    if (!opened && !taken) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickDev(dev.address))
-      .accessibility_label(`${numberedTitle(number, title)}. Show terminal`);
+    if (!opened && !taken) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickDev(dev.address),
+      `${numberedTitle(number, title)}. Show terminal`, radius.card);
     if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
     let caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
     let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
@@ -5027,8 +5027,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   gear(t, slot) {
     const id = `director-gear-${slot}`;
     return pressable(t, this, h_flex().id(id).flex_none().size(buttonSize.small).items_center().justify_center().rounded(5)
-      .border_1().border_color("#00000000").text_color(t.dim), id, () => this.openSettings())
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Settings").accessibility_label("Settings")
+      .text_color(t.dim), id, () => this.openSettings(), "Settings", 5)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Settings")
       .child("⚙");
   }
 
@@ -5168,8 +5168,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   disclosure(t, id, label, open, toggle) {
-    return pressable(t, this, div().id(id).flex_none().py(2).rounded(4).border_1().border_color("#00000000")
-      .text_size(12).text_color(t.dim), id, (_e, cx) => { toggle(!open); cx.notify(); })
+    return pressable(t, this, div().id(id).role("button").flex_none().py(3).rounded(4)
+      .text_size(12).text_color(t.dim), id, (_e, cx) => { toggle(!open); cx.notify(); }, `${label}, ${open ? "open" : "closed"}`, 4)
       .hover(s => s.bg(t.hover).text_color(t.foreground)).child(`${label} ${open ? "▾" : "▸"}`);
   }
 
@@ -5248,10 +5248,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       list.child(h_flex().flex_none().items_center().gap(8).px(8).rounded(radius.action)
         .when(selected, el => el.bg(t.selected)).when(!installed, el => el.opacity(0.6).text_color(t.dim))
         .child(this.allowAgent(t, dev, row, true))
-        .child(pressable(t, this, h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height)
-          .rounded(4).border_1().border_color("#00000000"), `s-dev-agent-${key}`,
-        (_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); })
-          .aria_selected(selected).hover(s => s.bg(t.hover)).tooltip(`${name} (${key})`)
+        .child(pressable(t, this, h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height), `s-dev-agent-${key}`,
+        (_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); }, `Settings for ${name}`, 4)
+          .hover(s => s.bg(t.hover)).tooltip(`${name} (${key})`)
           .child(this.agentIcon(t, row, 16))
           .child(v_flex().flex_1().min_w(0).py(3).gap(2)
             .child(div().truncate().when(selected, el => el.font_semibold().text_color(t.accent)).child(name))
@@ -5415,8 +5414,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       pressable(t, this, chip(t, label, on).id(id).max_w_full().truncate().px(buttonSize.smallPadding).py(0)
         .h(buttonSize.height).flex().items_center()
         .bg(on ? t.action + "14" : t.panel).when(caution, el => el.text_color(t.attention)), id,
-      (_e, cx) => { click(); cx.notify(); })
-        .aria_selected(on).hover(s => s.bg(t.hover)).tooltip(tip || label);
+      (_e, cx) => { click(); cx.notify(); }, on ? `${label}, selected` : label)
+        .role("button").aria_selected(on).hover(s => s.bg(t.hover)).tooltip(tip || label);
     const line = (label, items) => h_flex().gap(8).items_start()
       .child(h_flex().w(84).h(buttonSize.height).flex_none().items_center().text_color(t.secondary).child(label))
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(items));

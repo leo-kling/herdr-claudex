@@ -66,20 +66,25 @@ export function focusRing(t, el, color = t.action) {
   return el.tab_index(0).focus(s => s.border_2().border_color(color));
 }
 
-// Make any element with an id a button: click, tab stop, focus ring, Enter and Space. The focus handle comes from the
-// view (initControls, syncControls). Give the element a border, transparent if need be, or the ring shifts its content.
-export function pressable(t, view, el, id, click, { color, trigger = false } = {}) {
+// Tab stop, Enter and Space. The focus handle comes from the view (initControls, syncControls).
+function keyboard(view, el, id, click) {
   view?.directorDrawn?.add(id);
   const handle = view?.directorFocus?.get(id);
   if (handle) el.track_focus(handle);
-  // Popover owns pointer presses and dismissal. Only add keyboard activation to its trigger.
-  return focusRing(t, el, color).role("button").cursor_pointer()
-    .when(!trigger, el => el.on_click(click))
-    .on_key_down((e, cx) => {
-      if (e.keystroke !== "enter" && e.keystroke !== "space") return;
-      cx.stop_propagation();
-      if (!e.is_held) click(e, cx);
-    });
+  return el.tab_index(0).role("button").on_key_down((e, cx) => {
+    if (e.keystroke !== "enter" && e.keystroke !== "space") return;
+    cx.stop_propagation();
+    if (!e.is_held) click(e, cx);
+  });
+}
+
+// Make any element with an id a button that never takes the keyboard on a click, so a user typing in a terminal keeps
+// typing there. GPUI focuses a tracked element when it is pressed and the host has no way to refuse. The handle sits on
+// a child with no size, out of the pointer's reach. It covers the element with the focus ring once Tab gets to it.
+export function pressable(t, view, el, id, click, name, rounding = radius.action) {
+  const key = div().id(id + "-key").absolute().top(0).left(0).w(0).h(0).accessibility_label(name)
+    .focus(s => s.w_full().h_full().border_2().border_color(t.action).rounded(rounding));
+  return el.relative().cursor_pointer().on_click(click).child(keyboard(view, key, id, click));
 }
 
 // Cross-fade a passive layer behind the children. The native hover style is the immediate fallback.
@@ -104,7 +109,9 @@ function control(t, view, id, click, variant, trigger = false) {
   if (variant === "secondary") el.bg(t.tile);
   if (!click) return el.opacity(0.6);
   hover(t, el, view, id, primary ? t.primaryHover : t.hover);
-  return pressable(t, view, el, id, click, { color: primary ? t.ink : t.action, trigger });
+  // Popover owns pointer presses and dismissal. Only add keyboard activation to its trigger.
+  return keyboard(view, focusRing(t, el, primary ? t.ink : t.action), id, click).cursor_pointer()
+    .when(!trigger, el => el.on_click(click));
 }
 
 // A popup clamps its position, but the list must fit inside the window at the current zoom.

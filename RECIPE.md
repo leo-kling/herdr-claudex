@@ -114,10 +114,11 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   `navTab(t, view, id, label, active, click, count)` underlines the active destination.
   Its optional final argument accepts `{ icon, compact, waiting }` for icon-only tabs and highlighted counts.
   Use `directorIcon(t, name, color, size)` for the local masks in `brand/`.
-- Use `pressable(t, view, element, id, click)` to make any other element with an ID a button: a card, a
-  row or a chip. It adds the click, tab stop, focus ring, Enter and Space. Never call `on_click` alone:
-  a test fails when a Director view draws a control without a focus handle. Give the element a border,
-  transparent if needed, and an `accessibility_label` when its text is not enough.
+- Use `pressable(t, view, element, id, click, name, rounding)` to make any other element with an ID a button:
+  a card, a row or a chip. It adds the click, tab stop, focus ring, Enter, Space and the spoken `name`. A
+  click on it never takes the keyboard from a terminal: the focus handle is on a child without a size.
+  Never put `track_focus` on the element itself, and never call `on_click` alone: a test fails when a
+  Director view draws a control without a focus handle.
 - Use `popoverTrigger(t, view, id, tip, toggle, icon, text)` inside a controlled Popover.
   The host handles pointer presses and dismissal. The trigger handles Enter and Space.
   Use `toggle(t, id, label, checked, change, disabled)` for native switches with a visible label.

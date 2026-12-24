@@ -69,13 +69,14 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const controls = h.controls = {};
-  const ids = new WeakMap(), childIds = h.childIds = {};
+  const ids = new WeakMap(), owns = new WeakMap(), childIds = h.childIds = {};
   const labels = h.labels = [], clicks = h.clicks = {}, tips = h.tips = {};
   function element(id) {
     if (typeof id === "string" && id.endsWith(".svg")) (h.icons ??= []).push(id);
     const own = {};
     const el = new Proxy({}, { get: (_, method) => (...args) => {
       own[method] = args[0];
+      if (method === "child") (own.kids ??= []).push(...args.map(child => owns.get(child)).filter(Boolean));
       if (method === "on_click" || method === "on_key_down") (h.interactive ??= new Set()).add(own);
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
         "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover", "track_focus"].includes(method)) (controls[id] ??= {})[method] = args[0];
@@ -98,6 +99,7 @@ function host() {
       if (method === "tooltip") tips[id] = args[0];
       return el;
     } });
+    owns.set(el, own);
     return el;
   }
   const imports = {
@@ -2859,13 +2861,32 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   // An effort slider takes the arrow keys itself, so its ticks are pointer targets.
   const pointer = el => el.role === "list_box_option" || /^s-(lead|dev)-effort-\d+$/.test(el.id);
   const composite = el => ["list_box", "slider"].includes(el.role) || /^s-(lead|dev)-[a-z]+-trigger$/.test(el.id);
+  const pointerOnly = { bar: [/^director-notice$/], head: [/^director-gear-/],
+    settings: [/^s-lead-e-claude$/, /^s-lead-o-safe$/, /^s-lead-integration-ask$/, /^s-dev-agent-codex$/] };
   const check = async (name, owner, draw) => {
     const all = () => { h.interactive = new Set(); draw(); return [...h.interactive].filter(el => !pointer(el)); };
     all();
     await h.drain(); // handles are created right after the first draw, never during it
     const drawn = all();
     assert.ok(drawn.length, name + " draws controls");
+    // Cards, choices, filters, gears and the notice answer to the pointer only. A press on a tracked element would take
+    // the keyboard from the terminal, so their handle sits on a child that has no size for the pointer to press.
+    const pressed = drawn.filter(el => el.kids?.some(kid => kid.id === el.id + "-key"));
+    for (const el of pressed) {
+      const where = `${name}: ${el.id}`, key = el.kids.find(kid => kid.id === el.id + "-key");
+      for (const method of ["track_focus", "tab_index", "tab_stop", "focus", "on_key_down", "on_mouse_down"])
+        assert.ok(!(method in el), `${where} has ${method}: a click could move the keyboard`);
+      assert.ok("absolute" in key && key.w === 0 && key.h === 0, where + " has a key target with a size");
+      assert.ok(!("on_click" in key || "on_mouse_down" in key), where);
+      assert.equal(key.track_focus, owner.directorFocus.get(el.id), where);
+      assert.ok(key.track_focus && key.tab_index === 0 && key.on_key_down && key.focus, where);
+      assert.equal(key.role, "button", where);
+      assert.ok(key.accessibility_label, where + " has no name");
+    }
+    for (const id of pointerOnly[name.split(" ")[0]] || [])
+      assert.ok(pressed.some(el => id.test(el.id)), `${name}: ${id} would take the keyboard on a click`);
     for (const el of drawn) {
+      if (pressed.includes(el) || pressed.some(p => p.kids.includes(el))) continue;
       const where = `${name}: ${el.id}`;
       assert.ok(el.track_focus, where + " has no focus handle");
       if (composite(el)) continue;
@@ -2874,7 +2895,7 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
       assert.ok(el.on_key_down, where + " ignores Enter and Space");
       assert.ok(el.role, where + " has no role");
     }
-    return id => drawn.find(el => el.id === id);
+    return id => drawn.find(el => el.id === id + "-key") || drawn.find(el => el.id === id);
   };
   view.notice = "Notice";
   for (const width of [1440, 680]) {
@@ -2897,6 +2918,7 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
     const find = await check("head " + slot, head, () => head.render(h.cx));
     assert.equal(find("director-gear-" + slot).accessibility_label, "Settings");
     if (slot !== "feed") continue;
+    for (const id of ["director-filter-codex", "director-review-T-2", "director-dev-d1"]) assert.equal(find(id).id, id + "-key");
     assert.match(find("director-dev-d1").accessibility_label, /Task/);
     let stopped = 0;
     const cx = { ...h.cx, stop_propagation() { stopped++; } };
