@@ -1278,9 +1278,12 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     return { config, stateFile, stateText, stateKey, commands };
   }
   // True once the newest settings are in place, false when they cannot be read. A load overtaken by
-  // another one answers for that one, so a start or a restart waiting for its settings is not lost.
+  // another one answers for that one, so a start or a restart waiting for its settings is not lost. A load
+  // overtaken by a save reads again.
   loadSettings(cx) {
-    return this.settingsLoad = this.publishSettings(cx).then(done => done ?? this.settingsLoad);
+    const load = this.settingsLoad = this.publishSettings(cx).then(done =>
+      done ?? (this.closed ? false : this.settingsLoad === load ? this.loadSettings(cx) : this.settingsLoad));
+    return load;
   }
   async publishSettings(cx) {
     // A restart and a settings notification can overlap. Publish only one complete snapshot.
@@ -1451,6 +1454,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     }
     const rev = Math.max(Date.now(), (shared("director.settings.rev") || 0) + 1);
     if (folder === this.folder()) {
+      this.loadingSettings = null; // what a load in progress has read is older than this
       if (barEdit) Object.assign(this, { stateKey, stateFile: next, stateText: text });
       else {
         Object.assign(this, latest, { stateFile: next, stateText: text, leadBase: null });

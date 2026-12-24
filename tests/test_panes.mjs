@@ -5257,6 +5257,31 @@ test("a restart stops without interrupting the lead when its settings cannot be 
   assert.equal(view.notice, "Restart cancelled. Settings could not be loaded.");
 });
 
+test("a settings load that began before a save never brings the older values back", async () => {
+  for (const edit of ["bar", "swap"]) {
+    const h = host();
+    h.files[state] = JSON.stringify({ projects: { "/project": { lead: { engine: "claude", integration: "ask" }, dev: { engine: "codex" } } } });
+    const { view } = await settledTab(h);
+    // Hold the older load after it has read the files.
+    let release;
+    const gate = new Promise((done) => { release = done; }), prepare = view.prepareLead;
+    view.prepareLead = async function (snapshot) { view.prepareLead = prepare; await gate; return prepare.call(this, snapshot); };
+    const older = view.loadSettings(h.cx);
+    for (let i = 0; i < 20; i++) await null;
+    const { lead, dev } = view.roles();
+    if (edit === "bar") await view.saveRoles({ lead: { integration: "push" } }, view.roles());
+    else await view.saveRoles({ lead: { ...lead, ...dev }, dev: { ...dev, engine: "claude" } }, view.roles());
+    const saved = () => edit === "bar" ? view.roles().lead.integration : view.roles().lead.engine;
+    const wanted = edit === "bar" ? "push" : "codex";
+    assert.equal(saved(), wanted, edit);
+    release();
+    assert.equal(await older, true, edit);
+    assert.equal(saved(), wanted, edit);
+    assert.equal(view.stateText, h.files[state], edit); // the next click is not refused as "changed elsewhere"
+    assert.ok(view.leadBase && !view.loadingSettings, edit);
+  }
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();
