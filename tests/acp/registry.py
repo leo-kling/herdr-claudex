@@ -1,7 +1,10 @@
 """An ACP registry on loopback that can change, slow down, lie and break, with an HTTPS side for downloads."""
+import bz2
+import gzip
 import hashlib
 import io
 import json
+import lzma
 import platform
 import ssl
 import subprocess
@@ -68,6 +71,8 @@ class Registry:
             body, code = (found, 200) if found is not None else (b"missing", 404)
             if callable(body):
                 body = body()
+            if isinstance(body, list):  # sent one piece a second
+                return self.trickle(request, body)
             return self.reply(request, code, body, {})
         body = self.body if self.body is not None else json.dumps({"version": "1.0.0", "agents": self.agents}).encode()
         code, extra = 200, {}
@@ -84,21 +89,24 @@ class Registry:
         elif self.mode == "redirect":
             code, extra = 302, {"Location": "http://example.invalid/registry.json"}
         elif self.mode == "stuck":  # one byte a second, which resets a naive timeout each time
-            request.send_response(200)
-            request.send_header("Content-Length", str(len(body)))
-            request.end_headers()
-            try:
-                for byte in body[:60]:
-                    request.wfile.write(bytes([byte]))
-                    request.wfile.flush()
-                    time.sleep(1)
-            except OSError:
-                pass
-            return
+            return self.trickle(request, [bytes([byte]) for byte in body])
         etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
         if code == 200 and self.mode != "cut" and request.headers.get("If-None-Match") == etag:
             return self.reply(request, 304, b"", {"ETag": etag})
         self.reply(request, code, body, {"ETag": etag, **extra}, cut=self.mode == "cut")
+
+    @staticmethod
+    def trickle(request, pieces):
+        request.send_response(200)
+        request.send_header("Content-Length", str(sum(map(len, pieces))))
+        request.end_headers()
+        try:
+            for piece in pieces:
+                request.wfile.write(piece)
+                request.wfile.flush()
+                time.sleep(1)
+        except OSError:
+            pass
 
     @staticmethod
     def reply(request, code, body, headers, cut=False):
@@ -135,7 +143,7 @@ class Registry:
 def tar(files, kind="gz"):
     """files: {path: text, or a TarInfo to add as is}."""
     out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode=f"w:{kind}") as archive:
+    with tarfile.open(fileobj=out, mode="w") as archive:
         for path, content in files.items():
             if isinstance(content, tarfile.TarInfo):
                 archive.addfile(content)
@@ -143,7 +151,8 @@ def tar(files, kind="gz"):
             info = tarfile.TarInfo(path)
             info.size, info.mode = len(content.encode()), 0o755
             archive.addfile(info, io.BytesIO(content.encode()))
-    return out.getvalue()
+    pack = {"gz": lambda data: gzip.compress(data, mtime=0), "bz2": bz2.compress, "xz": lzma.compress}[kind]
+    return pack(out.getvalue())
 
 
 def link(path, target, kind=tarfile.SYMTYPE):

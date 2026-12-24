@@ -120,14 +120,15 @@ class World:
         for shown in self.terminals:
             shown.close()
         self.registry.close()
-        left = []
+        pids = set()
         for path in self.tmp.glob("*.log"):
             for line in path.read_text(errors="replace").splitlines():
                 entry = json.loads(line) if line.startswith("{") else {}
-                pid = entry.get("child") or entry.get("pid") if entry.get("event") in ("start", "child") else None
-                if pid and alive(pid) and "fake_agent.py" in command(pid) + command(entry["pid"]) or pid and alive(pid) and "SIG_IGN" in command(pid):
-                    left.append(pid)
-                    os.kill(pid, signal.SIGKILL)
+                if entry.get("event") in ("start", "child"):
+                    pids.add(entry.get("child") or entry["pid"])
+        left = [pid for pid in ended(pids) if "fake_agent.py" in command(pid) or "SIG_IGN" in command(pid)]
+        for pid in left:
+            os.kill(pid, signal.SIGKILL)
         return left
 
 

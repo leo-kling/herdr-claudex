@@ -24,14 +24,18 @@ QUESTION = {"ask": "session/request_permission", "params": {"toolCall": {"toolCa
 class Core:
     """A herdr-core of our own: another session, home and socket folder."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, **env):
         self.folder = folder
-        drop = ("HC_", "DIRECTOR_", "HERDR_", "XDG_", "CLAUDE", "CODEX")
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith(drop)}
-        self.env.update(HOME=str(folder / "home"), HC_SESSION=f"axp-{os.getpid()}", XDG_RUNTIME_DIR=str(folder / "run"),
-                        PYTHONDONTWRITEBYTECODE="1", GIT_CONFIG_GLOBAL="/dev/null")
         for name in ("home", "run", "bin"):
-            (folder / name).mkdir(parents=True)
+            (folder / name).mkdir(parents=True, exist_ok=True)
+        # Terminals get this PATH too. No real agent, npx or uvx is on it.
+        (folder / "bin/hc").symlink_to(shutil.which("hc"))
+        self.env = {"HOME": str(folder / "home"), "HC_SESSION": f"axp-{os.getpid()}", "XDG_RUNTIME_DIR": str(folder / "run"),
+                    "PATH": f"{folder}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", "LANG": "en_US.UTF-8", "USER": "test",
+                    "SHELL": "/bin/sh", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null", **env}
+        for name in ("claude", "codex", "agy", "npx", "uvx"):
+            found = shutil.which(name, path=self.env["PATH"])
+            assert found is None or found.startswith(str(folder)), f"the real {found} would run"
         self.hc("server", "start")
 
     def hc(self, *args):
@@ -93,6 +97,8 @@ class Side:
         for found, word in ((str(self.folder), "<side>"), (str(BIN), "<bin>"), (self.engine, "<engine>"), ("Antigravity", "<Engine>"),
                             ("Fake", "<Engine>")):
             text = text.replace(found, word)
+        # Two agents never draw the same screen: compare what is said around it.
+        text = re.sub(r"((?:Its screen|without writing [^\n]*):\n).*?(?=\nAnswer with|\nprevious report|\Z)", r"\1<screen>", text, flags=re.S)
         text = re.sub(r"\bt\d[0-9a-z]*\b", "<t>", text)
         return re.sub(r"\b[0-9a-f]{12,64}\b", "<hash>", re.sub(r"\d+(\.\d+)? ?s\b", "<s>", text))
 

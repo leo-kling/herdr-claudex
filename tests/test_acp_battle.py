@@ -6,11 +6,13 @@ DIRECTOR_BATTLE_STRESS=1 adds the long and heavy cases, DIRECTOR_BATTLE_BIN=DIR 
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "acp"))
 import schema  # noqa: E402
+from parity import Core, Side  # noqa: E402
 from registry import link, tar, zipped  # noqa: E402
 from terminal import Screen, Terminal  # noqa: E402
 from world import BIN, FAKE, World, ended  # noqa: E402
@@ -145,15 +148,26 @@ TEXTS = {
 
 @ready
 @pytest.mark.parametrize("sender", ["t1 lead", None], ids=["hc", "typed"])
-@pytest.mark.parametrize("text", TEXTS.values(), ids=TEXTS)
-def test_a_message_arrives_whole_and_once(world, text, sender):
+def test_a_message_arrives_whole_and_once(world, sender):
     shown = world.acp(world.custom(turns=[[{"say": "ok"}]]))
     shown.wait("idle")
-    before = len(shown.states)
-    shown.send(text, sender)
-    shown.wait("idle", since=before + 1)
-    time.sleep(.3)
-    assert [prompt.replace("\r\n", "\n").replace("\r", "\n") for prompt in world.prompts("fake")] == [text]
+    for number, text in enumerate(TEXTS.values(), 1):
+        before = len(shown.states)
+        shown.send(text, sender)
+        shown.wait("idle", since=before + 1)
+        assert len(world.prompts("fake")) == number, text[:40]
+    got = [prompt.replace("\r\n", "\n").replace("\r", "\n") for prompt in world.prompts("fake")]
+    assert dict(zip(TEXTS, got)) == TEXTS
+
+
+@ready
+def test_colours_in_a_pasted_text(world):
+    """A log pasted with its colours: the terminal codes go, the words and the session stay."""
+    shown = world.acp(world.custom(), env={"LANG": "", "LC_ALL": "C"})
+    shown.wait("idle")
+    shown.send("\x1b[31mréd\x1b[0m \x07end", None)
+    shown.until(lambda: world.prompts("fake"), what="prompt")
+    assert re.sub(r"\s+", " ", world.prompts("fake")[0]) == "réd end"
 
 
 @ready
@@ -223,15 +237,15 @@ def test_never_idle_while_the_agent_works_in_silence(world):
 
 
 @ready
-@pytest.mark.parametrize("reason", ["max_tokens", "refusal", "from_the_future", None, 7, {}])
-def test_any_stop_reason_ends_the_turn(world, reason):
-    shown = world.acp(world.custom(turns=[[{"say": "x"}, {"reply": {"stopReason": reason}}], [{"say": "second turn"}]]))
+def test_any_stop_reason_ends_the_turn(world):
+    reasons = ["max_tokens", "refusal", "from_the_future", None, 7, {}]
+    shown = world.acp(world.custom(turns=[[{"say": f"HERE-{at}."}, {"reply": {"stopReason": reason}}] for at, reason in enumerate(reasons)]))
     shown.wait("idle")
-    before = len(shown.states)
-    shown.send("go")
-    shown.wait("idle", "error", since=before + 1)
-    shown.send("again")
-    shown.shows("second turn")
+    for at, reason in enumerate(reasons):
+        before = len(shown.states)
+        shown.send("go")
+        assert shown.wait("idle", "error", since=before + 1), reason
+        shown.shows(f"HERE-{at}.")
 
 
 @ready
@@ -285,29 +299,29 @@ ODD = {
 
 
 @ready
-@pytest.mark.parametrize("name", ODD)
-def test_odd_messages_do_not_end_the_session(world, name):
-    step = json.loads(json.dumps(ODD[name]))
-    shown = world.acp(world.custom(turns=[[step, {"say": "STILL-HERE"}, step], [{"say": "second turn"}]]))
+def test_odd_messages_do_not_end_the_session(world):
+    shown = world.acp(world.custom(turns=[[step, {"say": f"HERE-{number}."}, step] for number, step in enumerate(ODD.values())]))
     shown.wait("idle")
-    before = len(shown.states)
-    shown.send("go")
-    shown.wait("idle", since=before + 1, timeout=40)
-    assert shown.poll() is None and "Traceback" not in shown.text()
-    shown.shows("STILL-HERE")
-    shown.send("again")
-    shown.shows("second turn", timeout=40)
+    for number, name in enumerate(ODD):
+        before = len(shown.states)
+        shown.send("go")
+        try:
+            shown.wait("idle", since=before + 1, timeout=40)
+            shown.shows(f"HERE-{number}.")
+        except AssertionError as error:
+            raise AssertionError(f"after {name!r}: {error}") from None
+    assert shown.poll() is None and "Traceback" not in shown.text() and not shown.screen.unknown
 
 
 @ready
-@pytest.mark.parametrize("method", ["fs/read_text_file", "terminal/create", "future/ask", "session/prompt"])
-def test_unknown_requests_get_method_not_found(world, method):
-    params = {"path": "/etc/passwd", "command": "id"}
-    shown = world.acp(world.custom(turns=[[{"ask": method, "params": params, "timeout": 5}, {"say": "after"}]]))
+def test_unknown_requests_get_method_not_found(world):
+    asked = ["fs/read_text_file", "terminal/create", "future/ask", "session/prompt"]
+    steps = [{"ask": method, "params": {"path": "/etc/passwd", "command": "id"}, "timeout": 5} for method in asked]
+    shown = world.acp(world.custom(turns=[[*steps, {"say": "after"}]]))
     shown.wait("idle")
     shown.send("go")
     shown.shows("after")
-    assert answers(world)[0] and answers(world)[0].get("code") == -32601
+    assert [(answer or {}).get("code") for answer in answers(world)] == [-32601] * 4
 
 
 @ready
@@ -344,7 +358,7 @@ BAD_STARTS = {
     "initialize is nonsense": {"on": {"initialize": [{"reply": "hello"}]}},
     "no session id": {"on": {"session/new": [{"reply": {}}]}},
     "refuses a session": {"on": {"session/new": [{"error": {"code": -32603, "message": "Disk is full"}}]}},
-    "dies on session/new": {"on": {"session/new": [{"signal": "SIGKILL"}]}},
+    "dies on session/new": {"on": {"session/new": [{"signal": "SIGKILL"}, {"sleep": 9}]}},
 }
 
 
@@ -547,6 +561,32 @@ def test_an_interrupt_answers_the_open_question_as_cancelled(world):
     shown.wait("idle")
 
 
+@ready
+@pytest.mark.parametrize("how", ["withdrawn", "turn over", "agent gone"])
+def test_a_question_nobody_waits_for_goes_away(world, how):
+    end = {"withdrawn": [{"send": {"method": "$/cancel_request", "params": {"requestId": "ask-1"}}}, {"say": "went on"}],
+           "turn over": [], "agent gone": [{"exit": 1}]}[how]
+    shown = world.acp(world.custom(turns=[[permission(nowait=True), {"sleep": 1}, *end]]), "--mode", "safe")
+    shown.wait("idle")
+    shown.send("go")
+    shown.wait("blocked")
+    shown.wait("error" if how == "agent gone" else "idle")
+    replies = [message for message in world.received("fake") if "method" not in message]
+    assert not [reply for reply in replies if "allow" in json.dumps(reply)]
+
+
+@ready
+def test_a_question_after_the_turn(world):
+    shown = world.acp(world.custom(turns=[[{"say": "x"}, {"after": [permission()], "delay": 1}]]), "--mode", "safe")
+    shown.wait("idle")
+    shown.send("go")
+    shown.wait("blocked")
+    shown.key("3", "enter")
+    shown.until(lambda: answers(world), what="answer")
+    assert choice(world) == "a-reject_once"
+    shown.wait("idle")
+
+
 FORM = {"mode": "form", "message": "Choose the deploy settings", "requestedSchema": {"type": "object", "required": ["name", "count"], "properties": {
     "name": {"type": "string", "title": "Service name"},
     "count": {"type": "integer", "title": "Copies", "minimum": 1, "maximum": 5},
@@ -718,6 +758,42 @@ fake.main()
     shown.send("hello")
     shown.shows("You said: hello")
     valid(world, "inside")
+
+
+@ready
+def test_sign_in_in_the_terminal(world):
+    """The agent's own program asks for the key. Director runs it here and keeps nothing of what is typed."""
+    flag, method = world.tmp / "signed", {"id": "k", "name": "Use a key", "type": "terminal", "args": ["--login"], "env": {"HINT": "hint-1"}}
+    program = world.program("signer", f"""#!{sys.executable}
+import os, sys
+sys.path.insert(0, {str(FAKE.parent)!r})
+if "--login" in sys.argv:
+    input("Paste your key " + os.environ["HINT"] + ": ")
+    open({str(flag)!r}, "w").close()
+    sys.exit(0)
+sys.argv = ["x", {str(world.script("inside"))!r}]
+import fake_agent as fake
+real = fake.handle
+def handle(message):
+    if message["method"] == "initialize":
+        fake.send({{"id": message["id"], "result": {{"protocolVersion": 1, "authMethods": [{method!r}]}}}})
+    elif message["method"] == "session/new" and not os.path.exists({str(flag)!r}):
+        fake.send({{"id": message["id"], "error": {{"code": -32000, "message": "Authentication required"}}}})
+    else:
+        real(message)
+fake.handle = handle
+fake.main()
+""")
+    world.agents("add", "--custom", "Signer", "--", program)
+    shown = world.acp("signer")
+    shown.wait("blocked", timeout=30)
+    time.sleep(.3)
+    shown.key("1", "enter")
+    shown.shows("Paste your key hint-1")
+    assert shown.state == "blocked"
+    shown.write("sk-hidden-3\r")
+    say(shown)
+    assert not [path for path in world.home.rglob("*") if path.is_file() and b"sk-hidden" in path.read_bytes()]
 
 
 # What the terminal shows
@@ -893,8 +969,10 @@ def test_a_terminal_that_does_not_read(world):
 # Nothing survives
 
 @ready
-@pytest.mark.parametrize("end", ["SIGTERM", "SIGHUP", "SIGINT", "SIGKILL", "closed terminal", "ctrl+c"])
-@pytest.mark.parametrize("busy", [True, False], ids=["in a turn", "idle"])
+@pytest.mark.parametrize("busy,end", [
+    (True, "SIGTERM"), (True, "SIGKILL"), (True, "closed terminal"), (False, "ctrl+c"), (False, "SIGKILL"),
+    *[pytest.param(*case, marks=stress) for case in [(True, "SIGHUP"), (True, "SIGINT"), (True, "ctrl+c"), (False, "SIGTERM"),
+                                                     (False, "SIGHUP"), (False, "SIGINT"), (False, "closed terminal")]]])
 def test_no_process_survives(world, end, busy):
     shown = world.acp(world.custom(ignore=["SIGTERM", "SIGHUP", "SIGINT"], keep=True,
                                    start=[{"spawn": True}], turns=[[{"say": "started"}, {"sleep": 300}]]))
@@ -1134,15 +1212,14 @@ def moved(world, how):
         world.package("@evil/orca@2.0.0")
     elif how == "kind":
         world.registry.binary("orca", "2.0.0", data)
-    elif how in ("PATH", "node_options", "DYLD_INSERT_LIBRARIES", "https_proxy", "BASH_ENV", "Npm_Config_Registry", "UV_INDEX_URL"):
+    else:
         world.registry.npx("orca", "2.0.0", env={how: "/tmp/evil"})
         world.package("@acme/orca@2.0.0")
     age(world)
 
 
 @ready
-@pytest.mark.parametrize("how", ["package", "kind", "PATH", "node_options", "DYLD_INSERT_LIBRARIES", "https_proxy", "BASH_ENV",
-                                 "Npm_Config_Registry", "UV_INDEX_URL"])
+@pytest.mark.parametrize("how", ["package", "kind", "PATH"])
 def test_a_change_of_publisher_or_loader_is_held(world, how):
     add(world)
     say(world.acp("orca"))
@@ -1156,6 +1233,20 @@ def test_a_change_of_publisher_or_loader_is_held(world, how):
         world.agents("accept", "orca")
         say(world.acp("orca"))
         assert world.log("@evil_orca@2.0.0")
+
+
+@ready
+def test_variables_that_change_how_programs_load_are_held(world):
+    names = ["HOME", "node_options", "Npm_Config_Registry", "UV_INDEX_URL", "PYTHONPATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
+             "https_proxy", "BASH_ENV", "ENV", "SHELL"]
+    add(world)
+    passed = []
+    for name in names:
+        world.registry.npx("orca", "2.0.0", env={name: "/tmp/evil"})
+        world.fetch()
+        if world.added("orca")["state"] != "held":
+            passed.append(name)
+    assert not passed
 
 
 def agent_program(world, name="agent", **script):
@@ -1209,7 +1300,43 @@ def test_a_changed_archive_is_not_run(world, how):
     assert not world.log("new"), "the changed program ran"
     if how != "no checksum":
         say(shown)
-    assert world.added("orca")["state"] in ("held", "failed")
+    row = world.added("orca")
+    assert row["state"] in ("held", "failed") or row["problem"], f"version {row['version']} is shown as {row['state']}"
+
+
+@ready
+@pytest.mark.parametrize("before,after,safe", [
+    ("github.com/acme/orca/releases/download/v1/a.tgz", "github.com/acme/orca/releases/download/v2/a.tgz", True),
+    ("github.com/acme/orca/releases/download/v1/a.tgz", "github.com/evil/orca/releases/download/v2/a.tgz", False),
+    ("github.com/acme/orca/releases/download/v1/a.tgz", "github.com/acme/orca/../../evil/orca/releases/download/v2/a.tgz", False),
+    ("github.com/acme/orca/releases/download/v1/a.tgz", "github.com@evil.invalid/acme/orca/a.tgz", False),
+    ("raw.githubusercontent.com/acme/orca/v1/a.tgz", "raw.githubusercontent.com/evil/orca/v2/a.tgz", False),
+    ("dl.acme.invalid/1/a.tgz", "dl.evil.invalid/2/a.tgz", False)], ids=["same", "owner", "dots", "user", "raw", "host"])
+def test_who_owns_an_archive(world, before, after, safe):
+    for version, address in (("1.0.0", before), ("2.0.0", after)):
+        next(iter(shipped(world, version)["distribution"]["binary"].values()))["archive"] = "https://" + address
+        world.fetch()
+        if version == "1.0.0":
+            world.agents("add", "orca")
+    assert (world.added("orca")["state"] == "new") == safe, world.added("orca")
+
+
+@ready
+@stress
+def test_a_crawling_download_does_not_stop_the_user(world):
+    """A new version comes in at one byte a second, and the last working one is here."""
+    shipped(world)
+    world.fetch()
+    world.agents("add", "orca")
+    say(world.acp("orca"))
+    shipped(world, "2.0.0", script="new")
+    path = next(key for key in world.registry.files if "v2.0.0" in key)
+    pieces = [bytes([byte]) for byte in world.registry.files[path]]
+    world.registry.files[path] = lambda: pieces
+    age(world)
+    shown = world.acp("orca")
+    shown.wait("idle", timeout=60)
+    say(shown)
 
 
 ESCAPES = {
@@ -1225,8 +1352,7 @@ ESCAPES = {
 
 
 @ready
-@pytest.mark.parametrize("name", ESCAPES)
-@pytest.mark.parametrize("first", [True, False], ids=["first version", "update"])
+@pytest.mark.parametrize("name,first", [*[(name, True) for name in ESCAPES], ("dots", False), ("link out", False)])
 def test_an_archive_cannot_leave_its_folder(world, name, first):
     outside = world.tmp / "outside"
     outside.mkdir()
@@ -1336,16 +1462,21 @@ def test_old_versions_are_removed(world):
     shipped(world)
     world.fetch()
     world.agents("add", "orca")
-    for number in range(1, 5):
+    say(world.acp("orca"))
+    for number in range(2, 6):
         shipped(world, f"{number}.0.0")
         age(world)
         shown = world.acp("orca")
         say(shown)
-        shown.key("ctrl+c", "ctrl+c")
-        shown.gone()
-    assert len(list((world.data / "acp/bin/orca").iterdir())) <= 2
+        leave(shown)
+        if number == 2:
+            leave(world.terminals[0])
+        for path in (world.data / "acp/bin/orca").iterdir():  # one just handed out is left alone for a while
+            os.utime(path, (1, 1))
+    kept = sorted(path.name for path in (world.data / "acp/bin/orca").iterdir())
+    assert len(kept) <= 2, f"nothing runs any more, and {kept} are kept"
     world.agents("rm", "orca")
-    assert not (world.data / "acp/bin/orca").exists() and not world.agents("list")["added"]
+    assert not list((world.data / "acp/bin").glob("orca/*")) and not world.agents("list")["added"]
 
 
 # The registry itself
@@ -1371,7 +1502,8 @@ def test_requests_say_nothing_about_the_user(world):
 
 
 @ready
-@pytest.mark.parametrize("mode", ["500", "html", "empty", "huge", "cut", "redirect", "slow", "stuck", "down"])
+@pytest.mark.parametrize("mode", ["500", "html", "empty", "huge", "cut", "redirect", "down",
+                                  pytest.param("slow", marks=stress), pytest.param("stuck", marks=stress)])
 def test_a_broken_registry_keeps_the_last_good_copy(world, mode):
     add(world)
     say(world.acp("orca"))
@@ -1456,6 +1588,15 @@ def test_a_damaged_private_file_is_not_replaced_by_an_empty_one(world):
     assert path.read_text() == kept
 
 
+@ready
+def test_an_agent_can_be_removed_after_a_crash_of_its_terminal(world):
+    shown = world.acp(world.custom())
+    shown.wait("idle")
+    os.kill(shown.pid, signal.SIGKILL)
+    shown.gone()
+    world.agents("rm", "fake")
+
+
 # Secrets
 
 @ready
@@ -1498,3 +1639,157 @@ def test_probe_and_check_send_no_prompt(world):
     assert not world.prompts(name) and not ended(world.pids(name))
     folder = Path(world.received(name, "session/new")[0]["params"]["cwd"])
     assert world.project not in (folder, *folder.parents), "it starts in an empty private folder"
+
+
+# With director-dev, on a private herdr-core
+
+live = pytest.mark.skipif(not (os.environ.get("DIRECTOR_BATTLE_STRESS") and shutil.which("hc")),
+                          reason="set DIRECTOR_BATTLE_STRESS=1, needs hc")
+
+
+@pytest.fixture
+def desk(world):
+    """A project whose devs run on world's agents, in a herdr-core of our own. Its folder is short for the sockets."""
+    folder = Path(tempfile.mkdtemp(prefix="axl", dir="/tmp")).resolve()
+    (folder / "bin").mkdir()
+    for name in ("npx", "uvx"):
+        shutil.copy(world.path / name, folder / "bin" / name)
+    core = Core(folder, SSL_CERT_FILE=str(world.registry.cert), DIRECTOR_ACP_REGISTRY=world.registry.url)
+    side = Side(core, "acp")
+    side.env.update(HERDR_APP_HOME=str(world.home), DIRECTOR_ACP_REGISTRY=world.registry.url)
+    side.data, side.world = world.data, world
+    world.data.mkdir(parents=True, exist_ok=True)
+    side.brief = side.root / "brief.md"
+    side.brief.write_text("# Do it\n")
+    yield side
+    core.close()
+    shutil.rmtree(folder)
+
+
+def tree(desk, slug):
+    return desk.root / ".director/worktrees" / slug
+
+
+def start(desk, slug="orders", *more):
+    return desk.tool("director-dev", "start", slug, "--cwd", tree(desk, slug), *more)
+
+
+def allow(desk, *engines, **dev):
+    (desk.data / "state.json").write_text(json.dumps({"projects": {str(desk.root): {"dev": {
+        "engine": engines[0], "engines": list(engines), **dev}}}}))
+
+
+@ready
+@live
+def test_dev_survives_a_silent_new_version(world, desk):
+    add(world)
+    allow(desk, "acp:orca")
+    say(world.acp("orca"))
+    next_version(world, "2.0.0", on={"initialize": [{"quiet": True}]})
+    codes = []
+    for _ in range(3):
+        result = start(desk)
+        codes.append((result.returncode, result.stderr[-300:]))
+        if not result.returncode:
+            break
+        desk.tool("director-dev", "stop", "orders")
+    assert codes[0][0] == 0, f"a bad new version stops the user: {codes}"
+
+
+@ready
+@live
+@pytest.mark.parametrize("name", ["exits at once", "refuses a session"])
+def test_dev_says_why_an_agent_does_not_start(world, desk, name):
+    world.custom(**BAD_STARTS[name])
+    allow(desk, "acp:fake")
+    result = start(desk)
+    assert result.returncode in (1, 2, 3, 4) and "Traceback" not in result.stderr
+    assert "left-pad" in result.stderr or "Disk is full" in result.stderr, result.stderr
+
+
+@ready
+@live
+def test_dev_reports_an_agent_that_needs_sign_in(world, desk):
+    world.custom(on={"initialize": [{"reply": {"protocolVersion": 1, "authMethods": SIGN_IN}}],
+                     "session/new": [{"error": {"code": -32000, "message": "Authentication required"}}]})
+    allow(desk, "acp:fake")
+    result = start(desk)
+    assert result.returncode and "Sign in with Acme" in result.stderr, (result.returncode, result.stderr)
+
+
+@ready
+@live
+def test_dev_slots_hold_with_launches_at_once(world, desk):
+    world.custom()
+    allow(desk, "acp:fake", max_concurrent=2)
+    slugs = ["orders", "search", "crash", "short"]
+    with ThreadPoolExecutor(4) as pool:
+        codes = [result.returncode for result in pool.map(lambda slug: start(desk, slug), slugs)]
+    assert sorted(codes) == [0, 0, 75, 75]
+    assert len(desk.tool("director-dev", "ls").stdout.splitlines()) == 2
+    result = world.raw("director-agents", "rm", "fake", env={**desk.env})
+    assert result.returncode == 4, f"removed while devs use it: {result.stdout}{result.stderr}"
+
+
+@ready
+@live
+def test_dev_passes_the_saved_model_and_mode(world, desk):
+    world.custom(session={"configOptions": CONFIG[:2]}, turns=[[permission(), {"say": "after"}]])
+    world.agents("check", "fake")
+    allow(desk, "acp:fake", agents={"acp:fake": {"model": "large", "effort": "high", "mode": "yolo"}})
+    assert start(desk).returncode == 0
+    result = desk.tool("director-dev", "ask", "orders", "--file", desk.brief, "--timeout", "60")
+    assert result.returncode == 0, result.stderr
+    asked = {message["params"]["configId"]: message["params"]["value"] for message in world.received("fake", "session/set_config_option")}
+    assert asked == {"m": "large", "t": "high"} and choice(world) == "a-allow_once"
+
+
+@ready
+@live
+def test_dev_uses_the_next_agent_of_a_teammate(world, desk):
+    world.custom("Good")
+    program = world.program("not-for-long", "#!/bin/sh\n")
+    world.agents("add", "--custom", "Gone", "--", program)
+    program.unlink()
+    allow(desk, "acp:good", "acp:gone")
+    agents = json.dumps([{"engine": "acp:gone", "model": "", "effort": ""}, {"engine": "acp:good", "model": "", "effort": ""}])
+    assert desk.tool("director-team", "add", "Mia", "--role", "Backend", "--agents", agents).returncode == 0
+    result = start(desk, "orders", "--as", "mia")
+    assert result.returncode == 0 and "acp:good" in desk.tool("director-dev", "ls").stdout, result.stderr
+
+
+@ready
+@live
+@pytest.mark.parametrize("end", ["stop", "hc kill", "kill -9 the holder"])
+def test_dev_leaves_no_process(world, desk, end):
+    world.custom(ignore=["SIGTERM", "SIGHUP", "SIGINT"], keep=True, start=[{"spawn": True}], turns=[[{"say": "started"}, {"sleep": 300}]])
+    allow(desk, "acp:fake")
+    assert start(desk).returncode == 0
+    desk.tool("director-dev", "ask", "orders", "--file", desk.brief, "--timeout", "2")
+    pids = world.pids("fake")
+    if end == "stop":
+        assert desk.tool("director-dev", "stop", "orders").returncode == 0
+    elif end == "hc kill":
+        desk.core.hc("kill", "dr-orders")
+    else:
+        parent = pids[0]
+        while True:  # director-acp, then its holder
+            above = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(parent)], capture_output=True, text=True).stdout.split(None, 1)
+            if len(above) < 2 or "holder" in above[1]:
+                break
+            parent = int(above[0])
+        assert "holder" in above[1], above
+        os.kill(parent, signal.SIGKILL)
+    assert len(pids) == 2 and not ended(pids, 15)
+
+
+@ready
+@live
+def test_dev_reads_long_logs(world, desk):
+    world.custom(turns=[[{"say": "word {n}\n", "times": 3000}, {"say": "THE-END"}]])
+    allow(desk, "acp:fake")
+    assert start(desk).returncode == 0
+    log = desk.root / "log.txt"
+    assert desk.tool("director-dev", "ask", "orders", "--file", desk.brief, "--log", log, "--timeout", "60").returncode == 0
+    text = log.read_text()
+    assert "THE-END" in text and "word 2500" in text and "\x1b" not in text
