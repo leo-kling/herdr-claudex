@@ -564,6 +564,27 @@ test("narrow cards and the narrow lead header drop what does not fit instead of 
   for (const width of [460, 620, 1000]) assert.ok(labels(header(width)).includes("· Claude Code"), String(width));
 });
 
+test("the narrow lead header leaves the project and branch out instead of cutting them to a few letters", () => {
+  const place = { cwd: "/work/acme-shop", repo_name: "acme-shop", branch: "main", worktree: true };
+  const header = (width, status = { ...lead, place }) => render("lead", width, true, { status })("director-head-lead");
+  for (const width of [240, 337, 449]) {
+    const nodes = header(width), [title] = nodes[0].kids;
+    assert.ok(!labels(nodes).some(label => /acme-shop|worktree/.test(label)), String(width));
+    assert.match(title.attrs.tooltip, /^claude\b.* · account .+\nacme-shop · main · worktree\n\/work\/acme-shop$/i);
+    // Something still pushes the Brief switch and the gear to the right edge.
+    assert.equal(title.kids.filter(kid => kid.attrs?.flex_1).length, 1, String(width));
+  }
+  for (const width of [450, 1000]) {
+    const nodes = header(width), [title] = nodes[0].kids;
+    assert.ok(labels(nodes).includes("acme-shop · main") && labels(nodes).includes("worktree"), String(width));
+    assert.doesNotMatch(title.attrs.tooltip, /acme-shop/);
+    assert.equal(title.kids.filter(kid => kid.attrs?.flex_1).length, 1, String(width));
+  }
+  // Without a place, before the first status, and for an engine without figures.
+  for (const status of [lead, null, { engine: "pi", state: "idle" }]) for (const width of [337, 1000])
+    assert.equal(header(width, status)[0].kids[0].kids.filter(kid => kid.attrs?.flex_1).length, 1, `${status?.engine} ${width}`);
+});
+
 test("session banners use reported windows even when the engine adds a new one", () => {
   const status = { ...dev, limits: [{ label: "2h", percent: 22 }, five] };
   const labelsShown = labels(render("lead", 380, true, { status })("director-head-lead"));

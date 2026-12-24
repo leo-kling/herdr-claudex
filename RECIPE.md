@@ -219,7 +219,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      submit one message. **Queued** waits for an idle lead and **Sent** confirms delivery.
    - The first line shows the lead icon, **Tech lead**, engine, session status, account pill from 700px
      wide, repository and branch with a worktree tag when applicable, and the Settings gear.
-     Hover over the heading for the account and over the repository for its path.
+     Hover over the heading for the account and over the repository for its path. Below 450px the engine, the
+     repository and the branch show only in the heading's tooltip.
    - The second line shows one model and effort tag (e.g. `Opus 5.5 · high`), the
      access pill (`Bypass permissions`, `Full access`… with an `ansi1` border when nothing is asked), a 46×6px
      context meter (`ansi2` up to 60%, `ansi3` to 85%, `ansi1` above) with its percent (hover for the tokens, and for

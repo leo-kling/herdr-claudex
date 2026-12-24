@@ -4357,10 +4357,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const tip = `${acc.dir}${acc.default ? " (default)" : ""}`;
     return this.pill(t, acc.label, t.accent, tip).min_w(52).max_w(210);
   }
+  placeText({ cwd, root, repo_name, branch }) {
+    return { label: repo_name ? [repo_name, branch].filter(Boolean).join(" · ") : base(cwd),
+      tip: root && cwd && root !== cwd ? `${root}\n${cwd}` : root || cwd };
+  }
   placeLabel(t, place) {
-    const { cwd, root, repo_name, branch, worktree } = place;
-    const label = repo_name ? [repo_name, branch].filter(Boolean).join(" · ") : base(cwd);
-    const tip = root && cwd && root !== cwd ? `${root}\n${cwd}` : root || cwd;
+    const { label, tip } = this.placeText(place), { worktree } = place;
     return h_flex().min_w(0).overflow_hidden().items_center().gap(4).text_size(11.5).text_color(t.dim).tooltip(tip)
       .child(div().min_w(0).truncate().font_family(t.type?.data).text_ellipsis_middle().child(label))
       .when(Boolean(worktree), (el) => el.child(div().flex_none().text_size(10).px(4).rounded(4).bg(t.selected).child("worktree")));
@@ -5188,10 +5190,18 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (team) return this.renderDevs(t, devs, pub.status, this.teamHead(t, root, roles, devs, pub, cx), roles, cx);
     const engine = st?.engine || roles?.lead.engine;
     const name = engine && this.paneEngine(engine, st?.engine_name);
-    // Below 450 px the state, the Brief switch and the gear leave the name no room but "·…". The tooltip has it.
+    const place = this.project && st?.place?.repo !== this.project && live.get(this.spaceId)?.folder
+      ? { cwd: this.project } : st?.place;
+    // Below 450 px the state, the Brief switch and the gear leave the name and the place no room but a few letters.
+    // The tooltip has them.
+    const narrow = (this.headW ?? Infinity) < 450, tip = [engine && this.badgeTip(engine, st?.account, st?.engine_name)];
+    if (narrow && place?.cwd) {
+      const text = this.placeText(place);
+      tip.push(text.label + (place.worktree ? " · worktree" : ""), text.tip);
+    }
     const row = panelHeader(t, HEAD.lead, { compact: true, icon: paneIcon(t, "lead"),
-      subtitle: name && (this.headW ?? Infinity) >= 450 && "· " + name }).w_full()
-      .when(engine, el => el.tooltip(this.badgeTip(engine, st?.account, st?.engine_name)));
+      subtitle: name && !narrow && "· " + name }).w_full()
+      .when(tip.some(Boolean), el => el.tooltip(tip.filter(Boolean).join("\n")));
     if (st) {
       const session = terminals().find(term => term.address === pub.lead);
       const state = paneStatus(stateOf(session) || st.state, st, null, session?.state);
@@ -5199,9 +5209,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       row.child(statusPill(t, state, state === "blocked" ? "Needs you" : null).py(1).gap(4));
     } else if (this.ready) row.child(div().text_color(t.muted).truncate().child("Waiting for the lead's first status…"));
     if (st?.account && this.headW >= 700) row.child(this.accountPill(t, st.account));
-    const place = this.project && st?.place?.repo !== this.project && live.get(this.spaceId)?.folder
-      ? { cwd: this.project } : st?.place;
-    if (place?.cwd && (this.headW ?? Infinity) >= 240) row.child(this.placeLabel(t, place).flex_1());
+    if (place?.cwd && !narrow) row.child(this.placeLabel(t, place).flex_1());
+    else row.child(div().flex_1()); // keeps the controls at the right edge
     if (fullEngine(engine)) st = this.sessionLabels(cx, engine, st, roles?.lead.engine === engine
       ? { ...roles.lead, account: this.leadAccountDir(roles.lead) } : null);
     const header = this.finishBanner(t, root, row, slot, st);
@@ -5229,7 +5238,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // On one line the identity can shrink, but the limits and controls must stay in view.
   finishBanner(t, root, row, slot, st, width = this.headW ?? Infinity) {
     const controls = line => line.when(slot === "lead", el => el.child(this.leadTabs(t))).child(this.gear(t, slot));
-    if (!st) return root.child(controls(row.child(div().flex_1())));
+    if (!st) return root.child(controls(row));
     const stacked = slot === "dev" || this.stacked !== false;
     if (st.dropped_args) {
       const message = launcherWarning(st.dropped_args);
@@ -5279,7 +5288,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .when(codex && Boolean(tk?.total) && budget >= 640, (el) => el.child(div().flex_none().text_color(t.dim)
         .tooltip(`Session tokens: input ${tok(tk.input)} (cached ${tok(tk.cached)}), output ${tok(tk.output)}`).child(`${tok(tk.total)} tok`)))
       .when(engine === "claude" && Boolean(st.skill) && budget >= 640, (el) => el.child(this.skillPill(t, st.skill, st.state === "working")));
-    if (slot !== "dev") controls(line.when(stacked && !st.place?.cwd, el => el.child(div().flex_1())));
+    if (slot !== "dev") controls(line);
     return root.child(line).when(stacked, (el) => el.child(figures));
   }
   gear(t, slot) {
