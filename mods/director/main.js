@@ -1480,6 +1480,13 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       if (name === "dev") this.mergeAgents(next, before, now, edit);
       if (Object.keys(next).length) project[name] = next;
     }
+    // Without a saved list, devs may use the default and the lead's engine. A new lead engine must not change that
+    // when the agent list is missing and the user cannot see it. With the list, Save writes the choices shown.
+    const { dev, lead } = current;
+    const follows = !Array.isArray(dev.engines) && dev.multi_account?.enabled !== true && dev.lead_as_dev !== false;
+    const kept = this.part === "settings" && !roles.dev && follows && (project.lead?.engine ?? lead.engine) !== lead.engine
+      ? [...new Set([dev.engine, lead.engine])] : null;
+    if (kept) project.dev = { ...project.dev, engines: kept };
     const next = { ...stateFile, projects: { ...stateFile.projects, [stateKey]: project } };
     const dir = settingsDir(), text = JSON.stringify(next, null, 2) + "\n";
     await exec("mkdir", ["-p", dir]);
@@ -1497,6 +1504,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     if (this.part === "settings" && this.draftBase) {
       this.settleDraft(roles, { ...latest, stateFile: next });
       this.tagBase = tag;
+      if (kept) this.draftBase.dev.engines ??= kept; // the agent list can arrive during the write
     }
     // Both Settings and the bar save here. Compare the net change across quick edits.
     const data = live.get(this.spaceId);

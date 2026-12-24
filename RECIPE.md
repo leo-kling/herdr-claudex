@@ -418,8 +418,10 @@ of allowed agents and copies the original default's settings to its entry in `de
   default falls back to `roles.dev`, else Codex) unless `config.json`'s `engines` has a `gemini` entry.
 
 The lead settings, project tag and accent are usable while the agent list loads. If the list fails, only the
-**Dev team** panel shows the error, with **Retry**, and Save leaves the dev settings alone. If a reload of the saved
-settings fails while the dialog is open, the form and its edits stay, the footer shows the reason and Director retries.
+**Dev team** panel shows the error, with **Retry**, and Save leaves the dev settings alone. One exception: when the
+lead's engine changes and no allowed list is saved yet, Save records the agents devs could already use, so this
+permission does not change unseen. If a reload of the saved settings fails while the dialog is open, the form
+and its edits stay, the footer shows the reason and Director retries.
 
 The footer explains restart behavior beside **Cancel**, **Save** and **Save and restart lead** (`ansi3`).
 While a save runs, **Save** reads **Saving…** and the three buttons are disabled. If only Auto issue fails, the

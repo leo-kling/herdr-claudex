@@ -2962,6 +2962,64 @@ test("without the engine list Settings still saves the lead and tag, and Retry b
   assert.equal(h.engineCall.opts.timeout, 20000);
 });
 
+test("changing the lead engine without the agent list keeps the agents devs may use", async () => {
+  const save = async (project, config, { list = "failed", engine = "codex" } = {}) => {
+    const h = host();
+    h.files["/app/data/director/config.json"] = JSON.stringify(config || {});
+    h.files[state] = JSON.stringify({ projects: { "/project": project } });
+    if (list === "failed") h.engines = () => ({ code: 1, stdout: "" });
+    const popup = h.init({ ...space, part: "settings" });
+    await h.drain();
+    popup.renderSettings(ui);
+    h.clicks[`s-lead-e-${engine}`]({}, h.cx);
+    h.clicks["s-save"]({}, h.cx);
+    await h.drain();
+    assert.ok(!popup.error, popup.error);
+    return JSON.parse(h.files[state]).projects["/project"];
+  };
+  // Without a saved list, director-dev allows the default and the lead's own engine.
+  for (const [project, config, expected] of [
+    [{}, null, { engines: ["codex", "claude"] }],
+    [{ lead: { engine: "claude" }, dev: { engine: "codex", max_concurrent: 3 } }, null, { engine: "codex", max_concurrent: 3, engines: ["codex", "claude"] }],
+    [{ dev: { engine: "pi" } }, null, { engine: "pi", engines: ["pi", "claude"] }],
+    [{}, { roles: { lead: "claude", dev: "claude" } }, { engines: ["claude"] }], // no new permission for Codex
+  ]) {
+    const saved = await save(project, config);
+    assert.equal(saved.lead.engine, "codex");
+    assert.deepEqual(saved.dev, expected, JSON.stringify(project));
+  }
+  // Nothing to keep when the permission does not follow the lead's engine, or when that engine stays.
+  for (const dev of [{ engine: "codex", engines: ["codex"] }, { engine: "codex", lead_as_dev: false },
+    { engine: "codex", multi_account: { enabled: true, ack_at: "2026-01-01" } }])
+    assert.deepEqual((await save({ dev })).dev, dev);
+  assert.equal((await save({}, null, { engine: "claude" })).dev, undefined);
+  // The list can arrive while the first save writes. The next save is no conflict.
+  const second = host();
+  second.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  second.engines = () => ({ code: 1, stdout: "" });
+  const dialog = second.init({ ...space, part: "settings" });
+  await second.drain();
+  dialog.renderSettings(ui);
+  second.clicks["s-lead-e-codex"]({}, second.cx);
+  second.controls["s-auto-issue"].on_change(true, second.cx);
+  second.issueFails = true;
+  delete second.engines;
+  let loading;
+  second.exec = cmd => { if (cmd === "mkdir") loading ??= dialog.loadEngines(second.cx); };
+  second.clicks["s-save"]({}, second.cx);
+  await second.drain();
+  await loading;
+  assert.ok(dialog.engines && /Could not save Auto issue/.test(dialog.error));
+  second.issueFails = false;
+  dialog.renderSettings(ui);
+  second.clicks["s-save"]({}, second.cx);
+  await second.drain();
+  assert.ok(!dialog.error, dialog.error);
+  assert.deepEqual([...JSON.parse(second.files[state]).projects["/project"].dev.engines].sort(), ["claude", "codex"]);
+  // The same choice with the list saves the same permission.
+  assert.deepEqual([...(await save({}, null, { list: "shown" })).dev.engines].sort(), ["claude", "codex"]);
+});
+
 test("Settings that could not load offers Retry instead of a dead end", async () => {
   const h = host();
   h.files[state] = "{";
