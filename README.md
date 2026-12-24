@@ -216,6 +216,9 @@ Follow each ticket from the backlog through review.
 
 In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo` and notify the lead without opening the editor.
 If the ticket has already left the backlog, nothing changes and the Board says so.
+In **Board**, drag a card to another column to change its status. Columns keep their own order, so the whole column lights up.
+Moving to **Blocked** or **Canceled** asks for the comment first, and closing a ticket whose dev is running asks you to confirm.
+Press **Esc** or release outside the columns to cancel. Without a mouse, or when the column is hidden, use **⋯ → Move to…** on the card.
 Click a ticket to edit its title, detail, estimate, dependencies, owner and status, or to post a comment.
 Expand **History** to read earlier changes. In List, Filters and the editor, use **Tab** to reach a control and **Enter** or **Space** to press it.
 Press **Esc** to close the editor without saving. If you changed something, it asks first and a second **Esc** discards it.

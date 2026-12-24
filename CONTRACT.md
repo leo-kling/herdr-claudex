@@ -1534,6 +1534,10 @@ a decision. Its revision starts at 1 and increases on every change.
   every 10 s without typing the request again, and two spaces on one project never both deliver it.
 - The New ticket form defaults to **Dev** and `backlog`. The CLI's `add` defaults remain `lead` and `todo`.
   The Board and List shortcut runs the same user status change as saving `todo` in the editor.
+- A card dropped in another column and **Move to…** use the editor's save: `show --with-revision`, then
+  `set --if-revision … --status`. If the ticket left its status meanwhile, nothing is written and the Board says so.
+  `blocked` and `canceled` ask for the comment, and closing a ticket with a live dev for the confirmation, before the write.
+  A drag only follows the pointer from the press to the release and redraws at most about 30 times a second.
 - A queued request the lead has not picked up yet shows **queued**. For an unpaused `doing` ticket
   assigned to a named dev with no live terminal, the view shows **dev starting** for two minutes after
   the slug was assigned (comments leave this unchanged), then a static **dev stopped** pill. A previously

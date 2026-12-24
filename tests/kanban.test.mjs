@@ -168,6 +168,8 @@ function host() {
       if (method === "on_click") clicks.set(id, args[0]);
       if (method === "on_key_down") keys.set(id, args[0]);
       if (method === "on_key_up") node.keyUp = args[0];
+      if (method === "on_mouse_down" || method === "on_window_mouse_up") node[method] = args[1];
+      if (method === "on_window_mouse_move" || method === "opacity") node[method] = args[0];
       if (method === "track_focus") node.focus = args[0];
       if (method === "tab_index" || method === "tab_stop") node.tab = true;
       if (method === "on_confirm") keys.set(state, args[0]);
@@ -193,8 +195,9 @@ function host() {
     props: () => ({ space: "s" }), openEditor: (path, ctx) => { h.editor = { path, ctx }; },
     Input: { new: element }, NumberInput: { new: element }, Textarea: { new: element }, appHome: () => "/app",
     Radio: { new: id => element().id(id) }, Popup: { new: element }, Select: { new: element },
-    ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), scroll_to_item: i => jumps.push(i), release() {} }) },
+    ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 1200, height: 660 }), scroll_to_item: i => jumps.push(i), release() {} }) },
     settings: () => ({ zoom: h.zoom }), terminals: () => h.terminals, createHash,
+    window: { is_window_active: () => h.active },
     readTextFile: async path => {
       if (h.files[path] instanceof Error) throw h.files[path];
       return h.files[path] ?? null;
@@ -232,7 +235,7 @@ function host() {
   const newPart = () => new TicketsPart("/repo", { layout: "board" });
   const live = new Map([["fix", { engine: "codex", state: "idle", tint: "#4E8DEB" }]]);
   const h = {
-    newPart, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, commands, clicks, storage, items: tickets,
+    newPart, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, items: tickets,
     elements, live, cx, pulses, keys, timers, reads: [], revision: "opaque-1", now: Date.parse(today) + 300000,
     async open(layout, root = "/repo") {
       h.part = new TicketsPart(root, layout && { layout });
@@ -266,6 +269,31 @@ function host() {
       clicks.get("director-tickets-" + id)({}, cx);
       await h.render();
     },
+    // Real events are in window pixels, x and y here in the pixels of the layout.
+    async press(id, x = 20, y = 20) {
+      const card = elements.get("director-tickets-card-" + id), z = h.zoom, box = h.part.cardPosition(id);
+      h.grab = { x: box.left + x, y: box.top + y };
+      card.on_mouse_down({ position: { x: h.grab.x * z, y: h.grab.y * z }, local_position: { x: x * z, y: y * z },
+        bounds: { width: box.width * z, height: h.part.cardHeight(id) * z } }, cx);
+      await h.render();
+    },
+    pointer(x, y, pressed = "left") {
+      const z = h.zoom, at = { x: x * z, y: y * z };
+      return { position: at, local_position: at, bounds: { width: h.part.width * z, height: 800 * z }, pressed_button: pressed };
+    },
+    async move(x, y, pressed) {
+      h.now += 40;
+      elements.get("director-tickets-viewport").on_window_mouse_move(h.pointer(x, y, pressed), cx);
+      await h.render();
+    },
+    async drop(x, y) {
+      elements.get("director-tickets-viewport").on_window_mouse_up(h.pointer(x, y), cx);
+      await h.render();
+    },
+    // The middle of a column, wherever it is scrolled.
+    column(status) { const c = h.part.columns().find(c => c.status === status); return c.left + c.width / 2; },
+    lit() { return [...elements].filter(([k, n]) => k.startsWith("director-tickets-drop-") && n.opacity === 1).map(([k]) => k.slice(22)); },
+    writes() { return commands.filter(c => c[2] === "set"); },
     cards() { return [...elements.keys()].filter(k => k.startsWith("director-tickets-card-")).map(k => k.slice("director-tickets-card-".length)); },
     rows() { return [...elements.keys()].filter(k => /^director-tickets-T-\d+-edit$/.test(k)).map(k => k.slice("director-tickets-".length, -5)); },
   };
@@ -2661,4 +2689,298 @@ test("views of one project share a read, and a write outdates the one in flight"
   h.part.postComment(h.cx);
   await h.render();
   assert.equal(h.boardReads(), before + 3);
+});
+
+async function dragBoard(items, setup = {}) {
+  const h = Object.assign(host(), { items }, setup);
+  await h.open("board");
+  await h.resize({ width: 1200 * h.zoom });
+  // The CLI's answer to a saved move.
+  h.beforeSet = () => {
+    const args = h.commands.at(-1), status = args.find(a => a.startsWith("--status=")).slice(9);
+    if (!h.refusal && !h.saveError) h.items = h.items.map(t => t.id === args[3] ? { ...t, status } : t);
+  };
+  return h;
+}
+
+test("dragging a card to another column saves only its status, like the editor", async () => {
+  for (const zoom of [0.56, 1, 1.5]) for (const boardWidth of ["auto", "default"]) {
+    const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo", { paused_at: today })], { zoom });
+    await h.click("width-" + boardWidth);
+    if (boardWidth === "default") h.part.scroll.get("horizontal").offset = () => ({ x: 120, y: 0 });
+    await h.press("T-2");
+    assert.ok(!h.elements.has("director-tickets-lifted"));
+    await h.move(h.column("doing"), 300);
+    const lifted = h.elements.get("director-tickets-lifted");
+    assert.ok(Math.abs(lifted.left - (h.column("doing") - 20)) < 0.01 && Math.abs(lifted.top - 280) < 0.01);
+    assert.deepEqual([h.lit(), h.cards(), h.elements.has("director-tickets-ghost")], [["doing"], ["T-1"], true]);
+    await h.drop(h.column("doing"), 300);
+    assert.deepEqual(h.writes(), [["python3", "/app/mods/director/bin/director-ticket", "set", "T-2",
+      "--root", "/repo", "--by", "user", "--json", "--if-revision", "opaque-1", "--status=doing",
+      "--queue", "/app/data/director/ticket-queue.json"]]);
+    assert.equal(h.part.byId.get("T-2").status, "doing");
+    // It slides from the drop to its place.
+    assert.ok(Math.abs(h.elements.get("director-tickets-move-T-2").top - 280) < 0.01);
+    assert.ok(!h.elements.has("director-tickets-lifted") && !h.elements.has("director-tickets-ghost"));
+    assert.ok(!h.elements.get("director-tickets-viewport").on_window_mouse_move);
+  }
+});
+
+test("a press that barely moves stays a click, and a drag that ends on its card is not one", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.press("T-2");
+  await h.move(h.grab.x + 3, h.grab.y + 3);
+  assert.ok(!h.elements.has("director-tickets-lifted"));
+  await h.drop(h.grab.x + 3, h.grab.y + 3);
+  await h.click("card-T-2");
+  assert.ok(h.labels.includes("Edit T-2"));
+  await h.click("cancel");
+  await h.press("T-2");
+  await h.move(h.grab.x + 60, h.grab.y);
+  assert.ok(h.elements.has("director-tickets-lifted"));
+  await h.drop(h.grab.x, h.grab.y);
+  await h.click("card-T-2");
+  assert.ok(!h.elements.has("director-tickets-drawer"));
+  assert.deepEqual(h.writes(), []);
+  await h.press("T-2");
+  await h.drop(h.grab.x, h.grab.y);
+  await h.click("card-T-2");
+  assert.ok(h.elements.has("director-tickets-drawer"));
+});
+
+test("a press on a control of the card never starts a drag", async () => {
+  const h = await dragBoard([ticket(1, "backlog", { ci: { state: "pending" } })]);
+  let stopped = 0;
+  h.cx.stop_propagation = () => { stopped++; };
+  const card = h.elements.get("director-tickets-card-T-1");
+  // The third one holds the menu, whose popup keeps its trigger to itself here.
+  const own = descendants(card).filter(n => n.on_mouse_down && n !== card);
+  for (const id of ["T-1-todo", "T-1-ci-card"])
+    assert.ok(own.some(n => descendants(n).includes(h.elements.get("director-tickets-" + id))), id);
+  for (const n of own) n.on_mouse_down({}, h.cx);
+  assert.equal(stopped, 3);
+});
+
+test("Esc, a drop outside the columns, a lost release and a lost window cancel a drag without a write", async () => {
+  const cancel = {
+    esc: h => h.keys.get("director-tickets-viewport")({ key: "escape" }, h.cx),
+    outside: h => h.drop(h.column("doing"), -10),
+    home: h => h.drop(h.column("todo"), 500),
+    release: h => h.move(h.column("doing"), 300, null),
+    window: h => {
+      const step = () => h.timers.filter(t => t.ms === 200).at(-1).fn(h.cx);
+      step();
+      h.active = false;
+      step();
+    },
+    list: h => h.click("view-list"),
+    narrow: h => h.resize({ width: 500 }),
+    close: h => h.part.close(),
+  };
+  for (const [name, action] of Object.entries(cancel)) for (const reducedMotion of [false, true]) {
+    const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")], { reducedMotion });
+    await h.press("T-2");
+    await h.move(h.column("doing"), 300);
+    assert.ok(h.part.drag.active);
+    await action(h);
+    assert.ok(!h.part.drag && !h.part.landing, name);
+    assert.equal(Boolean(h.part.move), !reducedMotion && !["list", "narrow", "close"].includes(name), name);
+    if (name === "close") continue;
+    h.draw();
+    assert.ok(!h.elements.has("director-tickets-lifted") && !h.elements.has("director-tickets-ghost"));
+    assert.deepEqual(h.writes(), [], name);
+  }
+});
+
+test("Blocked and Canceled ask for the comment first, and Cancel puts the card back", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo"), ticket(3, "canceled")]);
+  const drag = async () => {
+    await h.press("T-2");
+    await h.move(h.column("blocked"), 300);
+    await h.drop(h.column("blocked"), 300);
+  };
+  await drag();
+  assert.ok(h.labels.includes("Move T-2 to Blocked") && h.labels.includes("Add a comment to mark this ticket blocked"));
+  assert.ok(h.elements.has("director-tickets-lifted") && !h.clicks.has("director-tickets-move-save"));
+  assert.equal(h.part.locked, "Finish editing the current ticket first");
+  await h.click("move-cancel");
+  assert.ok(!h.part.prompt && !h.part.landing && h.part.move);
+  assert.deepEqual(h.writes(), []);
+  await drag();
+  h.part.prompt.comment.set_value(" Waiting for the API key ");
+  const esc = async () => { h.keys.get("director-tickets-move-prompt")({ key: "escape" }, h.cx); await h.render(); };
+  await esc();
+  assert.ok(h.labels.includes("Discard changes? Press Esc again to discard them."));
+  h.saveError = "Disk full";
+  h.part.prompt.comment.submit();
+  await h.render();
+  assert.ok(h.labels.includes("Disk full") && h.labels.includes("Retry"));
+  assert.equal(h.part.prompt.comment.value(), " Waiting for the API key ");
+  h.saveError = null;
+  await h.click("move-save");
+  const set = h.writes().at(-1);
+  assert.ok(set.includes("--comment=Waiting for the API key") && set.includes("--status=blocked"));
+  assert.ok(!h.part.prompt && !h.part.landing && h.part.byId.get("T-2").status === "blocked");
+});
+
+const liveFix = { address: "t9", name: devTerminalName("fix"), state: "live", status: "working", created_ms: 1,
+  labels: { "director.role": "dev", "director.project": "/repo", "director.task": "fix", "director.slug": "fix" } };
+
+test("dropping a ticket with a live dev on Done asks the editor's question, even if the dev just started", async () => {
+  for (const late of [false, true]) {
+    const h = await dragBoard([ticket(2, "review", { assignee: "dev", dev: "fix" }), ticket(4, "done")]);
+    await h.click("done");
+    if (!late) h.terminals = [liveFix];
+    await h.press("T-2");
+    await h.move(h.column("done"), 300);
+    if (late) {
+      const read = h.part.readTicket.bind(h.part);
+      h.part.readTicket = async id => { h.terminals = [liveFix]; return read(id); };
+    }
+    await h.drop(h.column("done"), 300);
+    assert.ok(h.labels.some(s => /^Close T-2\? .+ keeps running$/.test(s)));
+    assert.deepEqual(h.writes(), []);
+    await h.click("move-save");
+    assert.equal(h.writes().length, 1);
+    assert.equal(h.part.byId.get("T-2").status, "done");
+  }
+});
+
+test("a ticket that moved meanwhile stays where it is and says so", async () => {
+  const message = "T-2 already left the todo. Nothing was changed.";
+  // Seen by a poll during the drag.
+  let h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  h.items = [ticket(1, "backlog"), ticket(2, "review")];
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(!h.part.drag && h.labels.includes(message));
+  assert.deepEqual([h.part.byId.get("T-2").status, h.writes()], ["review", []]);
+  // Between two polls, at the drop.
+  h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  h.items = [ticket(1, "backlog"), ticket(2, "review")];
+  await h.drop(h.column("doing"), 300);
+  assert.ok(h.labels.includes(message) && !h.part.landing);
+  assert.deepEqual([h.part.byId.get("T-2").status, h.writes()], ["review", []]);
+  // Between the check and the write.
+  h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  h.beforeSet = () => { h.revision = "opaque-2"; };
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  await h.drop(h.column("doing"), 300);
+  assert.ok(h.labels.includes("Ticket changed meanwhile. Nothing was changed."));
+  assert.deepEqual([h.part.byId.get("T-2").status, h.writes().length, h.part.landing], ["todo", 1, null]);
+  // Gone from the Board.
+  h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  h.items = [ticket(1, "backlog")];
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(!h.part.drag && h.labels.includes("T-2 is no longer on this Board."));
+});
+
+test("a poll during a drag updates the card without dropping, doubling or freezing it", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  h.items = [ticket(1, "backlog"), ticket(2, "todo", { title: "Renamed" }), ticket(7, "todo")];
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(h.part.drag && h.labels.includes("Renamed"));
+  assert.deepEqual(h.cards(), ["T-1", "T-7"]);
+  await h.move(h.column("review"), 200);
+  assert.deepEqual(h.lit(), ["review"]);
+  await h.drop(h.column("review"), 200);
+  assert.equal(h.part.byId.get("T-2").status, "review");
+});
+
+test("a Board that cannot be edited refuses a drag with the reason, before the drop", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.click("new");
+  h.part.directorFocus.get("director-tickets-drag").focus = () => assert.fail("the form keeps the keyboard");
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  assert.ok(h.labels.includes("Finish editing the current ticket first"));
+  assert.ok(!h.elements.has("director-tickets-lifted") && h.cards().includes("T-2"));
+  await h.drop(h.column("doing"), 300);
+  assert.ok(!h.elements.has("director-tickets-drag-hint"));
+  h.part.directorFocus.get("director-tickets-drag").focus = () => {};
+  await h.click("cancel");
+  // The tickets become unreadable during the drag: every other column dims and the drop does nothing.
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  h.part.error = "Cannot read tickets.json";
+  h.draw();
+  assert.ok(h.labels.includes("Wait until tickets can be read again"));
+  assert.deepEqual([h.lit(), h.elements.get("director-tickets-group-doing").opacity, h.elements.get("director-tickets-group-todo").opacity],
+    [[], 0.45, undefined]);
+  await h.drop(h.column("doing"), 300);
+  assert.deepEqual(h.writes(), []);
+});
+
+test("a drag redraws at most about 30 times a second and always shows the last position", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.press("T-2");
+  await h.move(h.column("doing"), 300);
+  let draws = 0;
+  h.cx.notify = () => { draws++; };
+  const move = h.elements.get("director-tickets-viewport").on_window_mouse_move;
+  for (let i = 1; i <= 100; i++) { h.now += 1; move(h.pointer(h.column("doing"), 300 + i), h.cx); if (h.part.drag.waiting && i % 34 === 0) h.timers.at(-1).fn(h.cx); }
+  assert.ok(draws >= 2 && draws <= 4, String(draws));
+  assert.ok(h.timers.filter(t => t.ms <= 34).length <= 4);
+  h.timers.at(-1).fn(h.cx);
+  h.draw();
+  assert.equal(h.elements.get("director-tickets-lifted").top, 380);
+});
+
+test("a drag near the edges scrolls a tall column and the columns of the default width", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ...[2, 3, 4, 5, 6, 7].map(n => ticket(n, "doing"))]);
+  await h.click("width-default");
+  const doing = h.part.scroll.get("doing"), across = h.part.scroll.get("horizontal"), jumps = [];
+  Object.assign(doing, { viewport_size: () => ({ height: 400 }), scroll_to_item: i => jumps.push(["doing", i]) });
+  across.scroll_to_item = i => jumps.push(["across", i]);
+  for (const s of ["backlog", "review"]) h.part.scroll.get(s).viewport_size = () => ({ height: 400 });
+  const step = () => h.timers.filter(t => t.ms === 200).at(-1).fn(h.cx);
+  await h.press("T-1");
+  await h.move(h.column("doing"), 440);
+  step(); // cards of 152 px and gaps of 8: the third one is cut at 400
+  doing.offset = () => ({ x: 0, y: 200 });
+  await h.move(h.column("doing"), 60);
+  step();
+  await h.move(1190, 200);
+  step();
+  across.offset = () => ({ x: 372, y: 0 });
+  await h.move(10, 200);
+  step();
+  assert.deepEqual(jumps, [["doing", 2], ["doing", 1], ["across", 3], ["across", 1]]);
+});
+
+test("stacked cards and List rows do not drag, and the card menu moves a ticket to any status", async () => {
+  const h = await dragBoard([ticket(1, "backlog"), ticket(2, "todo")]);
+  await h.resize({ width: 500 });
+  h.elements.get("director-tickets-card-T-2").on_mouse_down({ position: { x: 5, y: 5 }, local_position: { x: 5, y: 5 },
+    bounds: { width: 300, height: 150 } }, h.cx);
+  assert.ok(!h.part.drag);
+  for (const width of [500, 1200]) {
+    await h.resize({ width });
+    h.items = [ticket(1, "backlog"), ticket(2, "todo")];
+    h.part.lastAt = null; h.part.refresh(h.cx);
+    await h.render();
+    await h.click("T-2-more");
+    await h.click("menu-move");
+    assert.deepEqual([...h.clicks.keys()].filter(k => k.includes("menu-to-")).map(k => k.split("menu-to-")[1]),
+      ["backlog", "doing", "blocked", "review", "done", "canceled"]);
+    assert.ok([...h.clicks.keys()].filter(k => k.includes("menu-to-")).every(k => h.keys.has(k)));
+    await h.click("menu-to-review");
+    assert.ok(h.writes().at(-1).includes("--status=review"));
+    assert.equal(h.part.byId.get("T-2").status, "review");
+  }
+  await h.click("T-1-more");
+  await h.click("menu-move");
+  await h.click("menu-to-blocked");
+  assert.ok(h.labels.includes("Move T-1 to Blocked"));
 });

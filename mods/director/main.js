@@ -4057,7 +4057,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return tab && panes().find(p => p.tab === tab.id && isBoard(p, tab) && (!tab.zoomed || p.zoomed));
   }
   boardNeedsProject() {
-    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.decisionDraft && !this.board.saving);
+    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.decisionDraft && !this.board.saving);
   }
   // Only the full Board shows project capacity. A dev exit changes the hint without a ticket write.
   createBoard(root) {
@@ -4156,7 +4156,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const target = data?.awayTarget;
     // A Brief action can replace an inline confirmation just like a click on the Board.
-    if (target && (board.items || board.error) && !board.saving && !board.form && this.boardFolder === target.folder
+    if (target && (board.items || board.error) && !board.saving && !board.form && !board.prompt && this.boardFolder === target.folder
       && (!board.decisionDraft || (target.mode && !board.decisionModal))) {
       data.awayTarget = null;
       if (target.id.startsWith("D-")) {
@@ -4184,7 +4184,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         board.closeNotice = BOARD_EDITING;
         cx.notify();
       }
-    } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.decisionDraft) {
+    } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.prompt && !board.decisionDraft) {
       board.closeNotice = null;
       cx.notify();
     }

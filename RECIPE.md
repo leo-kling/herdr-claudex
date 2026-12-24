@@ -308,6 +308,12 @@ The narrow stacked layout does not change.
   when the columns do not fit. Below 700 px of available space, cards stack under collapsible status
   headings. Each card starts with the ID and title. Its footer shows the owner, estimate, nonzero
   time spent, comment count and progress when available. Whole hours read `1h`, `2h`, and so on.
+  Drag a card by any part except its controls: past 5 px it lifts, follows the pointer and leaves a dashed
+  place behind. The column under the pointer lights up as a whole, because only the status changes and never the
+  order. Near an edge the column, or the board in **Default** width, scrolls one card or one column at a time.
+  A Board that cannot be edited says why beside the pointer. **Esc**, a release outside the columns, another
+  window, a resize or a view change puts the card back. Stacked cards and List rows do not drag: use
+  **⋯ → Move to…** on a card, which also reaches hidden columns, or the status in the editor.
 - **List** groups compact rows under collapsible status headings with counts, in the same order as
   the columns. The list starts at the left and uses up to 1060 px. Rows show the ID, title, owner,
   estimate, time spent, progress, comment count and pending dependencies. Below 700 px the details
