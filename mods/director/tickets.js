@@ -523,7 +523,7 @@ export class TicketsPart {
     const tip = [checked ? `Checked ${sha} · ${checked}` : `Target ${sha} · not checked yet${started ? " · added " + started : ""}`,
       (ticket.status === "review" || location === "dev") && `In review · ${reason}`, ci.pr,
       ...checks.map(r => [r?.name, r?.link].join(" · ")),
-      label === "CI not followed" && "Check Settings → Lead → Follow GitHub CI, GitHub remote and gh sign-in."];
+      label === "CI not followed" && "Check Settings → Tech lead → Follow GitHub CI, GitHub remote and gh sign-in."];
     const stateColor = failed ? t.danger : passed ? t.working : ci.state === "pending" ? t.attention : t.muted;
     const mark = failed ? "!" : passed ? "✓" : ci.state === "pending" ? "◷" : "○";
     const indicator = h_flex().flex_none().items_center().gap(4).rounded(radius.action).px(6).py(2)
@@ -1550,7 +1550,7 @@ export class TicketsPart {
           .when(Boolean(ticket.ci), row => row.child(div().text_size(11).text_color(t.dim)
             .child("A CI target can be replaced, not removed.")))
           .when(!ticket.ci || ticket.ci.state === "not_followed", row => row.child(div()
-            .text_size(11).text_color(t.dim).child("Check Follow GitHub CI in Settings → Lead.")));
+            .text_size(11).text_color(t.dim).child("Check Follow GitHub CI in Settings → Tech lead.")));
         return el;
       })
       .child(field("detail", form.detail, Textarea.new(form.detail), 72))
@@ -1984,7 +1984,7 @@ export class TicketsPart {
     return header
       .when(Boolean(this.watch), el => el.child(div().id("director-tickets-watch").min_w(0).truncate().text_size(12)
         .text_color(this.watch.error ? t.danger : this.watch.pending && this.watch.enabled ? t.attention : t.muted)
-        .tooltip(watchLabel(this.watch) + "\nSettings → Lead → Wake on events").child(watchLabel(this.watch))))
+        .tooltip(watchLabel(this.watch) + "\nSettings → Tech lead → Wake on events").child(watchLabel(this.watch))))
       .child(h_flex().id("director-tickets-width").items_center().gap(4)
         .child(div().text_size(12).text_color(t.muted).child("Board layout"))
         .children([["default", "Default", "Fixed-width columns"], ["auto", "Auto", "Fit columns to the window"]]
