@@ -54,7 +54,8 @@ function host() {
   const cx = h.cx = {
     timer: { every: register, after(ms, fn) { const t = register(ms, (cx) => { t.cancel(); fn(cx); }); return t; } },
     notify() {},
-    spawn(fn) { tasks.push(Promise.resolve().then(() => fn(cx))); },
+    // Herdr runs the body at once, even inside a render, up to its first await.
+    spawn(fn) { tasks.push((async () => fn(cx))()); },
     async sleep(ms) { h.now += ms; },
   };
   const { Director } = vm.runInNewContext(source + "\n({ Director })", {

@@ -156,13 +156,25 @@ test("popup lists keep whole rows and frame margins in short and zoomed windows"
   assert.equal(wrapping.max_h, 112);
 });
 
+// Herdr runs the body of cx.spawn at once, up to its first await, and refuses a focus handle during a render.
+function controlsHost() {
+  const tasks = [], handles = [];
+  let rendering = false;
+  const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push((async () => fn(cx))()); }, focus_handle() {
+    if (rendering) throw new Error("cx.focus_handle() cannot run during render");
+    const handle = { release() { this.released = true; } };
+    handles.push(handle);
+    return handle;
+  } };
+  return { cx, handles, async drain() { while (tasks.length) await tasks.shift(); },
+    render(draw) { rendering = true; try { draw(); } finally { rendering = false; } } };
+}
+
 test("a control drawn again before the handles are synced keeps its focus handle", async () => {
   const el = new Proxy({}, { get: (_, method) => (...args) => { if (method === "when" && args[0]) args[1](el); return el; } });
   const { initControls, syncControls, pressable } = directorHost(() => el);
-  const tasks = [], view = {}, t = palette("dark");
-  const cx = { focus_handle: () => ({ release() { this.released = true; } }), notify() {}, spawn: fn => { tasks.push(fn); } };
-  const drain = async () => { while (tasks.length) await tasks.shift()(cx); };
-  const draw = (...ids) => { for (const id of ids) pressable(t, view, el, id, () => {}); syncControls(view, cx); };
+  const view = {}, t = palette("dark"), { cx, drain, render, handles } = controlsHost();
+  const draw = (...ids) => render(() => { for (const id of ids) pressable(t, view, el, id, () => {}); syncControls(view, cx); });
   initControls(view, cx, [], true);
   draw("a", "b");
   await drain();
@@ -175,6 +187,30 @@ test("a control drawn again before the handles are synced keeps its focus handle
   draw("a");
   await drain();
   assert.ok(handle.released && !view.directorFocus.has("b"));
+  // Two draws before the first sync leave handles only for what the last one shows, and none is made twice.
+  const before = handles.length;
+  draw("a", "c");
+  draw("a", "d");
+  await drain();
+  assert.deepEqual([...view.directorFocus.keys()], ["a", "d"]);
+  assert.equal(handles.length, before + 1);
+});
+
+test("a view closed before its handles exist creates none and leaves none behind", async () => {
+  const el = new Proxy({}, { get: (_, method) => (...args) => { if (method === "when" && args[0]) args[1](el); return el; } });
+  const { initControls, releaseControls, syncControls, pressable } = directorHost(() => el);
+  const view = {}, t = palette("dark"), { cx, drain, render, handles } = controlsHost();
+  const draw = (...ids) => render(() => { for (const id of ids) pressable(t, view, el, id, () => {}); syncControls(view, cx); });
+  initControls(view, cx, ["fixed"], true);
+  draw("fixed", "a");
+  releaseControls(view);
+  await drain();
+  assert.equal(view.directorFocus.size, 0);
+  assert.equal(handles.length, 1, "only the one made in init");
+  assert.ok(handles[0].released);
+  draw("fixed", "a"); // a last render of the closed view
+  await drain();
+  assert.equal(handles.length, 1);
 });
 
 test("compact buttons, tabs and popover triggers share desktop sizes and focus rings", () => {

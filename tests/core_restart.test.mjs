@@ -86,7 +86,8 @@ function host() {
   const cx = h.cx = {
     timer: { every: register, after(ms, fn) { const t = register(ms, (cx) => { t.cancel(); fn(cx); }); return t; } },
     notify() {},
-    spawn(fn) { tasks.push(Promise.resolve().then(() => fn(cx))); },
+    // Herdr runs the body at once, even inside a render, up to its first await.
+    spawn(fn) { tasks.push((async () => fn(cx))()); },
     async sleep(ms) { h.now += ms; },
   };
   const { Director, FEED_ARGV, feedCommand } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, feedCommand })", {
@@ -118,6 +119,7 @@ function host() {
         return { code: 0, stdout: "{}" };
       }
       if (cmd === "hc" && args[0] === "get") {
+        await null; // a process never answers before its caller goes on
         const term = h.terms.find((t) => t.address === args[1] && t.state === "live");
         return term ? { code: 0, stdout: JSON.stringify(term) } : { code: 1 };
       }

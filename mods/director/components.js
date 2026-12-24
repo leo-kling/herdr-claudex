@@ -41,24 +41,27 @@ export function releaseControls(view) {
   view.directorFocus.clear();
   view.directorDrawn = null;
 }
-// Render cannot create a handle. Give one to each control just drawn without it, and release those no longer drawn.
+// Render cannot create a handle, and Herdr runs the body of cx.spawn at once, still inside the render. Wait for the
+// render to end, then give a handle to each control last drawn without one and release those no longer drawn.
 export function syncControls(view, cx) {
   const drawn = view.directorDrawn, focus = view.directorFocus;
   if (!drawn || !cx?.spawn) return;
   view.directorDrawn = new Set();
   view.directorShown = drawn;
-  const added = [...drawn].filter(id => !focus.has(id));
-  const gone = [...focus.keys()].filter(id => !drawn.has(id) && !view.directorFixed.has(id));
-  if (!added.length && !gone.length) return;
+  const added = () => [...view.directorShown].filter(id => !focus.has(id));
+  const gone = () => [...focus.keys()].filter(id => !view.directorShown.has(id) && !view.directorFixed.has(id));
+  if (!added().length && !gone().length) return;
   cx.spawn(async cx => {
+    await cx.sleep(0);
     if (!view.directorDrawn) return; // released meanwhile
-    for (const id of gone) {
-      if (view.directorShown.has(id)) continue; // drawn again meanwhile
-      focus.get(id)?.release();
+    // Another render can have come meanwhile. Only the latest one counts.
+    for (const id of gone()) {
+      focus.get(id).release();
       focus.delete(id);
     }
-    for (const id of added) if (!focus.has(id)) focus.set(id, cx.focus_handle());
-    if (added.length) cx.notify();
+    const fresh = added();
+    for (const id of fresh) focus.set(id, cx.focus_handle());
+    if (fresh.length) cx.notify();
   });
 }
 

@@ -64,8 +64,12 @@ function host() {
         const timer = register(ms, (cx) => { timer.cancel(); fn(cx); });
         return timer;
       },
-    }, notify() {}, stop_propagation() {}, focus_handle() { return { is_focused: () => false, focus() {}, release() {} }; },
-    spawn(fn) { tasks.push(Promise.resolve().then(() => fn(cx))); },
+    }, notify() {}, stop_propagation() {}, focus_handle() {
+      if (h.rendering) throw new Error("cx.focus_handle() cannot run during render");
+      return { is_focused: () => false, focus() {}, release() {} };
+    },
+    // Herdr runs the body at once, even inside a render, up to its first await.
+    spawn(fn) { tasks.push((async () => fn(cx))()); },
     async sleep(ms) { h.now += ms; },
   };
   const controls = h.controls = {};
@@ -185,7 +189,11 @@ function host() {
   h.feedArgv = FEED_ARGV;
   h.init = (props) => {
     h.props = props;
-    const view = new Director();
+    const view = new Director(), render = view.render;
+    view.render = function (...args) {
+      h.rendering = true;
+      try { return render.apply(this, args); } finally { h.rendering = false; }
+    };
     view.init(props, cx);
     return view;
   };
