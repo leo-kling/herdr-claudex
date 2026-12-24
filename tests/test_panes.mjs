@@ -1448,6 +1448,16 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   assert.equal(board.board.form, null);
 });
 
+test("Exit starts with what stays, before the list of what stops", async () => {
+  const h = host(), { view } = await h.main();
+  h.git = () => noGit;
+  h.terms.push(...["one", "two", "three", "four"].map((slug, i) => ({ ...exitDev(slug, "/project", String(i + 1)) })));
+  await exitDialog(h, view);
+  const stays = h.labels.findIndex(label => /^Close this project’s panes\?/.test(label));
+  assert.ok(stays >= 0 && stays < h.labels.indexOf("Will stop"));
+  assert.equal(h.labels.filter(label => /^Close this project/.test(label)).length, 1);
+});
+
 async function exitDialog(h, view) {
   view.openBarMenu = "director-actions";
   view.barMenu(ui, view.roles());

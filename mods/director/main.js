@@ -4411,6 +4411,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const term = terminals().find(t => t.address === req.target?.terminal);
       const devs = main.exitDevs(req.root);
       const running = term && !main.paneShell(main.leadOf(main.inTab()));
+      // First, or a long list pushes it out of view.
+      line("Close this project’s panes? Worktrees, tickets and settings stay.");
       if (running || devs.length) heading("Will stop", t.danger);
       if (running) line(`Lead · ${stateOf(term) || "unknown"}`);
       for (const dev of devs) line(numberedTitle(devNumber(dev, main.live.review?.cards),
@@ -4421,7 +4423,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         for (const label of this.exitTrees) line(label);
       }
       if (busy()) line("Waiting for the lead or layout to finish starting…");
-      line("Close this project’s panes? Worktrees, tickets and settings stay.");
     }
     const confirm = () => {
       if (busy() || !main.exitCurrent(req)) return;
