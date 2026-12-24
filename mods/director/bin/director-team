@@ -457,8 +457,8 @@ def describe(member: dict) -> str:
         line += "  OFF"
     if member.get("focus"):
         line += "\n    " + " ".join(member["focus"].split())
-    problems = [a["problem"] for a in member["agents"] if a["problem"]]
-    return line + "".join(f"\n    Problem: {p}" for p in problems)
+    kind = "Problem" if member["problem"] else "Note"  # they still run when one of their agents can
+    return line + "".join(f"\n    {kind}: {a['problem']}" for a in member["agents"] if a["problem"])
 
 
 def run(store: Store, args: argparse.Namespace) -> None:

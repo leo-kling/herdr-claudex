@@ -433,7 +433,9 @@ def test_text_output(team):
     assert team.raw("list").stdout == (
         "Team only: every new dev is a teammate, launched with --as.\n"
         "mia  Mia · Frontend  (claude · sonnet · high, then agy)  OFF\n    Screens\n"
-        "    Problem: Antigravity is not allowed in this project. Allow it in Settings > Dev team.\n")
+        "    Note: Antigravity is not allowed in this project. Allow it in Settings > Dev team.\n")
+    team("set", "mia", *agents("agy"))
+    assert "\n    Problem: Antigravity is not allowed" in team.raw("list").stdout
 
 
 def test_lead_context_shows_the_rule_first(team):

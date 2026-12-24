@@ -194,10 +194,12 @@ for who takes the tickets (also in `director-dev context`). Only the user change
 | Team and lead | A fitting teammate first, else a generic dev (`--as none`) |
 
 - Give each dev ticket the teammate whose role and focus fit: `director-ticket set <ID> --member mia`. Prefer the
-  teammate the user chose on a ticket. Leave out anyone marked `OFF` or with a problem.
+  teammate the user chose on a ticket. Leave out anyone marked `OFF` or with a `Problem`. A `Note` is about one
+  of their agents: they can still work.
 - Launch with `--as mia` on `director-dev start` or `run` (§5) and leave out `--engine`. A teammate can have several
   agents, best first: Director picks one able to run with enough plan left, brings its model and effort, and says when a
-  better one was passed over. Use `--engine` only to choose among theirs. Write the brief as usual. Director sends their role before it, and the brief wins.
+  better one was passed over. Use `--engine` only to choose among theirs. Write the brief as usual.
+  Director sends their role before it, and the brief wins.
 - A teammate runs one dev at a time (exit 75, `Mia is busy on …`).
 - A role grants no permission. Settings and Decisions apply to every teammate.
 - Name them to the user as in `director-dev ls` (`Mia · Dev #2`). Never create, edit or remove teammates unless the user asks.
