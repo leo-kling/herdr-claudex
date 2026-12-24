@@ -3,8 +3,9 @@
 // index refresh), and nothing here ever writes to a repository.
 
 export const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-// The empty tree: what a repository without any commit is compared with.
+// The empty tree: what a repository without any commit is compared with. Its name depends on the object format.
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+export const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 // Unmerged pairs of `git status --porcelain` (XY).
 export const CONFLICTS = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
 

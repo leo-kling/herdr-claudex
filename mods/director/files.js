@@ -16,7 +16,7 @@ import { directorTheme } from "./theme.js";
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Input, InputState } from "gpui-base";
 import { exec, openOverlay, props, run, settings, terminals, watchFolder } from "herdr";
-import { READ, EMPTY_TREE, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
+import { READ, EMPTY_TREE, EMPTY_TREE_SHA256, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart, ticketCommand } from "./tickets.js";
 import { engineTint, limitName, usageBars, usageLevel, usageLine, usageStatus } from "./terms.js";
@@ -370,7 +370,11 @@ export class FilesPart {
     const head = await git(["rev-parse", "--verify", "-q", "HEAD"]);
     const sha = head.code === 0 ? head.stdout.trim() : null;
     let against = sha || EMPTY_TREE, label;
-    if (!sha) label = "No commits yet: every file is new";
+    if (!sha) {
+      label = "No commits yet: every file is new";
+      const format = await git(["rev-parse", "--show-object-format"]);
+      if (format.stdout?.trim() === "sha256") against = EMPTY_TREE_SHA256;
+    }
     else if (isMain || this.baseMode === "head") label = "Uncommitted changes (vs HEAD)";
     else {
       const ref = main?.branch || main?.head;

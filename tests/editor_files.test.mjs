@@ -1051,6 +1051,17 @@ test("submodules and nested repositories are shown as folders and never open in 
   assert.deepEqual(opened, [root + "/new name"]);
 });
 
+test("a new repository shows its files with either Git object format", async t => {
+  for (const format of ["sha1", "sha256"]) {
+    const { root, run, measure } = repository(t, "--object-format=" + format);
+    writeFileSync(root + "/a", "1\n2\n");
+    run("add", "a");
+    const { error, items } = await measure();
+    assert.equal(error, undefined, format);
+    assert.deepEqual(items, [{ rel: "a", code: "A", a: 2, d: 0 }], format);
+  }
+});
+
 test("Changed draws only visible rows, uses one font lookup, ignores deleted and stale clicks", () => {
   const { part, opened, clicks, lists, settingsCalls, labels } = files();
   const items = Array.from({ length: 2100 }, (_, i) => ({ rel: "file" + i, a: 1, code: i ? "M" : "D" }));
