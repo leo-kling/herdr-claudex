@@ -2624,6 +2624,23 @@ test("Settings validates, saves and clears the project dev limit without restart
   }
 });
 
+test("trying the other lead engine and coming back keeps the saved model, effort and account", async () => {
+  const h = host();
+  const lead = { engine: "claude", model: "opus", effort: "high", account: "/work", mode: "safe" };
+  h.files[state] = JSON.stringify({ projects: { "/project": { lead } } });
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  popup.renderSettings(ui);
+  h.clicks["s-lead-e-codex"]({}, h.cx);
+  const { engine, model, effort, account } = popup.draft.lead;
+  assert.deepEqual([engine, model, effort, account], ["codex", "", "", ""], "nothing migrates to another engine");
+  h.clicks["s-lead-e-claude"]({}, h.cx);
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.ok(!popup.error, popup.error);
+  assert.deepEqual(JSON.parse(h.files[state]).projects["/project"].lead, lead);
+});
+
 test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
   const h = host();
   const other = { dev: { max_concurrent: 7 } };

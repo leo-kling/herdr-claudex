@@ -179,7 +179,8 @@ fields into the current project and reports conflicting edits. A final expected-
   the CLI keeps its sign-in in the OS keyring and has no config-folder variable or flag (checked on agy 1.6.1: its
   help, subcommands and binary strings), so its `account` is always `""`: a saved one is ignored and
   `director-dev --account` other than `default` exits 2. Settings shows the signed-in account, "one account". Changing the lead engine resets
-  its account to `""` except during Swap. Changing the dev engine selects that engine's settings.
+  its account to `""` except during Swap. Choosing the saved lead engine again before Save restores its model, effort
+  and account. Changing the dev engine selects that engine's settings.
   A path that is not a folder is ignored (default used, `director-dev` warns).
 - `dev.lead_as_dev` is the **Lead can also be dev** checkbox in the Lead block of Settings (stored with the dev
   role, which `director-dev` reads). This boolean defaults to `true` when absent. Without `dev.engines`,

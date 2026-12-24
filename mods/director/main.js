@@ -5127,7 +5127,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (role.engine === engine) return;
     role.engine = engine;
     this.openSelect = null;
-    role.model = role.account = role.effort = "";
+    // Coming back to the saved engine restores what it had. Nothing migrates to another engine.
+    const saved = this.draftBase?.lead.engine === engine ? this.draftBase.lead : {};
+    for (const k of ["model", "account", "effort"]) role[k] = saved[k] ?? "";
   }
   agentIcon(t, { key, name }, size) {
     const agent = programs.get(key);
