@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -175,7 +176,7 @@ def test_help_and_usage_without_side_effects(home, tool, tmp_path):
                                 text=True, capture_output=True, timeout=5)
         assert result.returncode == exit_code and "usage:" in result.stdout + result.stderr
         assert "private@example.org" not in result.stdout + result.stderr
-        assert not marker.exists() and not (tmp_path / "app/data/director/restart.json").exists()
+        assert not marker.exists() and not list((tmp_path / "app/data/director").glob("*restart*"))
 
 
 def test_restart_is_atomic_private_and_portable(home, tmp_path):
@@ -185,19 +186,50 @@ def test_restart_is_atomic_private_and_portable(home, tmp_path):
     root.mkdir(exist_ok=True, parents=True)
     victim = tmp_path / "victim"
     victim.write_text("unchanged")
-    (root / "restart.json.tmp").symlink_to(victim)
-    terminals = [f't"{i}\\\n' for i in range(10)]
+    for name in ("restart.json.tmp", "restart-t0.json"):
+        (root / name).symlink_to(victim)
+    terminals = [f"t{i % 5}" for i in range(10)]
     before = time.time_ns() // 1_000_000
 
     def request(term):
         subprocess.run([_PATH.with_name("director-restart-lead"), term], check=True, capture_output=True)
-        data = json.loads((root / "restart.json").read_text())
-        assert data["terminal"] in terminals and before <= data["at"] <= time.time_ns() // 1_000_000
+        data = json.loads((root / f"restart-{term}.json").read_text())
+        assert data["terminal"] == term and before <= data["at"] <= time.time_ns() // 1_000_000
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(request, terminals))
     assert victim.read_text() == "unchanged"
-    assert (root / "restart.json").stat().st_mode & 0o777 == 0o600
+    assert sorted(p.name for p in root.iterdir()) == ["restart-t0.json", "restart-t1.json", "restart-t2.json",
+                                                      "restart-t3.json", "restart-t4.json", "restart.json.tmp"]
+    for i in range(5):
+        path = root / f"restart-t{i}.json"
+        assert not path.is_symlink() and path.stat().st_mode & 0o777 == 0o600
+
+
+def test_restart_requests_of_two_leads_are_both_kept(home):
+    """One shared file let the second request replace the first."""
+    root = Path(os.environ["HERDR_APP_HOME"]) / "data/director"
+    root.mkdir(exist_ok=True, parents=True)
+    kept = ["restart.json", "restart-notes.txt", "state.json", "restart-t5.json"]
+    old = ["restart-t3.json", "restart-t4.json"]
+    for name in kept + old:
+        (root / name).write_text("{}")
+    for name in old + kept[:3]:
+        os.utime(root / name, (time.time() - 601,) * 2)
+    for term in ("t1", "t2b"):
+        done = subprocess.run([_PATH.with_name("director-restart-lead"), term], check=True, capture_output=True, text=True)
+        assert done.stdout == f"Restart requested for {term}: the lead restarts on its session once its turn ends.\n"
+    assert [json.loads((root / f"restart-{t}.json").read_text())["terminal"] for t in ("t1", "t2b")] == ["t1", "t2b"]
+    # Only expired requests go: the file of older versions and anything else stay.
+    assert sorted(p.name for p in root.iterdir()) == sorted(kept + ["restart-t1.json", "restart-t2b.json"])
+
+
+@pytest.mark.parametrize("term", ["../t1", "vps/t3", "t1/", "t 1", "t1\n", ".", "t" * 65, 't"1'])
+def test_restart_refuses_a_terminal_that_is_not_a_local_address(home, term):
+    root = Path(os.environ["HERDR_APP_HOME"]) / "data/director"
+    done = subprocess.run([_PATH.with_name("director-restart-lead"), "--", term], capture_output=True, text=True)
+    assert done.returncode == 2 and "terminal" in done.stderr
+    assert not root.exists() or not list(root.glob("*restart*"))
 
 
 @pytest.mark.parametrize("menu, panes, after, close", [

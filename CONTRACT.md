@@ -1831,8 +1831,11 @@ Without this flag leave the calling tab open. An unreachable Herdr returns 1.
 
 Asks the Director mod to restart a lead on its session with the saved settings, like Settings > "Save and restart
 lead". TERMINAL defaults to `$HC_TERMINAL_ID`, so a lead can restart itself. Writes
-`$HERDR_APP_HOME/data/director/restart.json` `{"terminal", "at"}` (epoch ms) via atomic replacement
-of a unique, private JSON file. The mod showing that lead ignores requests at least 10 minutes old
+`$HERDR_APP_HOME/data/director/restart-<terminal>.json` `{"terminal", "at"}` (epoch ms) via atomic replacement
+of a unique, private JSON file. Each terminal has its own file, so the requests of two leads never replace each
+other. TERMINAL must be a local address (1–64 letters, digits, `_` or `-`), otherwise nothing is written and the
+command exits 2. It also removes the request files left untouched for more than 10 minutes. Older versions wrote
+one shared `restart.json`, which the mod still accepts and the command never touches. The mod showing that lead ignores requests at least 10 minutes old
 and adds `"done"` only after accepting the request for that terminal.
 While a restart runs, the newest further request remains queued for the same terminal. Requests never
 transfer to a replacement terminal.

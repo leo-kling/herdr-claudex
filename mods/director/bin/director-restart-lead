@@ -3,10 +3,24 @@
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+
+EXPIRY_S = 600  # the mod ignores older requests
+
+
+def remove_expired(folder):
+    """Requests nobody took, e.g. for a lead whose tab was never shown again."""
+    for path in folder.glob("restart-*.json"):
+        try:
+            if re.fullmatch(r"restart-[A-Za-z0-9_-]{1,64}\.json", path.name) and time.time() - path.lstat().st_mtime > EXPIRY_S:
+                path.unlink()
+        except OSError:
+            pass  # already gone, or not ours to remove: the request below matters more
 
 
 def main():
@@ -16,14 +30,17 @@ def main():
     terminal = parser.parse_args().terminal
     if not terminal:
         parser.error("provide a terminal or set HC_TERMINAL_ID")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", terminal):
+        parser.error("expected the address of a local terminal, like t7")
     folder = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app") / "data/director"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False)
+    remove_expired(folder)
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=folder, prefix=".restart-", delete=False)
     try:
         with tmp:
             json.dump({"terminal": terminal, "at": time.time_ns() // 1_000_000}, tmp)
             tmp.write("\n")
-        os.replace(tmp.name, folder / "restart.json")
+        os.replace(tmp.name, folder / f"restart-{terminal}.json")  # one file each: leads never replace each other's
     finally:
         Path(tmp.name).unlink(missing_ok=True)
     print(f"Restart requested for {terminal}: the lead restarts on its session once its turn ends.")
