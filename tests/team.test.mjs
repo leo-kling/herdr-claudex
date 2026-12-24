@@ -67,6 +67,8 @@ function host(members = [], extra = {}) {
       assert.equal(args.at(-2), "--");
       file.members = [...file.members, member(name.toLowerCase().replace(/ /g, "-"), { name, ...fields })];
     }
+    if (fields.agents) fields.agents = JSON.parse(fields.agents);
+    if (verb === "assign") file.assign = args[0];
     if (verb === "set") file.members = file.members.map(m => m.id === args[0] ? { ...m, ...fields } : m);
     if (verb === "lead") file.lead = { ...file.lead, ...fields };
     if (verb === "rm") file.members = file.members.filter(m => m.id !== args[0]);
@@ -77,9 +79,10 @@ function host(members = [], extra = {}) {
   h.owner = { openSettings() { h.settings = true; }, closeTeamPicker() {} };
   h.part = new h.TeamPart(h.file.root, h.owner);
   h.t = { ...palette("dark"), ...h.directorTheme?.(palette("dark")) };
-  h.rules = { any: "Codex by default", lead: { engine: "claude", label: "Claude Code · opus" }, facts: () => "From Settings: asks before acting.", model: (engine, id) => ({ opus: "Opus 5.6" })[id] || id,
+  h.rules = { any: "Codex by default", name: key => ({ codex: "Codex", claude: "Claude Code", "acp:opencode": "OpenCode" })[key] || key, lead: { engine: "claude", label: "Claude Code · opus" }, facts: () => "From Settings: asks before acting.", model: (engine, id) => ({ opus: "Opus 5.6" })[id] || id,
     engines: [{ key: "codex", name: "Codex", installed: true, allowed: true, support: "full" },
-      { key: "claude", name: "Claude Code", installed: true, allowed: false, support: "full" }],
+      { key: "claude", name: "Claude Code", installed: true, allowed: false, support: "full" },
+      { key: "acp:opencode", name: "OpenCode", installed: true, allowed: true, support: "acp", supports: { model: true, effort: false }, acp: {} }],
     pickers: (...args) => { h.pickers = args; return element().child("pickers"); } };
   h.draw = (options = {}) => h.part.render(h.t, cx, { rules: h.rules, ...options });
   h.open = async () => { h.part.lastAt = null; h.part.poll(cx); await settle(); return h.draw(); };
@@ -87,8 +90,7 @@ function host(members = [], extra = {}) {
   h.writes = () => h.calls.filter(([verb]) => verb !== "list" && verb !== "teams");
   return h;
 }
-const member = (id, extra = {}) => ({ id, name: id, role: "Frontend", focus: "", instructions: "", avatar: null, engine: "", model: "",
-  effort: "", active: true, allowed: true, problem: null, ...extra });
+const member = (id, extra = {}) => ({ id, name: id, role: "Frontend", focus: "", instructions: "", avatar: null, agents: [], active: true, allowed: true, problem: null, ...extra });
 const mia = member("mia", { name: "Mia", focus: "Screens" }), sam = member("sam", { name: "Sam", role: "Backend" });
 
 test("the page reads the team once and again only when one of its files changed", async () => {
@@ -102,7 +104,7 @@ test("the page reads the team once and again only when one of its files changed"
 });
 
 test("a card says who, what they do, their agent and what they are doing now", async () => {
-  const h = host([mia, member("sam", { name: "Sam", active: false, engine: "claude", model: "opus", problem: "Claude Code is not allowed." })]);
+  const h = host([mia, member("sam", { name: "Sam", active: false, agents: [{ engine: "claude", model: "opus", effort: "" }], problem: "Claude Code is not allowed." })]);
   await h.open();
   const root = h.draw({ work: id => id === "mia" ? { state: "working", ticket: "T-12" } : null }), shown = texts(root);
   for (const text of ["Mia", "Frontend", "Screens", "Any agent", "Working on T-12", "Sam", "Opus 5.6", "Off", "Claude Code is not allowed."])
@@ -184,22 +186,72 @@ test("another teammate's change does not block a save, a change of the same fiel
   assert.equal(h.file.members[0].role, "Writer");
 });
 
-test("another agent is saved with its model and effort, even when the effort keeps the same word", () => {
-  const h = host(), base = h.memberFields({ ...mia, engine: "claude", model: "opus", effort: "high" });
-  assert.deepEqual(h.memberArgs({ ...base, engine: "codex", model: "" }, base), ["--engine=codex", "--model=", "--effort=high"]);
-  assert.deepEqual(h.memberArgs({ ...base, engine: "", model: "", effort: "" }, base), ["--engine=", "--model=", "--effort="]);
+test("agents are added, ordered and removed, and saved as one list", async () => {
+  const h = host([mia]);
+  await h.open();
+  await h.click("team-card-mia");
+  assert.ok(byId(h.draw(), "team-any-agent"));
+  let root = await h.click("team-engine-codex");
+  assert.ok(!byId(root, "team-any-agent") && !byId(root, "team-agent-codex-up") && !byId(root, "team-engine-codex"));
+  assert.ok(texts(root).includes("pickers"), "one agent shows its model and effort at once");
+  root = await h.click("team-engine-acp:opencode");
+  assert.ok(!texts(root).includes("pickers"), "with two, one opens at a time");
+  assert.equal(byId(root, "team-agent-codex-up").calls.on_click, undefined);
+  await h.click("team-agent-acp:opencode");
+  h.pickers[2].model = "local/qwen";
+  assert.deepEqual(h.pickers.at(-1), { model: true, effort: false });
+  await h.click("team-agent-acp:opencode-up");
+  await h.click("team-save");
+  assert.deepEqual(h.writes(), [["set", "mia", '--agents=[{"engine":"acp:opencode","model":"local/qwen","effort":""},{"engine":"codex","model":"","effort":""}]',
+    "--json", "--if-revision", "1"]]);
+  const chip = texts(h.draw());
+  assert.ok(chip.includes("OpenCode +1") && !chip.some(text => text.includes("acp:")));
+
+  await h.click("team-card-mia");
+  await h.click("team-agent-codex-remove");
+  await h.click("team-agent-acp:opencode-remove");
+  await h.click("team-save");
+  assert.equal(h.writes().at(-1)[2], "--agents=[]");
 });
 
-test("an agent chosen here is never mixed with a model chosen elsewhere", async () => {
+test("a teammate has six agents at most", async () => {
+  const h = host([member("mia", { agents: ["a", "b", "c", "d", "e", "f"].map(engine => ({ engine, model: "", effort: "" })) })]);
+  await h.open();
+  const root = await h.click("team-card-mia");
+  assert.equal(byId(root, "team-engine-codex"), undefined);
+  assert.ok(texts(root).includes("A teammate has up to 6 agents."));
+});
+
+test("a list changed here and elsewhere asks first", async () => {
   const h = host([mia]);
   await h.open();
   await h.click("team-card-mia");
   await h.click("team-engine-codex");
-  h.part.form.run.effort = "high";
-  h.file = { ...h.file, revision: 2, members: [{ ...mia, engine: "claude", model: "opus" }] };
+  h.file = { ...h.file, revision: 2, members: [{ ...mia, agents: [{ engine: "claude", model: "opus", effort: "" }] }] };
   h.part.mergeForm(h.file);
-  assert.deepEqual(h.part.form.run, { engine: "codex", model: "", effort: "high" });
-  assert.deepEqual([...h.part.form.conflicts], ["engine", "model"]);
+  assert.deepEqual(h.part.form.agents, [{ engine: "codex", model: "", effort: "" }]);
+  assert.deepEqual([...h.part.form.conflicts], ["agents"]);
+});
+
+test("one choice says who takes the tickets, and Team only warns when nobody can", async () => {
+  const empty = host();
+  assert.equal(byId(await empty.open(), "team-assign"), undefined, "no choice without a teammate");
+  const h = host([mia, member("sam", { active: false })]);
+  const label = id => byId(h.draw(), id).kids.find(kid => kid?.calls?.accessibility_label).calls.accessibility_label[0];
+  await h.open();
+  assert.match(label("team-assign-both"), /^Team and lead, selected/); // missing means both
+  let root = await h.click("team-assign-team");
+  assert.deepEqual(h.writes(), [["assign", "team", "--json"]]);
+  assert.equal(byId(root, "team-stuck"), undefined);
+  h.file.members[0] = { ...mia, allowed: false, problem: "OpenCode cannot run here." };
+  await h.part.load(cx);
+  assert.ok(texts(h.draw()).includes("Nobody can take a ticket now"));
+  h.file.members[0] = { ...mia, active: false };
+  await h.part.load(cx);
+  assert.ok(texts(h.draw()).some(text => text.startsWith("Every teammate is off.")));
+  root = await h.click("team-assign-lead");
+  assert.equal(byId(root, "team-stuck"), undefined);
+  assert.ok(texts(root).includes("Your team is waiting: the lead picks the agents itself for now."));
 });
 
 test("typed text survives another click and one Escape", async () => {
@@ -254,23 +306,23 @@ test("the menu moves, turns off, duplicates and removes after one question", asy
   assert.equal(h.part.form, null);
 });
 
-test("agents Settings does not allow are shown with the reason and cannot be chosen", async () => {
+test("agents Settings does not allow are named with the reason and cannot be added", async () => {
   const h = host([mia]);
   await h.open();
-  const root = await h.click("team-card-mia");
-  assert.equal(byId(root, "team-engine-claude").calls.on_click, undefined);
+  let root = await h.click("team-card-mia");
+  assert.equal(byId(root, "team-engine-claude"), undefined);
   assert.ok(texts(root).includes("Not allowed in Settings → Dev team: Claude Code."));
   assert.ok(texts(root).includes("Same as Settings (Codex by default)."));
   await h.click("team-facts-settings");
   assert.ok(h.settings);
+  await h.click("team-engine-codex");
+  assert.deepEqual(h.pickers.at(-1), { model: true, effort: true }); // an older director-dev says no "supports"
   h.rules.engines[0].supports = { model: false, effort: false, account: true };
-  assert.ok(texts(await h.click("team-engine-codex")).includes("Uses its own model."));
-  h.rules.engines[0].supports = { model: true, effort: false };
-  h.draw();
-  assert.deepEqual(h.pickers.at(-1), { model: true, effort: false });
-  delete h.rules.engines[0].supports;
-  h.draw();
-  assert.deepEqual(h.pickers.at(-1), { model: true, effort: true });
+  assert.ok(texts(h.draw()).includes("Uses its own model"));
+  h.rules.engines[0].allowed = false;
+  assert.ok(texts(h.draw()).includes("Codex is not allowed in Settings → Dev team."));
+  h.rules.engines[0].installed = false;
+  assert.ok(texts(h.draw()).includes("Codex is not installed."));
 });
 
 test("a picture that cannot be used says why and keeps the one in place", async () => {

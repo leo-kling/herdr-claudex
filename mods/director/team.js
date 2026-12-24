@@ -14,7 +14,7 @@ import { activitySignal, avatar, avatarColor, avatarColors, avatarFile, avatarId
 
 const POLL_MS = 2000;
 const LIMITS = { name: 24, role: 40, focus: 300, instructions: 4000 };
-export const MAX_MEMBERS = 24;
+export const MAX_MEMBERS = 24, MAX_AGENTS = 6;
 const NARROW = 760, DRAWER = 480, CARD_MIN = 280, GAP = 16, PAGE = 1360; // PAGE: as wide as Decisions
 // An older director-dev has no "supports": only the agents it runs fully take a model and an effort.
 const supports = (engine, what) => engine?.supports ? engine.supports[what] === true : engine?.support === "full";
@@ -44,6 +44,12 @@ export const ROLES = [
   ["Security", "Permissions, secrets, input handling and dependencies.",
     "Think like an attacker, then explain like a colleague. Rank findings by real impact, show how each one happens and propose the smallest fix."],
 ].map(([role, focus, instructions]) => ({ role, focus, instructions }));
+// Who takes the tickets, for the whole project: [value, name, what happens].
+const ASSIGN = [
+  ["team", "Team only", "Every new dev is one of your teammates. Nobody else is started."],
+  ["both", "Team and lead", "The lead gives a ticket to a teammate who fits, else to a dev without a name."],
+  ["lead", "Lead decides", "The lead picks the agents itself. Your teammates get no new ticket."],
+];
 const preset = role => ROLES.find(item => item.role === role);
 
 // Made in one click on an empty page.
@@ -116,17 +122,18 @@ export function avatarArg(pic) {
   if (pic?.kind === "image") return "image:" + (pic.path || imageDir() + pic.file);
   return "none";
 }
+// The list is saved whole, so the form compares it as one text.
+const agentsJson = agents => JSON.stringify((Array.isArray(agents) ? agents : []).filter(a => text(a?.engine))
+  .map(a => ({ engine: a.engine, model: text(a.model), effort: text(a.effort) })));
 export const memberFields = m => ({ name: text(m?.name), role: text(m?.role), focus: text(m?.focus), instructions: text(m?.instructions),
-  avatar: avatarArg(m?.avatar), engine: text(m?.engine), model: text(m?.model), effort: text(m?.effort), active: m?.active !== false });
+  avatar: avatarArg(m?.avatar), agents: agentsJson(m?.agents), active: m?.active !== false });
 const FIELD_LABEL = { name: "name", role: "role", focus: "what to give them", instructions: "how they work", avatar: "picture",
-  engine: "agent", model: "model", effort: "effort", active: "gets work" };
+  agents: "agents", active: "gets work" };
 
 export function memberArgs(fields, base) {
   const args = [];
-  // Another agent needs its model and effort said again, even when the words stay the same.
-  const moved = base && fields.engine !== base.engine ? ["model", "effort"] : [];
   for (const [key, value] of Object.entries(fields)) {
-    if (base ? value === base[key] && !moved.includes(key) : key === "name" || value === "" || value === "none" || value === true) continue;
+    if (base ? value === base[key] : key === "name" || ["", "none", "[]", true].includes(value)) continue;
     if (key === "active") args.push(...(base ? ["--active", value ? "yes" : "no"] : ["--inactive"]));
     else args.push(`--${key}=${value}`);
   }
@@ -227,7 +234,7 @@ export class TeamPart {
     cx.spawn(async cx => {
       try {
         // allowed and problem also depend on Settings and on the installed agents.
-        const files = await Promise.all([teamPath(this.root), ...["state.json", "config.json", "agents.json"].map(name => `${dataDir()}/${name}`)]
+        const files = await Promise.all([teamPath(this.root), ...["state.json", "config.json", "agents.json", "acp/agents.json"].map(name => `${dataDir()}/${name}`)]
           .map(path => readTextFile(path).catch(() => undefined)));
         const seen = JSON.stringify(files);
         if (seen !== this.seen) await this.load(cx, seen);
@@ -283,7 +290,7 @@ export class TeamPart {
   get draft() {
     const f = this.form;
     return { ...Object.fromEntries(["name", "role", "focus", "instructions"].map(key => [key, f.input[key]?.value() ?? f.base[key]])),
-      avatar: avatarArg(f.avatar), ...f.run, active: f.active };
+      avatar: avatarArg(f.avatar), agents: agentsJson(f.agents), active: f.active };
   }
   get dirty() {
     const draft = this.draft, { base, blank } = this.form;
@@ -305,7 +312,7 @@ export class TeamPart {
     if (copy) base.name = freeName(copy.name, this.members);
     const form = this.form = { lead: Boolean(lead), id: member?.id ?? null, name: member?.name, base, avatar: source?.avatar ?? null,
       // A copy is worth saving as it is, and nothing typed is lost by closing it.
-      blank: member || lead ? null : { ...base }, run: { engine: base.engine, model: base.model, effort: base.effort },
+      blank: member || lead ? null : { ...base }, agents: JSON.parse(base.agents), openAgent: null,
       active: base.active, conflicts: new Set(), scroll: ScrollHandle.new(), input: {} };
     const input = (key, state) => { form.input[key] = state; state.on("change", (_e, cx) => { form.error = form.hold = null; cx.notify(); }); };
     input("name", InputState.new({ placeholder: lead ? "Tech lead" : "e.g. Mia", value: base.name }));
@@ -353,16 +360,14 @@ export class TeamPart {
       return;
     }
     if (!now && !form.lead) return;
-    const next = memberFields(now), draft = this.draft, run = ["engine", "model", "effort"];
-    // A model means nothing under another agent: these three stay together.
-    const kept = new Set(run.some(key => draft[key] !== form.base[key]) ? run : []);
+    const next = memberFields(now), draft = this.draft;
     for (const [key, value] of Object.entries(next)) {
       if (value === form.base[key]) continue;
-      if (draft[key] === form.base[key] && !kept.has(key)) {
+      if (draft[key] === form.base[key]) {
         if (form.input[key]) form.input[key].set_value(value);
         else if (key === "avatar") form.avatar = now?.avatar ?? null;
         else if (key === "active") form.active = value;
-        else form.run[key] = value;
+        else form.agents = JSON.parse(value);
       } else if (draft[key] !== value) form.conflicts.add(key);
       form.base[key] = value;
     }
@@ -545,7 +550,8 @@ export class TeamPart {
           .child(h_flex().gap(8).items_center().child(div().text_size(type.title).font_bold().child("Team"))
             .when(this.members.length > 0, el => el.child(countPill(t, this.members.length))))
           .child(div().text_color(t.secondary).whitespace_normal()
-            .child("Your lead picks from this team when it hands out work." + (full ? ` A team has up to ${MAX_MEMBERS} teammates.` : ""))))
+            .child((this.members.length && this.team.assign === "lead" ? "Your team is waiting: the lead picks the agents itself for now."
+              : "Your lead picks from this team when it hands out work.") + (full ? ` A team has up to ${MAX_MEMBERS} teammates.` : ""))))
         .child(actions));
     const strip = (id, value, color, clear) => h_flex().gap(8).items_center().px(12).py(8).rounded(radius.action).bg(color + "18")
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(color).child(value))
@@ -553,6 +559,7 @@ export class TeamPart {
     if (this.failed && !this.form) body.child(strip("team-dismiss-error", this.failed, t.danger, () => { this.failed = null; }));
     if (this.error) body.child(strip("team-dismiss-read", `Showing the last team read. ${this.error}`, t.attention, () => { this.error = null; }));
     if (this.notice) body.child(strip("team-dismiss-notice", this.notice, t.attention, () => { this.notice = null; }));
+    if (this.members.length) body.child(this.assignChoice(t, inner));
     body.child(this.leadCard(t, inner, rules));
     if (!this.members.length) body.child(this.welcome(t, inner));
     else {
@@ -588,13 +595,38 @@ export class TeamPart {
       .text_color(t.action).font_normal().px(0);
   }
 
+  // One choice for the project, above everyone it concerns. It has no effect without a teammate, so it waits for one.
+  assignChoice(t, width) {
+    const now = ASSIGN.some(([value]) => value === this.team.assign) ? this.team.assign : "both", wide = width >= 640;
+    const box = v_flex().gap(8).child(div().font_semibold().child("Who takes the tickets"))
+      .child((wide ? h_flex().items_stretch() : v_flex()).id("team-assign").role("radio_group").gap(8).children(ASSIGN.map(([value, name, hint]) => {
+        const on = value === now, id = "team-assign-" + value;
+        const el = v_flex().id(id).min_w(0).gap(4).px(12).py(8).rounded(radius.card).border_1().border_color(on ? t.action : t.stroke)
+          .bg(on ? t.action + "14" : t.tile).when(wide, el => el.flex_1()).when(!on, el => el.hover(s => s.bg(t.hover)));
+        return pressable(t, this, el, id, (_, cx) => { if (!on && !this.saving) this.change(cx, ["assign", value]); }, `${name}${on ? ", selected" : ""}. ${hint}`, radius.card)
+          .child(h_flex().gap(8).items_center().child(h_flex().flex_none().size(14).items_center().justify_center().rounded_full().border_1().border_color(on ? t.action : t.muted)
+            .when(on, dot => dot.child(div().size(8).rounded_full().bg(t.action)))).child(div().font_semibold().child(name)))
+          .child(div().whitespace_normal().text_size(12).text_color(t.secondary).child(hint));
+      })));
+    const able = this.members.some(m => m.active !== false && m.allowed !== false);
+    if (now !== "team" || able) return box;
+    const why = this.members.every(m => m.active === false) ? "Every teammate is off. Turn on “Gets work” for one of them, or choose another option."
+      : "No teammate who gets work has an agent that can run here. Give one another agent, or allow theirs in Settings.";
+    return box.child(h_flex().id("team-stuck").gap(8).items_center().flex_wrap().px(12).py(8).rounded(radius.action).bg(t.attention + "18")
+      .child(v_flex().flex_1().min_w(200).gap(2).child(div().font_semibold().text_color(t.attention).child("Nobody can take a ticket now"))
+        .child(div().whitespace_normal().child(why)))
+      .child(this.settingsLink(t, "team-stuck-settings", "Open Settings")));
+  }
+
+  // The agents a teammate can run on, best first: every icon, then the first one's name.
   agentChip(t, m, rules) {
-    const row = h_flex().min_w(0).gap(4).items_center().text_color(t.secondary);
-    if (!m.engine) return row.child(directorIcon(t, "layers", t.muted, 16)).child(div().truncate().child("Any agent"));
-    const name = rules?.engines?.find(e => e.key === m.engine)?.name || m.engine;
-    const model = m.model && (rules?.model?.(m.engine, m.model) || m.model), label = [model || name, m.effort].filter(Boolean).join(" · ");
-    return row.tooltip([name, model || "Model from Settings", m.effort || "Effort from Settings"].join(" · "))
-      .child(engineIcon(t, m.engine)).child(div().min_w(0).truncate().child(label));
+    const row = h_flex().min_w(0).gap(4).items_center().text_color(t.secondary), agents = m.agents || [];
+    if (!agents.length) return row.child(directorIcon(t, "layers", t.muted, 16)).child(div().truncate().child("Any agent"));
+    const name = a => rules?.name?.(a.engine) || a.engine;
+    const model = a => a.model && (rules?.model?.(a.engine, a.model) || a.model);
+    const [first] = agents, label = agents.length > 1 ? `${name(first)} +${agents.length - 1}` : [model(first) || name(first), first.effort].filter(Boolean).join(" · ");
+    return row.tooltip(agents.map((a, i) => `${agents.length > 1 ? `${i + 1}. ` : ""}${name(a)} · ${model(a) || "Model from Settings"} · ${a.effort || "Effort from Settings"}${a.problem ? `\n${a.problem}` : ""}`).join("\n"))
+      .children(agents.map(a => engineIcon(t, a.engine).when(a.allowed === false, el => el.opacity(0.35)))).child(div().min_w(0).truncate().child(label));
   }
 
   memberCard(t, m, width, work, rules) {
@@ -771,38 +803,62 @@ export class TeamPart {
   }
 
   runsOn(t, cx, rules, width) {
-    const { run } = this.form;
+    const form = this.form, { agents } = form;
     if (!rules?.engines) return this.section(t, "Runs on", null, [div().whitespace_normal().text_color(rules?.error ? t.danger : t.muted)
       .child(rules?.error || "Loading the agents allowed in Settings…")]);
-    const choose = (engine, cx) => {
-      if (run.engine !== engine) Object.assign(run, { engine, model: "", effort: "" });
-      cx.notify();
-    };
-    const option = (key, name, icon, reason) => {
-      const id = "team-engine-" + (key || "any"), on = run.engine === key;
-      const el = h_flex().id(id).flex_none().max_w("100%").h(buttonSize.height).px(8).gap(6).items_center().rounded(radius.action).border_1()
-        .border_color(on ? t.action : t.stroke).bg(on ? t.action + "14" : t.panel).child(icon).child(div().min_w(0).truncate().child(name));
-      if (reason && !on) return el.opacity(0.5).tooltip(reason).accessibility_label(`${name}, unavailable. ${reason}`);
-      return pressable(t, this, el.hover(s => s.bg(t.hover)), id, (_, cx) => choose(key, cx), on ? `${name}, selected` : name)
-        .tooltip(reason || (key ? `Always run on ${name}` : "Director picks the agent for each task"));
-    };
-    // Installed but not allowed agents stay visible: Settings is where that changes.
-    const shown = rules.engines.filter(e => (e.installed && (e.allowed || e.support === "full")) || e.key === run.engine);
-    const why = e => !e.installed ? `${e.name} is not installed.` : e.allowed ? "" : `${e.name} is not allowed in Settings → Dev team.`;
-    const refused = shown.filter(e => e.installed && !e.allowed).map(e => e.name);
-    const reasons = [...shown.filter(e => !e.installed).map(why),
-      ...(refused.length ? [`Not allowed in Settings → Dev team: ${refused.join(", ")}.`] : [])];
-    const chosen = rules.engines.find(e => e.key === run.engine);
     const quiet = value => div().min_w(0).max_w("100%").whitespace_normal().text_size(12).text_color(t.muted).child(value);
-    const facts = rules.facts(run.engine);
-    return this.section(t, "Runs on", null, [
-      h_flex().flex_wrap().gap(4).child(option("", "Any agent", directorIcon(t, "layers", run.engine ? t.muted : t.action, 16)))
-        .children(shown.map(e => option(e.key, e.name, engineIcon(t, e.key), why(e)))),
-      ...(reasons.length ? [quiet(reasons.join(" "))] : []),
-      ...(!run.engine ? [quiet(`Same as Settings (${rules.any}).`)] : supports(chosen, "model") || supports(chosen, "effort")
-        ? [rules.pickers(t, cx, run, width, { model: supports(chosen, "model"), effort: supports(chosen, "effort") })] : [quiet("Uses its own model.")]),
-      h_flex().flex_wrap().gap(4).items_center().pt(4).child(quiet(facts)).child(this.settingsLink(t, "team-facts-settings", "Open Settings")),
+    const find = key => rules.engines.find(e => e.key === key), name = key => find(key)?.name || rules.name(key);
+    // Agents installed but not allowed are named: Settings is where that changes.
+    const free = rules.engines.filter(e => e.installed && !agents.some(a => a.engine === e.key));
+    const refused = free.filter(e => !e.allowed && e.support !== "basic").map(e => e.name);
+    const add = e => {
+      const id = "team-engine-" + e.key;
+      const el = h_flex().id(id).flex_none().max_w("100%").h(buttonSize.height).px(8).gap(6).items_center().rounded(radius.action).border_1()
+        .border_color(t.stroke).bg(t.panel).child(directorIcon(t, "plus", t.muted, 12)).child(engineIcon(t, e.key)).child(div().min_w(0).truncate().child(e.name));
+      return pressable(t, this, el.hover(s => s.bg(t.hover)), id, (_, cx) => {
+        agents.push({ engine: e.key, model: "", effort: "" });
+        form.openAgent = null;
+        cx.notify();
+      }, `Add ${e.name}`).tooltip(`Let them run on ${e.name}`);
+    };
+    const allowed = free.filter(e => e.allowed), full = agents.length >= MAX_AGENTS;
+    return this.section(t, "Runs on", agents.length > 1 ? "Best first" : null, [
+      agents.length ? v_flex().gap(4).children(agents.map((a, i) => this.agentRow(t, cx, rules, a, i, find(a.engine), name(a.engine), width)))
+        : h_flex().id("team-any-agent").px(12).py(8).gap(8).items_center().rounded(radius.action).border_1().border_color(t.action).bg(t.action + "14")
+          .child(directorIcon(t, "layers", t.action, 16)).child(v_flex().flex_1().min_w(0).child(div().font_semibold().child("Any agent"))
+            .child(quiet(`Same as Settings (${rules.any}).`))),
+      ...(agents.length > 1 ? [quiet(rules.spread ? "Each task goes to the one with the most plan left. The order decides between equals."
+        : "Each task goes to the first one that can run and has plan left.")] : []),
+      ...(allowed.length && !full ? [v_flex().gap(4).child(div().text_size(12).text_color(t.secondary).child(agents.length ? "Add another agent" : "Or choose their agents"))
+        .child(h_flex().flex_wrap().gap(4).children(allowed.map(add)))] : []),
+      ...(full ? [quiet(`A teammate has up to ${MAX_AGENTS} agents.`)] : []),
+      ...(refused.length ? [quiet(`Not allowed in Settings → Dev team: ${refused.join(", ")}.`)] : []),
+      h_flex().flex_wrap().gap(4).items_center().pt(4).child(quiet(rules.facts(agents.length === 1 ? agents[0].engine : "")))
+        .child(this.settingsLink(t, "team-facts-settings", "Open Settings")),
     ]);
+  }
+  // One agent of the list. Only one shows its model and effort at a time: with a single agent, always that one.
+  agentRow(t, cx, rules, a, i, engine, name, width) {
+    const form = this.form, { agents } = form, id = "team-agent-" + a.engine, alone = agents.length === 1;
+    const can = { model: supports(engine, "model"), effort: supports(engine, "effort") }, choices = can.model || can.effort;
+    const open = choices && (alone || form.openAgent === a.engine);
+    const problem = !engine ? `${name} is not on this machine any more.` : !engine.installed ? engine.acp?.problem || `${name} is not installed.`
+      : !engine.allowed ? `${name} is not allowed in Settings → Dev team.` : "";
+    const edit = run => (_, cx) => { cx.stop_propagation(); this.owner.closeTeamPicker?.(); run(); cx.notify(); };
+    const shift = step => edit(() => { agents.splice(i, 1); agents.splice(i + step, 0, a); });
+    const small = (slug, glyph, tip, run) => iconButton(t, this, `${id}-${slug}`, glyph, tip, run).size(buttonSize.small);
+    const says = [a.model && (rules.model(a.engine, a.model) || a.model), a.effort].filter(Boolean).join(" · ") || (choices ? "Same as Settings" : "Uses its own model");
+    const title = h_flex().id(id).flex_1().min_w(0).h(36).gap(8).items_center().child(engineIcon(t, a.engine, 18).when(problem, el => el.opacity(0.5)))
+      .child(v_flex().flex_1().min_w(0).child(div().truncate().font_semibold().child(name))
+        .when(!open || !choices, el => el.child(div().truncate().text_size(12).text_color(t.muted).child(says))))
+      .when(choices && !alone, el => el.child(div().flex_none().text_color(t.muted).child(open ? "▾" : "▸")));
+    return v_flex().id(id + "-row").px(8).py(4).gap(8).rounded(radius.action).border_1().border_color(problem ? t.attention : t.stroke).bg(t.tile)
+      .child(h_flex().gap(4).items_center().when(!alone, el => el.child(div().w(16).flex_none().text_color(t.muted).child(String(i + 1))))
+        .child(choices && !alone ? pressable(t, this, title, id, edit(() => { form.openAgent = open ? null : a.engine; }), `${name}, ${says}. ${open ? "Close" : "Choose model and effort"}`) : title)
+        .when(!alone, el => el.child(small("up", "↑", `Move ${name} up`, i ? shift(-1) : null)).child(small("down", "↓", `Move ${name} down`, i < agents.length - 1 ? shift(1) : null)))
+        .child(small("remove", directorIcon(t, "close", t.secondary, 12), `Remove ${name}`, edit(() => { agents.splice(i, 1); }))))
+      .when(problem, el => el.child(div().whitespace_normal().text_size(12).text_color(t.attention).child(problem)))
+      .when(open, el => el.child(div().pb(4).child(rules.pickers(t, cx, a, width - 18, can))));
   }
 
   importer(t) {
