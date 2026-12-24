@@ -105,6 +105,7 @@ def test_sandbox_offers_the_newer_release(tmp_path):
         team = subprocess.check_output([update.with_name("director-team"), "--root", folder / "acme-shop", "list", "--json"],
                                        env=env, text=True)
         members = json.loads(team)["members"]
-        assert [m["active"] for m in members] == [True, True, True, False] and [m["engine"] for m in members].count("") == 1
+        assert [m["active"] for m in members] == [True, True, True, False]
+        assert [[a["engine"] for a in m["agents"]] for m in members] == [["claude", "acp:opencode", "codex"], ["claude"], [], ["agy"]]
     finally:
         assert sandbox("stop").returncode == 0
