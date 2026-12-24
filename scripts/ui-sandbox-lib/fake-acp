@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""A stand-in for npx and uvx in the UI sandbox: whatever the package, an ACP agent with a few models.
+
+It installs nothing and calls no model. A package named *-broken or at version 3.1.0 exits at once, *-signin asks
+to sign in, and *-many offers 300 models. The sandbox's registry comes from scripts/ui-sandbox-lib/seed-agents.
+"""
+import json
+import sys
+
+package = next((arg for arg in sys.argv[1:] if not arg.startswith("-")), "agent").split("==")[0]
+package = package[:1] + package[1:].split("@")[0]  # keeps the @ of a scope
+if package.endswith("-broken") or any(arg.endswith("@3.1.0") for arg in sys.argv):
+    sys.exit("Error: this version needs a newer runtime.")
+models = [("swift", "Swift", "Fast, for small changes"), ("deep", "Deep", "Slower, for hard problems"), ("local/llama", "Llama (on this machine)", "")]
+if package.endswith("-many"):
+    models += [(f"lab-{i % 12}/model-{i}", f"Lab {i % 12} · Model {i}", "") for i in range(300)]
+
+
+def choice(name, category, current, options):
+    return {"id": category, "name": name, "category": category, "type": "select", "currentValue": current,
+            "options": [{"value": value, "name": label, "description": about} for value, label, about in options]}
+
+
+options = [choice("Model", "model", "swift", models),
+           choice("Effort", "thought_level", "medium", [(level, level.title(), "") for level in ("low", "medium", "high")])]
+sign_in = [{"id": "browser", "name": "Sign in with your browser"}] if package.endswith("-signin") else []
+
+
+def send(**message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+
+for line in sys.stdin:
+    try:
+        request = json.loads(line)
+    except ValueError:
+        continue
+    method, number, params = request.get("method"), request.get("id"), request.get("params") or {}
+    if number is None or not method:
+        continue
+    if method == "initialize":
+        send(id=number, result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": sign_in})
+    elif method == "session/new" and sign_in:
+        send(id=number, error={"code": -32000, "message": "Authentication required"})
+    elif method == "session/new":
+        send(id=number, result={"sessionId": "sandbox", "configOptions": options})
+    elif method == "session/set_config_option":
+        for option in options:
+            if option["id"] == params.get("configId"):
+                option["currentValue"] = params.get("value")
+        send(id=number, result={"configOptions": options})
+    elif method == "session/prompt":
+        send(method="session/update", params={"sessionId": "sandbox", "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Noted. (sandbox agent: no model is called)"}}})
+        send(id=number, result={"stopReason": "end_turn"})
+    else:
+        send(id=number, result={})

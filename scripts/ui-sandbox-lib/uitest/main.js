@@ -83,6 +83,15 @@ export default class UiTest extends Director {
         this.selectedAgent = u.agent;
         cx.notify();
       }
+      const part = this.agentsPart;
+      if (u.agents && this.engines && !this.pageSet) { this.pageSet = true; part.open(cx); }
+      if (this.pageSet && !this.pickSet && part.list?.agents.length) {
+        this.pickSet = true;
+        if (u.search) { part.input.search.set_value(u.search); part.filter(); }
+        if (u.agents === "custom") part.view = "custom";
+        else if (u.agents !== "list") part.pick(part.known(u.agents), cx);
+        cx.notify();
+      }
     }
     if (this.part === "board") {
       // Director polls a Board only while its tab is visible: in a dialog, keep it mounted and polled here.
@@ -97,6 +106,7 @@ export default class UiTest extends Director {
         else if (u.teammate === "lead") team.startForm({ lead: true }, cx);
         else if (u.teammate) team.startForm({ member: team.members.find(m => m.id === u.teammate) }, cx);
         if (u.import) team.startImport(cx);
+        if (u.runsOn) team.form.openAgent = u.runsOn;
         if (u.picture) team.useImage([u.picture], cx);
         if (u.menu) { team.menu = "team-menu-" + u.menu; cx.notify(); }
         if (u.scroll) cx.timer.after(600, cx => { team.form?.scroll.scroll_to_bottom?.(); cx.notify(); });

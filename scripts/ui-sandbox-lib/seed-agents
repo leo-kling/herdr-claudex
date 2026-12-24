@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Fill the UI sandbox with a small ACP registry and added agents in every state (scripts/ui-sandbox).
+
+    seed-agents TOOL REGISTRY.json
+
+TOOL is the installed director-agents, REGISTRY.json the file the sandbox's loopback server serves. Every package is
+invented and only ever run by the sandbox's own npx and uvx (fake-acp). The registry is then replaced by a newer one,
+so one agent has an update to review and another an update that failed.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+tool, target = sys.argv[1], Path(sys.argv[2])
+NOWHERE = {"binary": {"plan9-mips": {"archive": "https://example.com/agent.tar.gz", "cmd": "./agent"}}}
+
+
+def npx(package, version, *args):
+    return {"npx": {"package": f"{package}@{version}", "args": list(args or ("--acp",))}}
+
+
+# id, name, publisher, license, version, description, distribution
+FIRST = [
+    ("opencode", "OpenCode", "Demo Lab", "MIT", "2.6.0", "An open source coding agent for the terminal", npx("demo-opencode-many", "2.6.0", "acp")),
+    ("goose", "goose", "Demo Foundation", "Apache-2.0", "1.63.0", "A local, extensible agent that automates engineering tasks", npx("demo-goose", "1.63.0", "acp")),
+    ("cline", "Cline", "Demo Works", "Apache-2.0", "3.0.7", "Creates and edits files, runs commands and uses the browser", npx("demo-cline", "3.0.7")),
+    ("kimi", "Kimi", "Demo Moon", "MIT", "2.11.0", "A coding agent for long tasks", npx("demo-kimi-signin", "2.11.0", "acp")),
+    ("cursor", "Cursor", "Demo Editors", "proprietary", "2026.12.1", "A coding agent from an editor", npx("demo-cursor", "2026.12.1")),
+    ("claude-acp", "Claude Agent", "Demo", "proprietary", "0.119.2", "Claude over the Agent Client Protocol", npx("demo-claude", "0.119.2")),
+    ("codex-acp", "Codex", "Demo", "Apache-2.0", "2.18.0", "Codex over the Agent Client Protocol", npx("demo-codex", "2.18.0")),
+    ("antigravity-acp", "Google Antigravity", "Demo", "proprietary", "1.6.2", "Antigravity over the Agent Client Protocol", npx("demo-agy", "1.6.2")),
+    ("fast-agent", "fast-agent", "Demo Snakes", "Apache-2.0", "0.10.6", "Code and build agents with several providers",
+     {"uvx": {"package": "demo-fast-agent==0.10.6", "args": ["-x"]}}),
+    ("harness", "The Extremely Configurable Multi-Provider Coding Harness", "Demo Institute for Very Long Publisher Names and Associates",
+     "GPL-3.0-or-later", "0.1.44-preview.20261224",
+     "Batteries included: plans, edits, tests, reviews and explains each change in any language, with your own rules for every folder of the project",
+     npx("@demo-institute/extremely-configurable-harness", "0.1.44-preview.20261224", "--acp", "--profile", "default", "--no-telemetry")),
+    ("many", "Many Models", "Demo Lab", "MIT", "1.0.0", "Offers 300 models", npx("demo-many", "1.0.0")),
+    ("broken", "Never Starts", "Demo Lab", "MIT", "1.0.0", "Stops at once, to see a failed check", npx("demo-broken", "1.0.0")),
+    ("kiro", "Kiro CLI", "Demo Clouds", "proprietary", "3.14.0", "A coding agent from a cloud provider", NOWHERE),
+    ("stack", "Stack", "Demo Ops", "Apache-2.0", "0.3.88", "A DevOps agent", NOWHERE),
+]
+NEWER = {"goose": ("1.64.0", npx("demo-goose-next", "1.64.0", "acp")), "cline": ("3.1.0", npx("demo-cline", "3.1.0"))}
+
+
+def publish(newer=()):
+    agents = []
+    for ident, name, by, terms, version, about, how in FIRST:
+        if ident in newer:
+            version, how = newer[ident]
+        agents.append({"id": ident, "name": name, "version": version, "description": about, "authors": [by], "license": terms,
+                       "website": f"https://example.com/{ident}", "repository": f"https://example.com/{ident}/source", "distribution": how})
+    target.write_text(json.dumps({"version": "1.0.0", "agents": agents}))
+    run("list", "--refresh")
+
+
+def run(*args):
+    done = subprocess.run([sys.executable, tool, *args, "--json"], capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"seed-agents: director-agents {' '.join(args)} exited {done.returncode}: {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+def works(agent, **offered):
+    run("report", agent, "--version", run("resolve", agent)["version"], "--ok", "--options", json.dumps(offered))
+
+
+MODELS = [{"id": "swift", "name": "Swift"}, {"id": "deep", "name": "Deep"},
+          *({"id": f"lab-{i % 12}/model-{i}", "name": f"Lab {i % 12} · Model {i}"} for i in range(300))]
+EFFORTS = [{"id": level, "name": level.title()} for level in ("low", "medium", "high")]
+
+publish()
+for added in ("opencode", "goose", "cline", "kimi", "cursor"):
+    run("add", added)
+works("opencode", models=MODELS, model="swift", efforts=EFFORTS, effort="medium", load=True)
+works("goose", models=MODELS[:2], model="swift")
+works("cline")
+works("kimi", sign_in=[{"id": "browser", "name": "Sign in with your browser", "type": "agent"}])
+publish(NEWER)
+run("resolve", "cline")
+run("report", "cline", "--version", "3.1.0", "--failed", "it needs a newer runtime.")

@@ -10,8 +10,9 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox view list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused]
                                 [--hide-waiting]
        scripts/ui-sandbox open gallery | open settings [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
+       scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT]   the Add agent page
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
-       scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--bottom] | --menu ID | --import]
+       scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--runs-on ENGINE] [--bottom] | --menu ID | --import]
                               (board: [--form T-n | --decision T-n]; any open: [--width PX] [--height FRACTION])
        scripts/ui-sandbox restart                  quit and reopen the sandbox window (terminals keep running)
        scripts/ui-sandbox do <command> [args]      herdr-app do, in the sandbox window
@@ -25,7 +26,8 @@ start   installs Director with ./install.sh --link --no-bin into a private HERDR
         "acme-shop" with worktrees, 4 teammates and ~26 tickets (through director-ticket), opens Herdr on its own
         herdr-core (HC_SESSION) and opens the Director tab on the project. The lead (a short demo conversation)
         and four devs on Claude Code, Codex and Antigravity are stand-ins (scripts/ui-sandbox-lib/fake-agent):
-        no model is called. --no-devs leaves the Devs list empty (start them later with `devs start`).
+        no model is called. ACP agents come from a small registry on loopback, in every state, and npx and uvx are
+        stand-ins too (seed-agents, fake-acp): nothing is installed. --no-devs leaves the Devs list empty (start them later with `devs start`).
         --wide / --demo start at that size. A newer Director release is published to the sandbox's update
         source, so the bar shows "Update to v…"; --up-to-date publishes none (the bar shows Check for updates).
 view    what the Files column shows: Files, or Tickets as List or Board with these filters. Director reads its
@@ -200,6 +202,11 @@ make_fakes() {
     } > "$sb/fakebin/$engine"
     chmod +x "$sb/fakebin/$engine"
   done
+  # Nothing is ever installed here: the package runners are a fake ACP agent, and OpenCode's dev a stand-in like the others.
+  ln -s "$lib/fake-acp" "$sb/fakebin/npx"
+  ln -s "$lib/fake-acp" "$sb/fakebin/uvx"
+  printf '#!/bin/bash\nDIRECTOR_SANDBOX_ROOT=%q exec /bin/bash %q --engine acp:opencode "$@"\n' "$sb" "$lib/fake-agent" > "$sb/fakebin/acp:opencode"
+  chmod +x "$sb/fakebin/acp:opencode"
   printf '{"oauthAccount": {"emailAddress": "lead@acme.test"}}\n' > "$userhome/.claude/.claude.json"
   python3 - "$userhome/.codex/auth.json" <<'PY'
 import base64, json, sys
@@ -255,14 +262,39 @@ open(path, "w").write(json.dumps({"projects": {project: {"lead": lead, "dev": de
 PY
 }
 
+seed_agents() { # an ACP registry on loopback, and added agents in every state
+  local tool="$home/mods/director/bin/director-agents" port
+  [[ -f $tool ]] || return 0
+  mkdir -p "$sb/registry"
+  printf '{"agents": []}\n' > "$sb/registry/registry.json"
+  python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$sb/registry" < /dev/null > "$sb/registry.log" 2>&1 &
+  echo $! > "$sb/registry.pid"
+  wait_for 20 grep -q 'port [0-9]' "$sb/registry.log" || return 1
+  port="$(sed -n 's/.* port \([0-9]*\).*/\1/p' "$sb/registry.log" | head -1)"
+  python3 - "$home/data/director" "$project" "$port" <<'PY'
+import json, sys
+folder, project, port = sys.argv[1:]
+for name, change in (
+    ("config.json", lambda d: d.update(acp={"registry": f"http://127.0.0.1:{port}/registry.json"})),
+    ("state.json", lambda d: d["projects"][project]["dev"]["engines"].append("acp:opencode"))):
+    path = f"{folder}/{name}"
+    data = json.load(open(path))
+    change(data)
+    open(path, "w").write(json.dumps(data, indent=2) + "\n")
+PY
+  sx python3 "$lib/seed-agents" "$tool" "$sb/registry/registry.json"
+}
+
 seed_team() { # four teammates: two working, one free, one without work for now
-  local team=(sx python3 "$home/mods/director/bin/director-team" --root "$project")
-  "${team[@]}" add Mia --role Frontend --focus "Screens, forms and accessibility" --engine claude --model sonnet --effort high \
+  local team=(sx python3 "$home/mods/director/bin/director-team" --root "$project") second=
+  [[ -f $sb/registry.pid ]] && second=', {"engine": "acp:opencode"}, {"engine": "codex"}'
+  "${team[@]}" add Mia --role Frontend --focus "Screens, forms and accessibility" \
+    --agents "[{\"engine\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\"}$second]" \
     --instructions "Check every screen at a narrow width and by keyboard." &&
-  "${team[@]}" add Sam --role Backend --focus "Services, data and sign-in" --engine claude \
+  "${team[@]}" add Sam --role Backend --focus "Services, data and sign-in" --agents '[{"engine": "claude"}]' \
     --instructions "Keep public APIs stable. Test failures as well as successes." &&
   "${team[@]}" add Noa --role "Search and data" --focus "Indexing, queries and slow pages" &&
-  "${team[@]}" add Kit --role Writer --focus "Guides, release notes and examples" --engine agy --inactive
+  "${team[@]}" add Kit --role Writer --focus "Guides, release notes and examples" --agents '[{"engine": "agy"}]' --inactive
 }
 
 window_json() { # $1: narrow | wide | demo. Read by Herdr at start only.
@@ -322,7 +354,9 @@ devs_start() {
   member=noa dev 2 search-index codex working "Build the product search index" search/indexer.ts
   member='' dev 3 docs-sweep agy blocked "Sweep the docs for outdated API examples" "Wants to run: npx markdown-link-check docs/" \
     --dangerously-skip-permissions --model gemini-helium-high
-  member='' dev 4 billing-export codex idle "Export invoices as CSV"
+  local fourth=codex
+  [[ -f $sb/registry.pid ]] && fourth=acp:opencode
+  member='' dev 4 billing-export "$fourth" idle "Export invoices as CSV"
 }
 
 devs_stop() {
@@ -397,6 +431,9 @@ if what == "form":
 while rest:
     flag = rest.pop(0)
     if flag == "--agent": spec["agent"] = rest.pop(0)
+    elif flag == "--agents": spec["agents"] = rest.pop(0)
+    elif flag == "--search": spec["search"] = rest.pop(0)
+    elif flag == "--runs-on": spec["runsOn"] = rest.pop(0)
     elif flag == "--accent": spec["accent"] = rest.pop(0)
     elif flag == "--models": spec["models"] = rest.pop(0)
     elif flag == "--changelog": spec["changelog"] = True
@@ -489,6 +526,7 @@ start() {
   echo "Making the update source, the project and its tickets…"
   make_update_source "$newer" > "$sb/update-source.log" 2>&1 || { cat "$sb/update-source.log" >&2; die "update source failed"; }
   (make_project) > "$sb/project.log" 2>&1 || { cat "$sb/project.log" >&2; die "project setup failed"; }
+  seed_agents > "$sb/agents.log" 2>&1 || { cat "$sb/agents.log" >&2; die "agent setup failed"; }
   seed_team > "$sb/team.log" 2>&1 || { cat "$sb/team.log" >&2; die "team setup failed"; }
   sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
@@ -516,6 +554,7 @@ start() {
 
 stop() {
   quit_app
+  alive "$sb/registry.pid" && kill "$(cat "$sb/registry.pid")" 2>/dev/null || true
   if [[ -S $socket ]]; then
     # End every terminal of the sandbox core, then the core. Never `hc server status` here: it starts one.
     local t
