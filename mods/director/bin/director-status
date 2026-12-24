@@ -938,6 +938,22 @@ def claude_window(model_id: str | None, label: str | None, used: int | None,
     return window or (LONG_WINDOW if used and used > STANDARD_WINDOW else STANDARD_WINDOW)
 
 
+def _percent_limit(used: int | None, percent: float | None, window: int) -> int | None:
+    """The tokens a reported percentage is a share of, when it is not the window (a compaction threshold). The
+    percentage is rounded: take the roundest number that explains it, None when too coarse to tell."""
+    if not used or not percent or percent < 5:
+        return None
+    low, high = used / (percent + 0.5) * 100, used / (percent - 0.5) * 100
+    if low <= window <= high:
+        return None
+    middle = used / percent * 100
+    for step in (100_000, 50_000, 10_000, 1000):
+        limit = round(middle / step) * step
+        if low <= limit <= high:
+            return limit
+    return None
+
+
 def claude_label(model_id: str | None, config: Path | None = None) -> str | None:
     """'claude-opus-5-5' → 'Opus 5.5', 'claude-3-5-sonnet-…' → 'Sonnet 3.5', alias 'opus' → 'Opus'."""
     if not isinstance(model_id, str) or not model_id:
@@ -1081,6 +1097,7 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
         used = u["input"] + u["read"] + u["creation"]
     elif _int(current) is not None:
         used = _int(current)
+    reported = used
     last = tr.get("last_usage")
     if used is None and isinstance(last, dict):
         used = (last.get("input") or 0) + (last.get("read") or 0) + (last.get("creation") or 0)
@@ -1095,6 +1112,9 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
         if used is None:
             used = int(percent / 100 * window)
         st["context"] = {"used": used, "window": window, "percent": round(percent, 1)}
+        limit = _percent_limit(reported, _num(cw.get("used_percentage")), window)
+        if limit:
+            st["context"]["limit"] = limit
 
     if tr.get("committed") is not None and (tr.get("last_usage") or any(tr["committed"].values())):
         tot = dict(tr["committed"])

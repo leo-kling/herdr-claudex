@@ -275,6 +275,26 @@ def test_claude_transcript_is_parsed_incrementally(env):
     assert second["offset"] < path.stat().st_size
 
 
+@pytest.mark.parametrize("used, percent, limit", [
+    (227430, 57, 400_000), (67027, 17, 400_000), (365918, 91, 400_000), (483_500, 50, 970_000),
+    (92000, 9.2, None), (313395, 31, None),  # the window itself, up to rounding
+    (4000, 1, None),  # too coarse to tell
+    (227430, None, None), (0, 0, None), (0, 57, None),
+])
+def test_claude_context_names_the_limit_its_percentage_is_measured_against(env, used, percent, limit):
+    """Claude Code can report a share of a smaller limit than the window: say which one, without touching the rest."""
+    _claude_term(env, argv=["claude"])
+    folder = env["cache"] / "director" / "claude"
+    folder.mkdir(parents=True)
+    (folder / "t1.json").write_text(json.dumps({"saved_at": time.time(), "session_id": "s", "context_window": {
+        "context_window_size": 1_000_000, "used_percentage": percent,
+        "current_usage": {"input_tokens": used, "cache_read_input_tokens": 0}}}))
+    ctx = _run_status("t1")["t1"]["context"]
+    assert ctx.get("limit") == limit and ("limit" in ctx) == (limit is not None)
+    assert ctx["used"] == used and ctx["window"] == 1_000_000
+    assert ctx["percent"] == (round(used / 10_000, 1) if percent is None else percent)
+
+
 def test_claude_window_priority():
     """Snapshot, explicit context suffix, account catalog, then a legacy estimate."""
     assert cs.claude_window("claude-sonnet-4-5", "Sonnet 4.5", 1000) == 200_000

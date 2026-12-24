@@ -1604,6 +1604,10 @@ verified against rollout metadata. Otherwise require a single plausible rollout 
 (with 120 seconds of slack). Missing or ambiguous matches leave the session ID and rollout fields unknown.
 Status cache and snapshot writes use private, unique files in the destination directory and atomic replacement.
 
+- `context.percent` is Claude Code's own `used_percentage` when the snapshot has one, else `used` / `window`.
+  Claude Code can measure it against a smaller limit than the window. Optional `context.limit` then gives
+  that limit in tokens, estimated from `used` and the rounded percentage. It is absent when the percentage
+  matches the window, is below 5, or comes from `used` / `window`. Show it beside the percentage.
 - Optional `late: true` marks a status whose terminal or process lookup did not answer in time. Its `null`
   fields can be known at the next refresh. Without it they are unknown. Terminals are looked up eight at a time.
 - Optional `dropped_args` names a launcher when a recognizable running engine lacks the argument
