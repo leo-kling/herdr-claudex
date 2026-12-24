@@ -28,6 +28,8 @@ const LANG = { py: "python", pyi: "python", sh: "bash", bash: "bash", zsh: "bash
   toml: "yaml", ini: "yaml", cfg: "yaml", rs: "rust", go: "go", css: "css", html: "html", java: "java",
   c: "c", h: "c", lua: "lua", rb: "ruby", mk: "make", makefile: "make", gitignore: "bash", dockerignore: "bash" };
 const TAB4 = new Set(["python", "rust", "go", "java", "c", "sql"]);
+// Tab inserts a tab character: Make requires it, gofmt uses it, and so does a file already indented only with tabs.
+const hardTabs = (lang, text) => lang === "make" || lang === "go" || (/^\t/m.test(text) && !/^ {2}/m.test(text));
 // Name shown in the status bar: the file's real type, not the stand-in grammar (a .tf file is not Ruby).
 const LABEL = { tf: "Terraform", tfvars: "Terraform", hcl: "HCL", ts: "TypeScript", tsx: "TypeScript", toml: "TOML", ini: "INI",
   cfg: "INI", jinja: "Jinja", j2: "Jinja", dockerfile: "Dockerfile", env: ".env", gitignore: "gitignore", dockerignore: "dockerignore" };
@@ -288,7 +290,7 @@ export class EditorPart {
   applyPalette(t) {
     const prior = this.code, text = prior ? prior.value() : this.text;
     const selection = prior?.selected_range(), s = settings();
-    const code = EditorState.new({ language: this.lang, value: text, tab_size: TAB4.has(this.lang) ? 4 : 2,
+    const code = EditorState.new({ language: this.lang, value: text, tab_size: TAB4.has(this.lang) ? 4 : 2, hard_tabs: hardTabs(this.lang, text),
       font_family: t.type.data, font_size: s.font_size, soft_wrap: shared(WRAP) === true,
       syntax: { keyword: t.review, string: t.working, "string.escape": t.doing, comment: t.muted, function: t.doing, type: t.attention,
         number: t.danger, constant: t.doing, boolean: t.doing, heading: t.doing, link: t.doing, code: t.working, quote: t.muted } });

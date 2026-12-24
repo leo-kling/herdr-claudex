@@ -378,6 +378,16 @@ test("a disk read that overlaps Save never brings the old text back", async t =>
   assert.equal(editor.base, read(file));
 });
 
+test("Tab inserts a tab character in Makefiles, Go and files already indented with tabs", async t => {
+  for (const [name, text, hard] of [["Makefile", "", true], ["rules.mk", "all:\n", true], ["main.go", "package main\n", true],
+    ["tabs.js", "if (a) {\n\tb();\n}\n", true], ["app.py", "def f():\n    pass\n", false], ["new.js", "", false],
+    ["mixed.sh", "if a; then\n\tb\n  c\nfi\n", false]]) {
+    const { controls, start } = following(t, { name, text });
+    await start();
+    assert.equal(controls.options.hard_tabs, hard, name);
+  }
+});
+
 test("dev startup expires two minutes from binding even with edits and no further board changes", () => {
   const { imports, labels, tooltips, loops } = ui();
   const ticket = { id: "T-1", status: "doing", assignee: "dev", dev: "fix", created_at: "2026-12-17T12:00:00Z" };

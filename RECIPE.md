@@ -477,7 +477,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   and never overwrites an existing file. **Already exists** offers **Open** for a regular file.
   Git is polled every 10 s and on folder changes, the ticket files every 2 s.
 - **Editor**: Ctrl+S saves, Ctrl+F finds (Enter / Shift+Enter, F3 / Shift+F3, `Aa` = match case), Ctrl+G goes
-  to `42` or `42:7`, Esc closes the bar. A file changed on disk reloads silently, or shows **Reload (discard my
+  to `42` or `42:7`, Esc closes the bar. Tab inserts a tab character in Makefiles, Go files and files already
+  indented only with tabs, and spaces elsewhere. A file changed on disk reloads silently, or shows **Reload (discard my
   changes)** / **Overwrite with my version** when you have edits. Files over 1 MB and binary files are refused.
 - **Tickets**. Click a row or card to edit it, or **+ New** to create a ticket. In the side panel, the editor
   replaces the list. In Board, it opens in a drawer about 420 px wide to the right of the cards.
