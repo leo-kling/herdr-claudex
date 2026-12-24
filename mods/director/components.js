@@ -216,8 +216,19 @@ export function statusPill(t, state, text) {
       : icon ? label(t, icon) : activitySignal(t, state)).child(label(t, text || title, 13).font_semibold());
 }
 
+// Filled by main.js: the ACP agents the user added (CONTRACT.md, "ACP agents") by engine key, and Herdr's own icons
+// { path, tint } by its program key.
+export const acpAgents = new Map(), programIcons = new Map();
+export const isAcp = key => typeof key === "string" && key.startsWith("acp:");
+// Never the raw key, not even for an agent that was removed: acp:qwen-code reads Qwen Code.
+export const acpName = key => acpAgents.get(key)?.name
+  || key.slice(4).split("-").filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(" ") || "ACP agent";
+const identity = (t, engine) => isAcp(engine) ? { symbol: "grid", color: t.secondary,
+  icon: programIcons.get(engine.slice(4)) || programIcons.get(engine.slice(4).replace(/-acp$/, "")) } : agentIdentity(t, engine);
+
 export function engineIcon(t, engine, size = 16) {
-  const { symbol, color } = agentIdentity(t, engine);
+  const { symbol, color, icon } = identity(t, engine);
+  if (icon) return (icon.tint ? svg(icon.path).text_color(t.text) : image(icon.path)).size(size).flex_none();
   return directorIcon(t, symbol, color, size);
 }
 
@@ -255,12 +266,12 @@ export function avatar(t, who, size = 36) {
 
 // member: the teammate this dev runs as. Their picture replaces the engine tile and carries the engine mark.
 export function agentTile(t, number, size = 36, { engine, caption, history, member } = {}) {
-  const { symbol, color } = agentIdentity(t, engine);
+  const { color } = identity(t, engine);
   const tile = member ? div().relative().flex_none().size(size).child(avatar(t, member, size))
     .when(size >= 28 && engine, el => el.child(row().absolute().right(-3).bottom(-3).size(16).justify_center().rounded(5)
-      .bg(t.panel).child(directorIcon(t, symbol, color, 12))))
+      .bg(t.panel).child(engineIcon(t, engine, 12))))
     : row().flex_none().size(size).justify_center().rounded(Math.round(size * 0.3))
-      .bg(color + "22").child(directorIcon(t, symbol, color, size));
+      .bg(color + "22").child(engineIcon(t, engine, size));
   const numbered = /^[1-9]\d*$/.test(String(number)) && Number.isSafeInteger(Number(number));
   if (!numbered && !caption && !member) return tile;
   const dev = numbered && (history ? "Last " : "") + "Dev " + String(number).padStart(2, "0");

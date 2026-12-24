@@ -38,7 +38,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
-import { agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
+import { acpAgents, acpName, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, isAcp, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, programIcons, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, lostJob, paneHeader, radius, shareWork, validDevSlug } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
@@ -47,6 +47,7 @@ import { layoutAction, registerBar } from "./layout.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
 import { TicketsPart, readBoard, ticketCommand } from "./tickets.js";
+import { AgentsPart, acpCatalog, acpDefaults } from "./agents.js";
 import { TeamPart, readTeam, teamOf, teammate } from "./team.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 import { EditorPart } from "./editor.js";
@@ -164,6 +165,12 @@ const validKey = (key) => validText(key) && key !== MOD;
 const engineKey = (key) => (typeof key === "string" && Object.hasOwn(ENGINE_ALIASES, key) ? ENGINE_ALIASES[key] : key);
 const fullEngine = (key) => FULL_ENGINES.includes(key);
 const leadEngine = (key) => LEAD_ENGINES.includes(key);
+const hasModel = (key) => fullEngine(key) || isAcp(key); // Director sets its model, effort and permissions
+// Rows come from director-dev engines, director-agents or its file. Each view reads names and options from acpAgents.
+function learnAcp(rows) {
+  acpAgents.clear();
+  for (const row of rows) if (validText(row?.id)) acpAgents.set("acp:" + row.id, { ...row, name: validText(row.name) ? row.name : row.id });
+}
 const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
   ? `this lead read an older copy of the playbook (v${s.version}, changed since)` : "";
 let programs = new Map(), nextAgentCheck = 0;
@@ -480,6 +487,7 @@ function accountDefaults(view, cx, engine, account, refresh = false) {
   const dir = tilde(account) || "default", key = JSON.stringify([engine, dir]), now = Date.now();
   const cached = defaultsCache.get(key);
   if (!refresh && cached?.expires > now && !(cx && lostJob(cached, view))) return cached;
+  if (isAcp(engine)) return acpDefaults(engine);
   if (!cx || !fullEngine(engine)) return {};
   for (const [k, entry] of defaultsCache) if (entry.expires <= now) defaultsCache.delete(k);
   const entry = { ...cached, expires: now + 180000, view, settled: false };
@@ -506,6 +514,13 @@ function accountDefaults(view, cx, engine, account, refresh = false) {
     redraw();
   });
   return entry;
+}
+const LONG_MENU = 40; // beyond this a menu gets a search field and draws only its first matches
+function selectMenu(cx) {
+  const menu = { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new(), search: InputState.new({ placeholder: "Search", value: "" }) };
+  menu.search.on("change", (_e, cx) => { menu.value = null; menu.scroll.scroll_to_item(0); cx.notify(); });
+  menu.search.on("submit", (_e, cx) => menu.confirm(cx));
+  return menu;
 }
 const catalogKey = (engine, account) => JSON.stringify([engine, tilde(account) || "default"]);
 function modelNote(engine, catalog, selected) {
@@ -951,6 +966,8 @@ export default class Director extends View {
       layoutAction(this, cx, "status");
       this.draft = null;
       this.loadAccounts(cx);
+      this.agentsPart = new AgentsPart(this);
+      this.agentsPart.init(cx);
       return;
     }
     if (this.part === "head") {
@@ -1109,6 +1126,7 @@ export default class Director extends View {
     if (this.launcherPane) launchers.delete(this.launcherPane);
     this.board?.close();
     this.closeTeam();
+    this.agentsPart?.close();
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
@@ -1147,6 +1165,9 @@ export default class Director extends View {
       agents.push({ key, name: label, run: fullEngine(key) ? [key] : run, installed: installed === true });
     }
     programs = next;
+    programIcons.clear();
+    for (const [key, { icon, tint }] of next) if (icon) programIcons.set(key, { path: icon, tint });
+    try { learnAcp(JSON.parse(await readTextFile(`${dir}/acp/agents.json`)).agents); } catch {} // absent until one is added
     redraw();
     if (text === undefined || entries === old?.agents || (Number.isFinite(Date.parse(old?.updated_at))
         && JSON.stringify(old.agents) === JSON.stringify(agents))) return;
@@ -1174,12 +1195,10 @@ export default class Director extends View {
       cx.notify();
     }
     try {
-      const result = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", toolPath("director-dev"), "engines", "--json"],
-        { cwd: this.folder(), timeout: 20000 });
-      const rows = result.code === 0 && JSON.parse(result.stdout);
-      if (!Array.isArray(rows) || !rows.some((e) => e.default)) throw new Error();
+      const rows = await this.engineRows();
       if (this.closed) return;
-      this.engines = rows.sort((a, b) => Number(b.installed) - Number(a.installed));
+      this.engines = rows;
+      if (rows.some(e => isAcp(e.key))) cx.spawn(async cx => { await this.agentsPart?.read(); cx.notify(); });
       // The list resolves the dev settings. Unsaved lead edits stay.
       this.draftBase.dev = this.roles().dev;
       const dev = this.draft.dev = JSON.parse(JSON.stringify(this.draftBase.dev));
@@ -1193,7 +1212,7 @@ export default class Director extends View {
       if (!dev.engines.includes(dev.engine)) dev.engines.push(dev.engine);
       this.commandInputs = new Map();
       for (const { key, command, settings } of rows) {
-        if (fullEngine(key)) continue;
+        if (hasModel(key)) continue;
         const agent = dev.agents[key], preview = command || settings?.command || key;
         const placeholder = Array.isArray(preview)
           ? preview.map(arg => /^[\w./:@=+-]+$/.test(arg) ? arg : quote(arg)).join(" ") : preview;
@@ -1206,6 +1225,33 @@ export default class Director extends View {
       this.enginesError = "Cannot list dev engines. Retry, or check director-dev engines --json.";
     }
   }
+  async engineRows(cwd = this.folder()) {
+    const result = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", toolPath("director-dev"), "engines", "--json"],
+      { cwd, timeout: 20000 });
+    const rows = result.code === 0 && JSON.parse(result.stdout);
+    if (!Array.isArray(rows) || !rows.some((e) => e.default)) throw new Error("Cannot list the agents. Check director-dev engines --json.");
+    learnAcp(rows.filter(e => isAcp(e.key)).map(e => ({ id: e.key.slice(4), name: e.name, ...e.acp })));
+    return rows.sort((a, b) => Number(b.installed) - Number(a.installed));
+  }
+  // An agent was added, checked, changed or removed. Unsaved choices about the others stay.
+  async agentsChanged(cx, selected) {
+    let rows;
+    try { rows = await this.engineRows(); } catch (e) { this.error = String(e?.message ?? e); }
+    if (!rows || this.closed || !this.engines) return;
+    this.engines = rows;
+    const { dev } = this.draft, gone = key => isAcp(key) && !rows.some(e => e.key === key);
+    dev.engines = dev.engines.filter(key => !gone(key));
+    for (const { agents } of [this.draftBase.dev, dev]) {
+      for (const key of Object.keys(agents)) if (gone(key)) delete agents[key];
+      for (const row of rows) agents[row.key] ??= this.agentSettings(row.key, this.roles().dev, row.settings);
+    }
+    if (selected) this.selectedAgent = selected;
+    if (!rows.some(e => e.key === this.selectedAgent)) this.selectedAgent = dev.engine;
+    // The Team page and the other views read their rules again.
+    setShared("director.settings.rev", this.settingsRev = Math.max(Date.now(), (shared("director.settings.rev") || 0) + 1));
+    cx.notify();
+  }
+  showAgent(key) { this.openSelect = null; this.selectedAgent = key; }
   retrySettings(cx) {
     if (this.retrying) return;
     this.retrying = true;
@@ -1220,6 +1266,7 @@ export default class Director extends View {
   engineName(key, reported) {
     const configured = this.config?.engines ?? live.get(this.spaceId)?.engines;
     const name = Object.hasOwn(configured || {}, key) && configured[key]?.name;
+    if (isAcp(key)) return acpAgents.get(key)?.name || reported || acpName(key);
     return name || programs.get(key)?.name || reported
       || ({ __proto__: null, claude: "Claude", codex: "Codex", agy: "Antigravity" }[key] ?? key);
   }
@@ -1349,7 +1396,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
           || (role === "dev" && "engines" in r && (!Array.isArray(r.engines) || r.engines.some((key) => !validKey(key))))
           || (role === "dev" && "agents" in r && (!object(r.agents) || Object.entries(r.agents).some(([key, a]) =>
             !validKey(key) || !object(a) || ("mode" in a && !["safe", "yolo", "auto"].includes(a.mode))
-            || (fullEngine(key) ? ["account", "model", "effort"] : ["command"]).some((k) => k in a && typeof a[k] !== "string"))))
+            || (fullEngine(key) ? ["account", "model", "effort"] : isAcp(key) ? ["model", "effort"] : ["command"]).some((k) => k in a && typeof a[k] !== "string"))))
           || ("mode" in r && !["safe", "yolo"].includes(r.mode) && !(role === "dev" && r.mode === "auto"))
           || ["account", "model", "effort"].some((k) => k in r && typeof r[k] !== "string")))
         throw new Error(`Invalid ${role} settings in state.json`);
@@ -1399,6 +1446,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     const legacy = dev.engine === key ? dev : null;
     const mode = saved?.mode ?? legacy?.mode ?? resolved?.mode ?? dev.mode ?? "yolo";
     // Resolved commands are redacted launch previews, never project overrides.
+    if (isAcp(key)) return { model: saved?.model ?? resolved?.model ?? "", effort: saved?.effort ?? resolved?.effort ?? "", mode };
     if (!fullEngine(key)) return { mode, command: saved?.command ?? "" };
     const values = saved ?? { ...resolved, ...legacy };
     return { model: values.model ?? "", effort: values.effort ?? "", mode,
@@ -1437,7 +1485,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     // The banner and Swap consume the effective default. Keep the legacy fields on disk untouched.
     const agents = new Map([[dev.engine, null], [lead.engine, null]]);
     // A live card may belong to another allowed engine, even when both roles use the same one.
-    if (this.part === "head") for (const key of FULL_ENGINES) agents.set(key, null);
+    if (this.part === "head") for (const key of [...FULL_ENGINES, ...acpAgents.keys()]) agents.set(key, null);
     for (const row of this.engines || []) agents.set(row.key, row.settings);
     dev.agents = Object.fromEntries([...agents].map(([key, resolved]) => [key, this.agentSettings(key, dev, resolved)]));
     Object.assign(dev, { model: "", effort: "", account: "" }, dev.agents[dev.engine]);
@@ -1908,9 +1956,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   loadAccounts(cx) {
     this.catalogs = new Map();
     this.menus = {};
-    for (const id of ["s-lead-account", "s-dev-account", "s-lead-model", "s-dev-model"]) {
-      this.menus[id] = { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new() };
-    }
+    for (const id of ["s-lead-account", "s-dev-account", "s-lead-model", "s-dev-model"]) this.menus[id] = selectMenu(cx);
     cx.spawn(async (cx) => {
       try { const r = await tool("director-accounts", [], 5000); this.accounts = JSON.parse(r.stdout || "{}"); } catch { this.accounts = null; }
       cx.notify();
@@ -4130,14 +4176,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       let rules;
       try {
         const saved = await this.readSettings(root);
-        const result = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", toolPath("director-dev"), "engines", "--json"],
-          { cwd: root, timeout: 20000 });
-        const rows = result.code === 0 && JSON.parse(result.stdout);
-        if (!Array.isArray(rows)) throw new Error("Cannot list the agents. Check director-dev engines --json.");
+        const rows = await this.engineRows(root);
         // The Settings pickers read their own view. Give them one with this project's rules and leave the Board's alone.
         const view = Object.assign(Object.create(this), saved, { project: root, engines: rows, openSelect: null,
           catalogs: this.teamRules?.view?.catalogs || new Map(), menus: this.teamRules?.view?.menus
-            || { "s-teammate-model": { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new() } } });
+            || { "s-teammate-model": selectMenu(cx) } });
         rules = { view, roles: view.roles(), engines: rows };
       } catch (e) { rules = { error: String(e?.message ?? e) }; }
       this.loadingRules = false;
@@ -4158,17 +4201,19 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const agent = key => view.agentSettings(key, dev, engines.find(e => e.key === key)?.settings);
     const approvals = key => ({ yolo: "auto-approve", safe: "asks before acting", auto: "engine review" })[agent(key).mode] ?? agent(key).mode;
     const rows = key => {
+      if (isAcp(key)) return acpCatalog(key);
       const account = view.teamAccount(key, roles), id = catalogKey(key, account);
       if (!view.catalogs.has(id)) view.fetchCatalog(cx, id, key, account);
       return view.catalogs.get(id);
     };
-    return { engines, any: `${name(devDefault)} by default${dev.spread_load !== false ? ", spread by plan use" : ""}`,
+    return { engines, spread: dev.spread_load !== false, any: `${name(devDefault)} by default${dev.spread_load !== false ? ", spread by plan use" : ""}`,
       lead: { engine: lead.engine, label: [name(lead.engine), concrete(lead.model) || own.model, concrete(lead.effort) || own.effort].filter(Boolean).join(" · ") },
+      name: key => name(key),
       // The name the lead's card and the headers use. The saved id until the list has loaded.
       model: (key, model) => rows(key).models.find(m => m.id === model)?.label || model,
       facts: key => {
         const limit = dev.max_concurrent ? `up to ${dev.max_concurrent} devs at once` : "no limit on devs";
-        if (!key) return `From Settings: ${approvals(devDefault)} · ${limit}.`;
+        if (!key || isAcp(key)) return `From Settings: ${approvals(key || devDefault)} · ${limit}.`;
         const account = view.teamAccount(key, roles);
         const label = accountDefaults(view, cx, key, account).accountLabel || (account && account !== "default" ? base(account) : "default");
         return `From Settings: ${approvals(key)} · account ${label} · ${limit}.`;
@@ -4455,6 +4500,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   // ── Per-engine terms (also used by Settings) ──
   modeChoices(engine) {
+    if (isAcp(engine)) return [
+      { value: "yolo", label: BASIC_MODES.yolo, tip: "Director accepts what the agent asks, one time each. The agent decides what it asks: this is not a sandbox." },
+      { value: "safe", label: BASIC_MODES.safe, tip: "The dev waits for the lead each time the agent asks. The agent decides what it asks: this is not a sandbox." },
+    ];
     if (!fullEngine(engine)) return [
       { value: "yolo", label: BASIC_MODES.yolo, tip: "Adds known auto-approval flags when available" },
       { value: "safe", label: BASIC_MODES.safe, tip: "Adds no flags. The command may still allow automatic approval." },
@@ -4473,7 +4522,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return engine === "codex" ? { effort: "Reasoning", mode: "Approvals" } : { effort: "Effort", mode: "Permissions" };
   }
   fieldName(key, engine) {
-    return FIELD_NAMES[key] ?? (key === "mode" && !fullEngine(engine) ? "Mode" : this.termsFor(engine)[key]) ?? key;
+    return FIELD_NAMES[key] ?? (key === "mode" && !hasModel(engine) ? "Mode" : this.termsFor(engine)[key]) ?? key;
   }
   settingName(role, key, engine) {
     if (role === "dev" && key === "engine") return "Dev team · Default agent";
@@ -4481,7 +4530,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   // How the session asks before acting: Claude's permission mode, Codex's access preset; else the mode Director set.
   accessOf(st) {
-    if (!fullEngine(st.engine)) return null;
+    if (!hasModel(st.engine)) return null;
     if (st.mode === "auto" && leadEngine(st.engine)) return engineReview(st.engine);
     if (st.engine === "codex") {
       if (st.approval || st.sandbox) return codexAccess(st.approval, st.sandbox);
@@ -5144,9 +5193,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const keys = Array.isArray(dev.engines) ? dev.engines
       : dev.multi_account?.enabled === true ? LEAD_ENGINES : dev.lead_as_dev !== false ? [lead.engine] : [];
     // Before Herdr's catalog loads, trust the saved list.
-    const known = (key) => fullEngine(key) || !programs.size || programs.has(key) || Object.hasOwn(custom, key);
-    const catalog = [...FULL_ENGINES, ...programs.keys(), ...Object.keys(custom)];
-    const rank = (key) => (programs.get(key)?.installed === false ? 1e4 : 0) + (catalog.indexOf(key) + 1 || 1e3);
+    const known = (key) => fullEngine(key) || (isAcp(key) ? acpAgents.has(key) : !programs.size) || programs.has(key) || Object.hasOwn(custom, key);
+    const catalog = [...FULL_ENGINES, ...acpAgents.keys(), ...programs.keys(), ...Object.keys(custom)];
+    const present = key => isAcp(key) ? acpAgents.get(key)?.state !== "missing" : programs.get(key)?.installed !== false;
+    const rank = (key) => (present(key) ? 0 : 1e4) + (catalog.indexOf(key) + 1 || 1e3);
     const others = [...new Set(keys)].filter((key) => key !== dev.engine && validKey(key) && known(key))
       .sort((a, b) => rank(a) - rank(b));
     const counts = new Map(), members = new Map();
@@ -5159,7 +5209,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const rows = [dev.engine, ...others].map((key) => ({ key, allowed: true, default: key === dev.engine }));
     for (const key of counts.keys()) if (!rows.some((r) => r.key === key)) rows.push({ key, allowed: false, default: false });
     return rows.map((r) => ({ ...r, count: counts.get(r.key) || 0, members: members.get(r.key) || [],
-      installed: programs.get(r.key)?.installed !== false }));
+      installed: present(r.key) }));
   }
   leadAccountDir(lead) {
     const prepared = this.leadAccount ?? live.get(this.spaceId)?.leadAccount;
@@ -5184,6 +5234,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const agent = roles.dev.agents?.[key] || {};
     const model = concrete(agent.model), effort = variantLevel(key, model) || concrete(agent.effort);
     const defaults = !model || !effort ? accountDefaults(this, cx, key, account) : {};
+    if (isAcp(key) && !effort && !defaults.effort) return `Model: ${model || defaultChoice(defaults.model)}`;
     const tag = modelTag(key, model || defaultChoice(defaults.model), effort || defaultChoice(defaults.effort));
     return `Model and ${this.termsFor(key).effort.toLowerCase()}: ${tag}`;
   }
@@ -5233,15 +5284,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       // Basic agents outside roles() read their saved mode, as the dev cards do.
       const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
       const mode = roles.dev.agents?.[a.key]?.mode ?? saved?.agents?.[a.key]?.mode ?? saved?.mode ?? "yolo";
-      const access = fullEngine(a.key) ? this.accessOf({ engine: a.key, mode })?.label : BASIC_MODES[mode] ?? mode;
+      const access = hasModel(a.key) ? this.accessOf({ engine: a.key, mode })?.label : BASIC_MODES[mode] ?? mode;
       const why = multi ? "Multiple account devs: each dev's header shows its own usage"
+        : isAcp(a.key) ? "This agent reports no plan usage"
         : !fullEngine(a.key) && !prof?.limits ? "Basic agent: no usage data"
         : !a.allowed ? "No usage report: not allowed for new devs"
         : prof ? "No usage report yet for this account: it shows after its first session" : "No usage report yet";
       return { ...a, account: prof?.account, limits: prof?.limits || [], why, multi,
         accountSetting: setting && setting !== "default" ? setting : "",
-        model: fullEngine(a.key) ? this.teamModel(a.key, roles, setting, cx) : "",
-        access: access && `${fullEngine(a.key) ? "Mode" : "Configured mode"}: ${access}` };
+        model: hasModel(a.key) ? this.teamModel(a.key, roles, setting, cx) : "",
+        access: access && `${hasModel(a.key) ? "Mode" : "Configured mode"}: ${access}` };
     });
     if (!agents.some(a => a.key === this.teamFilter)) this.teamFilter = null;
     const width = this.headW ?? Infinity, stacked = this.stacked !== false, gap = 6;
@@ -5291,7 +5343,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const effortSource = concrete(st?.effort) ? "Session status" : variant ? "Model variant"
       : effort ? "Director settings" : origin(defaults.effortSource);
     return { ...(st ?? { limits: [] }), engine, model_label: model || defaults.model || "Default",
-      effort: effort || defaults.effort || "Default", modelSource, effortSource };
+      effort: effort || defaults.effort || (isAcp(engine) ? "" : "Default"), modelSource, effortSource };
   }
 
   devBanner(t, dev, st, roles, opened, { ticket, progress } = {}, cx, taken = false) {
@@ -5313,7 +5365,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
     let caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
     let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
-    if (engine && !fullEngine(engine)) {
+    if (engine && !hasModel(engine)) {
       const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
       const mode = st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo";
       caption += " · " + (BASIC_MODES[mode] ?? mode);
@@ -5331,7 +5383,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (slug) row.child(data(t, slug, 11).min_w(0).truncate().text_color(t.muted).tooltip(st?.place?.cwd || dev.cwd || slug));
     if (progress) row.child(this.devProgress(t, progress, state));
     if (age) row.child(data(t, age, 11).flex_none().text_color(t.muted).tooltip("Time since start"));
-    if (fullEngine(engine)) {
+    if (hasModel(engine)) {
       const agent = roles?.dev.agents?.[engine];
       const settings = agent && { ...agent, account: this.teamAccount(engine, roles) };
       this.finishBanner(t, root, row, "dev", this.sessionLabels(cx, engine, st && { ...st, state }, settings), width);
@@ -5436,9 +5488,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const limitWidth = limits.length * (compact ? compactWidth : 70 + gap);
     const w = budget - limitWidth;
     const tk = st.tokens, claude = engine === "claude";
-    const meter = pct != null && w >= 150, cost = claude && st.cost_usd != null && budget >= 440;
+    const meter = pct != null && w >= 150, cost = (claude || isAcp(engine)) && st.cost_usd != null && budget >= 440;
     const unknown = st.limits == null && w >= 440 && claude, tokens = codex && Boolean(tk?.total) && budget >= 640;
-    const model = st.model_label || st.model, effort = fullEngine(engine) && st.effort;
+    const model = st.model_label || st.model, effort = hasModel(engine) && st.effort;
     const accessLabel = access && w >= 240 && cut(access.label, 34);
     // A tag that does not fit is dropped, never cut: first the skill, then the effort (the model's tooltip has it), then
     // the access. A character takes about 5.3 px in a tag, 7 in a compact limit and 6 elsewhere, and the context meter 74 px.
@@ -5461,7 +5513,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .when(meter, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(contextTip(engine, ctx))
         .child(this.meter(t, pct)).child(div().text_color(t.dim).child(`${Math.round(pct)}%`))))
       .when(cost, (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip("Session cost, as Claude Code reports it").child(money(st.cost_usd))))
+        .tooltip(`Session cost, as ${this.paneEngine(engine)} reports it`).child(money(st.cost_usd))))
       .children(limits.map((l) => this.limitChip(t, l, compact)))
       .when(unknown, (el) => el.child(div().flex_none().text_color(t.dim)
         .tooltip(slot === "dev" ? "No usage limits reported for this dev yet"
@@ -5505,22 +5557,32 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return this.settingsSelect(t, role, "account", R, choices, value => { R.account = value; }, disabled, blocked, tip);
   }
 
-  settingsSelect(t, role, field, R, choices, change, disabled = false, blocked = () => false, tip = "") {
+  settingsSelect(t, role, field, R, all, change, disabled = false, blocked = () => false, tip = "") {
     const id = `s-${role}-${field}`, menu = this.menus[id], open = !disabled && this.openSelect === id;
-    const selected = Math.max(0, choices.findIndex(a => a.value === (R[field] || "")));
-    const current = choices[selected], highlighted = choices.findIndex(a => a.value === menu.value);
-    const active = highlighted < 0 ? selected : highlighted;
+    const current = all.find(a => a.value === (R[field] || "")) || all[0], long = all.length > LONG_MENU;
+    let choices = all, more = 0;
+    if (long && open) {
+      const words = menu.search.value().toLowerCase().split(/\s+/).filter(Boolean);
+      // The default and the current choice come first, so they show without a search.
+      const found = [...new Set([all[0], current, ...all])].filter(a => words.every(word => `${a.label} ${a.tip}`.toLowerCase().includes(word)));
+      choices = found.slice(0, LONG_MENU);
+      more = found.length - choices.length;
+    }
+    const selected = choices.indexOf(current), highlighted = choices.findIndex(a => a.value === menu.value);
+    const active = highlighted < 0 ? Math.max(0, selected) : highlighted;
     const toggle = (show, cx) => {
       if (disabled) return;
       this.openSelect = show ? id : null;
       if (show) {
         menu.value = current.value;
-        menu.scroll.scroll_to_item(selected);
-        menu.list.focus();
+        menu.search.set_value("");
+        menu.scroll.scroll_to_item(long ? 0 : selected);
+        (long ? menu.search : menu.list).focus();
       } else menu.trigger.focus();
       cx.notify();
     };
-    const choose = (a, cx) => { if (!disabled && !blocked(a)) { change(a.value); toggle(false, cx); } };
+    const choose = (a, cx) => { if (a && !disabled && !blocked(a)) { change(a.value); toggle(false, cx); } };
+    menu.confirm = cx => choose(choices[active], cx);
     const restricted = blocked(current);
     const trigger = h_flex().id(`${id}-trigger`).track_focus(menu.trigger).tab_stop(!disabled)
       .w_full().min_w(0).h(buttonSize.height).px(buttonSize.padding).gap(buttonSize.gap).items_center().rounded(radius.action).border_1()
@@ -5529,25 +5591,26 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .when(!disabled, el => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); toggle(!open, cx); }))
       .tooltip(disabled || restricted ? tip : `${current.label} · ${current.tip}`)
-      .child(div().flex_1().min_w(0).truncate().child(restricted ? choices[0].label : current.label))
+      .child(div().flex_1().min_w(0).truncate().child(restricted ? all[0].label : current.label))
       .child(div().flex_none().text_color(t.dim).child("▾"));
     const popup = Popup.new(`${id}-popup`, trigger).w_full().min_w(0).anchor("bottom_left");
     if (open) {
       const rowHeight = 50;
       const list = menuList(`${id}-list`, Math.min(choices.length, 4), rowHeight)
-        .w_full().role("list_box").track_focus(menu.list).track_scroll(menu.scroll)
-        .on_key_down((e, cx) => {
-          if (e.key !== "up" && e.key !== "down") return;
-          cx.stop_propagation();
-          const step = e.key === "up" ? -1 : 1;
-          let index = active;
-          // The engine default is always selectable.
-          do { index = (index + step + choices.length) % choices.length; }
-          while (index !== active && blocked(choices[index]));
-          menu.value = choices[index].value;
-          menu.scroll.scroll_to_item(index);
-          cx.notify();
-        });
+        .w_full().role("list_box").track_focus(menu.list).track_scroll(menu.scroll);
+      const keys = (e, cx) => {
+        if ((e.key !== "up" && e.key !== "down") || !choices.length) return;
+        cx.stop_propagation();
+        const step = e.key === "up" ? -1 : 1;
+        let index = active;
+        // The engine default is always selectable.
+        do { index = (index + step + choices.length) % choices.length; }
+        while (index !== active && blocked(choices[index]));
+        menu.value = choices[index].value;
+        menu.scroll.scroll_to_item(index);
+        cx.notify();
+      };
+      if (!long) list.on_key_down(keys);
       choices.forEach((a, i) => list.child(v_flex().id(`${id}-${i}`).role("list_box_option").aria_selected(i === selected)
         .flex_none().h(rowHeight).px(8).justify_center().rounded(5).disabled(blocked(a)).tooltip(blocked(a) ? tip : `${a.label} · ${a.tip}`)
         .when(i === active, (el) => el.aria_active_descendant().bg(t.selected))
@@ -5560,11 +5623,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       popup.content(v_flex().w(Math.min(340, width - 32)).p(8).rounded(radius.panel).shadow_md()
         .bg(t.popover ?? t.background).border_1().border_color(t.border)
         .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-        .on_mouse_down_out((_e, cx) => toggle(false, cx)).child(list));
+        .on_mouse_down_out((_e, cx) => toggle(false, cx))
+        .when(long, el => el.gap(4).on_key_down(keys).child(h_flex().h(32).px(8).flex_none().rounded(radius.action).border_1().border_color(t.input).bg(t.tile)
+          .child(Input.new(menu.search).h_full().w_full().text_size(13).text_color(t.text))))
+        .when(choices.length > 0, el => el.child(list))
+        .when(more > 0 || !choices.length, el => el.child(div().px(8).text_size(12).text_color(t.dim)
+          .child(choices.length ? `${more} more. Type to narrow the list.` : "Nothing matches."))));
     }
     const select = Select.new(id).accessibility_label(`${role} ${field}`).disabled(disabled).open(open)
       .track_focus(menu.trigger).content_focus_handle(menu.list)
-      .on_open_change(toggle).on_confirm((_e, cx) => choose(choices[active], cx)).child(popup);
+      .on_open_change(toggle).on_confirm((_e, cx) => menu.confirm(cx)).child(popup);
     return v_flex().id(`${id}-field`).w_full().min_w(0).max_w(360).gap(4).child(select)
       .when(restricted, el => el.child(div().text_size(11.5).text_color(t.dim).tooltip(`${current.tip} · ${tip}`)
         .child(`Saved account ${current.label} needs Multiple account devs. Using the default.`)));
@@ -5662,6 +5730,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   agentIcon(t, { key, name }, size) {
     const agent = programs.get(key);
+    if (isAcp(key)) return engineIcon(t, key, size);
     if (agent?.icon) return (agent.tint ? svg(agent.icon).text_color(t.foreground) : image(agent.icon)).size(size).flex_none();
     return h_flex().flex_none().size(size).items_center().justify_center().rounded(4).bg(t.selected)
       .text_color(this.engineTint(t, key)).font_semibold().child(name.slice(0, 1).toUpperCase());
@@ -5674,7 +5743,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         else if (dev.engine !== key) dev.engines = dev.engines.filter(k => k !== key);
       }, locked, compact);
   }
-  supportPill(t, key) {
+  supportPill(t, key, acp) {
+    if (isAcp(key)) {
+      const [label, color] = { held: ["Update to review", t.attention], failed: ["Update failed", t.danger], sign_in: ["Sign-in needed", t.attention],
+        missing: ["Cannot run", t.danger], new: ["Not checked", t.doing] }[acp?.state] || [];
+      return this.pill(t, label || "ACP", color || t.dim, acp?.problem || "Runs over the Agent Client Protocol, in Director’s own terminal view");
+    }
     return fullEngine(key)
       ? this.pill(t, "Full support", t.dim, key === "agy" ? "Model, effort, permissions, session status and usage (one account)"
         : "Model, effort, account, session status and usage")
@@ -5698,16 +5772,18 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .child(this.allowAgent(t, dev, row, true))
         .child(pressable(t, this, h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height), `s-dev-agent-${key}`,
         (_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); }, `Settings for ${name}`, 4)
-          .hover(s => s.bg(t.hover)).tooltip(`${name} (${key})`)
+          .hover(s => s.bg(t.hover)).tooltip(isAcp(key) ? `${name} · ACP` : `${name} (${key})`)
           .child(this.agentIcon(t, row, 16))
           .child(v_flex().flex_1().min_w(0).py(3).gap(2)
             .child(div().truncate().when(selected, el => el.font_semibold().text_color(t.accent)).child(name))
-            .when(!fullEngine(key), el => el.child(this.supportPill(t, key))))
+            .when(!fullEngine(key) && row.acp?.state !== "ready", el => el.child(h_flex().child(this.supportPill(t, key, row.acp)))))
           .when(dev.engine === key, el => el.child(badge(t, "Default", t.action)))));
     }
-    return v_flex().p(4).rounded(radius.card).bg(t.panel).border_1().border_color(t.stroke)
+    return v_flex().p(4).gap(4).rounded(radius.card).bg(t.panel).border_1().border_color(t.stroke)
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-      .when(!stacked, el => el.w(216).flex_none()).child(list);
+      .when(!stacked, el => el.w(216).flex_none()).child(list)
+      .child(button(t, this, "s-dev-add", "Add agent", (_e, cx) => { this.openSelect = null; this.agentsPart.open(cx); }, "ghost", directorIcon(t, "plus", t.action))
+        .text_color(t.action).tooltip("Add an agent that speaks the Agent Client Protocol"));
   }
   agentDetail(t, dev, row, stacked, modeLine, line, fullSettings) {
     const { key, name, installed, yolo_flags } = row, agent = dev.agents[key];
@@ -5721,12 +5797,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .child(this.agentIcon(t, row, 20))
         .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(name).child(name))
         .child(this.supportPill(t, key).flex_none())
-        .child(div().text_size(11.5).text_color(t.dim).child(installed ? "installed" : "not installed")))
+        .when(!isAcp(key), el => el.child(div().text_size(11.5).text_color(t.dim).child(installed ? "installed" : "not installed"))))
       .child(h_flex().gap(12).items_center().flex_wrap()
         .child(this.allowAgent(t, dev, row, false))
         .child(dev.engine === key ? badge(t, "Default", t.action).tooltip("The default is always allowed.")
           : this.actionButton(t, `s-dev-default-${key}`, "Use by default",
             installed ? `Allow ${name} and use it by default` : "Not installed", makeDefault)));
+    if (isAcp(key)) return fullSettings(detail.child(this.agentsPart.status(t, key, name, row.acp))
+      .when(installed && !dev.engines.includes(key), el => el.child(div().text_size(12).text_color(t.muted).whitespace_normal()
+        .child("Tick Allowed, then Save, so the devs of this project can use it."))), "dev", agent, key)
+      .child(this.agentsPart.about(t, key, name, row.acp, line, dev.engine === key));
     if (key === "agy") return fullSettings(detail, "dev", agent, key);
     if (fullEngine(key)) return fullSettings(detail, "dev", agent, key).child(this.multiAccountSettings(t, dev));
     const hint = yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}` : `${BASIC_MODES.yolo} has no effect here until you add the agent's flag in Command.`;
@@ -5839,6 +5919,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(directorMark(t))
       .child(h_flex().role("tab_list").flex_none().gap(4)
         .child(navTab(t, this, "s-settings", "Settings", !this.showChangelog, (_e, cx) => {
+          if (!this.showChangelog && !this.agentsPart?.busy && this.agentsPart?.view) this.agentsPart.view = null;
           this.showChangelog = false;
           cx.notify();
         }).tooltip("Lead and dev settings"))
@@ -5851,6 +5932,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(div().flex_1().min_w(0).truncate().text_color(t.secondary).tooltip(this.folder()).child(`· ${base(this.folder())}`))
       .child(iconButton(t, this, "s-close", directorIcon(t, "close"), "Close without saving", () => closeOverlay(P.overlay))));
     if (this.showChangelog) return this.renderChangelog(t, root);
+    if (this.agentsPart?.view) return root.child(this.agentsPart.render(t, cx));
     if (!this.ready) return root.child(div().p(16).text_color(t.dim).child("Loading…"));
     const loadError = text => div().text_color(t.ansi1).child(text.replace(/^Lead paused\. /, ""));
     const retry = () => h_flex().child(this.actionButton(t, "s-retry", this.retrying ? "Retrying…" : "Retry", "Try again",
@@ -5894,7 +5976,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const terms = this.termsFor(engine), agy = engine === "agy";
       const account = role === "dev" ? this.teamAccount(engine, D) : this.leadAccountDir(R);
       const defaults = accountDefaults(this, cx, engine, account);
-      const catalog = this.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
+      const acp = isAcp(engine);
+      const catalog = acp ? acpCatalog(engine) : this.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
       const pinned = (this.config.models?.[engine] || []).filter(validText);
       // Keep the saved version available if the user tries another model before saving.
       const savedId = role === "dev" ? this.draftBase?.dev.agents[engine]?.model
@@ -5902,6 +5985,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const picker = modelPicker(engine, R, catalog, defaults, pinned, savedId);
       const { selected, levels, level, fallback, chooseEffort } = picker;
       const reset = selected?.variants && !selected.bare ? "Use the default Antigravity model and effort" : "Use the engine default";
+      if (acp) {
+        // Only what the agent offers, plus a saved choice it has dropped since, so it can be cleared.
+        const lost = [R.model && !picker.rows.has(R.model) && R.model, R.effort && !levels.includes(R.effort) && R.effort].filter(Boolean);
+        const models = catalog.models.length > 0 || R.model, efforts = levels.length > 0 || R.effort;
+        return panel.when(models, el => el.child(line("Model", [this.modelSelect(t, role, picker, defaults, pinned)])))
+          .when(efforts, el => el.child(line(terms.effort, [effortSlider(t, this, role, terms.effort, levels, level, defaultChoice(fallback), chooseEffort, "Use the agent’s own default")])))
+          .when(lost.length, el => el.child(note(`Not offered by this agent now: ${lost.join(", ")}. Devs use its default instead.`).text_color(t.attention)))
+          .when(!models && !efforts, el => el.child(note(acpAgents.get(engine)?.options?.checked_at ? "This agent offers no choice of model or effort."
+            : "Its models and efforts show here after the first check.")))
+          .child(modeLine(role, R, engine, terms.mode, selected));
+      }
       panel
         .child(line("Model", [this.modelSelect(t, role, picker, defaults, pinned)]))
         .child(note(modelNote(engine, catalog, selected)))

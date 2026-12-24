@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as accent from "../mods/director/accent.js";
 import * as tokens from "../mods/director/director.js";
+import { ago } from "../mods/director/terms.js";
 
 function load(name, result, imports) {
   const source = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8")
@@ -45,12 +46,12 @@ export function viewScope() {
   };
 }
 
-// host: what team.js takes from Herdr and gpui-base beyond the plain elements. Without it, no project has a team.
+// host: what team.js and agents.js take from Herdr and gpui-base beyond the plain elements. Without it, no project has a team.
 export function directorHost(element, shared = () => null, viewport = { height: 800, zoom: 1 }, host = {}) {
   const directorTheme = load("theme", "directorTheme", {
     ...tokens, ...accent, shared, fonts: () => ["Helvetica Neue", "Menlo"], settings: () => ({}), theme: () => ({}),
   });
-  const components = load("components", "({ initControls, releaseControls, syncControls, pressable, hover, focusRing, transition, menuList, button, smallButton, navTab, paneBanner, paneIcon, panelHeader, data, badge, iconButton, activitySignal, statusPill, engineIcon, agentTile, effortSlider, progressBar, statusPillColor, countPill, card, emptyState, chip, directorIcon, directorMark, directorMarkPath, popoverTrigger, sectionLabel, toggle, toast, avatar, avatarColor, avatarColors, avatarFile, avatarIds, initials, titleLines })",
+  const components = load("components", "({ initControls, releaseControls, syncControls, pressable, hover, focusRing, transition, menuList, button, smallButton, navTab, paneBanner, paneIcon, panelHeader, data, badge, iconButton, activitySignal, statusPill, engineIcon, agentTile, effortSlider, progressBar, statusPillColor, countPill, card, emptyState, chip, directorIcon, directorMark, directorMarkPath, popoverTrigger, sectionLabel, toggle, toast, avatar, avatarColor, avatarColors, avatarFile, avatarIds, initials, titleLines, acpAgents, acpName, isAcp, programIcons })",
     { ...tokens, window: { viewport_size: () => viewport }, settings: () => ({ zoom: viewport.zoom }),
       Switch: { new: element }, div: element, h_flex: element, v_flex: element, image: element, svg: element });
   const team = load("team", "({ TeamPart, readTeam, teamOf, teammate, teamPath, parseTeam, memberArgs, memberFields, memberError, avatarArg, freeName, doing, ROLES, READY_TEAMS })", {
@@ -58,5 +59,10 @@ export function directorHost(element, shared = () => null, viewport = { height: 
     ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),
     InputState: {}, TextareaState: {}, pickFiles: async () => null, exec: async () => ({ code: 1 }), readTextFile: async () => null,
     appHome: () => "/app", ...host });
-  return { ...tokens, ...accent, ...components, ...team, directorTheme, svg: element };
+  const agents = load("agents", "({ AgentsPart, acpCatalog, acpDefaults, addRows, agentsCommand, splitCommand })", {
+    ...tokens, ...components, ago, div: element, h_flex: element, v_flex: element, v_virtual_list: (id, count, sizes, key, render) =>
+      element().id(id).children(render({ start: 0, end: count })), Scrollbar: { vertical: () => element() }, Input: { new: element },
+    VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) }, InputState: { new: () => ({ on() {}, value: () => "", blur() {}, release() {} }) },
+    settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
+  return { ...tokens, ...accent, ...components, ...team, ...agents, directorTheme, svg: element };
 }
