@@ -470,7 +470,10 @@ use the same installed `migration/runtime.py`. Each migrated root has a binding 
 generation and a separate journal in the common Git directory or non-Git root. The home lock
 precedes the project directory lock. An exclusive installer or active maintenance blocks first
 use immediately. The installer reloads the mod before releasing the lock, so an open pane retries
-that one refusal every two seconds for up to five minutes, until it closes or its folder changes.
+that refusal, or a project lock held by another command, every two seconds for up to five minutes,
+until it closes or its folder changes. After any other failure it shows the reason and checks again
+every ten seconds. The bar also follows the lead at once when it returns to another project. Delivery,
+restart and layout stay off until a check passes.
 Commands wait up to three seconds for the project lock and recheck the binding and metadata after
 acquisition. A busy root is deferred independently.
 

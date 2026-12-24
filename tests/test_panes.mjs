@@ -5170,6 +5170,38 @@ test("Settings picker follows presets and hex, accepts keyboard adjustments and 
 });
 
 // install.sh reloads the mod while it still holds the home lock, so the first project check can lose that race.
+// A finished cockpit (lead, feed, both headers, Inspector hidden): no layout build is pending.
+async function settledTab(h, { sid = "s", tab = "tab", suffix = "", folder = "/project" } = {}) {
+  const lead = h.add("lead" + suffix), feed = h.add("feed" + suffix, { key: "bash", shell: false });
+  lead.pane.tab = feed.pane.tab = tab;
+  lead.term.turn = 1;
+  feed.term.status = null;
+  for (const [slot, name] of [["lead", "Tech lead"], ["feed", "Dev team"]])
+    h.panes.push({ pane: `head-${slot}${suffix}`, tab, mod: "director", name });
+  Object.assign(h.storage, { "director.layout": "director-8", "director.files": JSON.stringify({ [folder]: false, "/b": false }),
+    "director.panes": JSON.stringify({ lead: { marker: "lead" + suffix, tab }, feed: { marker: "feed" + suffix, tab } }) });
+  const view = h.init({ space: sid, folder });
+  await h.drain();
+  assert.ok(view.leadOf(view.inTab()) && view.feedOf(view.inTab()));
+  return { view, lead, feed };
+}
+
+// Every live timer fires at its own period in virtual time. Like Herdr, a timer that throws stops.
+async function elapse(h, ms, each) {
+  const end = h.now + ms;
+  for (;;) {
+    for (const t of h.timers) t.next ??= h.now + t.ms;
+    const due = h.timers.filter((t) => !t.done).sort((a, b) => a.next - b.next)[0];
+    if (!due || due.next > end) break;
+    h.now = Math.max(h.now, due.next);
+    try { due.fn(h.cx); } catch { due.done = true; }
+    due.next = h.now + due.ms;
+    await h.drain();
+    each?.();
+  }
+  h.now = Math.max(h.now, end);
+}
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();
@@ -5225,6 +5257,70 @@ test("a retry that fails to run replaces the waiting message with its error", as
   await h.drain();
   assert.equal(view.unavailable, "timed out");
   assert.ok(!view.waiting);
+});
+
+const lockBusy = "Director: project unavailable. Timed out waiting for the project lock at /project. Retry after the other command or migration finishes.";
+
+test("a project lock held by another command is waited out like an installation", async () => {
+  const h = gated((n) => n < 3 ? { code: 1, stderr: lockBusy } : verified);
+  const waiting = [];
+  let view;
+  h.cx.sleep = async (ms) => { h.now += ms; waiting.push(view.waiting); };
+  view = h.init(space);
+  await h.drain();
+  assert.equal(h.gates, 3);
+  assert.deepEqual(waiting, Array(2).fill("Director: waiting for another command on this project to finish…"));
+  assert.ok(view.ready && !view.unavailable && !view.projectBlocked);
+});
+
+test("a failed project switch recovers when the check passes again or the lead goes back", async () => {
+  const bad = new Set(["/b"]);
+  const h = gated((n, folder) => bad.has(folder) ? { code: 1, stderr: "Director: project unavailable. Missing original project: /b" }
+    : { code: 0, stdout: JSON.stringify({ root: folder, git: true }) });
+  const { view, lead } = await settledTab(h);
+  const head = h.init({ ...space, part: "head", slot: "lead" });
+  h.props = space;
+  await h.drain();
+  const blocked = () => [view, head].map((v) => Boolean(v.unavailable));
+  lead.term.labels = { "director.project": "/b" };
+  await elapse(h, 1500);
+  assert.deepEqual(blocked(), [true, true]);
+  assert.equal(view.ready, false); // no delivery, restart or layout on an unverified project
+  const checks = h.gates;
+  await elapse(h, 9000);
+  assert.ok(h.gates - checks <= 2, "one slow retry per view, not one per tick");
+  bad.clear();
+  await elapse(h, 11000);
+  assert.deepEqual(blocked(), [false, false]);
+  assert.deepEqual([view.ready, view.project, head.project], [true, "/b", "/b"]);
+  bad.add("/project").add("/c");
+  lead.term.labels = { "director.project": "/c" };
+  await elapse(h, 1500);
+  assert.deepEqual(blocked(), [true, true]);
+  // Back on a good project: followed at once, without waiting for the slow retry.
+  lead.term.labels = { "director.project": "/b" };
+  await elapse(h, 1500);
+  assert.deepEqual(blocked(), [false, false]);
+  assert.deepEqual([view.ready, view.project, view.folder()], [true, "/b", "/b"]);
+});
+
+test("a first check that fails opens the project on a later retry, and never after Exit or close", async () => {
+  let ok = false;
+  const h = gated(() => ok ? verified : { code: 1, stderr: "Director: project unavailable. Changed lock: /project" });
+  const view = h.init(space), settings = h.init({ ...space, part: "settings" });
+  h.props = space;
+  await h.drain();
+  assert.ok(!view.ready && view.unavailable && !settings.ready && settings.unavailable);
+  ok = true;
+  await elapse(h, 11000);
+  assert.ok(view.ready && !view.unavailable && view.spaceRoot === "/main");
+  assert.ok(settings.ready && !settings.unavailable && settings.draft);
+  const g = gated(() => ({ code: 1, stderr: "Director: project unavailable. Changed lock: /project" }));
+  const gone = g.init(space);
+  await g.drain();
+  await gone.close(g.cx);
+  await elapse(g, 30000);
+  assert.equal(g.gates, 1);
 });
 
 test("waiting stops when the pane closes, and follows a project change", async () => {

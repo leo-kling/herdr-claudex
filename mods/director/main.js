@@ -211,7 +211,9 @@ const pendingProjects = new Map();
 // runtime.py's answer while an installer holds the home lock: install.sh reloads this mod before releasing it.
 // An interrupted upgrade ("... Resume it before opening projects.") does not clear by itself.
 const PROJECT_BUSY = /Director installation or maintenance in progress|Director maintenance in progress$/;
-const PROJECT_RETRY_MS = 2000, PROJECT_WAIT_MS = 300000;
+// Any other command can hold one project's lock for longer than runtime.py waits.
+const PROJECT_LOCKED = /Timed out waiting for the project lock/;
+const PROJECT_RETRY_MS = 2000, PROJECT_WAIT_MS = 300000, PROJECT_RECHECK_MS = 10000;
 
 async function refreshInstall() {
   let manifest, info;
@@ -786,8 +788,10 @@ export default class Director extends View {
       return;
     }
     if (checking()) return;
-    cx.spawn(async (cx) => {
+    cx.spawn(this.openProject = async (cx) => {
+      const opening = this.opening = {};
       await this.loadSettings(cx);
+      if (opening !== this.opening) return; // the lead moved on during the check
       if (this.projectBlocked) { cx.notify(); return; }
       if (this.part === "main" || this.part === "settings") this.refreshIssues(cx, true);
       if (this.part === "away") await this.loadAway();
@@ -795,15 +799,16 @@ export default class Director extends View {
         await refreshingAgents;
         if (!this.settingsError) await this.loadEngines(cx);
       }
-      if (this.part === "main") {
+      if (this.part === "main" && !this.opened) {
+        this.opened = true;
         this.spaceRoot = this.project;
         this.activityRevision = await activityRevision().catch(() => null);
         try {
           const saved = JSON.parse(await readTextFile(this.sessionPath()));
           if (saved?.reopen === true && saved.folder === this.folder()) this.afterExit = saved;
         } catch {}
-        await this.loadPrompts();
       }
+      if (this.part === "main") await this.loadPrompts();
       this.ready = true;
       if (this.part === "main") this.followProject(cx);
       cx.notify();
@@ -812,6 +817,7 @@ export default class Director extends View {
     if (this.part !== "main") {
       let folder = this.folder();
       cx.timer.every(500, cx => {
+        this.retryProject(cx);
         if (!this.ready || this.closed || (this.part === "settings" && !this.draft)) return;
         const rev = shared("director.settings.rev") || 0;
         const retry = this.reloadError && !this.loadingSettings && Date.now() >= this.reloadAt;
@@ -885,6 +891,8 @@ export default class Director extends View {
     });
     // Saved settings and "Save and restart lead" requests: two shared reads, checked often so Save acts at once.
     cx.timer.every(200, (cx) => {
+      if (this.projectBlocked && this.opened && this.followProject(cx)) return;
+      this.retryProject(cx);
       if (!this.ready || (this.building && this.onScreen())) return;
       // Project and watcher settings can change while the tab is hidden.
       if (this.followProject(cx)) return;
@@ -1151,8 +1159,9 @@ export default class Director extends View {
           exec("python3", ["-B", settingsDir() + "/migration/runtime.py", appHome(), folder],
             { timeout: 120000 }).finally(() => pendingProjects.delete(folder)));
         result = await pendingProjects.get(folder);
-        if (!cx || result.code === 0 || !PROJECT_BUSY.test(result.stderr?.trim()) || !wanted() || Date.now() >= until) break;
-        this.waiting = "Director: waiting for installation or maintenance to finish…";
+        const locked = PROJECT_LOCKED.test(result.stderr);
+        if (!cx || result.code === 0 || !(locked || PROJECT_BUSY.test(result.stderr?.trim())) || !wanted() || Date.now() >= until) break;
+        this.waiting = `Director: waiting for ${locked ? "another command on this project" : "installation or maintenance"} to finish…`;
         cx.notify();
         await cx.sleep(PROJECT_RETRY_MS);
         if (!wanted()) break;
@@ -1176,6 +1185,7 @@ export default class Director extends View {
       if (this.closed || folder === this.folder()) {
         this.projectBlocked = true;
         this.unavailable = error.message;
+        this.retryProjectAt = Date.now() + PROJECT_RECHECK_MS;
       }
       throw error;
     }
@@ -1194,8 +1204,17 @@ export default class Director extends View {
     this.projectFolder = folder;
     return this.project;
   }
+  // A failed check must not outlive its cause. Nothing else runs on the project until it passes.
+  retryProject(cx) {
+    if (!this.projectBlocked || this.closed || this.loadingSettings || Date.now() < this.retryProjectAt) return;
+    this.retryProjectAt = Date.now() + PROJECT_RECHECK_MS;
+    cx.spawn(this.openProject);
+  }
   async readSettings(root, cx) {
-    root ??= await this.projectRoot(cx);
+    if (root == null) {
+      root = await this.projectRoot(cx);
+      if (this.projectBlocked) this.projectBlocked = this.unavailable = null;
+    }
     const read = async (name) => {
       try {
         const text = await readTextFile(`${settingsDir()}/${name}`);
@@ -1885,14 +1904,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.filesSeen = this.pick = this.ticketIdleSince = null;
     this.ready = false;
     redraw();
-    cx.spawn(async (cx) => {
-      await this.loadSettings(cx);
-      if (this.projectBlocked) { cx.notify(); return; }
-      this.refreshIssues(cx, true);
-      await this.loadPrompts();
-      this.ready = true;
-      cx.notify();
-    });
+    cx.spawn(this.openProject);
     return true;
   }
   syncFiles(cx) {
