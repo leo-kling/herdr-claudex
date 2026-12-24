@@ -1905,13 +1905,14 @@ def teammate_from(member: dict | None, wanted: str) -> Teammate:
     return Teammate(member["id"], member["name"], agents, True)
 
 
-def assign_rule(root: str) -> str:
+def assign_rule(root: str, slug: str) -> str:
     """Who takes the tickets: team, lead or both. A project without teammates has no rule to apply."""
     try:
         team = ticket_api().read_team(SETTINGS_DIR, root)
     except (OSError, ValueError) as exc:
-        log.warning("Cannot read the team, so its rule for tickets is not applied: %s", exc)
-        return "both"
+        if is_running(root, slug):
+            return "both"
+        raise ValueError(f"Cannot read the team, so who takes the tickets is unknown and no new dev starts: {exc}") from exc
     return ticket_api().assign_of(team) if team and team["members"] else "both"
 
 
@@ -1924,7 +1925,7 @@ def is_running(root: str, slug: str) -> bool:
 
 def pick_teammate(root: str, slug: str, wanted: str) -> Teammate:
     """--as, else the open dev ticket's teammate, within the project's rule. The rule never touches a running dev."""
-    rule = assign_rule(root)
+    rule = assign_rule(root, slug)
     named = [] if wanted else ticket_members(root, slug)
     if rule == "lead" and (named or wanted not in ("", "none")) and not is_running(root, slug):
         if wanted:

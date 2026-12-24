@@ -297,7 +297,7 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
   - `team` (**Team only**): every new dev is a teammate. A launch without one exits 2 and says so.
   - `lead` (**Lead decides**): the lead picks agents itself, as without a team. `--as` exits 2, a ticket's `member` is ignored with a warning.
   - `both` (**Team and lead**, the default): a fitting teammate first, else a dev without a name.
-  It never touches a running dev, and does not apply while the team has no member.
+  It never touches a running dev, and does not apply while the team has no member. While the team file cannot be read, no new dev starts (exit 1).
 - `avatar` is null (initials), a preset (`id` from the shipped set and a `#RRGGBB` color) or an image. An image is copied to
   `team/images/<sha256>.<png|jpg|webp>`: PNG, JPEG or WebP recognised by content, at most 5 MB, never SVG, never a link.
   Remove a copy once no team uses it. The Team page cuts a chosen photo to a square in `data/director/team-drafts/` (0700) first,

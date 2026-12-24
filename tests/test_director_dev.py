@@ -3877,15 +3877,15 @@ def test_role_is_never_written_through_a_link(crew, tmp_path, monkeypatch):
     assert not list(outside.iterdir()) and not hc.sent("send")
 
 
-def test_unreadable_team_only_matters_when_asked_for(crew, caplog):
+def test_an_unreadable_team_prevents_a_new_dev(crew, caplog):
     crew.team(MIA)
     cd.ticket_api().team_path(cd.SETTINGS_DIR, str(crew.root)).write_text("{")
     crew.tickets({"member": "mia"})
-    hc = crew.hc([None, ("idle", 0)])
-    crew.start("--as", "mia", code=1)
-    assert not hc.sent("run")
-    crew.start()
-    assert "ignored" in caplog.text and "director.member" not in _launched(hc)[0]
+    hc = crew.hc([None])
+    for args in (["--as", "mia"], ["--as", "none"], []):
+        caplog.clear()
+        crew.start(*args, code=1)
+        assert "no new dev starts" in caplog.text and not hc.sent("run")
 
 
 def test_ls_names_the_teammate(crew, capsys):
