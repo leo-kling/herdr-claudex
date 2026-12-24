@@ -3382,3 +3382,32 @@ def test_an_unreadable_dev_still_prevents_a_launch(started, settings, monkeypatc
     with pytest.raises(RuntimeError, match="cannot check live dev numbers"):
         cd.start("next", settings.root)
     assert not hc.sent("run")
+
+
+@pytest.mark.parametrize("cmd, code", [("start", 1), ("run", 4)])
+def test_startup_exit_shows_the_last_screen(started, settings, tmp_path, monkeypatch, caplog, cmd, code):
+    hc = started([None, ("idle", 0)], screen="config error: unknown option")
+    launch = hc.launched
+
+    def die(argv):
+        launch(argv)
+        hc.live = False
+    monkeypatch.setattr(hc, "launched", die)
+    args = ["--file", _brief(tmp_path)] if cmd == "run" else []
+    assert cd.main([cmd, "x", "--cwd", settings.root, *args]) == code
+    assert "dr-x exited at startup" in caplog.text and "config error: unknown option" in caplog.text
+
+
+def test_startup_exit_names_an_engine_missing_here(started, settings, monkeypatch):
+    started([None, None])
+    monkeypatch.setattr(cd.shutil, "which", lambda *_args, **_kwargs: None)
+    with pytest.raises(cd.StartupGone, match="codex was not found.*Settings > Dev team"):
+        cd.start("x", settings.root)
+
+
+def test_feed_says_why_the_engine_cannot_start(tmp_path):
+    """The dev's terminal shows one line instead of a traceback."""
+    done = subprocess.run([sys.executable, str(_PATH), "_feed", "codex", str(tmp_path / "nope")],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 127
+    assert done.stderr.startswith("director-dev: cannot start nope: ") and "Traceback" not in done.stderr

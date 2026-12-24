@@ -1464,7 +1464,12 @@ def feed_exec(engine: str, argv: list[str]) -> None:
         elif engine == "claude":
             # Give Ghostty a screen of blank scrollback to pull down if the pane grows.
             os.write(1, b"\033[999S")
-    os.execvp(argv[0], argv)
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        # The lead reads this line in the terminal of a dev that exited at startup.
+        print(f"director-dev: cannot start {Path(argv[0]).name}: {exc.strerror}", file=sys.stderr)
+        sys.exit(127)
 
 
 def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance: str = "", number: int = 1) -> list[str]:
@@ -1556,6 +1561,12 @@ class StartupBlocked(RuntimeError):
 
 class StartupGone(RuntimeError):
     """The dev exited before receiving the brief."""
+
+    def __init__(self, label: str, dev: DevTerminal, spec: DevSpec):
+        missing = "" if spec.installed else (f". {_program(spec.base) or spec.engine} was not found from here: "
+                                             "check its command (Settings > Dev team)")
+        last = screen(dev.address) if dev.address else ""
+        super().__init__(f"{label} exited at startup{missing}" + (f":\n{last}" if last else ""))
 
 
 def redacted(args: list[str]) -> list[str]:
@@ -2273,7 +2284,7 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
         hc(*args)
         info = dev.poll()
         if info is None:
-            raise StartupGone(f"{term_name(name)} exited at startup")
+            raise StartupGone(term_name(name), dev, spec)
         if dev.number != number:
             raise RuntimeError(f"{term_name(name)}: dev number mismatch after launch")
     handoff_tickets(dev, items, number)
@@ -2318,7 +2329,7 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
             log.info("%s (%s) ready in %s", term, spec.engine, cwd)
             return dev
         if info is None:
-            raise StartupGone(f"{term} exited at startup")
+            raise StartupGone(term, dev, spec)
         if spec.engine in ("claude", "agy") and st in {"starting", "blocked"}:
             text = screen(dev.address, 40)
             dialog = claude_dialog(text, cwd, root, info) if spec.engine == "claude" else agy_dialog(text, cwd, info)
