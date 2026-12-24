@@ -13,9 +13,14 @@ const clipped = (s, n = 140) => s.length > n ? s.slice(0, n - 1) + "…" : s;
 // Quote explicit lead evidence with attribution, never synthesize a project-wide verdict.
 function ticketUpdates(items) {
   const results = [], waits = [], decisions = new Map();
+  const closed = ticket => ticket.status === "done" || ticket.status === "canceled";
+  // Files can share its full Board snapshot. Match the ten closed tickets read without it.
+  const recent = new Set(items.filter(closed)
+    .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""))).slice(0, 10));
   for (const ticket of items) {
     const { id, title, status, ci, activity, waiting_on, paused_at } = ticket;
     for (const d of ticket.decisions || []) if (d.status === "open") decisions.set(d.id, d);
+    if (closed(ticket) && !recent.has(ticket)) continue;
     if (ci && ["failed", "passed", "pending", "not_followed"].includes(ci.state)) {
       results.push({ source: id + " · CI " + String(ci.revision || "").slice(0, 7), at: ci.checked_at || ci.started_at,
         text: "CI " + ci.state.replace("_", " "), tone: ci.state });
@@ -25,7 +30,7 @@ function ticketUpdates(items) {
         && /^(?:merged\b|pushed\b|nothing merged\b|waiting for (?:your |merge )?approval\b|integration[: ])/i.test(last.text)
         && !/secret|password|token|key|bearer|:\/\/|[\w-]{40}/i.test(last.text))
       results.push({ source: id + " · Lead comment", at: last.at, text: clipped(last.text) });
-    if (status === "done" || status === "canceled") continue;
+    if (closed(ticket)) continue;
     if (activity?.phase === "integrating")
       results.push({ source: id + " · Lead activity", at: activity.at, text: "Integrating · " + clipped(title) });
     const reason = paused_at ? "Paused" : waiting_on?.length ? "Waiting for " + waiting_on.join(", ")

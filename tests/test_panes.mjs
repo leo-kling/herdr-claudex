@@ -4678,6 +4678,30 @@ test("Brief attributes evidence and opens the linked decision without assuming a
   assert.deepEqual(h.keys, []);
 });
 
+test("Brief quotes results from the ten latest closed tickets, with every open ticket and decision", async () => {
+  const { view, render, select } = await briefHost();
+  await select("lead-brief");
+  const closed = Array.from({ length: 100 }, (_, i) => ({ id: "T-" + (i + 1), title: "Old", status: i % 2 ? "done" : "canceled",
+    updated_at: "2026-01-01T10:" + String(i % 60).padStart(2, "0") + ":0" + Math.floor(i / 60) + "Z",
+    ci: { state: "passed", revision: "abcdef123" }, comments: [{ by: "lead", text: "Merged locally." }] }));
+  const latest = [...closed].sort((a, b) => a.updated_at < b.updated_at ? 1 : -1).slice(0, 10);
+  const oldest = closed.find(t => t.id === "T-1");
+  oldest.decisions = [{ id: "D-1", question: "Keep the export?", status: "open", revision: 1,
+    linked_tickets: ["T-1"], recommended: "Yes", why: "Used daily", options: [] }];
+  const open = { id: "T-200", title: "CSV", status: "review", updated_at: "2025-01-01T10:00:00Z", ci: { state: "passed", revision: "abcdef123" } };
+  const rows = tickets => {
+    view.live.brief.tickets = tickets;
+    return render().filter(s => /^T-\d+ · (CI|Lead comment)/.test(s));
+  };
+  view.live.brief.files = {};
+  const all = rows([open, ...closed]);
+  assert.deepEqual(all.filter(s => s.startsWith("T-200 ")), ["T-200 · CI abcdef1"]);
+  assert.deepEqual(new Set(all.slice(1).map(s => s.split(" ")[0])), new Set(latest.map(t => t.id)));
+  assert.equal(all.length, 21);
+  assert.ok(render().includes("Keep the export?"));
+  assert.deepEqual(rows([open, ...closed.filter(t => latest.includes(t))]), all);
+});
+
 for (const submit of ["enter", "button"]) test("Brief " + submit + " queues verbatim, shares the idle guard and sends once", async () => {
   const { h, head, view, select, tick, term, render } = await briefHost();
   await select("lead-brief");

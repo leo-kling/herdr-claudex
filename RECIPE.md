@@ -209,6 +209,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    The header uses up to 52px for two lines when space permits.
    - Brief shows recent plain-text exchanges, the latest report’s check totals, Board decisions,
      CI, integration evidence, waits, live dev states and the handoff. Each update names its source.
+     Closed tickets contribute their results only while among the ten most recently updated.
      **Make decision** opens the Board’s answer form. Empty projects offer **Open terminal**.
      If the Board is editing another ticket, it keeps that edit, asks you to finish it first and drops the request.
      Keep the last sync and **Message your lead…** below the scrolling updates. In a short Brief
