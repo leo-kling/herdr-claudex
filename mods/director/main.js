@@ -38,7 +38,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
-import { agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, toggle } from "./components.js";
+import { agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, paneHeader, radius, validDevSlug } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
@@ -679,7 +679,7 @@ export default class Director extends View {
         away: ["close", "start", "stop", "resume", "new", "1h", "4h", "tomorrow", "custom"].map(key => "away-" + key),
         exit: ["exit-cancel", "exit-confirm"],
       };
-      if (ids[this.part]) initControls(this, cx, ids[this.part]);
+      initControls(this, cx, ids[this.part] || [], true);
     }
     this.config = {};
     this.stateFile = { projects: {} };
@@ -4018,7 +4018,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   btn(t, id, label, tip, action, color) {
     return this.buttonFrame(t, id, tip, Boolean(action), color)
-      .when(Boolean(action), el => el.on_click((_e, cx) => action(cx))).child(label);
+      .when(Boolean(action), el => pressable(t, this, el, id, (_e, cx) => action(cx))).child(label);
   }
   pill(t, label, color, tip) {
     return h_flex().min_w(40).px(6).h(18).items_center().rounded(5).text_size(11).border_1().border_color(color || t.border)
@@ -4108,7 +4108,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // All copies follow Herdr on each render, including already open overlays.
     const reduced = live.get(this.spaceId)?.reducedMotion ?? (this.config?.reduced_motion === true);
     const t = directorTheme(cx, reduced);
-    return this.renderPart(t, cx).font_family(t.type.ui);
+    const view = this.renderPart(t, cx).font_family(t.type.ui);
+    syncControls(this, cx);
+    return view;
   }
   renderPart(t, cx) {
     if (this.waiting || this.unavailable) return h_flex().size_full().px(12).items_center().bg(t.background)
@@ -4577,8 +4579,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(this.awayButton(t, compact))
       .when(Boolean(outdated), el => el.child(this.playbookMenu(t, width < 1280)))
       .child(h_flex().flex_1().min_w(notice ? 48 : 0).items_center().justify_end()
-        .when(Boolean(notice), el => el.child(div().id("director-notice").min_w(0).max_w(540).truncate()
-          .text_size(13).text_color(noticeColor).tooltip(notice).cursor_pointer().on_click((_e, cx) => {
+        .when(Boolean(notice), el => el.child(pressable(t, this, div().id("director-notice").min_w(0).max_w(540).truncate()
+          .rounded(4).border_1().border_color("#00000000")
+          .text_size(13).text_color(noticeColor).tooltip(notice), "director-notice", (_e, cx) => {
             if (updateNotice) { updates.notice = null; redraw(); }
             else { this.notice = null; cx.notify(); }
           }).child(label))))
@@ -4672,8 +4675,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const key = `director-review-${id}`;
     const selected = branch && this.reviewState()?.cards?.selectedBranch === branch;
     const root = card(t, selected).id(key).flex_none().gap(4).px(12).py(8);
-    if (branch) hover(t, root.cursor_pointer(), this, key, t.hover, 12)
-      .tooltip([`${id} · ${title}`, last, `Show ${branch} in Files`].filter(Boolean).join("\n")).on_click(() => this.pickReview(branch));
+    if (branch) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickReview(branch))
+      .accessibility_label(`${id} · ${title}`)
+      .tooltip([`${id} · ${title}`, last, `Show ${branch} in Files`].filter(Boolean).join("\n"));
     const engine = terminal?.engine || task?.engine;
     const caption = engine ? this.paneEngine(engine) : branch || dev || "Dev";
     root.child(bannerLine().child(agentTile(t, number, 32, { engine, caption, history }).when(last, el => el.tooltip(last)))
@@ -4770,14 +4774,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   teamBadge(t, a) {
     const active = this.teamFilter === a.key;
     const id = "director-filter-" + a.key;
-    return chip(t, this.engineName(a.key), active).id(id).h(20).py(0).px(6).flex().items_center()
-      .text_size(11).max_w(160).cursor_pointer().hover(s => s.bg(t.hover))
+    return pressable(t, this, chip(t, this.engineName(a.key), active).id(id), id,
+      (_event, cx) => { this.teamFilter = active ? null : a.key; cx.notify(); }).aria_selected(active).h(20).py(0).px(6).flex().items_center()
+      .text_size(11).max_w(160).hover(s => s.bg(t.hover))
       .child(engineIcon(t, a.key, 14))
       .when(!active && a.default, el => el.border_color(t.muted))
       .when(!a.installed, el => el.opacity(0.45))
       .when(a.count > 0, el => el.child(data(t, a.count, 11).pl(4)))
-      .tooltip(this.teamTip(a) + (active ? "\nShow all devs" : ""))
-      .on_click((_event, cx) => { this.teamFilter = active ? null : a.key; cx.notify(); });
+      .tooltip(this.teamTip(a) + (active ? "\nShow all devs" : ""));
   }
   teamHead(t, root, roles, devs, pub, cx) {
     const counts = devCounts(devs, awayLimit(roles?.dev.max_concurrent, live.get(this.spaceId)?.away));
@@ -4868,7 +4872,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .when(dense, el => el.py(4).gap(2).line_height("16px"));
     const age = devAge(dev);
     const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
-    if (!opened && !taken) hover(t, root.cursor_pointer(), this, key, t.hover, 12).on_click(() => this.pickDev(dev.address));
+    if (!opened && !taken) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickDev(dev.address))
+      .accessibility_label(`${numberedTitle(number, title)}. Show terminal`);
     if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
     let caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
     let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
@@ -5006,9 +5011,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return root.child(line).when(stacked, (el) => el.child(figures));
   }
   gear(t, slot) {
-    return h_flex().id(`director-gear-${slot}`).flex_none().size(buttonSize.small).items_center().justify_center().rounded(5).cursor_pointer().text_color(t.dim)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Settings")
-      .on_click(() => this.openSettings())
+    const id = `director-gear-${slot}`;
+    return pressable(t, this, h_flex().id(id).flex_none().size(buttonSize.small).items_center().justify_center().rounded(5)
+      .border_1().border_color("#00000000").text_color(t.dim), id, () => this.openSettings())
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Settings").accessibility_label("Settings")
       .child("⚙");
   }
 
@@ -5148,9 +5154,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   disclosure(t, id, label, open, toggle) {
-    return div().id(id).role("button").flex_none().py(3).rounded(4).text_size(12).text_color(t.dim)
-      .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => { toggle(!open); cx.notify(); }).child(`${label} ${open ? "▾" : "▸"}`);
+    return pressable(t, this, div().id(id).flex_none().py(2).rounded(4).border_1().border_color("#00000000")
+      .text_size(12).text_color(t.dim), id, (_e, cx) => { toggle(!open); cx.notify(); })
+      .hover(s => s.bg(t.hover).text_color(t.foreground)).child(`${label} ${open ? "▾" : "▸"}`);
   }
 
   multiAccountSettings(t, dev) {
@@ -5228,9 +5234,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       list.child(h_flex().flex_none().items_center().gap(8).px(8).rounded(radius.action)
         .when(selected, el => el.bg(t.selected)).when(!installed, el => el.opacity(0.6).text_color(t.dim))
         .child(this.allowAgent(t, dev, row, true))
-        .child(h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height)
-          .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(`${name} (${key})`)
-          .on_click((_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); })
+        .child(pressable(t, this, h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height)
+          .rounded(4).border_1().border_color("#00000000"), `s-dev-agent-${key}`,
+        (_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); })
+          .aria_selected(selected).hover(s => s.bg(t.hover)).tooltip(`${name} (${key})`)
           .child(this.agentIcon(t, row, 16))
           .child(v_flex().flex_1().min_w(0).py(3).gap(2)
             .child(div().truncate().when(selected, el => el.font_semibold().text_color(t.accent)).child(name))
@@ -5390,14 +5397,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const accentRow = this.accentRow(t);
     const D = this.draft, { dev, lead } = D, wide = this.sw >= 1040, stacked = (this.sw || 0) < 680;
     this.syncModelChoices(cx, D);
-    const choice = (id, label, on, click, tip, caution = false) => h_flex().id(id).role("button").aria_selected(on).flex_none().max_w_full().items_center()
-      .cursor_pointer().rounded(radius.action).hover(s => s.bg(t.hover)).tooltip(tip || label)
-      .on_click((_e, cx) => { click(); cx.notify(); })
-      .child(chip(t, label, on).max_w_full().truncate().px(buttonSize.smallPadding).py(0)
+    const choice = (id, label, on, click, tip, caution = false) =>
+      pressable(t, this, chip(t, label, on).id(id).max_w_full().truncate().px(buttonSize.smallPadding).py(0)
         .h(buttonSize.height).flex().items_center()
-        .bg(on ? t.action + "14" : t.panel).hover(s => s.bg(t.hover))
-        .when(caution,
-          el => el.text_color(t.attention)));
+        .bg(on ? t.action + "14" : t.panel).when(caution, el => el.text_color(t.attention)), id,
+      (_e, cx) => { click(); cx.notify(); })
+        .aria_selected(on).hover(s => s.bg(t.hover)).tooltip(tip || label);
     const line = (label, items) => h_flex().gap(8).items_start()
       .child(h_flex().w(84).h(buttonSize.height).flex_none().items_center().text_color(t.secondary).child(label))
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(items));

@@ -97,7 +97,9 @@ Import from `./components.js`. Each builder returns a GPUI element. Give interac
 a stable, unique ID and the owning view to track hover. Callbacks take `(event, cx)`.
 For keyboard activation, call `initControls(this, cx, ["ticket-save"])` once in the view's
 `init` with all its button and tab IDs, then `releaseControls(this)` in `close`. GPUI needs
-a stable focus handle for Enter and Space. Create handles outside render.
+a stable focus handle for Enter and Space. Create handles outside render. When the controls depend on
+data, such as one per dev, pass `true` as the fourth argument and call `syncControls(this, cx)` at the
+end of `render`. It gives a handle to each control drawn without one and releases those no longer drawn.
 
 ```js
 const save = button(t, this, "ticket-save", "Save", (_event, cx) => this.submit(cx), "primary");
@@ -112,12 +114,16 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   `navTab(t, view, id, label, active, click, count)` underlines the active destination.
   Its optional final argument accepts `{ icon, compact, waiting }` for icon-only tabs and highlighted counts.
   Use `directorIcon(t, name, color, size)` for the local masks in `brand/`.
+- Use `pressable(t, view, element, id, click)` to make any other element with an ID a button: a card, a
+  row or a chip. It adds the click, tab stop, focus ring, Enter and Space. Never call `on_click` alone:
+  a test fails when a Director view draws a control without a focus handle. Give the element a border,
+  transparent if needed, and an `accessibility_label` when its text is not enough.
 - Use `popoverTrigger(t, view, id, tip, toggle, icon, text)` inside a controlled Popover.
   The host handles pointer presses and dismissal. The trigger handles Enter and Space.
   Use `toggle(t, id, label, checked, change, disabled)` for native switches with a visible label.
 - Use `chip(t, text, selected)` for choices, `badge(t, text, color)` for metadata,
   `countPill(t, n)` for counts, `data(t, value, size)` for metrics, and `sectionLabel(t, text)`
-  for short headings. Attach interaction to the parent of a passive chip.
+  for short headings. A chip is passive until `pressable` makes it a choice.
 - Use `card(t, selected)` for a group and `panelHeader(t, title, { icon, subtitle, actions })`
   for its heading. Set `compact: true` for a single row in a terminal header.
   Use `emptyState(t, title, hint, action)` to offer a next step and

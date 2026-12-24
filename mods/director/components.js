@@ -30,16 +30,54 @@ export function transition(t, el, property, timing) {
 }
 
 // Create handles once in init, never during render. Do not steal focus from terminals.
-export function initControls(view, cx, ids) {
+// A view whose controls depend on its data passes dynamic and ends each render with syncControls.
+export function initControls(view, cx, ids, dynamic = false) {
   view.directorFocus = new Map(ids.map(id => [id, cx.focus_handle()]));
+  view.directorFixed = new Set(ids);
+  view.directorDrawn = dynamic ? new Set() : null;
 }
 export function releaseControls(view) {
   for (const handle of view.directorFocus.values()) handle.release();
   view.directorFocus.clear();
+  view.directorDrawn = null;
+}
+// Render cannot create a handle. Give one to each control just drawn without it, and release those no longer drawn.
+export function syncControls(view, cx) {
+  const drawn = view.directorDrawn, focus = view.directorFocus;
+  if (!drawn || !cx?.spawn) return;
+  view.directorDrawn = new Set();
+  const added = [...drawn].filter(id => !focus.has(id));
+  const gone = [...focus.keys()].filter(id => !drawn.has(id) && !view.directorFixed.has(id));
+  if (!added.length && !gone.length) return;
+  cx.spawn(async cx => {
+    if (!view.directorDrawn) return; // released meanwhile
+    for (const id of gone) {
+      focus.get(id)?.release();
+      focus.delete(id);
+    }
+    for (const id of added) if (!focus.has(id)) focus.set(id, cx.focus_handle());
+    if (added.length) cx.notify();
+  });
 }
 
 export function focusRing(t, el, color = t.action) {
   return el.tab_index(0).focus(s => s.border_2().border_color(color));
+}
+
+// Make any element with an id a button: click, tab stop, focus ring, Enter and Space. The focus handle comes from the
+// view (initControls, syncControls). Give the element a border, transparent if need be, or the ring shifts its content.
+export function pressable(t, view, el, id, click, { color, trigger = false } = {}) {
+  view?.directorDrawn?.add(id);
+  const handle = view?.directorFocus?.get(id);
+  if (handle) el.track_focus(handle);
+  // Popover owns pointer presses and dismissal. Only add keyboard activation to its trigger.
+  return focusRing(t, el, color).role("button").cursor_pointer()
+    .when(!trigger, el => el.on_click(click))
+    .on_key_down((e, cx) => {
+      if (e.keystroke !== "enter" && e.keystroke !== "space") return;
+      cx.stop_propagation();
+      if (!e.is_held) click(e, cx);
+    });
 }
 
 // Cross-fade a passive layer behind the children. The native hover style is the immediate fallback.
@@ -63,17 +101,8 @@ function control(t, view, id, click, variant, trigger = false) {
   if (primary) el.bg(t.primary);
   if (variant === "secondary") el.bg(t.tile);
   if (!click) return el.opacity(0.6);
-  const handle = view?.directorFocus?.get(id);
-  if (handle) el.track_focus(handle);
   hover(t, el, view, id, primary ? t.primaryHover : t.hover);
-  // Popover owns pointer presses and dismissal. Only add keyboard activation to its trigger.
-  return focusRing(t, el, primary ? t.ink : t.action).role("button").cursor_pointer()
-    .when(!trigger, el => el.on_click(click))
-    .on_key_down((e, cx) => {
-      if (e.keystroke !== "enter" && e.keystroke !== "space") return;
-      cx.stop_propagation();
-      if (!e.is_held) click(e, cx);
-    });
+  return pressable(t, view, el, id, click, { color: primary ? t.ink : t.action, trigger });
 }
 
 // A popup clamps its position, but the list must fit inside the window at the current zoom.
@@ -100,7 +129,7 @@ export function smallButton(t, view, id, text, click, variant, icon) {
   return button(t, view, id, text, click, variant, icon).h(buttonSize.small).px(buttonSize.smallPadding).text_size(12);
 }
 export function iconButton(t, view, id, icon, tip, click) {
-  return control(t, view, id, click, "ghost").w(buttonSize.height).tooltip(tip).child(icon);
+  return control(t, view, id, click, "ghost").w(buttonSize.height).tooltip(tip).accessibility_label(tip).child(icon);
 }
 export function navTab(t, view, id, text, active, click, count, { icon, compact, waiting } = {}) {
   return control(t, view, id, click, "ghost").px(compact ? buttonSize.smallPadding : buttonSize.padding).role("tab").aria_selected(active)

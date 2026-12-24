@@ -73,7 +73,10 @@ function host() {
   const labels = h.labels = [], clicks = h.clicks = {}, tips = h.tips = {};
   function element(id) {
     if (typeof id === "string" && id.endsWith(".svg")) (h.icons ??= []).push(id);
+    const own = {};
     const el = new Proxy({}, { get: (_, method) => (...args) => {
+      own[method] = args[0];
+      if (method === "on_click" || method === "on_key_down") (h.interactive ??= new Set()).add(own);
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
         "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover", "track_focus"].includes(method)) (controls[id] ??= {})[method] = args[0];
       if (["border_1", "flex_none", "flex_wrap", "truncate", "h_auto", "whitespace_normal"].includes(method)) (controls[id] ??= {})[method] = true;
@@ -107,6 +110,7 @@ function host() {
       type(text) { this.set_value(text); }, set_step() {}, focus() {}, blur() {}, release() { this.released = true; },
     }) },
     Input: { new(input) { h.input = input; return element(); } },
+    TextareaState: { new: () => ({ value: () => "", set_value() {}, release() {} }) }, Textarea: { new: () => element() },
     notify(n) { (h.notices ??= []).push(n); },
     closeOverlay() { h.closed = true; },
     knownAgents() { return h.agents?.() ?? Promise.reject(Error("offline")); },
@@ -2840,6 +2844,98 @@ test("Save merges once more when only another project was written meanwhile", as
   assert.equal(project.lead.integration, "push");
   assert.equal(project.extra, 2);
   assert.deepEqual(other, { tag: "work" });
+});
+
+test("every control a Director view draws has a focus handle, a tab stop and a name", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const { view } = await h.main();
+  h.terms.push({ address: "d1", name: "dr-one", created_ms: 1, state: "live", status: "working", labels: { "director.role": "dev",
+    "director.project": "/project", "director.task": "Task", "director.slug": "one", "director.engine": "codex", "director.number": "1" } });
+  // Deliberate exceptions. A Select handles Enter on its trigger, and the arrow keys on its list reach the rows.
+  // An effort slider takes the arrow keys itself, so its ticks are pointer targets.
+  const pointer = el => el.role === "list_box_option" || /^s-(lead|dev)-effort-\d+$/.test(el.id);
+  const composite = el => ["list_box", "slider"].includes(el.role) || /^s-(lead|dev)-[a-z]+-trigger$/.test(el.id);
+  const check = async (name, owner, draw) => {
+    const all = () => { h.interactive = new Set(); draw(); return [...h.interactive].filter(el => !pointer(el)); };
+    all();
+    await h.drain(); // handles are created right after the first draw, never during it
+    const drawn = all();
+    assert.ok(drawn.length, name + " draws controls");
+    for (const el of drawn) {
+      const where = `${name}: ${el.id}`;
+      assert.ok(el.track_focus, where + " has no focus handle");
+      if (composite(el)) continue;
+      assert.equal(el.track_focus, owner.directorFocus.get(el.id), where);
+      assert.ok(el.tab_index === 0 || el.tab_stop, where + " is not a tab stop");
+      assert.ok(el.on_key_down, where + " ignores Enter and Space");
+      assert.ok(el.role, where + " has no role");
+    }
+    return id => drawn.find(el => el.id === id);
+  };
+  view.notice = "Notice";
+  for (const width of [1440, 680]) {
+    view.barWidth = width;
+    const find = await check("bar " + width, view, () => view.render(h.cx));
+    assert.equal(find("director-files").accessibility_label, find("director-files").tooltip);
+  }
+  for (const menu of ["director-integrations", "director-lead-decisions-menu", "director-actions"]) {
+    view.openBarMenu = menu;
+    await check(menu, view, () => view.render(h.cx));
+  }
+  view.live.batch = { lead: "t-lead", status: {}, profiles: {} };
+  view.live.review = { cards: { root: "/project", reviews: [{ id: "T-2", title: "Two", branch: "director/two", ci: { state: "passed" } }],
+    tasks: [], progress: {} } };
+  for (const slot of ["lead", "feed"]) {
+    const props = { ...space, part: "head", slot }, head = h.init(props);
+    await h.drain();
+    h.props = props;
+    head.headW = 700;
+    const find = await check("head " + slot, head, () => head.render(h.cx));
+    assert.equal(find("director-gear-" + slot).accessibility_label, "Settings");
+    if (slot !== "feed") continue;
+    assert.match(find("director-dev-d1").accessibility_label, /Task/);
+    let stopped = 0;
+    const cx = { ...h.cx, stop_propagation() { stopped++; } };
+    find("director-dev-d1").on_key_down({ keystroke: "enter" }, cx);
+    assert.equal(h.shared["director.pick"].terminal, "d1");
+    assert.equal(stopped, 1);
+    find("director-dev-d1").on_key_down({ keystroke: "a" }, cx);
+    assert.equal(stopped, 1, "other keys go on to the host");
+    const handle = head.directorFocus.get("director-dev-d1");
+    let released = 0;
+    handle.release = () => { released++; };
+    h.terms.splice(h.terms.findIndex(term => term.address === "d1"), 1);
+    head.render(h.cx);
+    await h.drain();
+    assert.equal(released, 1, "a dev that left gives its handle back");
+    assert.ok(!head.directorFocus.has("director-dev-d1"));
+    head.render(h.cx);
+    await head.close(h.cx);
+    await h.drain();
+    assert.equal(head.directorFocus.size, 0, "a closed view creates no handle");
+  }
+  const popup = h.init({ ...space, part: "settings" });
+  h.props = { ...space, part: "settings" };
+  await h.drain();
+  Object.assign(popup, { sw: 1100, sh: 800, showMulti: true, showMissing: true });
+  for (const agent of popup.engines) {
+    popup.selectedAgent = agent.key;
+    await check("settings " + agent.key, popup, () => popup.render(h.cx));
+  }
+  popup.engines = popup.engines.map(row => row.key === "codex" ? row : { ...row, installed: false });
+  assert.ok((await check("settings, missing agent", popup, () => popup.render(h.cx)))("s-dev-missing"));
+  popup.openSelect = "s-lead-model";
+  await check("settings, open list", popup, () => popup.render(h.cx));
+  popup.showChangelog = true;
+  await check("changelog", popup, () => popup.render(h.cx));
+  for (const part of ["exit", "inbox"]) {
+    h.props = { ...space, part, slug: "one", label: "One", counts: {} };
+    const dialog = h.init(h.props);
+    await h.drain();
+    dialog.notes = [{ id: 1, state: "pending", text: "Note", at: 1 }];
+    await check(part, dialog, () => dialog.render(h.cx));
+  }
 });
 
 test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
