@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -66,10 +67,37 @@ def write_cache(path: Path, result: dict) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def ssh_command(source: str) -> str:
+    """The SSH command git itself would run here, made non-interactive when it takes OpenSSH options."""
+    command = os.environ.get("GIT_SSH_COMMAND")
+    if not command:
+        try:
+            command = git(source, "config", "--get", "core.sshCommand")
+        except ERRORS:
+            command = ""
+    command = command or shlex.quote(os.environ.get("GIT_SSH") or "ssh")
+    variant = os.environ.get("GIT_SSH_VARIANT")
+    if not variant:
+        try:
+            variant = git(source, "config", "--get", "ssh.variant")
+        except ERRORS:
+            variant = "auto"
+    if variant.lower() == "auto":
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = []
+        program = next((w for w in words if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", w)), "")
+        variant = "ssh" if os.path.basename(program) == "ssh" else ""
+    return command + " -o BatchMode=yes" if variant.lower() == "ssh" else command
+
+
 def git(source: str, *args: str) -> str:
     # No credential dialogs in Settings, and no second install via post-merge.
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="false", GCM_INTERACTIVE="never", GIT_OPTIONAL_LOCKS="0",
-               GIT_SSH_COMMAND="ssh -o BatchMode=yes", DIRECTOR_NO_AUTO_UPDATE="1")
+               DIRECTOR_NO_AUTO_UPDATE="1", SSH_ASKPASS="false", SSH_ASKPASS_REQUIRE="force")
+    if args[0] in ("ls-remote", "fetch"):
+        env["GIT_SSH_COMMAND"] = ssh_command(source)
     result = subprocess.run(["git", "-C", source, *args], env=env, stdin=subprocess.DEVNULL,
                             capture_output=True, encoding="utf-8", errors="replace", timeout=15)
     if result.returncode:

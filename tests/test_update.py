@@ -341,3 +341,44 @@ def test_link_defers_before_touching_checkout(clone, monkeypatch, busy):
         dev["status"]["state"] = "idle"
         monkeypatch.setenv("TEST_TERMS", json.dumps([lead, dev]))
         assert update("apply")["to"] == "1.0.10"
+
+
+@pytest.fixture
+def ssh(clone, tmp_path, monkeypatch):
+    """An SSH origin and three programs that record their arguments and environment, then fail."""
+    log = tmp_path / "ssh.log"
+    for name in ("ssh", "my ssh", "plink"):
+        (tmp_path / name).write_text(f'#!/bin/sh\necho "{name}|$SSH_ASKPASS_REQUIRE|$*" >> "{log}"\nexit 255\n')
+        (tmp_path / name).chmod(0o755)
+    for name in ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh")
+    git(clone.repo, "remote", "set-url", "origin", "ssh://git@example.invalid/x.git")
+
+    def calls():
+        assert update("check", "--max-age", "0")["error"].startswith("Could not read release tags")
+        lines = log.read_text().splitlines()
+        log.unlink()
+        return [line.split("|") for line in lines]
+    return calls
+
+
+def test_check_uses_the_ssh_command_git_would_use(clone, ssh, tmp_path, monkeypatch):
+    def used():
+        name, askpass, args = ssh()[-1]
+        assert askpass == "force"  # never a passphrase or host key dialog, whatever the program
+        return name, "BatchMode=yes" in args
+    assert used() == ("ssh", True)
+    monkeypatch.setenv("GIT_SSH", str(tmp_path / "my ssh"))
+    assert used()[0] == "my ssh"
+    git(clone.repo, "config", "core.sshCommand", f"'{tmp_path / 'ssh'}' -i key")
+    name, _, args = ssh()[-1]
+    assert name == "ssh" and args.startswith("-i key ") and "BatchMode=yes" in args
+    git(clone.repo, "config", "core.sshCommand", f"'{tmp_path / 'my ssh'}'")
+    assert used()[0] == "my ssh"
+    # A program without OpenSSH's options never receives one.
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(tmp_path / "plink"))
+    assert used() == ("plink", False)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(tmp_path / "ssh"))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "simple")
+    assert used() == ("ssh", False)
