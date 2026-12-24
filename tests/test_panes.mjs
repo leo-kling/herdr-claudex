@@ -161,7 +161,7 @@ function host() {
     },
     async readTextFile(path) { reads.push(path); return h.read?.(path) ?? files[path] ?? null; },
     async writeTextFile(path, text, expected) {
-      writes.push([path, text, expected]);
+      if (!path.includes("/lead-prompts/")) writes.push([path, text, expected]); // the lead's prompt file: see lead_command
       if ((files[path] ?? null) !== expected || h.conflict) throw Error("changed");
       files[path] = text;
     },

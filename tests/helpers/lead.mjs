@@ -51,8 +51,16 @@ export function fixture(t) {
 import json, os, sys, subprocess
 tools = [subprocess.check_output([name], text=True).strip() for name in
          ["director-dev", "director-ticket", "director-restart-lead", "director-issue"]]
+# Like Claude Code: an unknown option or a missing prompt file is an error with exit code 1.
+flag, prompt = "--append-system-prompt-file", None
+if flag in sys.argv and "OLD_CLAUDE" not in os.environ and os.path.isfile(sys.argv[sys.argv.index(flag) + 1]):
+    prompt = open(sys.argv[sys.argv.index(flag) + 1]).read()
 with open(os.environ["LOG"], "a") as log:
-    print(json.dumps(dict(args=sys.argv[1:], cwd=os.getcwd(), tools=tools, env=dict(os.environ))), file=log)
+    print(json.dumps(dict(args=sys.argv[1:], prompt=prompt, cwd=os.getcwd(), tools=tools, env=dict(os.environ))), file=log)
+if flag in sys.argv and prompt is None:
+    sys.exit(1)
+if "FAKE_EXIT" in os.environ:
+    sys.exit(int(os.environ["FAKE_EXIT"]))
 sys.exit(int("resume" in sys.argv or "--resume" in sys.argv))
 `, { mode: 0o700 });
   }
@@ -72,7 +80,7 @@ print(json.dumps({"codex": [{"dir": ${JSON.stringify(account)}, "label": "work"}
   writeFileSync(bin + "/director-status", `import json, sys
 print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-session","account":{"dir":${JSON.stringify(account)}}}}))
 `);
-  const pane = { tab: "tab", pane: "p", terminal: "t", program: { shell: true } }, sent = [], pub = {};
+  const pane = { tab: "tab", pane: "p", terminal: "t", program: { shell: true } }, sent = [], commands = [], pub = {};
   const term = { address: "t", state: "live", status: null, created_ms: 1, argv: ["lead-marker"],
     pid: 42, foreground: { pid: 42, argv: ["/bin/bash", "-i"] } };
   const probe = { calls: [], dirs: [], get: () => ({ ...term }) };
@@ -96,6 +104,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-
   const read = (file) => existsSync(file) ? readFileSync(file, "utf8") : null;
   const stubs = { View: class {}, hc: (args) => { assert.notEqual(args[0], "send"); return hc(args); }, home: () => home, appHome: () => app, readTextFile: async (file) => read(file),
     async exec(cmd, args, options) {
+      commands.push([cmd, ...args]);
       if (cmd === "env" && args[4] === "hc") return anonHc(args, hc);
       if (cmd === "hc") {
         probe.calls.push({ args, options, now, dirs: probe.dirs.length });
@@ -133,5 +142,5 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-
   };
   const save = (roles) => writeFileSync(state, JSON.stringify({ projects: { [root]: roles } }));
   const records = () => read(log)?.trim().split("\n").map((line) => JSON.parse(line)) || [];
-  return { root, folder, mod, app, data, config, state, account, env, pane, term, pub, sent, view, cx, ok, save, records, restart, probe };
+  return { root, folder, mod, app, data, config, state, account, env, pane, term, pub, sent, commands, view, cx, ok, save, records, restart, probe };
 }

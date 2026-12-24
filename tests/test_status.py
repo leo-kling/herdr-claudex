@@ -92,6 +92,7 @@ def _claude_term(env, addr="t1", cwd="/work/app", pid=100, labels=None, argv=Non
 
 @pytest.mark.parametrize("engine,check,forwarded", [
     ("claude", "system", ["--append-system-prompt", "instructions"]),
+    ("claude", "system", ["--append-system-prompt-file", "/data/lead-prompts/s.md"]),
     ("claude", "resume", ["--resume=previous"]),
     ("codex", "resume", ["resume", "previous"]),
     ("codex", "playbook", ["Read the playbook and run director-dev lead-sync"]),

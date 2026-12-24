@@ -126,7 +126,7 @@ function host() {
     async readTextFile(path) { return files[path] ?? null; },
     async writeTextFile(path, text, expected) {
       if ((files[path] ?? null) !== expected) throw new Error("stale write");
-      h.writes.push(path);
+      if (!path.includes("/lead-prompts/")) h.writes.push(path); // the lead's prompt file is checked in lead_command
       files[path] = text;
     },
   });

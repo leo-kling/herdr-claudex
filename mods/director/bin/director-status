@@ -470,7 +470,7 @@ def dropped_args(addr: str, info: dict, procs: list[tuple[int, list[str]]], engi
     # BSD ps flattens argument boundaries. Look for option names and fixed text only.
     flags = {arg.partition("=")[0] for arg in args}
     seen = {
-        "system": "--append-system-prompt" in flags,
+        "system": bool(flags & {"--append-system-prompt", "--append-system-prompt-file"}),
         "playbook": any("director-dev" in arg for arg in args),
         "argument": bool(args),
         "resume": ("--resume" if engine == "claude" else "resume") in flags,

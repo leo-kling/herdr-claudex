@@ -1,6 +1,7 @@
 // node --test tests/lead_command.test.mjs. The lead's command, prompts and saved roles. The fixture is in helpers/lead.mjs.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { fixture } from "./helpers/lead.mjs";
 
@@ -32,10 +33,12 @@ test("the full Claude playbook survives both Bash launch paths, Codex gets just 
   await v.launchLead(v.owned.lead, "previous", f.cx);
   const records = f.records();
   assert.equal(records.length, 3);
-  for (const [i, { args, env }] of records.entries()) {
-    const index = args.indexOf("--append-system-prompt");
+  for (const [i, { args, env, prompt }] of records.entries()) {
+    const index = args.indexOf("--append-system-prompt-file");
     assert.ok(index >= 0);
-    assert.equal(args[index + 1], core + "\n\n" + (i ? update : book));
+    assert.equal(prompt, core + "\n\n" + (i ? update : book));
+    assert.equal(statSync(args[index + 1]).mode & 0o777, 0o600);
+    assert.equal(statSync(dirname(args[index + 1])).mode & 0o777, 0o700);
     assert.equal(env.CLAUDE_CONFIG_DIR, f.account);
   }
   assert.doesNotMatch(JSON.stringify(f.sent), /playbook|lead-sync/);
@@ -45,6 +48,116 @@ test("the full Claude playbook survives both Bash launch paths, Codex gets just 
   const message = f.records().at(-1).args.at(-1);
   assert.ok(message.startsWith(core));
   assert.ok(message.length < 1024 && message.includes("greet the user"));
+});
+
+test("no command line carries the playbook, on the first start, a restart or a resume", async t => {
+  const f = fixture(t), v = f.view(), secret = "run the whole vitest suite";
+  writeFileSync(f.mod + "/lead/LEAD.md", secret);
+  f.save({ lead: { engine: "claude" } });
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  for (const first of [true, false]) for (const resume of [null, "previous"])
+    assert.ok(!v.leadArgv(resume, first)[2].includes(secret));
+  f.ok(...v.leadArgv());
+  await v.launchLead(v.owned.lead, "previous", f.cx);
+  const records = f.records();
+  assert.equal(records.length, 3);
+  for (const { args, prompt } of records) {
+    assert.ok(prompt.endsWith(secret));
+    assert.ok(!args.join(" ").includes(secret));
+  }
+  assert.ok(!JSON.stringify([f.sent, f.commands]).includes(secret));
+  // A temporary file never stays behind, and an unchanged playbook is not written again.
+  const folder = f.data + "/lead-prompts", [name, ...rest] = readdirSync(folder);
+  assert.deepEqual(rest, []);
+  const before = statSync(folder + "/" + name).ino;
+  await v.loadPrompts();
+  assert.equal(statSync(folder + "/" + name).ino, before);
+});
+
+test("a Claude Code without the prompt file option still starts, on its session, and is told to read the playbook", async t => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { engine: "claude" } });
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  f.env.OLD_CLAUDE = "1";
+  await v.launchLead(v.owned.lead, "previous", f.cx);
+  const [file, fresh, resumed, last, ...more] = f.records().map(r => r.args);
+  assert.deepEqual(more, []);
+  for (const args of [file, fresh]) assert.ok(args.includes("--append-system-prompt-file"));
+  assert.ok(file.includes("--resume") && !fresh.includes("--resume"));
+  assert.equal(resumed[resumed.indexOf("--resume") + 1], "previous");
+  assert.ok(!last.includes("--resume")); // the stand-in refuses every session
+  for (const args of [resumed, last]) {
+    const text = args[args.indexOf("--append-system-prompt") + 1];
+    assert.ok(text.includes(`Read ${f.mod}/lead/LEAD.md in full before acting`));
+    assert.ok(text.includes("director-dev lead-sync --ack"));
+  }
+});
+
+test("a prompt file deleted after the launch was prepared does not stop the lead", async t => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { engine: "claude" } });
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  rmSync(f.data + "/lead-prompts", { recursive: true });
+  f.ok(...v.leadArgv());
+  assert.match(f.records().at(-1).args.join(" "), /--append-system-prompt You are the Director tech lead/);
+});
+
+test("a prompt file that cannot be written leaves a lead that reads the playbook itself, and says so", async t => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { engine: "claude" } });
+  assert.ok(await v.loadSettings());
+  writeFileSync(f.data + "/lead-prompts", "in the way");
+  await v.loadPrompts();
+  assert.match(v.notice, /Could not write the lead's prompt file/);
+  f.ok(...v.leadArgv());
+  const [{ args }, ...more] = f.records();
+  assert.deepEqual(more, []);
+  assert.ok(args[args.indexOf("--append-system-prompt") + 1].includes(`Read ${f.mod}/lead/LEAD.md in full`));
+});
+
+test("a Claude command with its own --append-system-prompt still gives the lead its instructions, last", async t => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { engine: "claude" } });
+  writeFileSync(f.config, JSON.stringify({ claude: "claude --append-system-prompt 'Be brief.'" }));
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  f.ok(...v.leadArgv());
+  const [{ args }] = f.records();
+  assert.ok(!args.includes("--append-system-prompt-file")); // which of the two options wins is not documented
+  assert.match(args[args.lastIndexOf("--append-system-prompt") + 1], /^You are the Director tech lead/);
+});
+
+test("a lead that ends on its own is never started again by the prompt fallback", async t => {
+  for (const code of ["0", "2", "143"]) {
+    const f = fixture(t), v = f.view();
+    f.save({ lead: { engine: "claude" } });
+    assert.ok(await v.loadSettings());
+    await v.loadPrompts();
+    f.env.FAKE_EXIT = code;
+    f.ok(...v.leadArgv());
+    assert.equal(f.records().length, 1, code);
+  }
+});
+
+test("a lead started by an earlier version with the playbook in its command is still recognised", async t => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { engine: "claude" } });
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  const text = `Start ${f.folder} ${f.mod}/lead/LEAD.md\n\nplaybook`.replaceAll("'", "'\\''");
+  const stamped = v.leadArgv(null, true, true, true), plain = v.leadArgv(null, true, false);
+  // The exact end of those commands: the engine with the text, the end record, then the shell.
+  const shell = '\n)\nexec "${SHELL:-bash}" -i';
+  assert.ok(plain[2].endsWith(` '--append-system-prompt' '${text}'${shell}`));
+  assert.match(stamped[2].slice(stamped[2].lastIndexOf(text) + text.length), /^'\nCLAUDE_CONFIG_DIR='' python3 '.*\/director-dev' _lead end '.*' claude\n\)\nexec "\$\{SHELL:-bash\}" -i$/s);
+  for (const argv of [stamped, plain]) {
+    assert.ok(v.legacyLead(argv));
+    assert.ok(!v.legacyLead([...argv.slice(0, 2), argv[2].replace("playbook", "another text")]));
+  }
+  assert.ok(v.legacyLead(v.leadArgv()));
 });
 
 test("wrapper checks follow each lead launch path and exclude private command values", async t => {

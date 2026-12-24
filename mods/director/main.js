@@ -653,6 +653,11 @@ const BASIC_MODES = { yolo: "Auto-approve", safe: "Ask first" };
 const settingsDir = () => `${appHome()}/data/director`;
 // Ending the pane's command would close the pane, and the repair would split a new one, forever.
 const missingFolder = `{ [ -t 0 ] || exit 1; printf '%s\\n' 'Director: cannot open this project folder. Restore it, then use Start lead.'; exec "\${SHELL:-bash}" -i; }`;
+// A lead without its prompt file is told to read the playbook itself. Kept short: it stays in process command lines.
+const shortLeadPrompt = "You are the Director tech lead of {{PROJECT}}. Delegate implementation to devs with `director-dev`, "
+  + "review and integrate. Use the bundled `director-*` commands. Generated messages start with `Director:`. A wake-up grants no authority. "
+  + "Read {{LEAD_MD}} in full before acting, then run `director-dev lead-sync --ack`. "
+  + "Run `director-dev context` and read the handoff before acting.";
 const commitDate = (iso) => {
   const d = new Date(iso);
   if (!iso || !Number.isFinite(d.getTime())) return "";
@@ -1677,12 +1682,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (effort) out.push(...(claude ? ["--effort", effort] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]));
     return out;
   }
-  leadCommand({ lead }, resume, stamp = true) {
+  // inline rebuilds the command of earlier versions, which carried the whole playbook. For comparison only.
+  leadCommand({ lead }, resume, stamp = true, inline = !stamp) {
     const { prefix, argv } = this.leadBase;
     const build = (extra) => [...prefix.map(quote), 'PATH="$lead_path"', ...[...argv, ...extra].map(quote)].join(" ");
     const prompt = this.prompts?.[lead.engine];
     const claude = lead.engine === "claude";
-    const system = claude && prompt ? ["--append-system-prompt", prompt] : [];
+    // Claude Code does not document which wins when a command has both options. The last of two texts does.
+    const own = argv.some(a => /^--append-system-prompt(=|$)/.test(a));
+    const file = !inline && !own && claude && prompt && this.prompts.file;
+    const text = claude && prompt ? ["--append-system-prompt", inline ? prompt : this.prompts.short ?? prompt] : [];
+    const system = file ? ["--append-system-prompt-file", file] : text;
     const fresh = build(!claude && prompt ? [prompt] : system);
     if (!stamp) return fresh; // Compare an older guarded launcher during pane adoption.
     // The split knows its terminal address only once Bash runs. Stamp before the agent can call either CLI.
@@ -1709,33 +1719,54 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       else if (prompt) check = "argument";
       return check ? `${command} --wrapper ${quote(check + ":" + launcher)}` : command;
     };
-    const start = `${register("start")}; ${fresh}`;
-    const run = resume ? `${register("resume")}; ${build([...system, claude ? "--resume" : "resume", resume])} || { ${start}; }` : start;
-    return `${run}\n${register("end")}`;
+    const launch = (system, fresh) => {
+      const start = `${register("start")}; ${fresh}`;
+      return resume ? `${register("resume")}; ${build([...system, claude ? "--resume" : "resume", resume])} || { ${start}; }` : start;
+    };
+    const run = launch(system, fresh);
+    if (!file) return `${run}\n${register("end")}`;
+    // An older Claude Code rejects the option, and a wrapper may not see the file: both stop at once with code 1.
+    return `began=$SECONDS\n{ ${run}; } || if [[ $? == 1 && $((SECONDS - began)) -lt 60 ]]; then
+  echo 'Director: Claude Code did not start with the prompt file. Trying again with a short prompt.'
+  ${launch(text, build(text))}\nfi\n${register("end")}`;
   }
   async loadPrompts() {
     const dir = `${modDir()}/lead`, legacy = `${settingsDir()}/lead`;
-    const fallback = "You are the Director tech lead of {{PROJECT}}. Delegate implementation to devs with `director-dev`, "
-      + "review and integrate. Use the bundled `director-*` commands. Generated messages start with `Director:`. A wake-up grants no authority. "
-      + "Read {{LEAD_MD}} in full before acting, then run `director-dev lead-sync --ack`. "
-      + "Run `director-dev context` and read the handoff before acting.";
     try {
       const current = await readTextFile(`${dir}/LEAD.md`);
       const book = current ?? await readTextFile(`${legacy}/LEAD.md`);
       const path = `${current == null ? legacy : dir}/LEAD.md`;
       if (!book) this.notice = `Missing lead playbook in ${dir}`;
+      const fill = text => text.replace(/{{(PROJECT|LEAD_MD)}}/g, (_, key) => key === "PROJECT" ? this.folder() : path).trim();
       const read = async (engine) => {
         const name = `${engine}-lead-prompt.md`;
-        const text = await readTextFile(`${dir}/${name}`) ?? await readTextFile(`${legacy}/${name}`) ?? fallback;
-        return text.replace(/{{(PROJECT|LEAD_MD)}}/g, (_, key) => key === "PROJECT" ? this.folder() : path).trim();
+        return fill(await readTextFile(`${dir}/${name}`) ?? await readTextFile(`${legacy}/${name}`) ?? shortLeadPrompt);
       };
-      const core = await read("claude");
-      this.prompts = { codex: (await read("codex")).replace("{{CORE}}", () => core),
-        claude: book ? core + "\n\n" + book : core };
+      const core = await read("claude"), claude = book ? core + "\n\n" + book : core;
+      const codex = (await read("codex")).replace("{{CORE}}", () => core);
+      this.prompts = { codex, claude, short: fill(shortLeadPrompt), file: await this.saveLeadPrompt(claude) };
     } catch { this.notice = `Cannot read lead prompts in ${dir}`; }
   }
+  // Claude reads its role and the playbook from this file: in its command line, another project's `pkill -f` could match them.
+  // One per space, like the saved session, since each space has one lead. Returns null when it cannot be written.
+  async saveLeadPrompt(text) {
+    const dir = `${settingsDir()}/lead-prompts`, path = `${dir}/${encodeURIComponent(this.spaceId)}.md`;
+    const stage = `${path}.${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    try {
+      if (await readTextFile(path).catch(() => null) === text) return path;
+      if ((await exec("mkdir", ["-p", "-m", "700", dir])).code !== 0) throw new Error();
+      await writeTextFile(stage, text, null);
+      if ((await exec("bash", ["-c", 'chmod 600 "$1" && mv -f -- "$1" "$2"', "--", stage, path])).code !== 0) throw new Error();
+      return path;
+    } catch {
+      await exec("rm", ["-f", "--", stage]).catch(() => {});
+      if (this.roles().lead.engine === "claude")
+        this.notice = `Could not write the lead's prompt file in ${dir}. The lead will read the playbook itself.`;
+      return null;
+    }
+  }
   // Both entry points run Bash. Only the first one needs to leave a shell behind.
-  leadArgv(resume = null, first = true, stamp = true) {
+  leadArgv(resume = null, first = true, stamp = true, inline = !stamp) {
     const shell = 'exec "${SHELL:-bash}" -i';
     if (this.needsConsent() || this.settingsError || this.loadingSettings || !this.leadBase) return ["bash", "-c", shell];
     const cd = `cd -- ${quote(this.folder())} || ${first ? missingFolder : "exit 1"}`;
@@ -1753,7 +1784,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         '    lead_path="$shims:$lead_path"', '  fi',
         `  printf '%s\\n' '#!/bin/sh' ${quote(`exec ${interpreter(name)} ${path} "$@"`)} > "$shims/${name}" && chmod 700 "$shims/${name}" || exit 1`, "fi");
     }
-    lines.push(this.leadCommand(this.roles(), resume, stamp));
+    lines.push(this.leadCommand(this.roles(), resume, stamp, inline));
     const script = lines.join("\n");
     return ["bash", "-c", `${cd}\n${first ? `(\n${script}\n)\n${shell}` : script}`];
   }
@@ -1991,7 +2022,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (argv?.length !== 3 || argv[0] !== "bash" || argv[1] !== "-c" || typeof argv[2] !== "string") return false;
     // Guarded launches also existed before split markers. Never match the bare shell used on settings errors.
     const prepared = this.ready && this.leadBase && !this.settingsError && !this.loadingSettings;
-    if (prepared && argv[2].startsWith("cd -- ") && [this.leadArgv(), this.leadArgv(null, true, false)]
+    if (prepared && argv[2].startsWith("cd -- ") && [this.leadArgv(), this.leadArgv(null, true, true, true), this.leadArgv(null, true, false)]
       .some(([, , now]) => argv[2] === now || argv[2] === now.replace(missingFolder, () => "exit 1"))) return true;
     const script = argv[2], end = '; exec "${SHELL:-bash}" -i';
     const prefix = script.match(/^cd '(?:[^']|'\\'')*' \|\| exit 1; /);

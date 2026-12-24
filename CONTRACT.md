@@ -598,9 +598,19 @@ The mod looks for each lead prompt and `LEAD.md` under `mods/director/lead` firs
 `data/director/lead` copy when missing. Both engines get the role from `claude-lead-prompt.md` and
 instructions to read the entire playbook, run `director-dev lead-sync --ack`, then run
 `director-dev context` and read the handoff before work.
-Claude gets that core followed by the full playbook as one `--append-system-prompt` argument,
-including on resume. This works without the skill or file access by the agent. Codex gets the core
+Claude gets that core followed by the full playbook with `--append-system-prompt-file`, including on
+resume. This works without the skill or file access by the agent. Codex gets the core
 and playbook path in its first message on fresh starts.
+
+The text of the playbook never appears in a process's command line, where another project's `pkill -f` could
+match it. The mod writes it to `data/director/lead-prompts/<space>.md` (file mode 0600, folder 0700, replaced atomically,
+rewritten when the text changes) when the tab opens and before each launch. If that file cannot be written, the lead starts with
+a short `--append-system-prompt` that tells it to read `LEAD.md` in full, and the bar says so. A base command with its own
+`--append-system-prompt` gets that short prompt too, after its own. The launcher
+does the same, first on the session to resume, when Claude Code exits with code 1 within 60 s of a launch: a version
+without the option and a wrapper that cannot see the file both end that way. No other exit starts the lead again.
+Leads started by earlier versions, with the whole text in `--append-system-prompt`, are still recognized, and the wrapper check
+accepts both options.
 
 ## Lead playbook and `director-dev lead-sync [--ack] [--json]`
 

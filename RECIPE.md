@@ -439,7 +439,9 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   supported." The first open builds the layout (one pane action per 150 ms step) and focuses the lead.
 - **The lead pane** runs a shell that stays when the agent quits; the agent starts in the space's folder with
   its role and the full playbook in its system prompt (Claude) or the role and playbook path in its first
-  message (Codex) and `mods/director/bin` first on its PATH.
+  message (Codex) and `mods/director/bin` first on its PATH. Claude reads that prompt from a private file, so
+  the playbook is in no command line. If Claude Code cannot use the file, the lead starts with a short prompt that tells it to
+  read the playbook.
   **Start lead** types the lead command back into that shell.
 - **Dev cards**: click a live one to show its terminal in the bottom-right pane; **← Devs**, picking another, or the
   dev exiting brings the list back. A dev already open in a pane of its own is not clickable.
