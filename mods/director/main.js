@@ -4008,12 +4008,27 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.closed) return;
     const space = this.space();
     const pane = mount ? boardIn(space) : this.visibleBoard(space);
-    if (!mount && !pane) return;
+    // One request can wait for readable tickets. Another tab, project or request ends it. A hidden window does not.
+    const wait = asked => {
+      const board = this.board, notice = board.closeNotice = board.locked;
+      this.boardRequest = { asked, folder: this.boardFolder, board, notice };
+      cx.notify();
+    };
+    const release = () => {
+      const { board, notice } = this.boardRequest || {};
+      this.boardRequest = null;
+      if (notice && board.closeNotice === notice) { board.closeNotice = null; cx.notify(); }
+    };
+    if (!mount && !pane) {
+      if (window()?.visible !== false) release();
+      return;
+    }
     const data = live.get(this.spaceId);
     if (data?.openingBoard && pane) data.openingBoard = null;
     const tab = pane && space.tabs.find(t => t.id === pane.tab);
     if (tab?.name === "Board") run("tab.rename", { id: tab.id, name: BOARD_TITLE });
     if (pane && pane.name !== BOARD_TITLE) run("pane.rename", { pane: pane.pane, name: BOARD_TITLE });
+    if (this.boardRequest && this.boardRequest.folder !== this.panelFolder()) release();
     if (this.boardNeedsProject()) {
       if (this.loadingBoard || (this.boardError && Date.now() < this.retryBoardAt)) return;
       const folder = this.panelFolder();
@@ -4040,17 +4055,27 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       });
       return;
     }
-    const target = data?.awayTarget, board = this.board;
+    const board = this.board, waiting = this.boardRequest;
+    // Asking for a ticket clears the two others, so New ticket and Decisions are newer than a ticket not opened yet.
+    if (data?.newTicketFolder || data?.showDecisions) data.awayTarget = null;
+    if (data?.awayTarget || data?.newTicketFolder || data?.showDecisions) release();
+    else if (waiting && data && !board.error) {
+      release();
+      Object.assign(data, waiting.asked);
+    }
+    const target = data?.awayTarget;
     // A Brief action can replace an inline confirmation just like a click on the Board.
-    if (target && board.items && !board.saving && !board.form && this.boardFolder === target.folder
+    if (target && (board.items || board.error) && !board.saving && !board.form && this.boardFolder === target.folder
       && (!board.decisionDraft || (target.mode && !board.decisionModal))) {
       data.awayTarget = null;
       if (target.id.startsWith("D-")) {
         board.firstDecision = target.id;
         board.setView({ boardView: "decisions", showDecisions: true }, cx);
         const decision = board.decisions?.find(d => d.id === target.id && d.status === "open");
-        if (target.mode && decision && decision.revision === target.revision) board.startDecision(target.mode, decision, cx);
-      } else {
+        if (target.mode && board.error) wait({ awayTarget: target });
+        else if (target.mode && decision && decision.revision === target.revision) board.startDecision(target.mode, decision, cx);
+      } else if (board.error) wait({ awayTarget: target });
+      else {
         const ticket = board.items.find(item => item.id === target.id);
         if (ticket) {
           if (board.view.boardView === "decisions") board.setView({ boardView: "board" }, cx);
@@ -4078,7 +4103,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       data.newTicketFolder = null;
       if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.decisionDraft && !board.saving) {
         if (board.view.boardView === "decisions") board.setView({ boardView: "board" }, cx);
-        board.startForm(null, cx);
+        if (board.error) wait({ newTicketFolder: folder });
+        else board.startForm(null, cx);
       }
     }
     if (data?.showDecisions) {

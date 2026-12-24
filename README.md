@@ -220,6 +220,7 @@ Click a ticket to edit its title, detail, estimate, dependencies, owner and stat
 Expand **History** to read earlier changes. In List, Filters and the editor, use **Tab** to reach a control and **Enter** or **Space** to press it.
 Press **Esc** to close the editor without saving. If you changed something, it asks first and a second **Esc** discards it.
 If the tickets cannot be read, the last ones stay on screen under the error. Editing resumes at the next good read.
+A ticket, decision or new ticket you ask for in the meantime opens then, if you are still on the Board.
 Cards show the estimate, the time spent in `doing`, the progress the dev reports and the comment count.
 On the Board, in List, in the Inspector and under **Assign to**, the starred person means **Lead**,
 the group means **Dev** and a green dot means **You**. Devs with a number or a known engine

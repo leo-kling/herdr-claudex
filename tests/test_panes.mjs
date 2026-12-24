@@ -1202,6 +1202,109 @@ test("Open ticket behind an unfinished Board edit is dropped with a notice, not 
   assert.equal(board.form.ticket.id, "T-1");
 });
 
+// A Board that has read its tickets once, then cannot read them until repair(). first: not even once.
+async function unreadableBoard({ first = false } = {}) {
+  const h = host(), { view } = await h.main();
+  h.git = () => noGit;
+  const decision = { id: "D-1", question: "Q?", status: "open", revision: 1, linked_tickets: ["T-1"], options: [] };
+  const tickets = ["T-1", "T-2"].map(id => ({ id, title: id, status: "todo", assignee: "dev", created_at: "2026-01-01",
+    decisions: id === "T-1" ? [decision] : [] }));
+  let broken = first;
+  h.exec = (_, args) => args[1] === "board" ? broken ? { code: 1, stderr: "busy" }
+    : { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
+  const { tab: boardTab } = publishBoard(h);
+  const tab = h.init({ ...space, part: "board" });
+  await h.drain();
+  const poll = async () => { h.now += 2000; tab.syncBoard(h.cx); await h.drain(); tab.syncBoard(h.cx); };
+  broken = true;
+  await poll();
+  assert.match(tab.board.error, /Cannot read tickets/);
+  return { h, view, tab, tickets, poll, board: tab.board,
+    ask(id, mode) { view.live.awayTarget = { id, mode, revision: 1, folder: "/project" }; tab.syncBoard(h.cx); },
+    add() { view.live.newTicketFolder = "/project"; tab.syncBoard(h.cx); },
+    show(on) { boardTab.active = on; h.spaces[0].tabs[0].active = !on; tab.syncBoard(h.cx); },
+    async repair() { broken = false; await poll(); assert.equal(tab.board.error, null); } };
+}
+const unreadable = "Wait until tickets can be read again";
+
+test("a Board request made while tickets cannot be read says why and opens at the next good read", async () => {
+  for (const first of [false, true]) for (const [ask, opened] of [
+    [b => b.ask("T-2"), b => b.board.form?.ticket?.id === "T-2"],
+    [b => b.add(), b => b.board.form && !b.board.form.ticket],
+    [b => b.ask("D-1", "answer"), b => b.board.decisionDraft?.mode === "answer"]]) {
+    const b = await unreadableBoard({ first });
+    ask(b);
+    assert.equal(b.board.closeNotice, unreadable);
+    await b.poll();
+    assert.ok(!b.board.form && !b.board.decisionDraft);
+    await b.repair();
+    assert.ok(opened(b));
+    assert.equal(b.board.closeNotice, null);
+    if (b.board.form) b.board.closeForm(); else b.board.closeDecision();
+    await b.poll();
+    assert.ok(!b.board.form && !b.board.decisionDraft, "it opens once");
+  }
+});
+
+test("only the newest Board request opens once tickets can be read", async () => {
+  const b = await unreadableBoard();
+  b.ask("T-1");
+  b.ask("T-2");
+  b.add();
+  b.ask("T-2");
+  await b.repair();
+  assert.equal(b.board.form.ticket.id, "T-2");
+  const late = await unreadableBoard();
+  late.ask("T-1");
+  late.add();
+  await late.repair();
+  assert.equal(late.board.form.ticket, null);
+  const decisions = await unreadableBoard();
+  decisions.ask("T-1");
+  decisions.view.live.showDecisions = true;
+  await decisions.repair();
+  assert.ok(!decisions.board.form);
+  assert.equal(decisions.board.view.boardView, "decisions");
+  assert.equal(decisions.board.closeNotice, null);
+});
+
+test("a waiting Board request ends when the user leaves the Board or changes project", async () => {
+  for (const ask of [b => b.ask("T-1"), b => b.add()]) {
+    const left = await unreadableBoard();
+    ask(left);
+    left.show(false);
+    assert.equal(left.board.closeNotice, null);
+    left.show(true);
+    await left.repair();
+    assert.ok(!left.board.form);
+
+    const minimized = await unreadableBoard();
+    ask(minimized);
+    minimized.h.visible = false;
+    minimized.tab.syncBoard(minimized.h.cx);
+    minimized.h.visible = true;
+    await minimized.repair();
+    assert.ok(minimized.board.form, "a hidden window is not another tab");
+
+    const moved = await unreadableBoard();
+    ask(moved);
+    moved.view.live.folder = "/another-project";
+    await moved.poll();
+    moved.view.live.folder = "/project";
+    await moved.repair();
+    await moved.poll();
+    assert.ok(!moved.tab.board.form);
+  }
+});
+
+test("a decision opens for reading while tickets cannot be read", async () => {
+  const b = await unreadableBoard();
+  b.ask("D-1");
+  assert.equal(b.board.view.boardView, "decisions");
+  assert.equal(b.board.firstDecision, "D-1");
+  assert.equal(b.board.closeNotice ?? null, null);
+});
+
 test("the Board button is disabled while a decision dialog is open", async () => {
   const h = host();
   await h.main();
