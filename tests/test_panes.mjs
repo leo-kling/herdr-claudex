@@ -5443,6 +5443,28 @@ test("a check or a changelog read lost in a module reload does not stay on scree
   assert.ok(!h.updatesStore.checking);
 });
 
+test("a lead pane whose project folder is gone keeps a shell and says why, instead of closing again and again", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(tmpdir() + "/director-gone-"), folder = dir + "/it's gone";
+  const h = host(), view = h.init({ ...space, folder });
+  await h.drain();
+  const [bash, ...argv] = view.leadArgv();
+  // A pane has a terminal, so run it in one. Without a terminal the script just fails.
+  const env = { ...process.env, SHELL: "/bin/echo" };
+  const out = execFileSync("python3", ["-c", "import pty, sys; pty.spawn(sys.argv[1:])", bash, ...argv],
+    { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env });
+  assert.throws(() => execFileSync(bash, argv, { cwd: dir, stdio: ["ignore", "ignore", "ignore"], env }));
+  rmSync(dir, { recursive: true });
+  assert.match(out.replaceAll("\r", ""), /\nDirector: cannot open this project folder\. Restore it, then use Start lead\.\n-i\n$/);
+  // Start lead sources its script from that shell, so there the script only stops.
+  assert.match(view.leadArgv(null, false)[2], /^cd -- .* \|\| exit 1\n/);
+  // Panes started by earlier versions are still recognised.
+  assert.ok(view.legacyLead(view.leadArgv()));
+  assert.ok(view.legacyLead(["bash", "-c", view.leadArgv()[2].replace(/ \|\| .*/, " || exit 1")]));
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

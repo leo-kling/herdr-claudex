@@ -648,6 +648,8 @@ const FIELD_NAMES = { engine: "Engine", model: "Model", account: "Account", inte
   command: "Command" };
 const BASIC_MODES = { yolo: "Auto-approve", safe: "Ask first" };
 const settingsDir = () => `${appHome()}/data/director`;
+// Ending the pane's command would close the pane, and the repair would split a new one, forever.
+const missingFolder = `{ [ -t 0 ] || exit 1; printf '%s\\n' 'Director: cannot open this project folder. Restore it, then use Start lead.'; exec "\${SHELL:-bash}" -i; }`;
 const commitDate = (iso) => {
   const d = new Date(iso);
   if (!iso || !Number.isFinite(d.getTime())) return "";
@@ -1728,7 +1730,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   leadArgv(resume = null, first = true, stamp = true) {
     const shell = 'exec "${SHELL:-bash}" -i';
     if (this.needsConsent() || this.settingsError || this.loadingSettings || !this.leadBase) return ["bash", "-c", shell];
-    const cd = `cd -- ${quote(this.folder())} || exit 1`;
+    const cd = `cd -- ${quote(this.folder())} || ${first ? missingFolder : "exit 1"}`;
     const lines = ["shims="];
     if (!first) lines.push("printf '\\033[999B'");
     // Some gallery copies lose executable bits. Provide short-lived launchers for those tools only.
@@ -1981,8 +1983,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (argv?.length !== 3 || argv[0] !== "bash" || argv[1] !== "-c" || typeof argv[2] !== "string") return false;
     // Guarded launches also existed before split markers. Never match the bare shell used on settings errors.
     const prepared = this.ready && this.leadBase && !this.settingsError && !this.loadingSettings;
-    if (prepared && argv[2].startsWith("cd -- ") && (argv[2] === this.leadArgv()[2]
-        || argv[2] === this.leadArgv(null, true, false)[2])) return true;
+    if (prepared && argv[2].startsWith("cd -- ") && [this.leadArgv(), this.leadArgv(null, true, false)]
+      .some(([, , now]) => argv[2] === now || argv[2] === now.replace(missingFolder, () => "exit 1"))) return true;
     const script = argv[2], end = '; exec "${SHELL:-bash}" -i';
     const prefix = script.match(/^cd '(?:[^']|'\\'')*' \|\| exit 1; /);
     if (!prefix || !script.endsWith(end)) return false;

@@ -1022,6 +1022,7 @@ the older launcher for Claude, Codex or the exact configured wrapper. Adopted pa
 identity checks except for the marker. If several panes match a slot, Director lists them and pauses
 repair and **Layout** until the ambiguity clears. A missing owned pane is rebuilt even if the user
 has opened other terminals.
+If the project folder cannot be opened, the lead pane says so and keeps a shell for **Start lead**.
 
 On a visible, complete tab, Director upgrades a verified idle feed or stale monitor after setup
 and lead restarts finish. New feed commands carry a fingerprint of `activity.py`. Director saves
