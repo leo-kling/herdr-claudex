@@ -5289,7 +5289,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
             installed ? `Allow ${name} and use it by default` : "Not installed", makeDefault)));
     if (key === "agy") return fullSettings(detail, "dev", agent, key);
     if (fullEngine(key)) return fullSettings(detail, "dev", agent, key).child(this.multiAccountSettings(t, dev));
-    const hint = yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}` : "no known auto-approve flag: set one in Command";
+    const hint = yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}` : `${BASIC_MODES.yolo} has no effect here until you add the agent's flag in Command.`;
     return detail
       .child(modeLine("dev", agent, key, "Mode"))
       .child(div().text_size(11.5).text_color(t.dim).child(hint))

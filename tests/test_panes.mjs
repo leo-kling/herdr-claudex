@@ -2275,7 +2275,7 @@ test("Settings migrates legacy permission, selects and saves a basic default and
   h.clicks["s-dev-agent-gemini"]({}, h.cx);
   render();
   assert.equal(popup.draft.dev.engine, "codex");
-  assert.ok(h.labels.includes("no known auto-approve flag: set one in Command"));
+  assert.ok(h.labels.includes("Auto-approve has no effect here until you add the agent's flag in Command."));
   assert.match(h.tips["s-dev-o-yolo"], /^Auto-approve · Adds/);
   assert.match(h.tips["s-dev-o-safe"], /^Ask first · Adds no flags/);
   assert.ok(!h.labels.some(label => label.includes("Multiple account devs")));
