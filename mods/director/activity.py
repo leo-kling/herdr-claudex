@@ -417,13 +417,18 @@ def monitor(lines, tab, root, manager=None):
         manager = HelperManager(tab)
     live = {}
 
-    def _on_term(_signum, _frame):
-        raise SystemExit(0)
+    stopping = False
 
-    old_term = old_int = None
+    def _on_term(_signum, _frame):
+        nonlocal stopping
+        if not stopping:  # a second signal must not interrupt the cleanup
+            stopping = True
+            raise SystemExit(0)
+
+    previous = {}
     if threading.current_thread() is threading.main_thread():
-        old_term = signal.signal(signal.SIGTERM, _on_term)
-        old_int = signal.signal(signal.SIGINT, _on_term)
+        # Closing the pane hangs up instead of terminating.
+        previous = {sig: signal.signal(sig, _on_term) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
 
     try:
         for line in lines:
@@ -436,10 +441,8 @@ def monitor(lines, tab, root, manager=None):
     finally:
         if own_manager:
             manager.stop()
-        if old_term is not None:
-            signal.signal(signal.SIGTERM, old_term)
-        if old_int is not None:
-            signal.signal(signal.SIGINT, old_int)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

@@ -4,10 +4,13 @@ import os
 from pathlib import Path
 import re
 import runpy
+import signal
 import subprocess
 import sys
 import textwrap
 import time
+
+import pytest
 
 ACTIVITY = Path(__file__).resolve().parents[1] / "mods/director/activity.py"
 MOD = runpy.run_path(str(ACTIVITY))
@@ -355,6 +358,32 @@ def test_fake_hc_updates_state_in_place_cleans_orphans_and_exits_cleanly(tmp_pat
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
+def test_closing_the_pane_removes_helpers_and_the_flag_folder(tmp_path, sig):
+    bin_dir, log = _fake_hc(tmp_path)
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    proc = subprocess.Popen([sys.executable, "-I", str(ACTIVITY), "tab", "/repo"], stdin=subprocess.PIPE, text=True,
+                            stderr=subprocess.PIPE,
+                            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": str(temp)})
+    try:
+        proc.stdin.write(json.dumps({"terminals": [lead(), dev("t2", number="1", slug="alpha")]}) + "\n")
+        proc.stdin.flush()
+        deadline = time.monotonic() + 20
+        while not any(c[0] == "run" for c in _read_log(log)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert len(list(temp.iterdir())) == 1
+        proc.send_signal(sig)
+        assert proc.wait(timeout=20) == 0
+        assert proc.stderr.read() == ""
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert list(temp.iterdir()) == []
+    assert ["kill", "h101"] in _read_log(log)
 
 
 def test_helper_bash_follows_flag_in_place_safely(tmp_path):
