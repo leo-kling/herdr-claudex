@@ -464,6 +464,16 @@ test("Board List keeps the same groups, counts and filters and restores the mode
   assert.deepEqual(h.cards(), ["T-3", "T-12"]);
 });
 
+test("the time of the last good read is written like the other dates", async () => {
+  const h = host();
+  h.now = new Date(2026, 11, 4, 9, 5, 7).getTime();
+  await h.open("board");
+  h.items = null;
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.match(h.part.error, /^Cannot read tickets\.json: .* · Last sync Dec 4, 09:05$/);
+});
+
 test("Board width Auto fits columns and the list to the space left by the drawer and is remembered per project", async () => {
   const h = host();
   await h.open("board");

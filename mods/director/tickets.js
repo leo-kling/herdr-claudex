@@ -279,6 +279,7 @@ function decisionDate(iso) {
   return year === new Date().getFullYear() ? label : `${label}, ${year}`;
 }
 
+const day = d => `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.getMonth()]} ${d.getDate()}`;
 function age(iso, relative = false) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -288,7 +289,7 @@ function age(iso, relative = false) {
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
   if (relative) return `${Math.floor(minutes / 1440)} d ago`;
-  return `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.getMonth()]} ${d.getDate()}`;
+  return day(d);
 }
 
 function watchLabel(watch) {
@@ -877,7 +878,8 @@ export class TicketsPart {
           }
           cx.notify();
         }
-        this.synced = new Date().toLocaleTimeString();
+        const at = new Date(Date.now());
+        this.synced = `${day(at)}, ${at.toTimeString().slice(0, 5)}`;
       } catch (e) {
         const error = `Cannot read tickets.json: ${message(e)}` + (this.synced ? " · Last sync " + this.synced : "");
         if (this.error !== error) { this.error = error; cx.notify(); }
