@@ -1424,6 +1424,8 @@ a decision. Its revision starts at 1 and increases on every change.
   readiness just before `hc send`. For pickup requests it rechecks the ticket revision, kind, status
   and assignee after `next` and names the assignee in the message. It asks the CLI for the next event
   only when the queue file changed (a failed answer is retried after 10 s).
+  The mod remembers in memory each request it typed (root, ID, kind, revision and time): a failed `ack` is retried
+  every 10 s without typing the request again, and two spaces on one project never both deliver it.
 - The New ticket form defaults to **Dev** and `backlog`. The CLI's `add` defaults remain `lead` and `todo`.
   The Board and List shortcut runs the same user status change as saving `todo` in the editor.
 - A queued request the lead has not picked up yet shows **queued**. For an unpaused `doing` ticket

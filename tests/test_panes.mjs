@@ -5339,6 +5339,85 @@ test("opening Director twice before the first tab is published opens one tab", a
   }
 });
 
+// The private queue holds one event, answered and acknowledged by a fake director-ticket.
+function queuedEvent(h, event, { ack = () => true } = {}) {
+  const path = "/app/data/director/ticket-queue.json";
+  let events = [{ root: "/project", title: "Do it", assignee: "lead", at: "2026-01-01T00:00:00Z", ...event }];
+  const save = () => { h.files[path] = JSON.stringify({ version: 1, events }); };
+  save();
+  h.cli = [];
+  h.exec = (cmd, args) => {
+    if (cmd !== "python3" || !args[0]?.endsWith("director-ticket")) return;
+    h.cli.push(args[1]);
+    const e = events[0];
+    if (args[1] === "next") return { code: 0, stdout: JSON.stringify(e ?? null) };
+    if (args[1] === "show") return { code: 0, stdout: JSON.stringify({ id: e.id, notify_rev: e.revision, notify_lead: e.kind, assignee: e.assignee, status: "todo" }) };
+    if (args[1] === "ack") {
+      if (!ack()) return { code: 1, stderr: "locked" };
+      events = [];
+      save();
+      return { code: 0, stdout: '{"acked":true}' };
+    }
+  };
+  return { replace(next) { events = [{ ...events[0], root: "/project", title: "Do it", assignee: "lead", ...next }]; save(); } };
+}
+const told = (h, id) => h.keys.filter((k) => k[0] === "send" && k.join(" ").includes(id)).map((k) => k[1]);
+
+test("a request whose acknowledgement fails is typed once, and only the acknowledgement is retried", async () => {
+  const h = host(), { lead } = await settledTab(h);
+  h.hc = (a) => { if (a[0] === "send") lead.term.turn++; return { code: 0 }; };
+  let ok = false;
+  const queue = queuedEvent(h, { id: "T-1", kind: "new", revision: 3 }, { ack: () => ok });
+  await elapse(h, 30000);
+  assert.deepEqual(told(h, "T-1"), ["t-lead"]);
+  assert.ok(h.cli.filter((c) => c === "ack").length <= 10, "retried slowly");
+  ok = true;
+  await elapse(h, 15000);
+  assert.deepEqual(JSON.parse(h.files["/app/data/director/ticket-queue.json"]).events, []);
+  assert.deepEqual(told(h, "T-1"), ["t-lead"]);
+  // A new round, and the same revision in a recreated ticket file, are new requests.
+  queue.replace({ id: "T-1", kind: "new", revision: 4, at: "2026-01-01T00:01:00Z" });
+  await elapse(h, 5000);
+  queue.replace({ id: "T-1", kind: "new", revision: 3, at: "2026-01-02T00:00:00Z" });
+  await elapse(h, 5000);
+  assert.equal(told(h, "T-1").length, 3);
+});
+
+test("a failed send is offered again", async () => {
+  const h = host();
+  await settledTab(h);
+  let code = 1;
+  h.hc = (a) => a[0] === "send" ? { code } : { code: 0 };
+  queuedEvent(h, { id: "T-1", kind: "new", revision: 3 });
+  await elapse(h, 4000);
+  const tries = told(h, "T-1").length;
+  assert.ok(tries >= 1);
+  code = 0;
+  await elapse(h, 4000);
+  assert.equal(told(h, "T-1").length, tries + 1);
+});
+
+test("two spaces on one project give a mandate to one lead only", async () => {
+  const h = host();
+  await settledTab(h);
+  h.spaces.push({ id: "s2", active: false, folder: "/project", tabs: [{ id: "tab2", active: true }] });
+  h.panes.push({ pane: "bar2", tab: "tab2", mod: "director" });
+  await settledTab(h, { sid: "s2", tab: "tab2", suffix: "2" });
+  await elapse(h, 3000);
+  queuedEvent(h, { id: "M-1", kind: "away", revision: 1, until: Math.floor(h.now / 1000) + 3600 });
+  // hc send answers after two seconds, as when it waits for the engine to start its turn.
+  const waiting = [];
+  h.hc = (a) => a[0] === "send" ? new Promise((done) => waiting.push([h.now + 2000, () => done({ code: 0 })])) : { code: 0 };
+  for (let i = 0; i < 30; i++) {
+    h.now += 500;
+    h.timers.filter((t) => t.ms === 500 && !t.done).forEach((t) => t.fn(h.cx));
+    for (const w of waiting) if (h.now >= w[0]) w[1]();
+    await new Promise((done) => setImmediate(() => setImmediate(done)));
+  }
+  assert.equal(told(h, "M-1").length, 1);
+  assert.deepEqual(JSON.parse(h.files["/app/data/director/ticket-queue.json"]).events, []);
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

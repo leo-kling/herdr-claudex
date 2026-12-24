@@ -60,6 +60,9 @@ const live = new Map();
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
 // Herdr can publish the new tab after the main copy's init, when the launcher's pane is the only candidate.
 const launchers = new Set();
+// Requests typed into a lead: Infinity once sent, or the time until which a send may still be running.
+// Two spaces can show one project, and an acknowledgement can fail after the send.
+const delivered = new Map();
 // Spaces where a launcher has just asked for the Director tab, until its bar is found or this time passes.
 const opening = new Map();
 const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
@@ -2909,14 +2912,23 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
         const message = ticketMessage(next, status);
         if (!message) return;
-        // Keep observing turns even while hc send waits for the engine to start working.
-        this.ticketSent = { at: Date.now(), turn: terminals().find((t) => t.address === terminal)?.turn ?? null };
-        const sent = await hcSend(terminal, message).catch(() => null);
-        if (sent?.code !== 0) { this.ticketSent = null; return; }
+        // A recreated ticket file can reuse a revision, never the time of its request.
+        const at = queued && JSON.parse(queued).events?.find(e => e.root === root && e.id === id && e.kind === kind && e.revision === revision)?.at;
+        const receipt = JSON.stringify([root, id, kind, revision, at]), until = delivered.get(receipt);
+        if (until !== Infinity) {
+          if (Date.now() < until) { this.ticketNothing = { key, ok: false, at: Date.now() }; return; }
+          delivered.set(receipt, Date.now() + 130000); // longer than the send timeout
+          // Keep observing turns even while hc send waits for the engine to start working.
+          this.ticketSent = { at: Date.now(), turn: terminals().find((t) => t.address === terminal)?.turn ?? null };
+          const sent = await hcSend(terminal, message).catch(() => null);
+          if (sent?.code !== 0) { delivered.delete(receipt); this.ticketSent = null; return; }
+          delivered.set(receipt, Infinity);
+        }
         // Acknowledge exactly this revision: a newer notification, even of the same kind, stays pending.
         for (let attempt = 0; attempt < 2; attempt++) {
           if ((await cli(["ack", id, "--kind", kind, "--revision", String(revision)]))?.code === 0) return;
         }
+        this.ticketNothing = { key, ok: false, at: Date.now() };
       } catch (e) { modFault(root, "tickets", e); } finally { this.deliveringTickets = false; }
     });
   }
