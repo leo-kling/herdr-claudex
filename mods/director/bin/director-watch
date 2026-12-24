@@ -20,6 +20,7 @@ from types import SimpleNamespace
 ticket = SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-ticket"))))
 GRACE = 120
 CLAIM = 130
+CLOCK_SLACK = 60  # a clock set back by less than this keeps the reservation in use
 CI_BACKOFF = 1800
 KINDS = {"ci-failed", "dev-ended", "dev-asking", "dev-gone", "unblocked", "ready"}
 
@@ -210,8 +211,8 @@ def observe_away(data, now, ended):
 
 
 def reserve(data, now, enabled, follow_ci):
-    # A date beyond the longest reservation was written before the clock moved back.
-    if now < data.get("claim", {}).get("until", 0) <= now + CLAIM:
+    # A date well beyond the longest reservation was written before the clock moved back.
+    if now < data.get("claim", {}).get("until", 0) <= now + CLAIM + CLOCK_SLACK:
         return {}
     events = [e for e in data["events"] if e["kind"] == "away-ended" or
               (enabled and e["kind"] in KINDS and (follow_ci or e["kind"] != "ci-failed"))][:64]

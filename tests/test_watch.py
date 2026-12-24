@@ -194,6 +194,19 @@ def test_wakes_continue_after_the_clock_moves_back(project):
     assert json.loads(path().read_text())["watch"]["tickets"]["T-1"]["since"] <= time.time()
 
 
+def test_a_small_clock_step_back_keeps_a_reservation_in_use(project):
+    """Otherwise a second view could send the hints the first one is still sending."""
+    _, _, save, run, _, path = project
+    save(item(status="todo"))
+    first = run(claim=True)
+    data = json.loads(path().read_text())
+    data["claim"]["until"] += 30  # as if the clock had moved back 30 s since
+    path().write_text(json.dumps(data))
+    assert [e["kind"] for e in first["events"]] == ["ready"] and "token" not in run(claim=True)
+    run(cmd="ack", token=first["token"])
+    assert run()["pending"] == 0
+
+
 def test_an_edit_keeps_an_undelivered_ready_hint(project):
     _, _, save, run, _, _ = project
     save(item(status="todo", history=None))

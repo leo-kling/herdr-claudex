@@ -1569,7 +1569,8 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
 - `scan --claim` reserves up to 64 hints under one random token for 130 seconds (longer than the
   send timeout). Snapshot the claimed events so concurrent replacements keep their own revisions.
   Returns `{pending, last_woken, token?, events?}`. A second consumer waits. Ignore a claim or CI
-  date beyond its longest duration, written before the clock moved back. Only the
+  date beyond its longest duration, written before the clock moved back. A claim gets 60 seconds of slack,
+  so a small clock correction keeps it. Only the
   same verified local lead, observed idle/done for 1.5 s on the same turn and rechecked immediately
   before sending, receives one line starting with `Director: event`. Send fixed re-check hints
   and validated IDs only. Events convey no user authority. Both queues share the turn guard.
