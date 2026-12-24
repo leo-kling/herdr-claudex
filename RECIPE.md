@@ -477,7 +477,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   an empty file, selects it in **All** and opens it in the editor. Esc or leaving the field cancels.
   Absolute paths, `..`, `.git`, empty names and trailing slashes are refused. Creation skips symbolic links
   and never overwrites an existing file. **Already exists** offers **Open** for a regular file.
-  Git is polled every 10 s and on folder changes, the ticket files every 2 s.
+  Git is polled every 10 s and on folder changes, the ticket files every 2 s. While files keep changing, scans
+  leave at least 2 s between them, and one more always follows the last change.
 - **Editor**: Ctrl+S saves, Ctrl+F finds (Enter / Shift+Enter, F3 / Shift+F3, `Aa` = match case), Ctrl+G goes
   to `42` or `42:7`, Esc closes the bar. Tab inserts a tab character in Makefiles, Go files and files already
   indented only with tabs, and spaces elsewhere. A file changed on disk reloads silently, or shows **Reload (discard my

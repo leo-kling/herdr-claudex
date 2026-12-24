@@ -762,6 +762,81 @@ test("new binary files count as binary, new symlinks as one line and new text as
   assert.deepEqual(sum, { files: 6, a: 5, d: 0, bin: 1 });
 });
 
+// The real refresh loop on a fake clock: 100 ms steps, each scan taking scanMs. events: { <ms>: [paths] }.
+async function scanning({ events = {}, until = 30000, scanMs = 300, root = "/repo" }) {
+  let now = 1e6, disk = 0;
+  const waits = [], watchers = [], scans = [], ticks = [];
+  const sleep = ms => new Promise(resolve => waits.push([now + ms, resolve]));
+  const settle = async () => { for (let i = 0; i < 30; i++) await null; };
+  const { part } = files(async (cmd, args) => ({ code: 0, stderr: "", stdout: args.includes("worktree")
+    ? "worktree /repo\nbranch refs/heads/main\n\nworktree /repo/.director/worktrees/fix\nbranch refs/heads/director/fix\n" : "" }), new Map(), {
+    Date: class extends Date { static now() { return now; } },
+    watchFolder: () => { const w = new Promise(resolve => watchers.push(resolve)); w.cancel = () => {}; return w; },
+  });
+  const cx = { notify() {}, sleep, spawn: fn => fn(cx), focus_handle: () => ({ release() {}, on() {} }), timer: { every: (ms, fn) => ticks.push([ms, fn]) } };
+  Object.assign(part.view, { space: () => ({ id: "s" }), reviewState: () => null, onScreen: () => true, devs: () => [] });
+  part.tickets = { root: "/repo", poll() {} };
+  part.loadView = () => { part.sel = root; };
+  part.measure = async checkout => {
+    const scan = { at: now - 1e6, seen: disk };
+    scans.push(scan);
+    await sleep(scanMs);
+    return { root: checkout, items: [], sum: git.totals([]), seen: scan.seen };
+  };
+  part.init(cx);
+  for (const start = now; now - start <= until; now += 100) {
+    const paths = events[now - start];
+    if (paths) { disk++; watchers.splice(0).forEach(resolve => resolve(paths)); }
+    for (const due of waits.filter(([at]) => at <= now)) { waits.splice(waits.indexOf(due), 1); due[1](); }
+    await settle();
+    for (const [ms, fn] of ticks) if ((now - start) % ms === 0) fn(cx);
+    await settle();
+  }
+  part.closed = true;
+  return { scans, disk, shown: part.stats.seen };
+}
+const every = (step, from, to, ...paths) => Object.fromEntries(Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => [from + i * step, paths]));
+
+test("Files leaves about 2 s between scans while files change, and always ends on the last change", async () => {
+  const idle = await scanning({});
+  assert.deepEqual(idle.scans.map(s => s.at), [0, 10000, 20000, 30000]);
+  // A single change still shows at once.
+  const one = await scanning({ events: { 5000: ["/repo/a"] }, until: 8000 });
+  assert.ok(one.scans[1].at <= 5500, String(one.scans[1].at));
+  assert.equal(one.shown, 1);
+  for (const step of [100, 200, 700, 1100]) {
+    const busy = await scanning({ events: every(step, 1000, 21000, "/repo/a") });
+    const during = busy.scans.filter(s => s.at >= 1000 && s.at <= 21000).map(s => s.at);
+    for (let i = 1; i < during.length; i++) {
+      assert.ok(during[i] - during[i - 1] >= 2000, `${step} ms: ${during}`);
+      assert.ok(during[i] - during[i - 1] <= 3500, `${step} ms: ${during}`);
+    }
+    assert.equal(busy.shown, busy.disk, step + " ms: the last change is shown");
+    assert.ok(busy.scans.find(s => s.seen === busy.disk).at <= 21000 + 3000, step + " ms: soon after it");
+  }
+});
+
+test("a change during a scan, or during the pause after it, is never missed", async () => {
+  for (const at of [100, 200, 300, 400, 500, 1000, 2200, 2300, 2400, 2500]) {
+    const { shown, scans } = await scanning({ events: { 5000: ["/repo/a"], [5000 + at]: ["/repo/a"] }, until: 9900 });
+    assert.equal(shown, 2, `${at} ms after the first: ${JSON.stringify(scans)}`);
+  }
+  const slow = await scanning({ events: { 5000: ["/repo/a"], 7000: ["/repo/a"] }, scanMs: 4000, until: 19000 });
+  assert.equal(slow.shown, 2, "during a slow scan");
+});
+
+test("the main checkout ignores files inside dev worktrees and Git's object store", async () => {
+  const inside = await scanning({ until: 9900, events: every(700, 1000, 9000,
+    "/repo/.director/worktrees/fix/src/a.js", "/private/repo/.git/worktrees/fix/index", "/repo/.git/objects/ab/cdef") });
+  assert.equal(inside.scans.length, 1);
+  for (const path of ["/repo/.director/worktrees/fix", "/repo/.git/index", "/repo/.git/HEAD", "/repo/.director/tickets.json", "/repo", "/"]) {
+    const { scans } = await scanning({ until: 9900, events: { 5000: ["/repo/.git/objects/ab/cdef", path] } });
+    assert.equal(scans.length, 2, path);
+  }
+  const own = await scanning({ root: "/repo/.director/worktrees/fix", until: 9900, events: { 5000: ["/repo/.director/worktrees/fix/src/a.js"] } });
+  assert.equal(own.scans.length, 2, "its own files");
+});
+
 test("Changed draws only visible rows, uses one font lookup, ignores deleted and stale clicks", () => {
   const { part, opened, clicks, lists, settingsCalls, labels } = files();
   const items = Array.from({ length: 2100 }, (_, i) => ({ rel: "file" + i, a: 1, code: i ? "M" : "D" }));

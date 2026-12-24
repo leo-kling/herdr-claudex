@@ -7,6 +7,8 @@
 // merge-base(HEAD, <main checkout branch>) by default (its commits plus its uncommitted work), or against HEAD.
 // Untracked files count all their lines as added. Every git call is read-only (READ, see gitstat.js).
 // Refresh: watch the shown worktree, poll Git every 10 s and the project ticket count every 2 s on either tab.
+// While files keep changing, scans leave a pause (REST_MS, or as long as the last scan took). A change during a
+// scan or a pause stays in dirtyAt, so one more scan always follows the last one.
 // Must not import main.js: the view it gets is the main class's instance (devs(), folder(), space(), onScreen()).
 import { agentTile, badge, button, smallButton, data, engineIcon, hover, iconButton, initControls, navTab, paneBanner, paneIcon, progressBar, releaseControls, transition } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, paneHeader, radius } from "./director.js";
@@ -23,7 +25,9 @@ const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": 
 const PER_FOLDER = 500, TOTAL = 5000;       // "All" tree limits
 const MAX_UNTRACKED = 400;                  // untracked files whose lines are counted
 const MAX_ROWS = 2000;                      // rows of the "Changed" list
-const POLL_MS = 10000, DEBOUNCE_MS = 300;
+const POLL_MS = 10000, DEBOUNCE_MS = 300, REST_MS = 2000;
+// Changes that cannot alter what the main checkout shows: files inside a dev's worktree and Git's own storage.
+const ELSEWHERE = /^(\.director\/worktrees\/[^/]+|\.git\/objects|\.git\/worktrees\/[^/]+)\//;
 const FEW_WORKTREES = 6;                    // more than this: the selector shows the useful ones and "+N"
 const USAGE_ROWS = 4, TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
 const usageColor = (t, level, normal) => level === "out" ? t.danger : level === "high" ? t.attention : normal;
@@ -34,6 +38,7 @@ const norm = (p) => (p ?? "").replace(/\/+$/, "");
 const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const base = (p) => norm(p).split("/").pop() || p;
 const parent = (rel) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
+const real = (p) => p.replace(/^\/private\//, "/"); // macOS reports /private/tmp for /tmp
 const termState = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const plural = (n, word) => `${thousands(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -131,6 +136,7 @@ export class FilesPart {
     this.stats = null;
     this.entries = new Map(); this.folders = new Set(); this.treeRoot = null;
     this.ignored = new Map();
+    this.dirtyAt = this.restUntil = 0;
   }
 
   init(cx) {
@@ -155,8 +161,8 @@ export class FilesPart {
         return;
       }
       this.tickets?.poll(cx);
-      const now = Date.now();
-      if (back || (this.dirtyAt && now - this.dirtyAt >= DEBOUNCE_MS) || (!this.loading && now - this.lastAt >= POLL_MS)) { this.refresh(cx); return; }
+      const now = Date.now(), changed = this.dirtyAt && now - this.dirtyAt >= DEBOUNCE_MS && now >= this.restUntil;
+      if (back || (!this.loading && (changed || now - this.lastAt >= POLL_MS))) { this.refresh(cx); return; }
       if (this.local && !this.showTickets) return;
       const sig = this.devSig(); // Follow devs even when tickets.json hasn't changed.
       if (sig !== this.sig) { this.sig = sig; cx.notify(); }
@@ -285,7 +291,8 @@ export class FilesPart {
           w.pending = watchFolder(root);
           const paths = await w.pending;
           if (this.watching !== w) return;
-          if (paths.length) this.dirtyAt = Date.now(); // debounce worktree events
+          const inside = real(root) + "/";
+          if (paths.some((p) => !real(p).startsWith(inside) || !ELSEWHERE.test(real(p).slice(inside.length)))) this.dirtyAt ||= Date.now();
         } catch {
           if (this.watching !== w) return;
           await cx.sleep(60000); // missing or too big to watch: the timer polls meanwhile
@@ -351,6 +358,7 @@ export class FilesPart {
         if (!this.closed) this.error = cut(String(e?.message ?? e), 200);
       } finally {
         this.loading = false;
+        this.restUntil = Date.now() + Math.max(REST_MS, Date.now() - this.lastAt);
         if (!this.closed) { cx.notify(); if (this.again) this.refresh(cx); }
       }
     });
