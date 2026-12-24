@@ -390,8 +390,13 @@ this team when it hands out work. The team is optional: without one, devs work a
   **Import from a project…** appears when another project on this computer has a team.
 - **Role** fills **What to give them** (your lead reads it to pick someone) and **How they work** (the teammate reads it
   before each task). Your own text is never replaced.
-- **Runs on** is **Any agent**, or one agent with its own model and effort. **Same as Settings** follows the value set there.
-  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team**.
+- **Who takes the tickets**, above the cards, applies to the whole project:
+  - **Team only**: every new dev is one of your teammates. The page warns you when none of them can work.
+  - **Team and lead** (the default): a teammate who fits, else a dev without a name.
+  - **Lead decides**: the lead picks the agents itself, and your teammates get no new ticket.
+- **Runs on** is **Any agent**, or up to six agents, best first, each with its own model and effort. A new task goes to one that
+  can run and has plan left. Use the arrows to change the order. **Same as Settings** follows the value set there.
+  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team**, where you can also [add agents](#add-agents).
 - **Picture**: choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
   Drop it on the picture or select **Choose a picture…**. A picture that is gone shows the initials.
 - Turn off **Gets work** to keep a teammate without handing them tasks. **⋯** on a card also moves, duplicates and removes.
@@ -400,7 +405,8 @@ this team when it hands out work. The team is optional: without one, devs work a
 The lead’s card holds only a name and a picture. A dev running as a teammate shows both, as in **Mia · Dev 02**, on its
 card, in its header and on its ticket. In a ticket assigned to a dev, **Teammate** asks for someone in particular.
 Teams stay on your computer, outside the repository. From a terminal, use `director-team`, for example
-`director-team add Mia --role Frontend --focus "Screens and forms" --engine claude` (see `director-team --help`).
+`director-team add Mia --role Frontend --focus "Screens and forms" --agents '[{"engine": "claude"}]'` or
+`director-team assign team` (see `director-team --help`).
 
 #### Investigations
 
@@ -501,6 +507,7 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
   account and shows its weekly limit). Other agents Herdr knows have **basic support** (mode and an optional
   command). Gemini CLI is hidden: Antigravity replaces it (add `"engines": {"gemini": {}}` to `config.json` to keep it).
+  **Add agent** brings in more: see [Add agents](#add-agents).
 - **Dev team → Spread load across providers** (on by default) starts each new dev on the allowed agent with the
   most plan left, unless the lead names an engine. It switches providers, never accounts. With one allowed
   agent it changes nothing. Untick it to always start on the default.
@@ -532,6 +539,32 @@ After a reboot or a Herdr core restart, reopen the Director tab. Director reuses
 tries to resume the lead's last conversation with the same engine and account. If the engine or account changed,
 the session ID is unavailable, or the resume command fails, the lead starts a new conversation in the same pane.
 Outside Git, click **Start anyway** to allow recovery.
+
+#### Add agents
+
+Your devs can also run on agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), such as
+OpenCode, goose or Cursor. Director reads their public registry, so new agents and versions appear without updating Director.
+
+1. In **Settings → Dev team**, click **Add agent** and search by name, description or publisher. An agent that cannot run on
+   this computer says why. Some need Node.js (`npx`) or uv (`uvx`). Claude Code, Codex and Antigravity are already built in.
+2. Check the publisher and the exact command, then confirm. **Adding an agent runs its publisher's code with your rights, now
+   and at each update.** Director then starts it once, without a task, to read its models and efforts.
+3. Tick **Allowed** and click **Save** to let the devs of this project use it.
+
+**Use a custom command…** adds any other ACP program. The command runs exactly as written, without a shell.
+
+An agent is added for all your projects, and these choices apply at once:
+
+- **Update automatically** (on by default) starts each new dev on the registry's latest version. Running devs keep theirs.
+  Turn it off to stay on the last version that worked.
+- **Update to review**: the publisher or the way it is downloaded changed. New devs keep the version that worked until you
+  choose **Accept update**.
+- **Update failed**: the new version did not start, so new devs keep the one that worked. Choose **Retry** to try it again.
+- **Sign-in needed**: start a dev on this agent. Its terminal shows how to sign in.
+- **Remove…** deletes the agent and its downloads. Choose another default agent first if it is this project's default.
+
+Added agents work as devs, not as the lead. They have no account choice or plan usage in Director, and each one decides
+which model, context and cost it reports and which actions it asks about. From a terminal, use `director-agents --help`.
 
 [CONTRACT.md](CONTRACT.md) covers account discovery, custom commands, model lists and `config.json` defaults.
 
@@ -622,7 +655,8 @@ The **Plan usage** card at the bottom of the Inspector lists every account in us
 - **Privacy.** With **Follow GitHub CI** enabled, Director uses `gh` to read check runs for the saved
   commit and verify the optional PR head on GitHub. [Auto issue](#auto-issue) can publish public reports
   with `gh` if enabled. Other network calls are update checks against your Director
-  clone's Git remote and, for Antigravity, `agy usage` and `agy models`, which ask the provider’s servers. It reads
+  clone's Git remote and, for Antigravity, `agy usage` and `agy models`, which ask the provider’s servers. If you
+  [add agents](#add-agents), it also reads their public registry and downloads the ones you added. It reads
   account emails and usage from your local Claude Code and Codex folders and Antigravity's logs, and never reads
   out tokens.
 
@@ -767,15 +801,16 @@ command-line tools and file formats. See [the brand guide](docs/BRAND.md) for as
 `scripts/ui-sandbox start` opens a separate Herdr window so you can review the tab without touching your own.
 It installs this checkout into a private Herdr home under `/tmp/director-ui-sandbox` with its own herdr-core,
 creates a sample "acme-shop" Git project with worktrees and about 25 tickets in every status, and starts a
-stand-in lead and four stand-in devs on Claude Code, Codex and Antigravity that call no model. Every command runs
-with the sandbox's own `HOME` and fake `claude`, `codex` and `agy`, so your accounts, keyring and Herdr window are
-never read or touched.
+stand-in lead and four stand-in devs on Claude Code, Codex, Antigravity and an added agent that call no model. Every
+command runs with the sandbox's own `HOME` and fake `claude`, `codex`, `agy`, `npx` and `uvx`, so your accounts, keyring and
+Herdr window are never read or touched and nothing is installed. The agents to add come from a small registry on this computer.
 
 ```bash
 scripts/ui-sandbox start
 scripts/ui-sandbox view list          # or: view board, view files
 scripts/ui-sandbox open settings      # views that need a click: settings, form, tickets, board
 scripts/ui-sandbox open settings --agent codex --models dev  # show the dev model menu
+scripts/ui-sandbox open settings --agents list               # show the agents to add
 scripts/ui-sandbox size narrow        # or: size wide, size demo
 scripts/ui-sandbox shot board.png
 scripts/ui-sandbox stop               # close the window, end its core, delete the sandbox
