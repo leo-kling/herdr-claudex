@@ -544,7 +544,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `director.lead`, `director.project`), `director-ticket`, `director-restart-lead` and, for GitHub issues,
   `director-github`.
 - **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
-  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `ticket-queue.json`), the project's
+  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `restart-<terminal>.json`, `ticket-queue.json`), the project's
   `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
   `worktrees/`), project files through the editor, and `~/.claude*` / `~/.codex*` (session status, usage,
   account email; tokens are never read out), `~/.gemini/antigravity-cli/` (read only: `settings.json`'s model and

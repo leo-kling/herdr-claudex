@@ -934,7 +934,8 @@ export default class Director extends View {
       this.settingsRev = rev;
       cx.spawn(async (cx) => { await this.loadSettings(cx); cx.notify(); });
     });
-    // director-restart-lead writes data/director/restart.json {terminal, at}; consumed once (marked done) by our lead.
+    // director-restart-lead writes data/director/restart-<terminal>.json {terminal, at}, or restart.json in earlier
+    // versions; consumed once (marked done) by our lead.
     cx.timer.every(1000, (cx) => {
       if (!this.ready || this.building || !this.onScreen() || this.readingRestart) return;
       const lead = this.leadOf(this.inTab());
@@ -943,16 +944,19 @@ export default class Director extends View {
       this.readingRestart = true;
       cx.spawn(async (cx) => {
         try {
-          const path = `${settingsDir()}/restart.json`, text = await readTextFile(path), req = JSON.parse(text ?? "null");
-          if (req?.terminal !== lead.terminal || req.done || !Number.isFinite(req.at)
-            || Date.now() - req.at >= 600000 || target !== this.owned.lead || !this.currentLead(target)) return;
-          // If the expected-text write failed, retry just the acknowledgement for that request.
-          if (this.accepted?.target !== target || this.accepted.at !== req.at) {
-            if (!this.restartLead(cx, "Restart requested")) return;
-            this.accepted = { target, at: req.at };
-          }
-          await writeTextFile(path, JSON.stringify({ ...req, done: Date.now() }) + "\n", text);
-        } catch {} finally { this.readingRestart = false; }
+          for (const name of [`restart-${lead.terminal}.json`, "restart.json"]) try {
+            const path = `${settingsDir()}/${name}`, text = await readTextFile(path), req = JSON.parse(text ?? "null");
+            if (req?.terminal !== lead.terminal || req.done || !Number.isFinite(req.at)
+              || Date.now() - req.at >= 600000 || target !== this.owned.lead || !this.currentLead(target)) continue;
+            // If the expected-text write failed, retry just the acknowledgement for that request.
+            const accepted = this.accepted?.[name];
+            if (accepted?.target !== target || accepted.at !== req.at) {
+              if (!this.restartLead(cx, "Restart requested")) continue;
+              this.accepted = { ...this.accepted, [name]: { target, at: req.at } };
+            }
+            await writeTextFile(path, JSON.stringify({ ...req, done: Date.now() }) + "\n", text);
+          } catch {}
+        } finally { this.readingRestart = false; }
       });
     });
     cx.timer.every(500, (cx) => { if (this.ready) this.checkRestart(cx); });

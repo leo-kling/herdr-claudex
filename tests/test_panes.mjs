@@ -5531,6 +5531,38 @@ test("an unchanged status does not redraw every mod at each poll, a change does 
   assert.equal(redraws(), n + 1);
 });
 
+test("two leads asked to restart at the same time both restart, and the old request file still works", async () => {
+  const h = host(), one = await settledTab(h);
+  h.spaces.push({ id: "s2", active: false, folder: "/other", tabs: [{ id: "tab2", active: true }] });
+  h.panes.push({ pane: "bar2", tab: "tab2", mod: "director" });
+  const two = await settledTab(h, { sid: "s2", tab: "tab2", suffix: "2", folder: "/other" });
+  const file = (terminal) => `/app/data/director/restart-${terminal}.json`;
+  for (const { lead } of [one, two])
+    h.files[file(lead.pane.terminal)] = JSON.stringify({ terminal: lead.pane.terminal, at: h.now });
+  // Each lead is asked while its space is the one on screen.
+  for (const [i, { view, lead }] of [one, two].entries()) {
+    h.spaces.forEach((s, j) => { s.active = i === j; });
+    h.tick(1000, i);
+    await h.drain();
+    assert.equal(view.restartPending?.why, "Restart requested", lead.pane.terminal);
+    assert.ok(JSON.parse(h.files[file(lead.pane.terminal)]).done);
+    view.restartPending = null;
+    h.tick(1000, i);
+    await h.drain();
+    assert.ok(!view.restartPending, "accepted once");
+  }
+  // A file named after this lead but asking for another terminal is ignored.
+  h.files[file(two.lead.pane.terminal)] = JSON.stringify({ terminal: "other", at: ++h.now });
+  h.tick(1000, 1);
+  await h.drain();
+  assert.ok(!two.view.restartPending);
+  h.files["/app/data/director/restart.json"] = JSON.stringify({ terminal: two.lead.pane.terminal, at: ++h.now });
+  h.tick(1000, 1);
+  await h.drain();
+  assert.equal(two.view.restartPending?.why, "Restart requested");
+  assert.ok(JSON.parse(h.files["/app/data/director/restart.json"]).done);
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();
