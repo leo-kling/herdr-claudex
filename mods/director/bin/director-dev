@@ -2810,6 +2810,13 @@ def inbox_command(args: argparse.Namespace) -> int:
         print(json.dumps({"sent": inbox.deliver(json.loads(args.deliver), args.mandate)}))
         return 0
     result = inbox.change(args)
+    if args.cmd == "note" and args.cancel is None and result["id"] == 1:
+        try:
+            rows = ticket_rows(root)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            rows = []
+        if rows and not any(t.get("dev") == slug for t in rows):
+            log.warning("director-dev: note queued, but no open ticket names %s: check the dev's name", slug)
     if args.json:
         print(json.dumps(result))
     else:
@@ -2834,6 +2841,8 @@ def stop(name: str, log_path: str = "", *, finished: DevTerminal | None = None) 
         log.warning("%s left open: %s", dev.display(), exc)  # the turn succeeded: keep its exit code
         return
     if not info:
+        if not finished:
+            log.warning("%s: no such terminal, nothing to stop", term_name(name))
         return
     if finished and (not dev.fresh or state(info) not in IDLE or paused_ticket(dev)):
         return

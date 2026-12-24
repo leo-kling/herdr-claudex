@@ -940,6 +940,7 @@ restarts. Writers flock the project inbox directory across read, change and atom
 ```
 
 - `director-dev note SLUG TEXT` or `note SLUG --file F` appends 1–4000 trimmed characters.
+  The first note of a slug that none of the project's open tickets names adds a warning on stderr.
   IDs start at 1 in each inbox, in order, never removed. Times are Unix milliseconds.
   `inbox SLUG [--json]` lists all notes in order (JSON array), without acknowledging them.
   `inbox --mine` uses the current `director/<slug>` branch and marks pending notes read.

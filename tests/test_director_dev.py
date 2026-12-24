@@ -3445,3 +3445,19 @@ def test_a_slow_launch_never_adopts_another_terminal(started, settings, monkeypa
     hc_hook(monkeypatch, hook)
     with pytest.raises(RuntimeError, match="identity mismatch"):
         cd.start("x", settings.root)
+
+
+def test_a_mistyped_name_is_pointed_out(fake, tmp_path, caplog, capsys):
+    hc = fake([None])
+    assert cd.main(["stop", "typo"]) == 0
+    assert "dr-typo: no such terminal, nothing to stop" in caplog.text and not hc.sent("kill")
+    caplog.clear()
+    bound_tickets(tmp_path, {}, dict(dev="old", status="done"))
+    calls = len(hc.calls)
+    assert cd.main(["note", "typo", "hello"]) == 0
+    assert capsys.readouterr().out == "#1 [pending] hello\n"
+    assert "no open ticket names typo" in caplog.text
+    caplog.clear()
+    assert cd.main(["note", "typo", "again"]) == 0 and cd.main(["note", "x", "hello"]) == 0
+    assert cd.main(["note", "typo", "--cancel", "1"]) == 0
+    assert not caplog.text and len(hc.calls) == calls
