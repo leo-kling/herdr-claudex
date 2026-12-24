@@ -190,6 +190,10 @@ AGY_YOLO = "--dangerously-skip-permissions"
 # gemini: only when config.json's "engines" brings Gemini CLI back (see SUPERSEDED).
 YOLO_FLAGS = {"codex": [CODEX_YOLO], "claude": [CLAUDE_YOLO], "agy": [AGY_YOLO], "gemini": ["--yolo"]}
 ACCOUNT_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+ACP = "acp:"  # the engine key of an added ACP agent is acp:<id>
+ACP_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+ACP_DOUBT = ("sign_in", "failed")  # states another agent is preferred to
+AGENTS_TIMEOUT_S = 10.0
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CLAUDE_ACCEPT = re.compile(r"^\s*(?:2\.\s*)?yes, i accept\s*$", re.I | re.M)
 # Spread load: score = plan % used + SPREAD_PER_DEV per live dev on the engine.
@@ -327,21 +331,61 @@ class Engine:
     name: str
     run: list[str]
     installed: bool | None = None  # None when Herdr has no installation result for this command
+    acp: dict | None = None  # an added ACP agent, as director-agents describes it
+
+    def missing(self) -> str:
+        problem = _text(self.acp.get("problem")) if self.acp else ""
+        return f"{self.name} cannot run here: {problem}" if problem else f"{self.name} is not installed on this machine."
 
 
 def _text(value: object) -> str:
     return value if isinstance(value, str) and value.strip() and "\0" not in value else ""
 
 
-def supports(key: str) -> dict[str, bool]:
+def is_acp(key: object) -> bool:
+    return isinstance(key, str) and key.startswith(ACP)
+
+
+def added_agents(data: Path) -> list[dict]:
+    """The ACP agents the user added, as director-agents describes them. With none added, nothing is started.
+
+    Without an answer they stay known but cannot run: a launch must not fall back to another engine in silence."""
+    saved = _read_json(data / "acp/agents.json").get("agents")
+    known = [a for a in saved if isinstance(a, dict) and ACP_ID.fullmatch(_text(a.get("id")))] if isinstance(saved, list) else []
+    if not known:
+        return []
+    cli = Path(__file__).resolve().with_name("director-agents")
+    try:
+        out = subprocess.run([sys.executable, str(cli), "--data", str(data), "list", "--json"], capture_output=True,
+                             text=True, check=True, timeout=AGENTS_TIMEOUT_S).stdout
+        rows = {a["id"]: a for a in json.loads(out)["added"]}
+    except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError) as exc:
+        log.warning("Cannot list the added agents: %s", getattr(exc, "stderr", None) or exc)
+        rows = {}
+    return [rows.get(a["id"]) or {**a, "state": "missing", "problem": "Director could not check this agent."} for a in known]
+
+
+def acp_engine(row: dict) -> Engine:
+    """director-acp gets the agent's own command, at the version to use, when the terminal starts."""
+    options = row.get("options")
+    acp = {**{k: row.get(k) for k in ("id", "version", "latest", "state", "problem")},
+           "options": options if isinstance(options, dict) else {}}
+    run = [sys.executable, str(Path(__file__).resolve().with_name("director-acp")), "run", row["id"]]
+    return Engine(_text(row.get("name")) or row["id"], run, row.get("state") != "missing", acp)
+
+
+def supports(key: str, entry: Engine | None = None) -> dict[str, bool]:
     """What an engine accepts from Settings, flags and teammates. The one place that knows."""
+    if entry and entry.acp:
+        return {"model": bool(entry.acp["options"].get("models")), "effort": bool(entry.acp["options"].get("efforts")),
+                "account": False}
     full = key in FULL_ENGINES
     return {"model": full, "effort": full, "account": key in ACCOUNT_ENV}
 
 
-def unsupported(key: str, values: dict) -> str:
+def unsupported(key: str, values: dict, entry: Engine | None = None) -> str:
     """The chosen model or effort this engine cannot take, in words, or ''."""
-    return " or ".join(k for k in ("model", "effort") if values.get(k) and not supports(key)[k])
+    return " or ".join(k for k in ("model", "effort") if values.get(k) and not supports(key, entry)[k])
 
 
 def engine_catalog(cfg: dict) -> dict[str, Engine]:
@@ -356,7 +400,7 @@ def engine_catalog(cfg: dict) -> dict[str, Engine]:
         key, run = canon(_text(item.get("key"))), item.get("run")
         if key in SUPERSEDED and key not in kept:
             continue  # e.g. Gemini CLI: Antigravity replaces it unless config.json's engines keeps it
-        if (not key or key == "director" or not isinstance(run, list) or not run or not _text(run[0])
+        if (not key or key == "director" or is_acp(key) or not isinstance(run, list) or not run or not _text(run[0])
                 or not all(isinstance(arg, str) and "\0" not in arg for arg in run)):
             continue
         if key in FULL_ENGINES:
@@ -369,12 +413,14 @@ def engine_catalog(cfg: dict) -> dict[str, Engine]:
     if isinstance(custom, dict):
         for key, item in custom.items():
             key = canon(key)
-            if not _text(key) or key == "director" or not isinstance(item, dict):
+            if not _text(key) or key == "director" or is_acp(key) or not isinstance(item, dict):
                 continue
             if key not in engines and _text(item.get("command")):
                 engines[key] = Engine(key, [])
             if key in engines and _text(item.get("name")):
                 engines[key].name = item["name"]
+    for row in added_agents(AGENTS.parent):
+        engines[ACP + row["id"]] = acp_engine(row)
     return engines
 
 
@@ -611,10 +657,20 @@ class DevSettings:
             installed = self.command(key, cwd, _text(agent.get("command")) if isinstance(agent, dict) else "")[1]
         except ValueError:
             installed = False
-        return "" if installed else f"{entry.name} is not installed on this machine."
+        return "" if installed else entry.missing()
+
+    def trouble(self, agent: dict) -> str:
+        """What the user should fix on a teammate's agent that can still be tried, in one sentence, or ''."""
+        key, entry = agent["engine"], self.engines[agent["engine"]]
+        if entry.acp and entry.acp["state"] in ACP_DOUBT:
+            return _text(entry.acp["problem"]) or f"{entry.name} needs attention in Settings > Dev team."
+        extra = unsupported(key, agent, entry)
+        return f"{entry.name} takes no {extra}. Clear it." if extra else ""
 
     def command(self, key: str, cwd: str, agent_command: str, *, pin: bool = False) -> tuple[list[str], bool]:
         entry = self.engines[key]
+        if entry.acp:
+            return list(entry.run), bool(entry.installed)
         argv = base_command(key, self.root, self.cfg, entry, agent_command)
         index = _program_index(argv)
         if index >= len(argv) or not argv[index]:
@@ -644,9 +700,14 @@ class DevSettings:
         agent = entry if isinstance(entry, dict) else None
         if not listing:
             self.check_engine(key)
-        can = supports(key)
-        if ((model is not None and not can["model"]) or (effort is not None and not can["effort"])
-                or (account is not None and key not in FULL_ENGINES)):
+        acp = self.engines[key].acp if key in self.engines else None
+        can = supports(key, self.engines.get(key))
+        if acp and ((model and not can["model"]) or (effort and not can["effort"])):
+            raise EngineMismatch(f"director-dev: {self.engines[key].name} offers no choice of "
+                                 f"{unsupported(key, {'model': model, 'effort': effort}, self.engines[key])}. "
+                                 "Check the agent in Settings > Dev team if it should.")
+        if not acp and ((model is not None and not can["model"]) or (effort is not None and not can["effort"])
+                        or (account is not None and key not in FULL_ENGINES)):
             raise EngineMismatch(f"director-dev: basic engine {key} does not support --model, --effort or --account")
         mode = mode or (agent or {}).get("mode", dev.get("mode", "yolo"))
         if mode not in MODES and not listing:
@@ -663,7 +724,7 @@ class DevSettings:
             log.warning("invalid base command for %s: %s", key, exc)
             base, installed = [], False
         spec = DevSpec(engine=key, mode=mode, base=base, installed=installed)
-        if key not in FULL_ENGINES:
+        if key not in FULL_ENGINES and not acp:
             return spec
 
         legacy = dev if key == self.default and dev.get("engine") in ("", None, key) else {}
@@ -671,7 +732,8 @@ class DevSettings:
         spec.model = model if model is not None else _text(defaults.get("model"))
         spec.effort = effort if effort is not None else _text(defaults.get("effort"))
         if key not in ACCOUNT_ENV:
-            # Antigravity keeps its sign-in in the OS keyring, not in a folder: one account, never switched.
+            # Antigravity keeps its sign-in in the OS keyring, not in a folder, and ACP agents keep their own:
+            # one account, never switched.
             if account not in (None, "", "default"):
                 raise AccountMismatch(f"director-dev: {key} has one signed-in account: --account is not supported")
             return spec
@@ -984,6 +1046,12 @@ def build_argv(spec: DevSpec) -> list[str]:
     argv = list(spec.base)
     if spec.mode == "auto":
         argv.extend(AUTO_FLAGS[spec.engine])
+    if is_acp(spec.engine):
+        # A saved value the agent no longer offers is director-acp's to drop: it never fails a launch.
+        for flag, value in (("--model", spec.model), ("--effort", spec.effort), ("--mode", spec.mode)):
+            if value:
+                argv += [flag, value]
+        return argv
     if spec.engine not in FULL_ENGINES:
         if spec.mode == "yolo":
             argv.extend(flag for flag in YOLO_FLAGS.get(spec.engine, ()) if flag not in argv)
@@ -1653,10 +1721,13 @@ def list_engines(root: str, cwd: str = "") -> list[dict]:
             command_account, _ = lead_account(key, "", spec.base, root)
             if command_account:
                 review["command_account"] = command_account
+        if entry.acp:
+            review["acp"] = entry.acp
         rows.append({"key": key, "name": entry.name, "installed": spec.installed,
                      "allowed": key in settings.allowed, "default": key == settings.default,
-                     "support": "full" if key in FULL_ENGINES else "basic", "command": command,
-                     "yolo_flags": YOLO_FLAGS.get(key, []), "supports": supports(key), **review,
+                     "support": "acp" if entry.acp else "full" if key in FULL_ENGINES else "basic", "command": command,
+                     "yolo_flags": ["--mode", "yolo"] if entry.acp else YOLO_FLAGS.get(key, []),
+                     "supports": supports(key, entry), **review,
                      "settings": {"model": spec.model, "effort": spec.effort, "mode": spec.mode,
                                   "account": spec.account, "command": shlex.join(command)}})
     return rows

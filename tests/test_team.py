@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+CLAUDE = {"engine": "claude", "model": "sonnet", "effort": "high"}
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
 
 
@@ -20,6 +22,7 @@ class Team:
     def __init__(self, tmp):
         self.app, self.root, self.bin = tmp / "app", tmp / "acme-shop", tmp / "bin"
         self.data = self.app / "data/director"
+        self.tools = BIN
         self.root.mkdir()
         self.bin.mkdir()
         self.devs(None)
@@ -40,10 +43,21 @@ class Team:
                                      f"case $1 in ls) echo '{json.dumps(ls)}';; get) echo '{json.dumps(info)}';; esac\n")
         (self.bin / "hc").chmod(0o755)
 
+    def acp(self, *rows):
+        """Added ACP agents, as this command's own director-agents would list them."""
+        (self.data / "acp").mkdir(parents=True, exist_ok=True)
+        (self.data / "acp/agents.json").write_text(json.dumps({"version": 1, "revision": 1, "agents": [
+            {"id": row["id"], "name": row["name"]} for row in rows]}))
+        self.tools = self.bin / "tools"
+        shutil.copytree(BIN, self.tools, dirs_exist_ok=True)
+        for name in ("brief.py", "activity.py", "layout.py"):
+            shutil.copy(BIN.parent / name, self.bin / name)
+        (self.tools / "director-agents").write_text(f"import json\nprint(json.dumps({{'added': json.loads({json.dumps(rows)!r})}}))\n")
+
     def raw(self, *args, root=None, tool="director-team"):
         env = {"HOME": str(self.app), "HERDR_APP_HOME": str(self.app), "LANG": "en_US.UTF-8",
                "PATH": f"{self.bin}:/usr/bin:/bin"}
-        return subprocess.run([sys.executable, BIN / tool, *map(str, args)], cwd=root or self.root, env=env,
+        return subprocess.run([sys.executable, self.tools / tool, *map(str, args)], cwd=root or self.root, env=env,
                               capture_output=True, text=True, timeout=30)
 
     def __call__(self, *args, code=0, root=None):
@@ -69,13 +83,18 @@ class Team:
         (self.data / "config.json").write_text(json.dumps(config))
 
 
+def agents(*items):
+    """--agents from engine keys or whole entries, best first."""
+    return "--agents", json.dumps([{"engine": a, "model": "", "effort": ""} if isinstance(a, str) else a for a in items])
+
+
 @pytest.fixture
 def team(tmp_path):
     return Team(tmp_path)
 
 
 def test_no_team_reads_empty_and_writes_nothing(team):
-    assert team("list") == {"version": 1, "root": str(team.root.resolve()), "revision": 0,
+    assert team("list") == {"version": 1, "root": str(team.root.resolve()), "revision": 0, "assign": "both",
                             "lead": {"name": "", "avatar": None}, "members": [], "path": str(team.path)}
     assert team("teams") == []
     assert team("show", "mia", code=3)
@@ -85,12 +104,16 @@ def test_no_team_reads_empty_and_writes_nothing(team):
 
 def test_add_stores_the_contract_format_privately(team):
     out = team("add", " Mia ", "--role", "Frontend", "--focus", "Screens", "--instructions", "Check\nnarrow widths.",
-               "--engine", "claude", "--model", "sonnet", "--effort", "high", "--avatar", "preset:owl:#5b8def")
+               *agents(CLAUDE, "agy"), "--avatar", "preset:owl:#5b8def")
     stored = json.loads(team.path.read_text())
     member = stored["members"][0]
-    assert list(member) == ["id", "name", "role", "focus", "instructions", "avatar", "engine", "model", "effort",
-                            "active", "created_at", "updated_at"]
-    assert out == {**member, "allowed": True, "problem": None, "revision": 1}
+    assert list(member) == ["id", "name", "role", "focus", "instructions", "avatar", "agents", "active",
+                            "created_at", "updated_at"]
+    assert member["agents"] == [CLAUDE, {"engine": "agy", "model": "", "effort": ""}]
+    seen = [{**member["agents"][0], "allowed": True, "problem": None},
+            {**member["agents"][1], "allowed": False,
+             "problem": "Antigravity is not allowed in this project. Allow it in Settings > Dev team."}]
+    assert out == {**member, "agents": seen, "allowed": True, "problem": None, "revision": 1}
     assert (member["id"], member["name"], member["active"]) == ("mia", "Mia", True)
     assert member["avatar"] == {"kind": "preset", "id": "owl", "color": "#5B8DEF"}
     assert stored["version"] == stored["revision"] == 1 and stored["root"] == str(team.root.resolve())
@@ -112,8 +135,10 @@ def test_ids_are_slugs_that_never_come_back(team):
     ("", "--role", "Dev"), ("x" * 25, "--role", "Dev"), ("a\nb", "--role", "Dev"), ("a\x1b[1m", "--role", "Dev"),
     ("Sam", "--role", ""), ("Sam", "--role", "x" * 41), ("Sam", "--role", "Dev", "--focus", "x" * 301),
     ("Sam", "--role", "Dev", "--instructions", "x" * 4001), ("Sam", "--role", "Dev", "--instructions", "a\x07b"),
-    ("Sam", "--role", "Dev", "--model", "sonnet"), ("Sam", "--role", "Dev", "--effort", "high"),
-    ("Sam", "--role", "Dev", "--engine", "unknown"), ("Sam", "--role", "Dev", "--engine", "claude", "--model=--yolo"),
+    ("Sam", "--role", "Dev", *agents("unknown")), ("Sam", "--role", "Dev", *agents({**CLAUDE, "model": "--yolo"})),
+    ("Sam", "--role", "Dev", *agents("claude", CLAUDE)), ("Sam", "--role", "Dev", *agents({"model": "sonnet"})),
+    ("Sam", "--role", "Dev", *agents(*"abcdefg")), ("Sam", "--role", "Dev", "--agents", "claude"),
+    ("Sam", "--role", "Dev", "--agents", "{}"), ("Sam", "--role", "Dev", *agents({**CLAUDE, "effort": 3})),
     ("Sam", "--role", "Dev", "--avatar", "preset:owl:blue"), ("Sam", "--role", "Dev", "--avatar", "image:me.png"), ("Sam",),
 ])
 def test_invalid_values_exit_2(team, args):
@@ -131,23 +156,22 @@ def test_a_team_holds_24(team):
 
 
 def test_set_edits_only_given_fields_and_keeps_unknown_keys(team):
-    first = team("add", "Mia", "--role", "Frontend", "--engine", "claude", "--model", "sonnet")
+    first = team("add", "Mia", "--role", "Frontend", *agents(CLAUDE))
     data = json.loads(team.path.read_text())
     data.update(later=[1])
     data["members"][0]["later"] = {"x": 1}
     data["members"][0]["updated_at"] = "2026-01-01T00:00:00Z"
     team.path.write_text(json.dumps(data))
     out = team("set", "mia", "--focus", "Forms", "--active", "no")
-    assert (out["focus"], out["active"], out["role"], out["model"], out["revision"]) == ("Forms", False, "Frontend", "sonnet", 2)
+    assert (out["focus"], out["active"], out["role"], out["revision"]) == ("Forms", False, "Frontend", 2)
+    assert out["agents"][0]["model"] == "sonnet"
     assert out["updated_at"] > "2026-01-01T00:00:00Z" and out["created_at"] == first["created_at"]
     stored = json.loads(team.path.read_text())
     assert stored["later"] == [1] and stored["members"][0]["later"] == {"x": 1}
     before = team.path.read_bytes()
     assert team("set", "mia", "--focus", "Forms")["revision"] == 2 and team.path.read_bytes() == before
-    # A model belongs to its agent: never carry it over to another one, or leave it without any.
-    for engine in ("codex", ""):
-        assert "--model" in team("set", "mia", "--engine", engine, code=2)
-    assert team("set", "mia", "--engine", "", "--model", "", "--effort", "")["engine"] == ""
+    assert [a["engine"] for a in team("set", "mia", *agents("codex", CLAUDE))["agents"]] == ["codex", "claude"]
+    assert team("set", "mia", "--agents", "[]")["agents"] == []
     assert team("set", "sam", "--name", "x", code=3)
 
 
@@ -183,8 +207,9 @@ def test_parallel_writers_lose_nothing(team):
 
 
 def test_allowed_and_problem_follow_settings(team):
-    for name, engine in (("Any", ""), ("Cleo", "claude"), ("Max", "codex"), ("Ada", "agy")):
-        team("add", name, "--role", "Dev", "--engine", engine)
+    for name, engine in (("Any", ()), ("Cleo", ["claude"]), ("Max", ["codex"]), ("Ada", ["agy"]),
+                         ("Duo", ["claude", "codex"]), ("Out", ["claude", "agy"])):
+        team("add", name, "--role", "Dev", *agents(*engine))
 
     def seen():
         return {m["id"]: (m["allowed"], m["problem"]) for m in team("list")["members"]}
@@ -194,6 +219,9 @@ def test_allowed_and_problem_follow_settings(team):
     assert rows["any"] == rows["max"] == (True, None)
     assert rows["cleo"][0] is False and "Settings" in rows["cleo"][1]
     assert rows["ada"][0] is False and "not installed" in rows["ada"][1]
+    assert rows["duo"] == (True, None) and rows["out"] == (False, "None of Out's agents can run now.")
+    duo = team("show", "duo")["agents"]
+    assert [a["allowed"] for a in duo] == [False, True] and "Settings" in duo[0]["problem"] and duo[1]["problem"] is None
     team.settings({"engine": "claude", "engines": ["claude"]})
     assert seen()["cleo"] == (True, None) and seen()["max"][0] is False
     assert '"allowed"' not in team.path.read_text() and '"problem"' not in team.path.read_text()
@@ -201,13 +229,55 @@ def test_allowed_and_problem_follow_settings(team):
 
 def test_basic_agent_takes_no_model(team):
     team.settings({"engine": "codex"}, engines={"tool": {"command": "codex", "name": "Tool"}})
-    assert "Tool" in team("add", "Mia", "--role", "Dev", "--engine", "tool", "--model", "x", code=2)
-    assert team("add", "Mia", "--role", "Dev", "--engine", "tool")["allowed"] is False
+    assert "Tool" in team("add", "Mia", "--role", "Dev", *agents({"engine": "tool", "model": "x"}), code=2)
+    assert team("add", "Mia", "--role", "Dev", *agents("tool"))["allowed"] is False
+
+
+def test_an_added_agent_says_what_it_takes(team):
+    row = {"id": "opencode", "name": "OpenCode", "version": "1.2.0", "latest": "1.2.0", "state": "ready", "problem": None,
+           "options": {"models": [{"id": "local/qwen", "name": "Qwen"}], "efforts": []}}
+    team.settings({"engine": "codex", "engines": ["acp:opencode"]})
+    team.acp(row)
+    key = "acp:opencode"
+    assert "OpenCode takes no effort" in team("add", "Mia", "--role", "Dev", *agents({"engine": key, "effort": "high"}), code=2)
+    local = {"engine": key, "model": "local/qwen", "effort": ""}
+    assert team("add", "Mia", "--role", "Dev", *agents(local))["agents"] == [{**local, "allowed": True, "problem": None}]
+
+    def seen():
+        return team("list")["members"][0]["agents"][0]
+
+    team.acp({**row, "options": {}})
+    assert seen()["allowed"] is True and "takes no model" in seen()["problem"]
+    team.acp({**row, "state": "sign_in", "problem": "OpenCode needs you to sign in."})
+    assert (seen()["allowed"], seen()["problem"]) == (True, "OpenCode needs you to sign in.")
+    team.acp({**row, "state": "missing", "problem": "npx is not installed."})
+    assert seen()["allowed"] is False and "npx is not installed." in seen()["problem"]
+    (team.tools / "director-agents").write_text("import sys\nsys.exit(1)\n")  # no answer: known, but nothing runs on it
+    assert seen()["allowed"] is False
+    (team.data / "acp/agents.json").unlink()  # removed since: the stored choice stays, a new one is refused
+    assert "not an agent known" in seen()["problem"]
+    assert team("set", "mia", *agents(local, "codex"))["allowed"] is True
+    assert team("add", "Sam", "--role", "Dev", *agents(local), code=2)
+
+
+def test_assign_says_who_takes_the_tickets(team):
+    assert team("assign", "both") == {"assign": "both", "revision": 0} and not team.path.exists()
+    assert team("assign", "team") == {"assign": "team", "revision": 1}
+    assert team("assign", "team", "--if-revision", "1")["revision"] == 1
+    assert "revision 1" in team("assign", "lead", "--if-revision", "0", code=4)
+    assert team.raw("assign", "anyone").returncode == 2
+    assert team("list")["assign"] == "team"
+    stored = json.loads(team.path.read_text())
+    for value in ("later", None):
+        team.path.write_text(json.dumps({**stored, "assign": value}))
+        assert team("list")["assign"] == "both"
+    assert team("add", "Mia", "--role", "Dev")["revision"] == 2
+    assert json.loads(team.path.read_text())["assign"] is None  # only `assign` changes it
 
 
 def test_data_option_selects_the_private_folder(team, tmp_path):
     other = tmp_path / "other/data/director"
-    team("add", "Mia", "--role", "Dev", "--engine", "claude", "--data", other)
+    team("add", "Mia", "--role", "Dev", *agents("claude"), "--data", other)
     (other / "state.json").write_text(json.dumps({"projects": {str(team.root.resolve()): {
         "dev": {"engine": "codex", "engines": ["codex"]}}}}))
     result = json.loads(team.raw("--data", other, "--json", "list").stdout)
@@ -290,7 +360,7 @@ def test_refused_edit_leaves_no_picture(team, tmp_path):
 
 def test_teams_and_import(team, tmp_path):
     (tmp_path / "me.png").write_bytes(PNG)
-    team("add", "Mia", "--role", "Frontend", "--engine", "claude", "--model", "sonnet",
+    team("add", "Mia", "--role", "Frontend", *agents(CLAUDE, "codex"),
          "--avatar", f"image:{tmp_path / 'me.png'}")
     team("add", "Sam", "--role", "Tester", "--inactive")
     blog = tmp_path / "blog"
@@ -304,7 +374,7 @@ def test_teams_and_import(team, tmp_path):
     third = tmp_path / "third"
     third.mkdir()
     copied = team("import", "--from", source, "mia", root=third)["imported"][0]
-    assert (copied["model"], copied["avatar"]["kind"]) == ("sonnet", "image")
+    assert ([a["engine"] for a in copied["agents"]], copied["avatar"]["kind"]) == (["claude", "codex"], "image")
     assert team("import", "--from", source, "zoe", root=third, code=3)
     assert team("import", "--from", third, root=third, code=2)
     assert team("import", "--from", tmp_path, root=third, code=1)
@@ -358,5 +428,9 @@ def test_role_text_ends_with_its_limits(team):
 
 def test_text_output(team):
     assert team.raw("list").stdout == "No teammates.\n"
-    team("add", "Mia", "--role", "Frontend", "--focus", "Screens", "--engine", "claude", "--inactive")
-    assert team.raw("list").stdout == "mia  Mia · Frontend  (claude)  OFF\n    Screens\n"
+    team("add", "Mia", "--role", "Frontend", "--focus", "Screens", *agents(CLAUDE, "agy"), "--inactive")
+    team("assign", "team")
+    assert team.raw("list").stdout == (
+        "Team only: every new dev is a teammate, launched with --as.\n"
+        "mia  Mia · Frontend  (claude · sonnet · high, then agy)  OFF\n    Screens\n"
+        "    Problem: Antigravity is not allowed in this project. Allow it in Settings > Dev team.\n")

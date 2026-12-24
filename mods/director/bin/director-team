@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """director-team: the project's named teammates, kept in private Herdr data (see CONTRACT.md, "Team").
 
-A teammate says who does the work: a name, a role, how they work and, optionally, their own agent. What devs may do
+A teammate says who does the work: a name, a role, how they work and, optionally, their own agents, best first.
+`assign` says who takes the tickets: only teammates, only devs the lead sets up, or both. What devs may do
 (allowed agents, approvals, accounts, limits) stays in Settings. Only this command writes a team, and nothing here is
 ever read from a checkout: a role goes to agents that may run without approvals.
 
+--agents takes a JSON array, best first: [{"engine": "claude", "model": "sonnet", "effort": "high"}]. [] means any agent.
 A picture is none, preset:<id>:<#RRGGBB> or image:<absolute path>. Write --focus=TEXT when TEXT may start with a dash.
 Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since --if-revision or refused by a
 live dev.
@@ -39,7 +41,10 @@ PRESET = re.compile(r"preset:([a-z0-9-]{1,24}):(#[0-9A-Fa-f]{6})")
 TEXTS = {"name": ("Name", 1, 24, False), "role": ("Role", 1, 40, False), "focus": ("Focus", 0, 300, True),
          "instructions": ("Instructions", 0, 4000, True), "model": ("Model", 0, 100, False),
          "effort": ("Effort", 0, 32, False)}
-COPIED = ("role", "focus", "instructions", "engine", "model", "effort")
+COPIED = ("role", "focus", "instructions")
+ASSIGN = {"team": "Team only: every new dev is a teammate, launched with --as.",
+          "lead": "Lead decides: the lead picks agents itself, never with --as.",
+          "both": "Team and lead: a fitting teammate first, else a dev without a name."}
 
 
 class Invalid(ValueError):
@@ -159,7 +164,7 @@ class Store:
         return ticket_api().read_team(self.data, self.root) or self.empty()
 
     def empty(self) -> dict:
-        return {"version": 1, "root": self.root, "revision": 0, "lead": {"name": "", "avatar": None}, "members": []}
+        return {"version": 1, "root": self.root, "revision": 0, "assign": "both", "lead": {"name": "", "avatar": None}, "members": []}
 
     @contextmanager
     def edit(self, expected: int | None = None, pictures=()) -> Iterator[dict]:
@@ -238,16 +243,16 @@ def computed(store: Store, members: list[dict]) -> list[dict]:
     settings = None
     rows = []
     for m in members:
-        problem = ""
-        allowed = True
-        if m.get("engine"):
+        agents = []
+        for agent in m.get("agents", []):
             settings = settings or dev_api(store.data).DevSettings(store.root)
-            problem = settings.unusable(m["engine"], store.root)
-            allowed = not problem
-            extra = dev_api(store.data).unsupported(m["engine"], m)
-            if allowed and extra:
-                problem = f"{settings.engines[m['engine']].name} takes no {extra}. Clear it."
-        rows.append({**m, "allowed": allowed, "problem": problem or None})
+            problem = settings.unusable(agent["engine"], store.root)
+            agents.append({**agent, "allowed": not problem, "problem": problem or settings.trouble(agent) or None})
+        allowed = not agents or any(a["allowed"] for a in agents)
+        problem = None
+        if not allowed:
+            problem = agents[0]["problem"] if len(agents) == 1 else f"None of {m['name']}'s agents can run now."
+        rows.append({**m, "agents": agents, "allowed": allowed, "problem": problem})
     return rows
 
 
@@ -272,27 +277,37 @@ def check_name(team: dict, name: str, own: dict | None = None) -> None:
         raise Invalid(f"{name} is already in the team. Choose another name.")
 
 
-def check_engine(store: Store, member: dict) -> None:
-    """The choice must exist here. Whether Settings allows it stays Settings' answer, at every launch."""
-    if not member["engine"]:
-        if member["model"] or member["effort"]:
-            raise Invalid("A model or an effort needs an agent. Choose one, or clear them.")
-        return
+def parse_agents(store: Store, value: str, stored: list[dict]) -> list[dict]:
+    """The whole list, best first. An agent already stored stays, even once it left this machine: list shows why."""
     dev = dev_api(store.data)
-    settings = dev.DevSettings(store.root)
-    if member["engine"] not in settings.engines:
-        raise Invalid(f"Unknown agent: {member['engine']}. See director-dev engines.")
-    extra = dev.unsupported(member["engine"], member)
-    if extra:
-        raise Invalid(f"{settings.engines[member['engine']].name} takes no {extra}.")
+    agents = None
+    try:
+        rows = json.loads(value)
+        agents = [{"engine": dev.canon(a["engine"]).strip(), **{k: text(k, a.get(k) or "") for k in ("model", "effort")}}
+                  for a in rows] if isinstance(rows, list) else None
+    except Invalid:
+        raise
+    except (ValueError, TypeError, LookupError, AttributeError, RecursionError):
+        pass
+    if not ticket_api().valid_agents(agents):
+        raise Invalid('Give --agents as a JSON array of at most 6 different agents, best first: '
+                      '[{"engine": "claude", "model": "", "effort": ""}].')
+    new = [a for a in agents if a not in [{k: s.get(k, "") for k in a} for s in stored]]
+    settings = dev.DevSettings(store.root) if new else None
+    for agent in new:
+        # The choice must exist here. Whether Settings allows it stays Settings' answer, at every launch.
+        entry = settings.engines.get(agent["engine"])
+        if not entry:
+            raise Invalid(f"Unknown agent: {agent['engine']}. See director-dev engines.")
+        extra = dev.unsupported(agent["engine"], agent, entry)
+        if extra:
+            raise Invalid(f"{entry.name} takes no {extra}.")
+    return agents
 
 
-def given(args: argparse.Namespace, data: Path) -> dict:
-    """The checked values of the text and agent options present on the command line."""
-    values = {k: text(k, v) for k in TEXTS if (v := getattr(args, k, None)) is not None}
-    if args.engine is not None:
-        values["engine"] = dev_api(data).canon(args.engine.strip())
-    return values
+def given(args: argparse.Namespace) -> dict:
+    """The checked values of the text options present on the command line."""
+    return {k: text(k, v) for k in TEXTS if (v := getattr(args, k, None)) is not None}
 
 
 def printed(store: Store, team: dict, member: dict) -> dict:
@@ -301,8 +316,7 @@ def printed(store: Store, team: dict, member: dict) -> dict:
 
 def add(store: Store, args: argparse.Namespace) -> dict:
     avatar, picture = parse_avatar(args.avatar)
-    values = {"role": "", "focus": "", "instructions": "", "engine": "", "model": "", "effort": "", **given(args, store.data)}
-    check_engine(store, values)
+    values = {"role": "", "focus": "", "instructions": "", "agents": parse_agents(store, args.agents or "[]", []), **given(args)}
     with store.edit(pictures=[picture]) as team:
         member = join(team, values, avatar, not args.inactive)
     return printed(store, team, member)
@@ -315,15 +329,17 @@ def join(team: dict, values: dict, avatar: dict | None, active: bool) -> dict:
     stamp = ticket_api().now()
     member = {"id": new_id(team, values["name"]), "name": values["name"], "role": values["role"],
               "focus": values["focus"], "instructions": values["instructions"], "avatar": avatar,
-              "engine": values["engine"], "model": values["model"], "effort": values["effort"], "active": active,
+              "agents": values["agents"], "active": active,
               "created_at": stamp, "updated_at": stamp}
     team["members"].append(member)
     return member
 
 
 def edit(store: Store, args: argparse.Namespace) -> dict:
-    values = given(args, store.data)
+    values = given(args)
     picture = None
+    if args.agents is not None:
+        values["agents"] = parse_agents(store, args.agents, find(store.read(), args.id).get("agents", []))
     if args.avatar is not None:
         values["avatar"], picture = parse_avatar(args.avatar)
     if args.active is not None:
@@ -333,11 +349,6 @@ def edit(store: Store, args: argparse.Namespace) -> dict:
         if "name" in values:
             check_name(team, values["name"], member)
         changes = {k: v for k, v in values.items() if member.get(k) != v}
-        if "engine" in changes and any(member.get(k) and k not in values for k in ("model", "effort")):
-            raise Invalid("The saved model and effort belong to the previous agent. "
-                          "Give --model and --effort too (empty for the Settings value).")
-        if changes.keys() & {"engine", "model", "effort"}:
-            check_engine(store, {**dict.fromkeys(("engine", "model", "effort"), ""), **member, **changes})
         if changes:
             member.update(changes, updated_at=ticket_api().now())
     return printed(store, team, member)
@@ -375,6 +386,13 @@ def lead(store: Store, args: argparse.Namespace) -> dict:
     with store.edit(args.if_revision, [picture]) as team:
         team["lead"].update(values)
     return {"lead": team["lead"], "revision": team["revision"]}
+
+
+def assign(store: Store, args: argparse.Namespace) -> dict:
+    with store.edit(args.if_revision) as team:
+        if ticket_api().assign_of(team) != args.rule:
+            team["assign"] = args.rule
+    return {"assign": args.rule, "revision": team["revision"]}
 
 
 def move(store: Store, args: argparse.Namespace) -> dict:
@@ -422,7 +440,8 @@ def copy_from(store: Store, args: argparse.Namespace) -> dict:
     with store.edit() as team:
         for m in chosen:
             try:
-                values = {**{k: m.get(k) or "" for k in COPIED}, "name": m["name"]}
+                values = {**{k: m.get(k) or "" for k in COPIED}, "name": m["name"],
+                          "agents": [dict(a) for a in m.get("agents", [])]}
                 # Pictures already sit in the folder all teams share, unless the other team just dropped one.
                 avatar = m.get("avatar")
                 if avatar and avatar.get("kind") == "image" and not store.path.with_name("images").joinpath(avatar.get("file") or "").is_file():
@@ -434,21 +453,24 @@ def copy_from(store: Store, args: argparse.Namespace) -> dict:
 
 
 def describe(member: dict) -> str:
-    runs = " · ".join(filter(None, (member.get(k) for k in ("engine", "model", "effort")))) or "any agent"
+    runs = ", then ".join(" · ".join(filter(None, (a.get(k) for k in ("engine", "model", "effort"))))
+                          for a in member["agents"]) or "any agent"
     line = f"{member['id']}  {member['name']} · {member.get('role') or 'Teammate'}  ({runs})"
     if member.get("active") is False:
         line += "  OFF"
     if member.get("focus"):
         line += "\n    " + " ".join(member["focus"].split())
-    return line + (f"\n    Problem: {member['problem']}" if member["problem"] else "")
+    problems = [a["problem"] for a in member["agents"] if a["problem"]]
+    return line + "".join(f"\n    Problem: {p}" for p in problems)
 
 
 def run(store: Store, args: argparse.Namespace) -> None:
     out, line = None, ""
     if args.cmd == "list":
         team = store.read()
-        out = {**team, "members": computed(store, team["members"]), "path": str(store.path)}
-        line = "\n".join(map(describe, out["members"])) or "No teammates."
+        out = {**team, "assign": ticket_api().assign_of(team), "members": computed(store, team["members"]),
+               "path": str(store.path)}
+        line = "\n".join([ASSIGN[out["assign"]], *map(describe, out["members"])]) if out["members"] else "No teammates."
     elif args.cmd in ("show", "role"):
         member = find(store.read(), args.id)
         if args.cmd == "show":
@@ -467,6 +489,9 @@ def run(store: Store, args: argparse.Namespace) -> None:
     elif args.cmd == "lead":
         out = lead(store, args)
         line = out["lead"].get("name") or "The lead has no name."
+    elif args.cmd == "assign":
+        out = assign(store, args)
+        line = ASSIGN[args.rule]
     elif args.cmd == "move":
         out = move(store, args)
         line = " ".join(out["order"])
@@ -498,7 +523,8 @@ def parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for cmd, about in (("list", "the team, in order"), ("show", "one teammate"), ("add", "add a teammate"),
                        ("set", "change the given fields only"), ("rm", "remove a teammate without a live dev"),
-                       ("lead", "the lead's name and picture"), ("move", "change the order"),
+                       ("lead", "the lead's name and picture"), ("assign", "who takes the tickets"),
+                       ("move", "change the order"),
                        ("teams", "other projects with a team"), ("import", "copy teammates from another project"),
                        ("role", "the role text a dev receives")):
         p = sub.add_parser(cmd, help=about, description=about[0].upper() + about[1:] + ".")
@@ -514,14 +540,14 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--role", required=cmd == "add")
             p.add_argument("--focus", metavar="TEXT", help="what the lead should hand over")
             p.add_argument("--instructions", metavar="TEXT", help="how the teammate works")
-            p.add_argument("--engine", metavar="KEY", help="see director-dev engines, empty for any agent")
-            p.add_argument("--model", help="needs --engine, empty for the Settings value")
-            p.add_argument("--effort", help="needs --engine, empty for the Settings value")
+            p.add_argument("--agents", metavar="JSON", help="the whole list, best first (see above and director-dev engines)")
         if cmd in ("add", "set", "lead"):
             p.add_argument("--avatar", metavar="A", help="none, preset:<id>:<#RRGGBB> or image:<absolute path>")
         if cmd == "set":
             p.add_argument("--active", choices=("yes", "no"))
-        if cmd in ("set", "rm", "lead"):
+        if cmd == "assign":
+            p.add_argument("rule", choices=tuple(ASSIGN))
+        if cmd in ("set", "rm", "lead", "assign"):
             p.add_argument("--if-revision", type=revision, metavar="N", help="refuse if the team changed since")
         if cmd == "move":
             where = p.add_mutually_exclusive_group(required=True)

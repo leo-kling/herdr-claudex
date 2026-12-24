@@ -21,6 +21,7 @@ _spec = importlib.util.spec_from_loader("director_dev", _loader)
 cd = importlib.util.module_from_spec(_spec)
 sys.modules["director_dev"] = cd  # dataclasses look their module up
 _loader.exec_module(cd)
+REAL_RUN = subprocess.run
 
 
 @pytest.mark.parametrize("name, expected", [
@@ -442,6 +443,78 @@ def test_engines_json_and_text(settings, started, capsys):
     out = capsys.readouterr().out
     assert "gemini\tGemini\tyes\tyes\tno\tbasic\tgemini" in out
     assert cd.AGENTS.read_bytes() == before
+
+
+OPENCODE = {"id": "opencode", "engine": "acp:opencode", "name": "OpenCode", "source": "registry", "version": "1.2.0",
+            "latest": "1.3.0", "follow": True, "state": "ready", "problem": None, "added_at": "2026-12-24T17:00:00Z",
+            "options": {"models": [{"id": "local/qwen", "name": "Qwen", "description": ""}], "model": "local/qwen",
+                        "efforts": [{"id": "high", "name": "High"}], "effort": "high", "modes": [], "sign_in": [],
+                        "load": True, "checked_at": "2026-12-24T17:00:00Z", "version": "1.2.0"}}
+
+
+@pytest.fixture
+def added(settings, monkeypatch):
+    """Added ACP agents, listed by a stand-in for director-agents."""
+    tools = settings.tmp / "tools"
+    tools.mkdir()
+    real = cd.added_agents
+
+    def add(*rows, answer=None):
+        (settings.tmp / "acp").mkdir(exist_ok=True)
+        (settings.tmp / "acp/agents.json").write_text(json.dumps({"version": 1, "revision": 1, "agents": [
+            {"id": row["id"], "name": row["name"]} for row in rows]}))
+        answer = json.dumps({"registry": {}, "agents": [], "added": rows}) if answer is None else answer
+        (tools / "director-agents").write_text(f"""import sys
+assert sys.argv[1:] == ["--data", {str(settings.tmp)!r}, "list", "--json"], sys.argv
+print({answer!r})
+""")
+
+    def listed(data):
+        """Only this command runs for real: the tests that fake hc replace subprocess.run."""
+        with monkeypatch.context() as patch:
+            patch.setattr(cd, "__file__", str(tools / "director-dev"))
+            patch.setattr(cd.subprocess, "run", REAL_RUN)
+            return real(data)
+
+    monkeypatch.setattr(cd, "added_agents", listed)
+    return add
+
+
+def test_added_agents_are_engine_rows(settings, started, added, capsys):
+    added(OPENCODE, {**OPENCODE, "id": "goose", "name": "Goose", "state": "missing", "problem": "npx is not installed.",
+                     "options": None})
+    settings.write(state={"projects": {settings.root: {"dev": {"engines": ["acp:opencode"], "agents": {
+        "acp:opencode": {"model": "local/qwen", "effort": "high", "mode": "safe", "account": "/x"}}}}}},
+        agents=[{"key": "opencode", "name": "OpenCode", "run": ["opencode"], "installed": True},
+                {"key": "acp:fake", "name": "Fake", "run": ["fake"], "installed": True}],
+        config={"engines": {"acp:other": {"command": "other"}}})
+    assert cd.main(["engines", "--json"]) == 0
+    rows = {r["key"]: r for r in json.loads(capsys.readouterr().out)}
+    assert set(rows) == {"codex", "claude", "agy", "opencode", "acp:opencode", "acp:goose"}
+    command = [sys.executable, str(_PATH.with_name("director-acp")), "run", "opencode"]
+    shown = rows["acp:opencode"]
+    assert shown.pop("command") == command and shown["settings"].pop("command") == shlex.join(command)
+    assert shown == {
+        "key": "acp:opencode", "name": "OpenCode", "installed": True, "allowed": True, "default": False, "support": "acp",
+        "yolo_flags": ["--mode", "yolo"], "supports": {"model": True, "effort": True, "account": False},
+        "acp": {**{k: OPENCODE[k] for k in ("id", "version", "latest", "state", "problem", "options")}},
+        "settings": {"model": "local/qwen", "effort": "high", "mode": "safe", "account": ""}}
+    goose = rows["acp:goose"]
+    assert (goose["installed"], goose["allowed"], goose["acp"]["problem"]) == (False, False, "npx is not installed.")
+    assert goose["supports"] == {"model": False, "effort": False, "account": False}
+    assert cd.main(["engines"]) == 0
+    assert "acp:opencode\tOpenCode\tyes\tyes\tno\tacp\t" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["", "[]", '{"added": [{"id": 1}]}'])
+def test_unlisted_agents_stay_known_but_cannot_run(settings, started, added, capsys, caplog, answer):
+    """A default agent that cannot be read must not turn into another engine."""
+    added(OPENCODE, answer=answer)
+    settings.write(state={"projects": {settings.root: {"dev": {"engine": "acp:opencode"}}}})
+    assert cd.main(["engines", "--json"]) == 0
+    row = next(r for r in json.loads(capsys.readouterr().out) if r["key"] == "acp:opencode")
+    assert row["default"] and not row["installed"] and row["name"] == "OpenCode"
+    assert ("Cannot list the added agents" in caplog.text) == ("added" not in answer)
 
 
 def test_invalid_saved_mode_allows_discovery_but_refuses_launch(settings, started, capsys, caplog):

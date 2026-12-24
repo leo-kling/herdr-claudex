@@ -713,7 +713,8 @@ def show(ticket: dict, index: TicketIndex, names: dict[str, str]) -> None:
 
 MEMBER_ID = re.compile(r"[a-z0-9-]{1,24}")
 TEAM_BYTES = 4 * 1024 * 1024
-TEAM_TEXTS = ("name", "role", "focus", "instructions", "engine", "model", "effort")
+TEAM_TEXTS = ("name", "role", "focus", "instructions")
+TEAM_AGENTS = 6
 
 
 def data_dir() -> Path:
@@ -737,6 +738,14 @@ def team_folder(directory: Path) -> Folder:
         raise
 
 
+def valid_agents(agents: object) -> bool:
+    """What a teammate can run on, best first: a few different engines, each with an optional model and effort."""
+    return (isinstance(agents, list) and len(agents) <= TEAM_AGENTS
+            and all(isinstance(a, dict) and isinstance(a.get("engine"), str) and a["engine"]
+                    and isinstance(a.get("model", ""), str) and isinstance(a.get("effort", ""), str) for a in agents)
+            and len({a["engine"] for a in agents}) == len(agents))
+
+
 def read_team(directory: Path, root: str) -> dict | None:
     """The project's team, None without one. Anything unexpected in the file is an error, never a guess."""
     path = team_path(directory, root)
@@ -756,11 +765,18 @@ def read_team(directory: Path, root: str) -> dict | None:
             or not isinstance(team.get("retired", []), list)
             or not all(isinstance(m, dict) and isinstance(m.get("id"), str) and MEMBER_ID.fullmatch(m["id"])
                        and m.get("name") and all(isinstance(m.get(k, ""), str) for k in TEAM_TEXTS)
+                       and valid_agents(m.get("agents", []))
                        and isinstance(m.get("avatar"), (dict, type(None))) for m in members)
             or not all(isinstance(m, dict) for m in team.get("retired", []))
             or len({m["id"] for m in members}) != len(members)):
         raise ValueError(f"invalid or unsupported team file: {path}")
     return team
+
+
+def assign_of(team: dict | None) -> str:
+    """Who takes the tickets, as chosen on the Team page: team, lead or both."""
+    rule = (team or {}).get("assign")
+    return rule if rule in ("team", "lead") else "both"
 
 
 def member_of(ticket: dict) -> str | None:
