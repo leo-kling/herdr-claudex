@@ -221,6 +221,13 @@ def test_dev_label_fallbacks_and_number_order():
     }
 
 
+def test_a_number_int_cannot_read_falls_back_to_the_slug():
+    live = {}
+    update(live, {"terminals": [lead(), dev("t2", number="\u00b2", slug="odd"), dev("t3", number="3", slug="ok")]})
+    _, desired = desired_helpers(live, "tab", "/repo")
+    assert [v.base_name for v in desired.values()] == ["dev3-ok", "dev-odd"]
+
+
 def _fake_hc(tmp_path):
     log = tmp_path / "hc.log"
     counter = tmp_path / "seq"

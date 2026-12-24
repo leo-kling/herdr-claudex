@@ -108,7 +108,7 @@ def unique_name(base, taken, attempt=0):
 
 
 def _dev_label(address, dev):
-    num = dev.number if dev.number.isdigit() else ""
+    num = dev.number if dev.number.isdecimal() else ""
     slug = _clean_text(dev.slug)
     if num and slug:
         return f"dev{num}-{slug}", f"Dev #{num} ({slug})"
@@ -123,7 +123,7 @@ def _dev_label(address, dev):
 
 def _dev_sort_key(item):
     address, dev = item
-    return (0, int(dev.number), dev.slug, address) if dev.number.isdigit() else (1, 0, dev.slug, address)
+    return (0, int(dev.number), dev.slug, address) if dev.number.isdecimal() else (1, 0, dev.slug, address)
 
 
 def update(live, message):
