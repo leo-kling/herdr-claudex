@@ -3159,7 +3159,8 @@ def test_spread_load_reads_each_engines_account(spread, settings, capsys, caplog
         "multi_account": {"enabled": True, "ack_at": "now"},
         "agents": {"claude": {"account": str(work)}, "codex": {"account": str(settings.tmp / "absent")}}})
     spread.engine()
-    assert spread.asked == [("codex", "default"), ("claude", str(work))]
+    # The lookups run side by side: each engine is asked once, in any order.
+    assert sorted(spread.asked) == [("claude", str(work)), ("codex", "default")]
     assert caplog.text.count("is not a folder") == 1
     caplog.clear()
     spread.usage.update(codex=90, claude=1)
