@@ -1360,10 +1360,17 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   // Files and Board publish their own error.
   view.reviewState().files = { tickets: { error: "Invalid tickets.json", items: [] } };
   assert.equal(nav(), 2);
-  // Numbers come back as before, with the accent only when something waits.
+  // The mark goes away with the next good read. The highlight shows only when something waits.
+  view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "decided_by_lead" }] }] } };
+  assert.equal(nav(), 0);
+  const plain = h.controls["director-decisions"];
+  assert.equal(h.tips["director-decisions"], "Decisions · Nothing needs you");
+  assert.equal(plain.text_color, ui.secondary);
   view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "open" }] }] } };
   assert.equal(nav(), 0);
-  assert.match(h.tips["director-decisions"], /^To decide · 1\n/);
+  assert.equal(h.tips["director-decisions"], "1 decision needs you");
+  assert.equal(h.controls["director-decisions"].text_color, ui.action);
+  assert.equal(h.controls["director-decisions"].bg, ui.action + "22");
 });
 
 test("compact Director uses the pane width at host zoom, keeps labels in tips and ignores stale branches", async () => {
@@ -1377,7 +1384,7 @@ test("compact Director uses the pane width at host zoom, keeps labels in tips an
   };
   render();
   assert.ok(h.labels.includes("feature/landing"));
-  assert.match(h.tips["director-decisions"], /To decide · 2/);
+  assert.equal(h.tips["director-decisions"], "2 decisions need you");
   const resize = width => h.controls["director-bar"].on_size_change({ width }, h.cx);
   resize(320);
   render();
@@ -1727,7 +1734,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
     view.renderBar(ui);
     return h.labels;
   };
-  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "0", "v1.2.3", "Check for updates", "⋯",
+  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "v1.2.3", "Check for updates", "⋯",
     "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
@@ -1744,7 +1751,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
   assert.equal(h.controls["director-more"].border_color, "#00000000");
   assert.equal(h.controls["director-files"].bg, "filled");
   const open = value => h.controls["director-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 10), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(10)];
+  const actions = [...bar.slice(0, 9), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(9)];
   open(true);
   assert.deepEqual(render(), actions);
   assert.equal(h.tips["director-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");

@@ -33,7 +33,7 @@ function host() {
     View: class {}, checking: () => false, props: () => ({ space: "s", folder: "/project" }),
     spaces: () => [{ id: "s", active: true, tabs: [tab] }], window: () => win,
     panes: () => panes, terminals: () => terms, Date: { now: () => now },
-    ...directorHost(element), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
+    ...directorHost(element), TicketsPart: { decisionTab: () => element() }, div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, localStorage: { getItem() {}, setItem() {} },
     run(cmd, args) { calls.push([cmd, args]); },
   });

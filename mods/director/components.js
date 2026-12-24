@@ -144,11 +144,12 @@ export function iconButton(t, view, id, icon, tip, click) {
   return control(t, view, id, click, "ghost").w(buttonSize.height).tooltip(tip).accessibility_label(tip).child(icon);
 }
 export function navTab(t, view, id, text, active, click, count, { icon, compact, waiting } = {}) {
+  // waiting asks for the user: the tint always comes with a dot, never colour alone.
   return control(t, view, id, click, "ghost").px(compact ? buttonSize.smallPadding : buttonSize.padding).role("tab").aria_selected(active)
     .accessibility_label(text).when(icon, el => el.child(icon)).when(!compact, el => el.child(text))
-    .text_color(active ? t.text : t.secondary)
-    .when(count != null, el => el.child(countPill(t, count).px(6).py(1)
-      .when(waiting, pill => pill.bg(t.action + "22").text_color(t.action))))
+    .text_color(waiting ? t.action : active ? t.text : t.secondary)
+    .when(waiting, el => el.bg(t.action + "22").child(div().flex_none().size(6).rounded_full().bg(t.action)))
+    .when(count != null, el => el.child(countPill(t, count).px(6).py(1)))
     .when(active, el => el.relative().child(div().absolute().bottom(0).left(8).right(8).h(2).rounded(1).bg(t.action)));
 }
 

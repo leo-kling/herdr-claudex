@@ -1397,11 +1397,13 @@ a decision. Its revision starts at 1 and increases on every change.
   LABEL must equal the recommended option. Reject `--wait` and external waits. Store
   `status: "decided_by_lead"`, `wait: false`, the chosen label in `answer`, the reason in `why`,
   equal UTC `created_at` and `answered_at`, and null `acknowledged_at`. No notification or wait.
-  Board reads keep lead decisions available even on closed tickets. **Decided by lead** shows
+  Board reads keep lead decisions available even on closed tickets. **Decided by your lead** shows
   unreviewed choices by default. **Show all** includes acknowledged and reverted choices.
 - **OK** runs `decide ack D-1 --revision N` to stamp `acknowledged_at` in UTC without notifying.
   **Revert** requires confirmation and runs `decide revert D-1 --revision N --queue FILE`.
   Both require a current `decided_by_lead` revision under lock (exit 4 on stale or repeat).
+  **OK to all** runs one `ack` per listed choice with the revision on screen, continues after an exit 4 and names
+  the refused IDs. Only `open` decisions highlight the **Decisions** tab.
   Even after OK, Revert marks the choice `reverted`, stamps UTC `reverted_at` and sets
   `revert_ticket` to a new user-created Dev change in `todo` titled `Revert D-1: <question>`.
   Its `reverts_decision` and `linked_tickets` record the original IDs without adding dependencies.
@@ -1420,7 +1422,7 @@ a decision. Its revision starts at 1 and increases on every change.
   that future local date. Reads count due decisions as open without a write. `decide drop D-1
   --revision N` sets `dropped` without authorizing work. Both require the current revision and an
   unresolved decision under lock (otherwise exit 4). Comments never resolve a decision.
-- Board and Brief share one decision draft. Starting a different decision or leaving **To decide**
+- Board and Brief share one decision draft. Starting a different decision or leaving **Decisions**
   dismisses an inline Later, Drop or Revert confirmation without writing. Other open questions
   keep their actions. A new question or answer stays in its dialog until saved or canceled.
   If the answer revision changes, preserve the draft and disable sending until the user reopens it.

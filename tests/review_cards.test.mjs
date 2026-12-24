@@ -344,27 +344,25 @@ test("progress uses the open Files cache, supports zero and clears stale or inel
   assert.deepEqual(h.commands, []);
 });
 
-test("the bar counts open decisions even on closed tickets and jumps to To decide", async () => {
+test("the Decisions tab is highlighted for open questions, even on closed tickets, and opens the page", async () => {
   const h = host();
   h.tickets = [{ ...ticket, status: "done", decisions: [
     { id: "D-1", status: "open", linked_tickets: [ticket.id] },
     { id: "D-2", status: "deferred", linked_tickets: [ticket.id] },
   ] }];
   await h.tick(2000);
-  h.main.decisionButton(palette("dark"));
-  assert.deepEqual(h.labels.slice(-2), ["Decisions", "1"]);
+  const tab = () => { h.main.decisionButton(palette("dark")); return [h.labels.at(-1), h.tips.at(-1)]; };
+  assert.deepEqual(tab(), ["Decisions", "1 decision needs you"]);
   h.main.openBoard = decisions => { h.decisions = decisions; };
   h.click("director-decisions");
   assert.equal(h.decisions, true);
   h.tickets[0].decisions[0].status = "answered";
   await h.tick(2000);
-  h.main.decisionButton(palette("dark"));
-  assert.deepEqual(h.labels.slice(-2), ["Decisions", "0"]);
+  assert.deepEqual(tab(), ["Decisions", "Decisions · Nothing needs you"]);
   h.tickets[0].decisions[1].status = "open";
   const files = await h.openFiles();
   assert.equal(files.tickets.pendingDecision(ticket).id, "D-2");
-  h.main.decisionButton(palette("dark"));
-  assert.deepEqual(h.labels.slice(-2), ["Decisions", "1"]);
+  assert.deepEqual(tab(), ["Decisions", "1 decision needs you"]);
 });
 
 test("report actions survive live devs, absent branches and hidden Files without showing a diff", async () => {
@@ -493,17 +491,17 @@ test("CI stays visible on review cards after worktree cleanup and links directly
   assert.ok(!h.tips.some(tip => tip.includes(link)));
 });
 
-test("the bar keeps unreviewed lead choices separate from open questions", async () => {
+test("choices of the lead never highlight the Decisions tab", async () => {
   const h = host();
   const choice = { status: "decided_by_lead" };
   h.tickets = [{ ...ticket, status: "done", decisions: [choice, { status: "reverted" }] }];
   await h.tick(2000);
   h.main.decisionButton(palette("dark"));
-  assert.deepEqual(h.labels.slice(-2), ["Decisions", "0 · 1 by lead"]);
+  assert.deepEqual([h.labels.at(-1), h.tips.at(-1)], ["Decisions", "Decisions · Nothing needs you"]);
   choice.acknowledged_at = "2026-12-20T13:00:00Z";
   await h.tick(2000);
   h.main.decisionButton(palette("dark"));
-  assert.deepEqual(h.labels.slice(-2), ["Decisions", "0"]);
+  assert.deepEqual([h.labels.at(-1), h.tips.at(-1)], ["Decisions", "Decisions · Nothing needs you"]);
 });
 
 test("Board, List and Files share the verified live number and task and reject a reused instance", async () => {

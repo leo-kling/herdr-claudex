@@ -135,7 +135,7 @@ export default class UiTest extends Director {
           iconButton(t, this, "close", "×", "Close", close)] }))
       .child(row().child(navTab(t, this, "overview", "Overview", !this.saved, activate))
         .child(navTab(t, this, "board", "Board", this.saved, activate, 14))
-        .child(navTab(t, this, "decisions", "Decisions", false, activate, 1)))
+        .child(navTab(t, this, "decisions", "Decisions", false, activate, null, { waiting: true })))
       .child(card(t).child(sectionLabel(t, "Actions")).child(row()
         .child(button(t, this, "primary", "New ticket", activate, "primary", "+"))
         .child(button(t, this, "secondary", "Open ticket", activate))

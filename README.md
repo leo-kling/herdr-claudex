@@ -121,7 +121,7 @@ The column headers use a person with a star for **Tech lead**, a group for **Dev
 magnifying glass for **Inspector**.
 
 - **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
-  **Board** counts open tickets. **Decisions** opens questions and unreviewed lead choices.
+  **Board** counts open tickets. **Decisions** lights up when a question waits for you.
   Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
   Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
   Open **⋯** for **Settings**, **⇄ Swap** (click twice within four seconds to exchange roles and restart the lead),
@@ -304,7 +304,7 @@ The lead follows your current **Integration** setting. Every level merges review
 checks pass. **Local** reports what remains unpushed. **Ask** puts the push question on the Board.
 **Auto push** pushes that work. [Decisions](#decisions) apply only within the selected work.
 Investigations stay report-only while you're away.
-Required approvals wait under **To decide** while unrelated tickets continue.
+Required approvals wait under **Decisions** while unrelated tickets continue.
 The lead follows these rules through its playbook. Away mode keeps the agents' usual tool permissions.
 
 At Stop or expiry, current turns can finish and new dispatches go on hold. The lead gets a
@@ -316,8 +316,10 @@ Choose **Resume normal dispatch** to lift the hold or **New mandate** to select 
 
 #### To decide
 
-Click **Decisions** in the top row or **To decide** on the Board. The first count shows open questions
-across the project, including those on closed tickets. **By lead** counts unreviewed choices separately.
+Click **Decisions** in the top row. The tab lights up with a dot when questions wait for you, including those
+on closed tickets. Hover for how many. A plain tab means nothing needs you, even when the lead made choices.
+**Needs you** comes first. **Decided by your lead** lists its choices below: **OK** keeps one, **OK to all** keeps
+them all, **Revert** asks the lead to undo one and **Details** shows the other options.
 Each question lists the affected tickets. Choose **Make decision** to review the options and their
 trade-offs. You can change the recommended selection, add a note or choose **Text only** for your own answer.
 Scroll through long questions and options while **Cancel** and **Send decision** stay in view. With an
@@ -353,7 +355,7 @@ Run `director-dev decisions` from any project folder to see each setting.
   public actions such as publishing or deploying to production, all off by default.
 
 When all applicable categories are checked, the lead chooses the safest option that meets
-your request, records it under **To decide → Decided by lead** or flags the action on
+your request, records it under **Decisions → Decided by your lead** or flags the action on
 the ticket, and proceeds without asking in chat or on the Board. If a necessary category
 is off, the lead can hold the affected tickets and continue unrelated work.
 
@@ -386,7 +388,7 @@ An investigation can finish without any commits.
 In review, click **Open report** on the Board card, in the ticket editor or in **Dev team**.
 The report opens in the built-in editor even after the dev has stopped. Close the ticket if the
 report answers your question. To request code, click **Implement** and **Confirm** or answer the
-lead's question in **To decide** if the ticket is waiting. Approval returns the
+lead's question in **Decisions** if the ticket is waiting. Approval returns the
 same ticket to `todo` as a change, keeping its discussion and dependencies. The lead writes a new brief
 and reuses the idle dev if its worktree is clean and the base unchanged. Otherwise a fresh dev starts
 from the report. Turn on **Implement investigations** in [Decisions](#decisions) to let the lead

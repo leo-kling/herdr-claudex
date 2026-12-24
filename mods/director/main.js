@@ -75,7 +75,7 @@ const isFiles = (p) => p?.mod === MOD && [FILES_NAME, "Director files"].includes
 const BOARD_TITLE = "Director Board";
 const BOARD_EDITING = "Finish editing the current ticket first";
 const decisionCount = tickets => tickets?.error ? "!"
-  : TicketsPart.decisionCount((tickets?.items || []).flatMap(t => t.decisions || []));
+  : tickets?.items ? TicketsPart.decisionCount(tickets.items.flatMap(t => t.decisions || [])) : null;
 const openCount = tickets => tickets?.error ? "!" : tickets?.open?.length ?? "…";
 // tab.new can publish the tab before the Board copy has named its pane. Never take it for a launcher or bar.
 const isBoard = (p, tab) => p?.mod === MOD && (p.name === BOARD_TITLE
@@ -4243,15 +4243,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   decisionButton(t, compact) {
     const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
-    const count = tickets ? decisionCount(tickets) : state?.decisions ?? 0;
+    const count = tickets ? decisionCount(tickets) : state?.decisions;
     const active = this.board?.view.boardView === "decisions";
-    const open = (_event, cx) => {
+    const click = (_event, cx) => {
       if (!this.board) this.openBoard(true);
       else if (!active) this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
     };
-    return navTab(t, this, "director-decisions", "Decisions", active, open, count,
-      { icon: directorIcon(t, "choice", active ? t.text : t.secondary), compact, waiting: Boolean(count) && count !== "!" })
-      .tooltip(count === "!" ? "Cannot read tickets. Open Director Board" : `To decide · ${count}\nOpen questions and unreviewed lead decisions on the Board`);
+    return TicketsPart.decisionTab(t, this, "director-decisions", count, { active, click, compact });
   }
 
   navigation(t, roles) {

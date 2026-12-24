@@ -47,7 +47,7 @@ function host({ files = true, detail = false, zoom, sized } = {}) {
     spaces: () => [{ id: "s", active: true, tabs: [tab] }], focused: () => ({ pane: "lead" }),
     window: () => win, globalThis: { window: { viewport_size: () => viewport } },
     panes: () => panes, terminals: () => terms, Date: { now: () => now },
-    ...directorHost(element), settings: () => ({ zoom: win.zoom }), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
+    ...directorHost(element), TicketsPart: { decisionTab: () => element() }, settings: () => ({ zoom: win.zoom }), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, setShared() {}, localStorage: { getItem: (k) => storage[k], setItem(k, v) { storage[k] = v; } },
     openOverlay(spec) { calls.push(spec); },
     run(cmd, args) { calls.push([cmd, args.pane, args.direction, args.px]); },

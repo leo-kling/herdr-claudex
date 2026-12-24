@@ -222,6 +222,7 @@ function host() {
       if (cmd === "hc") return { code: h.interruptError ? 1 : 0 };
       if (args[1] === "set" && args.includes("--paused") && args.includes("yes")) return { code: 0,
         stdout: JSON.stringify({ notify: { kind: "pause", revision: 3 }, root: "/repo", dev: "fix" }) };
+      if (args[1] === "decide" && h.refuseDecision && args.includes(h.refuseDecision)) return { code: 4, stderr: "changed" };
       if (args[1] !== "board" && h.saveError) return { code: 2, stderr: h.saveError };
       if (args[1] === "report") return { code: 0, stdout: JSON.stringify({
         root: "/repo", report: "/repo/.director/runs/fix/audit.md", token: "snapshot"
@@ -294,6 +295,11 @@ function host() {
     column(status) { const c = h.part.columns().find(c => c.status === status); return c.left + c.width / 2; },
     lit() { return [...elements].filter(([k, n]) => k.startsWith("director-tickets-drop-") && n.opacity === 1).map(([k]) => k.slice(22)); },
     writes() { return commands.filter(c => c[2] === "set"); },
+    // The navigation's Decisions tab opens this page.
+    async decisions() {
+      h.part.setView({ boardView: "decisions" }, cx);
+      await h.render();
+    },
     cards() { return [...elements.keys()].filter(k => k.startsWith("director-tickets-card-")).map(k => k.slice("director-tickets-card-".length)); },
     rows() { return [...elements.keys()].filter(k => /^director-tickets-T-\d+-edit$/.test(k)).map(k => k.slice("director-tickets-".length, -5)); },
   };
@@ -409,7 +415,7 @@ test("Board stacks collapsible groups and switches to fixed columns at 700 logic
   const h = host();
   await h.open("board");
   await h.click("width-default");
-  assert.deepEqual(h.labels.slice(0, 5), ["Director Board", "6 open", "Board", "List", "To decide · 0"]);
+  assert.deepEqual(h.labels.slice(0, 5), ["Director Board", "6 open", "Board", "List", "Board layout"]);
   assert.equal(h.elements.get("director-tickets-header").direction, "row");
   assert.ok(!h.labels.includes("T-4"));
   assert.ok(!h.clicks.has("director-tickets-T-1-edit"));
@@ -533,7 +539,7 @@ test("the time of the last good read is written like the other dates", async () 
 test("Board width Auto fits columns and the list to the space left by the drawer and is remembered per project", async () => {
   const h = host();
   await h.open("board");
-  const header = h.labels.slice(0, 11);
+  const header = h.labels.slice(0, 10);
   assert.deepEqual(header.slice(-6), ["Board layout", "Default", "Auto", "Filters · 0", "Show done", "New ticket"]);
   assert.ok(h.styles.some(([s, color]) => s === "Board layout" && color === "dim"));
   assert.ok(h.tips.includes("Fixed-width columns") && h.tips.includes("Fit columns to the window"));
@@ -1329,19 +1335,19 @@ test("the decision header tracks letters inside words and lets the whole chip wr
   const h = host();
   h.items = [ticket(4, "doing", { decisions: [decision] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.resize({ width: 320 });
   const header = h.elements.get("director-tickets-decision-D-1").children[0];
   const [label, chip] = header.children;
-  assert.equal(label.accessibility_label, "Your decision / T-4");
-  assert.equal(label.children.map(word => word.children.map(letter => letter.text).join("")).join(" "), "YOUR DECISION / T-4");
+  assert.equal(label.accessibility_label, "T-4");
+  assert.equal(label.children.map(word => word.children.map(letter => letter.text).join("")).join(" "), "T-4");
   assert.ok(label.children.every(word => word.gap === 1));
-  assert.equal(chip.text, "D-1 · User choice");
+  assert.equal(chip.text, "D-1");
   assert.ok(header.flexWrap && header.gap >= 12);
   assert.equal(chip.flex, "flex_none");
 });
 
-test("To decide bounds long text and grows answer buttons without changing the saved option", async () => {
+test("Decisions bounds long text and grows answer buttons without changing the saved option", async () => {
   const h = host();
   const label = "/src/" + "LongFileName".repeat(30) + ".ts";
   const cost = "Rebase onto main and resolve the conflict. ".repeat(6);
@@ -1349,8 +1355,9 @@ test("To decide bounds long text and grows answer buttons without changing the s
   const lead = { ...open, id: "D-2", status: "decided_by_lead", answer: label, answered_at: today };
   h.items = [ticket(4, "doing", { title: label, decisions: [open, lead] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.resize({ width: 320 });
+  await h.click("D-2-details");
   for (const id of ["D-1", "D-2"]) {
     const texts = descendants(h.elements.get("director-tickets-decision-" + id)).filter(n => n.text?.includes(label) || n.text === cost);
     assert.equal(texts.length, id === "D-1" ? 3 : 5); // Linked ticket, question, recommendation/choice, option, cost.
@@ -1378,7 +1385,7 @@ test("decision dialogs keep actions outside the scrolling options and follow foc
   const d = { ...decision, question: "Keep " + path, options, recommended: options[0].label, why: path };
   h.items = [ticket(4, "doing", { decisions: [d] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("D-1-make");
   const get = id => h.elements.get("director-tickets-" + id);
   const dialog = get("answer");
@@ -1429,7 +1436,7 @@ test("another card's Later, Drop or Revert never removes the open question's act
     const other = { ...decision, id: "D-2", status: action === "revert" ? "decided_by_lead" : "open" };
     h.items = [ticket(4, "doing", { decisions: [decision, other] })];
     await h.open("board");
-    await h.click("view-decisions");
+    await h.decisions();
     await h.click("D-2-" + action);
     assert.ok(h.clicks.has("director-tickets-decision-cancel"));
     await h.click("D-1-make");
@@ -1445,10 +1452,10 @@ test("returning to Decisions cannot strand an inline form or lose a typed answer
   const h = host();
   h.items = [ticket(4, "doing", { decisions: [decision] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("D-1-later");
   await h.click("view-board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("D-1-text");
   h.part.decisionDraft.text.set_value("My answer");
   h.part.setView({ boardView: "board" }, h.cx);
@@ -1464,7 +1471,7 @@ test("a missing or changed decision leaves current questions actionable and stal
     const other = { ...decision, id: "D-2", status: status === "missing" ? "open" : status };
     h.items = [ticket(4, "doing", { decisions: [decision, other] })];
     await h.open("board");
-    await h.click("view-decisions");
+    await h.decisions();
     await h.click(status === "decided_by_lead" ? "D-2-revert" : "D-2-drop");
     h.items[0].decisions = status === "missing" ? [decision] : [decision, { ...other, status: "open", revision: 4 }];
     h.part.refresh(h.cx);
@@ -1478,12 +1485,11 @@ test("a missing or changed decision leaves current questions actionable and stal
   }
 });
 
-test("To decide bypasses filters and sends a single revision-bound answer with exact optional text", async () => {
+test("Decisions bypasses filters and sends a single revision-bound answer with exact optional text", async () => {
   const h = host();
   h.items = [ticket(4, "done", { decisions: [decision] })];
   await h.open("board");
-  assert.ok(h.labels.includes("To decide · 1"));
-  await h.click("view-decisions");
+  await h.decisions();
   assert.ok(h.labels.includes("Which format?") && h.labels.includes("Make decision"));
   assert.ok(h.labels.includes("Recommended · CSV — Already supported"));
   await h.click("D-1-text");
@@ -1517,13 +1523,13 @@ test("Later, deferred history, dropping, closing and comments are separate from 
   await h.status("done");
   assert.ok(h.labels.some(s => s.includes("Closing leaves") && s.includes("D-1")));
   await h.click("cancel");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("D-1-later");
   h.part.decisionDraft.date.set_value("2028-12-08");
   h.items[0].decisions = [{ ...decision, revision: 4, status: "deferred", defer_until: "2028-12-08" }];
   await h.click("D-1-defer");
   assert.ok(h.commands.at(-2).includes("--defer-until=2028-12-08"));
-  assert.ok(h.labels.includes("To decide · 0") && !h.labels.includes(decision.question));
+  assert.ok(h.labels.includes("Nothing needs you") && !h.labels.includes(decision.question));
   await h.click("all-decisions");
   assert.ok(h.labels.some(x => x.startsWith("Later · Dec 8")));
   await h.click("D-1-drop");
@@ -1536,7 +1542,7 @@ test("the Board shows the categories and exact user limit on a decision", async 
   h.items = [ticket(4, "doing", { decisions: [{ ...decision, categories: ["public", "integration"],
     integration: "push", user_limit: "Wait until Friday" }] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   assert.ok(h.labels.includes("Categories · public, integration (push)"));
   assert.ok(h.labels.includes("User limit · Wait until Friday"));
 });
@@ -1544,7 +1550,7 @@ test("the Board shows the categories and exact user limit on a decision", async 
 test("the Board can ask a linked decision without the CLI terminal", async () => {
   const h = host();
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("new-decision");
   const draft = h.part.decisionDraft;
   draft.tickets.set_value("T-2, T-3");
@@ -1666,10 +1672,14 @@ test("lead choices have read-only options, one-click OK and a revision-bound Rev
   const choice = { ...decision, status: "decided_by_lead", answer: "CSV", answered_at: today, wait: false };
   h.items = [ticket(4, "done", { decisions: [choice] })];
   await h.open("board");
-  await h.click("view-decisions");
-  assert.ok(h.labels.includes("To decide · 0 · 1 by lead"));
-  assert.ok(h.labels.includes("Decided by lead") && h.labels.includes("Chosen · CSV — Already supported"));
-  assert.ok(h.labels.includes("XLSX") && !h.clicks.has("director-tickets-D-1-option-1"));
+  await h.decisions();
+  assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("Your lead's choices are below."));
+  assert.ok(h.labels.includes("Decided by your lead") && h.labels.includes("Chosen · CSV — Already supported"));
+  assert.ok(!h.labels.includes("XLSX") && !h.clicks.has("director-tickets-ack-all"));
+  await h.click("D-1-details");
+  assert.ok(h.labels.includes("XLSX") && h.labels.includes("Two days") && !h.clicks.has("director-tickets-D-1-option-1"));
+  await h.click("D-1-details");
+  assert.ok(!h.labels.includes("XLSX"));
   await h.click("D-1-revert");
   assert.ok(h.labels.includes("Confirm revert"));
   await h.click("decision-cancel");
@@ -1686,6 +1696,66 @@ test("lead choices have read-only options, one-click OK and a revision-bound Rev
   assert.deepEqual(h.commands.at(-2).slice(2), ["decide", "revert", "--root", "/repo", "--json",
     "D-1", "--revision", "4", "--queue", "/app/data/director/ticket-queue.json"]);
   assert.ok(h.labels.includes("Reverted · Follow-up T-5") && !h.clicks.has("director-tickets-D-1-revert"));
+});
+
+const leadChoice = (n, extra = {}) => ({ ...decision, id: "D-" + n, question: "Choice " + n, status: "decided_by_lead",
+  answer: "CSV", answered_at: today, wait: false, ...extra });
+
+test("Decisions puts what needs the user first and names the owner once per section", async () => {
+  const h = host();
+  h.items = [ticket(4, "doing", { decisions: [leadChoice(2), { ...decision, id: "D-3", status: "answered", answer: "CSV", answered_at: today },
+    leadChoice(5, { acknowledged_at: today }), decision, leadChoice(6)] })];
+  await h.open("board");
+  await h.decisions();
+  const at = text => h.labels.indexOf(text);
+  assert.ok(at("Needs you") >= 0 && at("Needs you") < at("Which format?"));
+  assert.ok(at("Which format?") < at("Decided by your lead") && at("Decided by your lead") < at("Choice 2"));
+  assert.ok(!h.labels.includes("Nothing needs you") && !h.labels.includes("Postponed or closed") && !h.labels.includes("Choice 5"));
+  assert.ok(!h.labels.some(label => /by lead|User choice|open$/.test(label)));
+  await h.click("all-decisions");
+  assert.ok(at("Choice 6") < at("Choice 5") && at("Choice 5") < at("Postponed or closed"));
+  assert.ok(h.clicks.has("director-tickets-D-5-revert") && !h.clicks.has("director-tickets-D-5-ack"));
+  // The Board and List segment leads back. The navigation owns the Decisions tab.
+  assert.ok(!h.clicks.has("director-tickets-view-decisions"));
+  await h.click("view-list");
+  assert.equal(h.part.view.boardView, "list");
+});
+
+test("OK to all sends the revision on screen for each lead choice and lists the refused ones", async () => {
+  const h = host();
+  h.items = [ticket(4, "doing", { decisions: [decision, leadChoice(2), leadChoice(3, { revision: 7 }), leadChoice(5, { acknowledged_at: today })] })];
+  await h.open("board");
+  await h.decisions();
+  await h.click("all-decisions");
+  await h.click("D-2-revert");
+  assert.ok(!h.clicks.has("director-tickets-ack-all"));
+  await h.click("decision-cancel");
+  h.refuseDecision = "D-2";
+  await h.click("ack-all");
+  assert.deepEqual(h.commands.filter(c => c[2] === "decide").map(c => c.slice(3, 9)), [
+    ["ack", "--root", "/repo", "--json", "D-2", "--revision"], ["ack", "--root", "/repo", "--json", "D-3", "--revision"]]);
+  assert.deepEqual(h.commands.filter(c => c[2] === "decide").map(c => c[9]), ["3", "7"]);
+  assert.ok(h.labels.includes("Changed meanwhile, review again: D-2"));
+});
+
+test("the side panel's Decisions entry is plain until a question waits and opens the page", async () => {
+  const h = host(), opened = [];
+  const entry = () => h.elements.get("director-tickets-decisions-open");
+  h.items = [ticket(4, "doing", { decisions: [leadChoice(2)] })];
+  await h.open("panel");
+  assert.equal(entry(), undefined);
+  h.part.owner = { openBoard: decisions => opened.push(decisions) };
+  h.draw();
+  assert.equal(entry().tooltip, "Decisions · Nothing needs you");
+  assert.ok(!entry().bg && !entry().children.some(child => child.bg === entry().color));
+  h.items = [ticket(4, "doing", { decisions: [leadChoice(2), decision] })];
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.equal(entry().tooltip, "1 decision needs you");
+  assert.equal(entry().accessibility_label, "Decisions · 1 decision needs you");
+  assert.ok(entry().bg && entry().children.some(child => child.bg === entry().color)); // a dot, never colour alone
+  await h.click("decisions-open");
+  assert.deepEqual(opened, [true]);
 });
 
 test("Board and List keep the lead flag visible after other comments", async () => {
@@ -1706,7 +1776,7 @@ test("a refreshed decision cannot silently retarget an open Revert confirmation"
   const choice = { ...decision, status: "decided_by_lead", answer: "CSV", answered_at: today, wait: false };
   h.items = [ticket(4, "review", { decisions: [choice] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("all-decisions");
   await h.click("D-1-revert");
   h.items[0].decisions = [{ ...choice, acknowledged_at: today, revision: 4 }];
@@ -2211,7 +2281,7 @@ test("text-only answers omit the recommendation and confirm after success", asyn
   const h = host();
   h.items = [ticket(4, "review", { decisions: [decision] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   await h.click("D-1-make");
   await h.click("answer-custom");
   assert.ok(!h.clicks.has("director-tickets-answer-send"));
@@ -2222,7 +2292,7 @@ test("text-only answers omit the recommendation and confirm after success", asyn
   const [cmd] = h.commands.filter(c => c[2] === "decide");
   assert.ok(cmd.includes("--text=Neither") && !cmd.some(s => s.startsWith("--option=")));
   assert.equal(h.elements.get("director-tickets-sent").transitions.opacity, 320);
-  assert.ok(h.labels.includes("To decide · 0") && h.labels.includes("Decision sent"));
+  assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("Decision sent"));
 });
 
 test("the Board uses the comment from the latest block, even after a later note", async () => {
@@ -2243,7 +2313,7 @@ test("a note of only spaces does not block the selected option, and other notes 
     const h = host();
     h.items = [ticket(4, "review", { decisions: [decision] })];
     await h.open("board");
-    await h.click("view-decisions");
+    await h.decisions();
     await h.click("D-1-make");
     h.part.decisionDraft.text.set_value(note);
     h.draw();
@@ -2336,7 +2406,7 @@ test("decision actions wait for a readable board", async () => {
   const h = host();
   h.items = [ticket(4, "review", { decisions: [decision] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   h.items = null;
   h.part.refresh(h.cx);
   await h.render();
@@ -2412,7 +2482,7 @@ test("Esc in a decision dialog asks only after an answer or question was changed
   const h = host();
   h.items = [ticket(4, "review", { decisions: [decision] })];
   await h.open("board");
-  await h.click("view-decisions");
+  await h.decisions();
   const escape = () => { h.keys.get("director-tickets-answer")({ key: "escape" }, h.cx); h.draw(); };
   for (const id of ["D-1-make", "D-1-text", "new-decision"]) {
     await h.click(id);

@@ -165,9 +165,11 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board and **Decisions** shows **To decide**. Both show **!** when
+   the project Board and **Decisions** shows the questions and the lead's choices. Both show **!** when
    the tickets cannot be read and underline the current destination.
-   Board counts open tickets. Decisions highlights open questions and unreviewed lead choices in coral.
+   Board counts open tickets. Decisions has no count: with open questions it takes the accent color, a soft
+   accent background and a dot, and its tooltip and accessibility label say **2 decisions need you**. Otherwise it
+   stays plain, even with unreviewed lead choices.
    A quiet **Check for updates** (**↻** in a bar under 1200px) runs a fresh check
    (`director-update check --max-age 0`) and shows **Checking…**, then **✓ Up to date** or **Check failed** (reason
    on hover) for 5 s. When a release is known, from that click or the hourly check, it becomes **Update to vX** in
@@ -294,7 +296,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      first session". **▾** in its header hides it to a small **Usage ▴** chip, which brings it back; the choice
      is remembered per project. The card steps aside while a ticket is edited in the panel.
 
-The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List | To decide** switch,
+The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List** switch,
 **Filters · N**, **Show done** and **+ New ticket**. Each project remembers its last view.
 Without room for the wake status on that line, the open count takes its color and tooltip, so **New ticket** does not
 wrap alone.
@@ -318,8 +320,9 @@ The narrow stacked layout does not change.
   the columns. The list starts at the left and uses up to 1060 px. Rows show the ID, title, owner,
   estimate, time spent, progress, comment count and pending dependencies. Below 700 px the details
   wrap under the title.
-- **To decide** counts open questions and unreviewed lead choices separately, including on closed
-  tickets. The bar uses the same counts and opens this view. Text wraps inside each card, including
+- **Decisions** opens from the navigation tab, or from the icon beside **Show done** in the side panel's Tickets view,
+  which follows the same highlight. **Needs you** lists open questions first, including on closed tickets.
+  With none, the page says **Nothing needs you**. Text wraps inside each card, including
   linked tickets, costs and long paths. Show categories, the required integration level and
   any quoted user limit below the question. **Make decision** opens the options with their trade-offs.
   The answer and **+ Decision** dialogs grow with their content up to 820 px wide and the available
@@ -327,11 +330,13 @@ The narrow stacked layout does not change.
   scrolling body. When those controls would leave too little reading space, scroll the entire form.
   **Send decision** confirms the selection and optional note, or a **Text only** answer.
   **Open ticket** opens the first linked ticket in the drawer.
-  Under **Decided by lead**, each card
-  shows the question, linked tickets, chosen option, reason and read-only options with costs.
-  **OK** acknowledges in one click. **Revert** offers **Confirm revert** and **Cancel**.
+  Under **Decided by your lead**, each compact row shows the question, chosen option and reason.
+  **Details** adds the linked tickets, categories and read-only options with costs.
+  **OK** acknowledges in one click. With several, **OK to all** acknowledges them one by one and names any that
+  changed meanwhile. **Revert** offers **Confirm revert** and **Cancel**.
   Confirmation creates a linked Dev ticket in `todo` and notifies the lead. **Show all** includes
-  acknowledged choices that can still be reverted and reverted choices with their follow-up IDs.
+  acknowledged choices that can still be reverted and reverted choices with their follow-up IDs. Deferred,
+  answered and dropped questions appear under **Postponed or closed**.
 
 A lead comment starting with `Flagged:` adds a **Flagged** pill in `ansi3` on both Board cards and
 List rows. Hover to read the flags. During **I'm away**, new flags on selected tickets appear under
