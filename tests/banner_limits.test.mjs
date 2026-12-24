@@ -532,9 +532,25 @@ test("selected detail keeps the dev symbol, notes and Back with an accent border
     const panel = render("feed", 430, true, { devLabels, opened, session: dev })("director-dev-t2");
     assert.equal(panel[0].attrs.border_color, opened ? theme.action : theme.stroke);
     assert.ok(labels(panel).includes("Dev 05") && labels(panel).includes("+ Note"));
-    assert.ok(labels(panel).includes(opened ? "← Devs" : "Dev 05 terminal ↗"));
+    assert.ok(labels(panel).includes(opened ? "← Devs" : "Terminal ↗"));
     assert.ok(panel.some(el => el.attrs.bg === theme.doing + "22"));
   }
+});
+
+test("narrow cards and the narrow lead header drop what does not fit instead of cutting it", () => {
+  const session = { ...dev, engine: "claude", model_label: "Sonnet 5.5", effort: "medium", limits: [five, week], context: { used: 24000, window: 200000, percent: 12 } };
+  const card = (width, options) => labels(render("feed", width, true, { session, ...options })("director-dev-t2"));
+  const devLabels = { "director.number": "4", "director.slug": "task" };
+  // 320 px is a dev card in a 1280 px window. The number is in the title already.
+  const narrow = card(320, { devLabels });
+  assert.ok(narrow.includes("Dev 04") && narrow.includes("Terminal ↗") && narrow.includes("Sonnet 5.5"));
+  assert.ok(!narrow.some(label => /^Dev 04 terminal/.test(label)));
+  assert.ok(card(900, { devLabels }).includes("Sonnet 5.5 · medium"));
+  assert.ok(card(320, {}).includes("Show terminal ↗"), "a dev without a number keeps the full label");
+  const header = width => render("lead", width, true)("director-head-lead");
+  assert.ok(!labels(header(336)).some(label => label.startsWith("· ")));
+  assert.ok(header(336).some(el => /^claude\b.* · account /i.test(el.attrs.tooltip)), "the tooltip still names the engine");
+  for (const width of [460, 620, 1000]) assert.ok(labels(header(width)).includes("· Claude Code"), String(width));
 });
 
 test("session banners use reported windows even when the engine adds a new one", () => {

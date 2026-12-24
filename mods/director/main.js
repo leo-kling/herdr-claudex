@@ -4912,7 +4912,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const row = bannerLine();
     if (opened) row.child(this.btn(t, "director-back", "← Devs", "Back to all devs", () => this.pickDev(null)));
     else row.child(div().min_w(0).truncate().text_color(t.secondary).font_semibold()
-      .child(taken ? "Terminal open" : number ? `Dev ${String(number).padStart(2, "0")} terminal ↗` : "Show terminal ↗"));
+      .child(taken ? "Terminal open" : number ? "Terminal ↗" : "Show terminal ↗"));
     if (slug) row.child(data(t, slug, 11).min_w(0).truncate().text_color(t.muted).tooltip(st?.place?.cwd || dev.cwd || slug));
     if (progress) row.child(this.devProgress(t, progress, state));
     if (age) row.child(data(t, age, 11).flex_none().text_color(t.muted).tooltip("Time since start"));
@@ -4942,7 +4942,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (team) return this.renderDevs(t, devs, pub.status, this.teamHead(t, root, roles, devs, pub, cx), roles, cx);
     const engine = st?.engine || roles?.lead.engine;
     const name = engine && this.paneEngine(engine, st?.engine_name);
-    const row = panelHeader(t, HEAD.lead, { compact: true, icon: paneIcon(t, "lead"), subtitle: name && "· " + name }).w_full()
+    // Below 450 px the state, the Brief switch and the gear leave the name no room but "·…". The tooltip has it.
+    const row = panelHeader(t, HEAD.lead, { compact: true, icon: paneIcon(t, "lead"),
+      subtitle: name && (this.headW ?? Infinity) >= 450 && "· " + name }).w_full()
       .when(engine, el => el.tooltip(this.badgeTip(engine, st?.account, st?.engine_name)));
     if (st) {
       const session = terminals().find(term => term.address === pub.lead);
@@ -5012,7 +5014,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const model = st.model_label || st.model;
     if (model && w >= 80) {
       const effort = fullEngine(engine) && st.effort;
-      const label = modelTag(engine, model, effort, w < 150);
+      // Drop the effort when the tag would cut it. The context meter takes about 70 px, a character about 5.3.
+      const full = modelTag(engine, model, effort), room = pct == null ? w : w - 70;
+      const label = w < 150 || (w < 240 && full.length * 5.3 + 14 > room) ? modelTag(engine, model, effort, true) : full;
       const tip = [`Model: ${model} · ${st.modelSource}`];
       if (effort) tip.push(`${this.termsFor(engine).effort}: ${effort} · ${st.effortSource}`);
       figures.child(this.pill(t, label, t.secondary, tip.join("\n")));
