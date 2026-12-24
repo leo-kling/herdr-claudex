@@ -8,6 +8,7 @@ import sys
 import pytest
 
 READER = Path(__file__).parents[1] / "mods/director/brief.py"
+HIDDEN = "Hidden: it may contain a credential."
 
 
 def brief(root, engine="claude", sid="test"):
@@ -43,12 +44,14 @@ def test_claude_text_only(tmp_path):
           {"type": "user", "message": {"content": "Director: event — hidden"}},
           *({"type": "user", "message": {"content": f"You are the Director {intro} hidden"}}
             for intro in ("lead for", "tech lead of")),
-          {"type": "user", "message": {"content": "Bearer hidden"}},
-          {"type": "assistant", "message": {"content": "api_key=hidden"}},
+          {"type": "user", "message": {"content": "Bearer private"}},
+          {"type": "assistant", "message": {"content": "api_key=private"}},
           {"type": "user", "sessionId": "other", "message": {"content": "hidden"}})
     assert brief(tmp_path)["turns"] == [
         {"role": "user", "text": "Check the docs", "at": "2026-01-01T10:00:00Z"},
-        {"role": "assistant", "text": "I checked.", "at": None}]
+        {"role": "assistant", "text": "I checked.", "at": None},
+        {"role": "user", "text": HIDDEN, "at": None},
+        {"role": "assistant", "text": HIDDEN, "at": None}]
 
 
 def test_codex_matches_exact_rollout_and_deduplicates(tmp_path):
@@ -115,9 +118,23 @@ def test_never_follow_links_or_display_injected_prompts(tmp_path):
     path = log(tmp_path)
     write(path, {"type": "user", "message": {"content": "You are the Director lead for /repo."}},
           {"type": "user", "message": {"content": "<environment_context>hidden</environment_context>"}},
-          {"type": "assistant", "message": {"content": "Access token is hidden"}})
-    assert not brief(tmp_path).get("turns")
+          {"type": "user", "message": {"content": "You are the Director lead for /" + "long-folder/" * 9}},
+          {"type": "assistant", "message": {"content": "Access token is private"}})
+    assert [t["text"] for t in brief(tmp_path)["turns"]] == [HIDDEN]
     real = path.parent.rename(tmp_path / "elsewhere")
     write(real / path.name, {"type": "user", "message": {"content": "hidden"}})
     path.parent.symlink_to(real)
     assert not brief(tmp_path).get("turns")
+
+
+def test_hidden_text_says_so_instead_of_making_an_older_message_look_like_the_latest(tmp_path):
+    write(log(tmp_path),
+          {"type": "assistant", "message": {"content": "Export merged."}},
+          {"type": "assistant", "message": {"content": "Now fixing the password reset page"}})
+    handoff = tmp_path / ".director/lead-state.md"
+    handoff.parent.mkdir()
+    handoff.write_text("updated_at: today\nengine: claude\n\nContinue in /" + "long-folder/" * 9)
+    data = brief(tmp_path)
+    assert [t["text"] for t in data["turns"]] == ["Export merged.", HIDDEN]
+    assert data["handoff"]["text"] == HIDDEN
+    assert "password" not in json.dumps(data) and "long-folder" not in json.dumps(data)

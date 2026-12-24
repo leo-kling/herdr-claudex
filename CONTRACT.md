@@ -1075,7 +1075,8 @@ focuses the verified terminal. No terminal shortcut is bound by the Brief.
 While Brief is visible, the main copy reads the space’s saved lead session for the same folder and
 terminal identity. The local reader takes up to six messages (480 characters each) from the last MiB
 of Claude Code’s project transcript or the matching Codex rollout. It skips malformed and oversized
-records, tool and reasoning blocks, and likely credentials. It reads the handoff from
+records, and tool and reasoning blocks. A message or handoff with a likely credential is replaced by
+`Hidden: it may contain a credential.` and never quoted. It reads the handoff from
 `.director/lead-state.md` and counts numeric check exits in the latest `.director/runs/<slug>/report.json`.
 Board and Dev team data supply CI, waits, integration evidence and decisions. Closing a ticket does
 not prove a merge. The Brief reports source and sync times. It never writes excerpts to shared storage.

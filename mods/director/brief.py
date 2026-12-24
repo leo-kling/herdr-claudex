@@ -18,13 +18,17 @@ SECRET = re.compile(
     r"token\s*[:=]|(?:access|auth|refresh)[_ -]?token|bearer\s+|authorization:|cookie:|://[^\s/]+@|"
     r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ[\w-]+\.)|[A-Za-z0-9_+/=-]{44,}"
 )
+HIDDEN = "Hidden: it may contain a credential."
+
+
+def clip(text, limit):
+    text = " ".join(text.split()) if isinstance(text, str) else ""
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def plain(text, limit):
-    if not isinstance(text, str) or SECRET.search(text):
-        return ""
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    """Say when text is withheld, so older text never looks like the latest."""
+    return HIDDEN if isinstance(text, str) and SECRET.search(text) else clip(text, limit)
 
 
 def regular(root, path):
@@ -81,14 +85,15 @@ def message(entry, engine):
             return
         content = " ".join(b["text"] for b in content if isinstance(b, dict)
                            and b.get("type") == block_type and isinstance(b.get("text"), str))
-    text = plain(content, 480)
+    # Recognize injected prompts before the credential filter replaces them.
+    text = clip(content, 480)
     if runtime and runtime["historical_message"](text):
         return
     if not text or text.startswith(("<", "# AGENTS.md", "Director:", "[Request interrupted",
                                     "You are the Director lead for ", "You are the Director tech lead of ")):
         return
     stamp = entry.get("timestamp")
-    return {"role": role, "text": text, "at": stamp if isinstance(stamp, str) and len(stamp) < 48 else None}
+    return {"role": role, "text": plain(content, 480), "at": stamp if isinstance(stamp, str) and len(stamp) < 48 else None}
 
 
 def transcript(session, cwd):
