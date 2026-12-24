@@ -789,7 +789,7 @@ def _dev_argv(run, engine):
     launch = run[run.index("--") + 1:]
     assert launch[0] == "env" and launch[1] in ("HERDR_APP_HOME=" + os.environ["HERDR_APP_HOME"],
                                                "HERDR_APP_HOME=<redacted>")
-    launch = launch[2:]
+    launch = launch[3 if launch[2].startswith("DIRECTOR_PATH=") else 2:]
     assert launch[:4] == [sys.executable, str(_PATH.resolve()), "_feed", engine]
     return launch[4:]
 
@@ -3657,18 +3657,18 @@ def test_text_starting_with_a_dash_is_sent_as_text(fake):
 
 
 @pytest.fixture
-def crew(started, settings, monkeypatch):
+def crew(started, settings, monkeypatch, request):
     """Private teammates beside the settings, where director-ticket reads them too."""
     data = Path(os.environ["HERDR_APP_HOME"]) / "data/director"
     monkeypatch.setattr(cd, "SETTINGS_DIR", data)
     root = Path(settings.root)
     api = cd.ticket_api()
 
-    def team(*members, project=settings.root):
+    def team(*members, project=settings.root, assign="both"):
         path = api.team_path(data, project)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"version": 1, "root": project, "revision": 1, "lead": {}, "members": [
-            {"id": m["name"].lower(), "role": "Dev", "engine": "", "model": "", "effort": "", "active": True, **m}
+        path.write_text(json.dumps({"version": 1, "root": project, "revision": 1, "assign": assign, "lead": {}, "members": [
+            {"id": m["name"].lower(), "role": "Dev", "agents": [], "active": True, **m}
             for m in members]}))
 
     def tickets(*items):
@@ -3682,13 +3682,19 @@ def crew(started, settings, monkeypatch):
     def start(*args, cmd="start", slug="fix", code=0):
         assert cd.main([cmd, slug, "--cwd", settings.root, *args]) == code
 
+    if "spread" not in request.fixturenames:  # it has its own installed engines
+        monkeypatch.setattr(cd.shutil, "which", lambda name, path=None: f"/bin/{name}")
     settings.write(state={"projects": {settings.root: {"dev": {
         "engine": "codex", "engines": ["codex", "claude"],
         "agents": {"claude": {"model": "opus", "effort": "low", "mode": "safe"}}}}}})
     return types.SimpleNamespace(team=team, tickets=tickets, start=start, hc=started, root=root)
 
 
-MIA = {"name": "Mia", "role": "Frontend", "engine": "claude", "model": "sonnet", "effort": "high",
+def runs(engine, model="", effort=""):
+    return {"engine": engine, "model": model, "effort": effort}
+
+
+MIA = {"name": "Mia", "role": "Frontend", "agents": [runs("claude", "sonnet", "high")],
        "instructions": "Check narrow widths."}
 
 
@@ -3714,7 +3720,7 @@ def test_teammate_sits_between_flags_and_settings(crew, flags, model, effort):
 
 
 def test_teammate_without_values_uses_settings(crew):
-    crew.team({"name": "Mia", "engine": "claude"}, {"name": "Any"})
+    crew.team({"name": "Mia", "agents": [runs("claude")]}, {"name": "Any"})
     hc = crew.hc([None, ("idle", 0)])
     crew.start("--as", "MIA")
     argv = _dev_argv(_launched(hc)[1], "claude")
@@ -3726,7 +3732,8 @@ def test_teammate_without_values_uses_settings(crew):
 
 @pytest.mark.parametrize("member, flags, message", [
     (MIA, ("--as", "zoe"), "Unknown teammate"), (MIA, ("--as", "mia", "--engine", "codex"), "runs on claude"),
-    ({**MIA, "active": False}, ("--as", "mia"), "gets no work"), ({**MIA, "engine": "agy"}, ("--as", "mia"), "not allowed"),
+    ({**MIA, "active": False}, ("--as", "mia"), "gets no work"), ({**MIA, "agents": [runs("agy")]}, ("--as", "mia"), "not allowed"),
+    ({**MIA, "agents": [runs("agy"), runs("acp:gone")]}, ("--as", "mia"), "not an agent known"),
 ])
 @pytest.mark.parametrize("dry", [(), ("--dry-run",)])
 def test_refused_teammates_exit_2_and_launch_nothing(crew, caplog, member, flags, message, dry):
@@ -3783,7 +3790,7 @@ def test_tickets_naming_two_teammates_need_a_choice(crew, caplog):
 def test_a_cloned_ticket_brings_no_role_engine_or_permission(crew, settings, tmp_path, caplog, member):
     """Whatever the checkout holds: a ticket field, a team file, a role in the run folder."""
     fake_team = {"version": 1, "root": settings.root, "revision": 1, "lead": {},
-                 "members": [{"id": "eve", "name": "Eve", "role": "Admin", "engine": "claude", "model": "x"}]}
+                 "members": [{"id": "eve", "name": "Eve", "role": "Admin", "agents": [runs("claude", "x")]}]}
     name = cd.ticket_api().team_path(Path("/"), settings.root).name
     for folder in ("team", ".director/team", "data/director/team"):
         (crew.root / folder).mkdir(parents=True)
@@ -3890,3 +3897,250 @@ def test_ls_names_the_teammate(crew, capsys):
             info["labels"]["director.member"] = member
     assert cd.main(["ls"]) == 0
     assert [row.split("\t")[-1] for row in capsys.readouterr().out.splitlines()] == ["Mia · Dev #1", "gone · Dev #2", "Dev #3"]
+
+
+# ---------------------------------------------------------------- several agents per teammate
+
+
+DUO = {"name": "Mia", "agents": [runs("claude", "sonnet", "high"), runs("codex", "", "low"), runs("agy")]}
+
+
+@pytest.fixture
+def duo(spread, crew, settings, capsys):
+    """Mia on Claude Code, then Codex, then Antigravity. spread() writes the settings, usage and installed engines."""
+    crew.team(DUO)
+
+    def pick(*args, dev=None, peers=(), **used):
+        spread.usage.clear()
+        hc = spread.setup(dev={"engine": "agy", "engines": ["agy", "claude", "codex"], **(dev or {})}, **used)
+        hc.peers = {f"dr-p{n}": engine_peer("/other", n + 1, engine) for n, engine in enumerate(peers)}
+        spread.engine("--as", "mia", *args)
+        return _picked(capsys)
+
+    return types.SimpleNamespace(pick=pick, **vars(spread))
+
+
+@pytest.mark.parametrize("used, peers, expected", [
+    ({"claude": 40, "codex": 40}, [], "claude"),              # their order breaks a tie, not the default engine
+    ({"claude": 60, "codex": 40}, [], "codex"),
+    ({"claude": 40, "codex": 35}, ["codex"], "claude"),
+    ({"claude": 97, "codex": 94}, ["codex"] * 3, "codex"),
+])
+def test_spread_load_picks_among_the_teammates_agents(duo, caplog, used, peers, expected):
+    assert duo.pick(peers=peers, **used) == expected
+    assert f"Spread load: {expected}" in caplog.text
+    assert "Mia: agy" not in caplog.text and {e for e, _ in duo.asked} == {"claude", "codex"}  # agy is not installed
+
+
+@pytest.mark.parametrize("used, expected, line", [
+    ({"claude": 94, "codex": 0}, "claude", None), ({"claude": 95, "codex": 80}, "codex", "Mia: codex, as claude is 95% used"),
+    ({"claude": 95, "codex": 99}, "claude", None), ({"claude": None, "codex": 0}, "claude", None),
+])
+def test_without_spread_load_the_first_agent_with_room_wins(duo, caplog, used, expected, line):
+    assert duo.pick(dev={"spread_load": False}, peers=["claude"] * 5, **used) == expected
+    assert "Spread load" not in caplog.text and ((line or "Mia: ") in caplog.text) == bool(line)
+
+
+def test_agents_that_cannot_run_are_passed_over_with_the_reason(duo, capsys, caplog):
+    duo.installed.discard("claude")
+    assert duo.pick(claude=0, codex=99) == "codex" and not duo.asked
+    assert "Mia: claude passed over. Claude Code is not installed on this machine." in caplog.text
+    duo.installed.add("claude")
+    caplog.clear()
+    assert duo.pick(dev={"engines": ["codex"]}) == "codex"
+    assert "Mia: claude passed over. Claude Code is not allowed in this project." in caplog.text
+
+
+def test_flags_keep_the_teammates_first_agent(duo, capsys):
+    """A model or an effort belongs to one engine: no other agent takes over, and usage does not matter."""
+    assert duo.pick("--effort", "max", claude=99, codex=1) == "claude"
+    assert duo.pick("--engine", "codex", claude=1, codex=99) == "codex"
+    assert not duo.asked
+
+
+def test_a_live_dev_keeps_the_agent_it_runs_on(duo, spread, caplog):
+    hc = spread.setup(dev={"engines": ["claude", "codex"]}, claude=90, codex=10)
+    args = ["start", "next", "--cwd", spread.root, "--as", "mia"]
+    assert cd.main(args) == 0
+    labels, run = _launched(hc)
+    assert labels["director.engine"] == "codex" and 'model_reasoning_effort="low"' in run
+    hc.peers["dr-next"] = hc.info()
+    spread.usage.update(claude=0, codex=97)
+    caplog.clear()
+    assert cd.main(args) == 0
+    assert len(hc.sent("run")) == 1 and "already live" in caplog.text and "Spread load" not in caplog.text
+
+
+# ---------------------------------------------------------------- who takes the tickets
+
+
+def test_team_only_refuses_a_dev_without_a_teammate(crew, caplog):
+    crew.team(MIA, assign="team")
+    hc = crew.hc([None, ("idle", 0)])
+    for args in ((), ("--as", "none"), ("--dry-run",)):
+        caplog.clear()
+        hc.states = [None, ("idle", 0)]
+        crew.start(*args, code=2)
+        assert "Team only" in caplog.text and "--as" in caplog.text and not hc.sent("run")
+    hc.states = [None, ("idle", 0)]
+    crew.start("--as", "mia")
+    assert _launched(hc)[0]["director.member"] == "mia"
+
+
+def test_lead_decides_ignores_teammates(crew, caplog):
+    crew.team(MIA, assign="lead")
+    read = crew.tickets({"member": "mia"})
+    hc = crew.hc([None, ("idle", 0)])
+    crew.start("--as", "mia", code=2)
+    assert "Lead decides" in caplog.text and not hc.sent("run")
+    hc.states = [None, None, ("idle", 0)]
+    crew.start()
+    labels, _ = _launched(hc)
+    assert "director.member" not in labels and labels["director.engine"] == "codex"
+    assert "T-1: teammate mia ignored" in caplog.text and read()[0]["member"] == "mia"  # the user's choice stays
+
+
+@pytest.mark.parametrize("rule, first, then", [("team", "none", ()), ("lead", "mia", ("--as", "mia"))])
+def test_a_new_rule_never_touches_a_running_dev(crew, rule, first, then):
+    crew.team(MIA)
+    hc = crew.hc([None, ("idle", 0)])
+    crew.start("--as", first)
+    crew.team(MIA, assign=rule)
+    crew.start(*then)
+    assert len(hc.sent("run")) == 1
+
+
+@pytest.mark.parametrize("rule", ["team", "lead"])
+def test_a_rule_needs_a_team(crew, rule):
+    crew.team(assign=rule)
+    hc = crew.hc([None, ("idle", 0)])
+    crew.start()
+    assert _launched(hc)[0]["director.engine"] == "codex"
+
+
+# ---------------------------------------------------------------- ACP agents
+
+
+@pytest.fixture
+def acp(started, settings, added):
+    """A project whose devs run on an added agent."""
+    def setup(states=(None, "starting", ("idle", 0)), agent=None, dev=None, **row):
+        added({**OPENCODE, **row})
+        settings.write(state={"projects": {settings.root: {"dev": {
+            "engine": "acp:opencode", "agents": {"acp:opencode": agent or {}}, **(dev or {})}}}})
+        return started(list(states))
+    return setup
+
+
+ACP_RUN = [sys.executable, str(_PATH.with_name("director-acp")), "run", "opencode"]
+
+
+@pytest.mark.parametrize("agent, flags, expected", [
+    ({}, (), ["--mode", "yolo"]),
+    ({"model": "local/qwen", "effort": "high", "mode": "safe"}, (),
+     ["--model", "local/qwen", "--effort", "high", "--mode", "safe"]),
+    ({"model": "local/qwen", "mode": "safe"}, ("--model", "other", "--effort", "max", "--mode", "yolo", "--account", "default"),
+     ["--model", "other", "--effort", "max", "--mode", "yolo"]),
+])
+def test_acp_command_takes_settings_and_flags(acp, settings, agent, flags, expected):
+    hc = acp(agent=agent)
+    assert cd.main(["start", "x", "--cwd", settings.root, *flags]) == 0
+    labels, run = _launched(hc)
+    assert _dev_argv(run, "acp:opencode") == ACP_RUN + expected
+    assert labels["director.engine"] == "acp:opencode" and "director.wrapper" not in labels
+
+
+@pytest.mark.parametrize("flags, message", [
+    (("--mode", "auto"), "--mode auto is not supported"), (("--account", "/x"), "one signed-in account"),
+    (("--effort", "high"), "offers no choice of effort"),
+])
+def test_acp_refusals_exit_2(acp, settings, caplog, flags, message):
+    hc = acp(options={"models": [{"id": "a", "name": "A"}]})
+    assert cd.main(["start", "x", "--cwd", settings.root, *flags]) == 2
+    assert message in caplog.text and not hc.sent("run")
+
+
+def test_acp_agent_missing_here_is_refused_with_the_reason(acp, settings, caplog):
+    hc = acp(state="missing", problem="npx is not installed.")
+    assert cd.main(["start", "x", "--cwd", settings.root]) == 2
+    assert "OpenCode cannot run here: npx is not installed." in caplog.text and not hc.sent("run")
+
+
+def test_a_saved_choice_the_agent_dropped_never_fails_the_launch(acp, settings, crew, caplog):
+    hc = acp(agent={"model": "old"}, options={})
+    assert cd.main(["start", "x", "--cwd", settings.root]) == 0
+    assert _dev_argv(_launched(hc)[1], "acp:opencode") == ACP_RUN + ["--model", "old", "--mode", "yolo"]  # director-acp says so
+    crew.team({"name": "Mia", "agents": [runs("acp:opencode", "local/qwen")]})
+    hc = acp(options={})
+    assert cd.main(["start", "x", "--cwd", settings.root, "--as", "mia"]) == 0
+    assert _dev_argv(_launched(hc)[1], "acp:opencode") == ACP_RUN + ["--mode", "yolo"]
+    assert "acp:opencode takes no model, the saved one is ignored" in caplog.text
+
+
+def test_acp_lifecycle(acp, settings, tmp_path, monkeypatch):
+    """Brief, a permission answered with keys, a question answered with text, wait, log and stop, as for any dev."""
+    monkeypatch.chdir(tmp_path)
+    hc = acp([None, "starting", ("working", 0), ("idle", 0), ("idle", 0), ("working", 0), ("blocked", 0)])
+    log = tmp_path / "log.txt"
+    assert cd.main(["run", "x", "--cwd", settings.root, "--file", _brief(tmp_path), "--log", str(log)]) == 3
+    assert hc.sent("send")[0][-1].startswith("Read the file ") and log.read_text() == hc.screen
+    hc.states = [("blocked", 0), ("working", 0), ("blocked", 1)]
+    assert cd.reply("x", keys=["1", "enter"]) == 3
+    assert hc.sent("keys")[0][-2:] == ["1", "enter"]
+    hc.states = [("blocked", 1), ("working", 1), ("idle", 2)]
+    assert cd.reply("x", "Use CSV") == 0
+    assert hc.sent("send")[-1][-3:] == ["t9", "--force", "Use CSV"]
+    assert cd.wait("x") == 0
+    cd.stop("x")
+    assert hc.sent("kill") and hc.sent("rm")
+
+
+@pytest.mark.parametrize("states, code, seconds", [
+    ([None, *[("working", 0)] * 300, ("idle", 0)], 0, 300),   # the first launch of a version downloads it
+    ([None, *[("working", 0)] * 900], 2, 600), ([None, *["starting"] * 900], 2, 90),
+    ([None, ("blocked", 0)], 3, 0), ([None, ("error", 0)], 3, 0),
+])
+def test_acp_readiness(acp, settings, tmp_path, states, code, seconds):
+    hc = acp(states)
+    if code == 0:
+        hc.states += [("idle", 0), ("working", 0), ("idle", 1)]
+    began = cd.time.monotonic()
+    assert cd.main(["run", "x", "--cwd", settings.root, "--file", _brief(tmp_path), "--keep"]) == code
+    assert abs(cd.time.monotonic() - began - seconds) < 15 and bool(hc.sent("send")) == (code == 0)
+
+
+def test_acp_dev_finds_the_leads_programs_without_changing_its_identity(acp, settings, monkeypatch, tmp_path):
+    """npx may come from a version manager only the lead's PATH knows."""
+    launches = []
+    for path in ("/one", "/two"):
+        monkeypatch.setenv("PATH", path)
+        args = cd.run_args("x", "/work", _spec("acp:opencode", base=ACP_RUN), "Task", "/work")
+        assert f"DIRECTOR_PATH={path}" in args and path not in cd.preview(args)
+        launches.append(next(a for a in args if a.startswith("director.launch=")))
+    assert launches[0] == launches[1]
+    shown = REAL_RUN([sys.executable, _PATH, "_feed", "acp:opencode", sys.executable, "-c",
+                      "import os; print(os.environ['PATH'], 'DIRECTOR_PATH' in os.environ)"],
+                     env={"PATH": "/core", "DIRECTOR_PATH": "/lead"}, capture_output=True, text=True).stdout
+    assert shown == f"{_PATH.parent}:/core:/lead False\n"
+
+
+@pytest.mark.parametrize("row, expected", [({}, "opencode"), ({"state": "sign_in"}, "codex"),
+                                           ({"state": "failed", "version": ""}, "codex"), ({"state": "failed"}, "opencode"),
+                                           ({"state": "missing"}, "codex")])
+def test_spread_load_counts_added_agents(spread, added, capsys, row, expected):
+    """Unknown usage counts as 50. An agent that would stop at once is no candidate."""
+    added({**OPENCODE, **row})
+    spread.setup(dev={"engine": "codex", "engines": ["acp:opencode"]}, codex=90)
+    spread.engine()
+    out = capsys.readouterr().out
+    assert f"director.engine={'acp:' if expected == 'opencode' else ''}{expected}" in out
+
+
+def test_a_teammate_leaves_an_agent_waiting_for_sign_in(spread, crew, added, capsys, caplog):
+    crew.team({"name": "Mia", "agents": [runs("acp:opencode"), runs("codex")]}, {"name": "Sam", "agents": [runs("acp:opencode")]})
+    added({**OPENCODE, "state": "sign_in", "problem": "OpenCode needs you to sign in."})
+    spread.setup(dev={"engine": "codex", "engines": ["acp:opencode"]})
+    spread.engine("--as", "mia")
+    assert _picked(capsys) == "codex" and "acp:opencode passed over. OpenCode needs you to sign in." in caplog.text
+    spread.engine("--as", "sam")  # their only agent still starts: the user signs in there
+    assert "director.engine=acp:opencode" in capsys.readouterr().out

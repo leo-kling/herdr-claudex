@@ -50,13 +50,16 @@ start --dry-run defaults to the current directory when --cwd is omitted. It prev
 (when Spread load has a choice to make, hc is read to count the live devs).
 
 Teammates (director-team): --as ID (or the exact name) runs the dev as that teammate. Without it, the open dev ticket
-for the slug may name one (`director-ticket set T-n --member ID`); --as none ignores it and clears it there. Their agent,
-model and effort sit between the flags and Settings, which keep every permission. An unknown or inactive teammate,
-an agent Settings does not allow or a different --engine exits 2. A teammate runs one dev at a time: another slug
-exits 75. Their role is written to .director/runs/<slug>/role.md and read before the first brief of the launch.
+for the slug may name one (`director-ticket set T-n --member ID`); --as none ignores it and clears it there. A teammate
+lists agents, best first: those allowed and able to run now are kept, then Spread load picks, or without it the first
+one under 95 % used. --engine chooses among them. Their model and effort sit between the flags and Settings, which
+keep every permission. An unknown or inactive teammate, no agent able to run or another --engine exits 2. The project
+says who takes the tickets (director-team assign): with `team` a new dev without a teammate exits 2, with `lead` --as
+exits 2 and a ticket's teammate is ignored. A teammate runs one dev at a time: another slug exits 75. Their role is
+written to .director/runs/<slug>/role.md and read before the first brief of the launch.
 
 Spread load (on unless dev.spread_load is false, per project only) picks the engine of a new dev when --engine, --model,
---effort and --account are all absent: the allowed, installed full-support engines and the default, the lowest
+--effort and --account are all absent: the allowed, installed full-support engines, added agents and the default, the lowest
 plan usage (director-status --profile, unknown = 50) + 10 per live dev on that engine. An engine at 95 % or more
 is skipped unless all are. A tie goes to the default. It never changes accounts.
 With the default engine as the only candidate there is nothing to choose: no usage lookup and no line.
@@ -98,7 +101,10 @@ over the same variable set or unset there. The default unsets it even when inher
 Basic engines get known auto-approval flags in yolo mode (see engines --json). Safe adds nothing.
 Gemini CLI (Herdr key gemini) is superseded by Antigravity: it is not an engine unless config.json's "engines" has a
 "gemini" entry. A saved dev.engine / dev.engines naming it is ignored.
---account, --model and --effort require a full engine. Without a Herdr status the dev stays
+Added agents (director-agents, keys acp:<id>) speak the Agent Client Protocol: director-acp runs them in the dev's
+terminal at the version their registry names, with --model and --effort when the agent offers them, --mode yolo or
+safe, and their own single account. Their first launch of a version may wait for a download (up to 10 minutes).
+Basic engines take no --account, --model or --effort. Without a Herdr status the dev stays
 starting until readiness or wait times out. Without a counter change, a turn ends when the dev was seen working, then
 idle on two polls in a row, or is idle after 60s.
 
@@ -192,7 +198,7 @@ YOLO_FLAGS = {"codex": [CODEX_YOLO], "claude": [CLAUDE_YOLO], "agy": [AGY_YOLO],
 ACCOUNT_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 ACP = "acp:"  # the engine key of an added ACP agent is acp:<id>
 ACP_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-ACP_DOUBT = ("sign_in", "failed")  # states another agent is preferred to
+ACP_READY_S = 600  # director-acp works before it is ready: a new version may have to be downloaded
 AGENTS_TIMEOUT_S = 10.0
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CLAUDE_ACCEPT = re.compile(r"^\s*(?:2\.\s*)?yes, i accept\s*$", re.I | re.M)
@@ -337,6 +343,13 @@ class Engine:
         problem = _text(self.acp.get("problem")) if self.acp else ""
         return f"{self.name} cannot run here: {problem}" if problem else f"{self.name} is not installed on this machine."
 
+    def doubt(self) -> str:
+        """Why an added agent would likely stop before its first brief, or ''. Another agent is preferred to it."""
+        acp = self.acp or {}
+        if acp.get("state") == "sign_in" or (acp.get("state") == "failed" and not acp.get("version")):
+            return _text(acp.get("problem")) or f"{self.name} needs attention in Settings > Dev team."
+        return ""
+
 
 def _text(value: object) -> str:
     return value if isinstance(value, str) and value.strip() and "\0" not in value else ""
@@ -347,22 +360,29 @@ def is_acp(key: object) -> bool:
 
 
 def added_agents(data: Path) -> list[dict]:
-    """The ACP agents the user added, as director-agents describes them. With none added, nothing is started.
-
-    Without an answer they stay known but cannot run: a launch must not fall back to another engine in silence."""
-    saved = _read_json(data / "acp/agents.json").get("agents")
+    """The ACP agents the user added, as director-agents describes them. With none added, nothing is started."""
+    path = data / "acp/agents.json"
+    saved = _read_json(path).get("agents")
     known = [a for a in saved if isinstance(a, dict) and ACP_ID.fullmatch(_text(a.get("id")))] if isinstance(saved, list) else []
     if not known:
         return []
+    info = path.stat()
+    rows = _agent_rows(data, (info.st_ino, info.st_mtime_ns))
+    # Without an answer they stay known but cannot run: a launch must not fall back to another engine in silence.
+    return [rows.get(a["id"]) or {**a, "state": "missing", "problem": "Director could not check this agent."} for a in known]
+
+
+@lru_cache(maxsize=1)
+def _agent_rows(data: Path, _version: tuple[int, int]) -> dict[str, dict]:
+    """One launch reads its settings several times: ask once per version of the list."""
     cli = Path(__file__).resolve().with_name("director-agents")
     try:
         out = subprocess.run([sys.executable, str(cli), "--data", str(data), "list", "--json"], capture_output=True,
                              text=True, check=True, timeout=AGENTS_TIMEOUT_S).stdout
-        rows = {a["id"]: a for a in json.loads(out)["added"]}
+        return {a["id"]: a for a in json.loads(out)["added"]}
     except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError) as exc:
         log.warning("Cannot list the added agents: %s", getattr(exc, "stderr", None) or exc)
-        rows = {}
-    return [rows.get(a["id"]) or {**a, "state": "missing", "problem": "Director could not check this agent."} for a in known]
+        return {}
 
 
 def acp_engine(row: dict) -> Engine:
@@ -662,10 +682,8 @@ class DevSettings:
     def trouble(self, agent: dict) -> str:
         """What the user should fix on a teammate's agent that can still be tried, in one sentence, or ''."""
         key, entry = agent["engine"], self.engines[agent["engine"]]
-        if entry.acp and entry.acp["state"] in ACP_DOUBT:
-            return _text(entry.acp["problem"]) or f"{entry.name} needs attention in Settings > Dev team."
         extra = unsupported(key, agent, entry)
-        return f"{entry.name} takes no {extra}. Clear it." if extra else ""
+        return entry.doubt() or (f"{entry.name} takes no {extra}. Clear it." if extra else "")
 
     def command(self, key: str, cwd: str, agent_command: str, *, pin: bool = False) -> tuple[list[str], bool]:
         entry = self.engines[key]
@@ -1611,6 +1629,10 @@ def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance:
         launch = ["env", f"HERDR_APP_HOME={os.environ['HERDR_APP_HOME']}", *launch]
     # Compare the effective launch (including account, mode and wrapper) without putting its values on labels.
     launch_id = hashlib.sha256(json.dumps([cwd, spec.mode, launch, argv]).encode()).hexdigest()
+    if is_acp(spec.engine):
+        # hc starts it with the core's PATH, which may lack the npx or uvx that made this agent available here.
+        path = f"DIRECTOR_PATH={os.environ.get('PATH', os.defpath)}"
+        launch = [*launch[:2], path, *launch[2:]] if launch[0] == "env" else ["env", path, *launch]
     return ["run", "--bg", "--no-parent", "--name", term_name(name), *labels_for(spec, task or name, root),
             "--label", f"director.slug={name}", "--label", f"director.number={number}",
             "--label", f"director.launch={launch_id}",
@@ -1844,22 +1866,20 @@ class Teammate:
     """Who a launch runs as. Without an id, a generic dev."""
     id: str = ""
     name: str = ""
-    engine: str = ""
-    model: str = ""
-    effort: str = ""
+    agents: tuple[tuple[str, str, str], ...] = ()  # (engine, model, effort), best first, empty for any agent
     explicit: bool = False  # chosen for this launch, by --as or a ticket: store it on the tickets
 
-    def options(self, engine: str, model: str | None, effort: str | None) -> tuple[str, str | None, str | None]:
-        """Flags win over the teammate's choice, which wins over Settings. Permissions are checked later, as ever."""
-        if self.engine and engine and canon(engine) != self.engine:
-            raise TeammateMismatch(f"{self.name} runs on {self.engine}, not {canon(engine)}. Omit --engine or use --as none.")
-        return (engine or self.engine, self.model or None if model is None else model,
-                self.effort or None if effort is None else effort)
+    def runs_on(self, engine: str) -> tuple[tuple[str, str, str], ...]:
+        """The agents this launch can use. --engine only chooses among the teammate's own."""
+        left = tuple(a for a in self.agents if not engine or a[0] == canon(engine))
+        if self.agents and not left:
+            raise TeammateMismatch(f"{self.name} runs on {' or '.join(a[0] for a in self.agents)}, not {canon(engine)}. "
+                                   "Omit --engine or use --as none.")
+        return left
 
     def recheck(self, root: str) -> None:
         """Under number_lock: the team may have changed since the choice, e.g. while usage was looked up."""
-        now = teammate_from(find_member(root, self.id), self.id)
-        if (now.engine, now.model, now.effort) != (self.engine, self.model, self.effort):
+        if teammate_from(find_member(root, self.id), self.id).agents != self.agents:
             raise TeammateMismatch(f"{self.name} changed during the launch. Start again.")
 
 
@@ -1881,30 +1901,68 @@ def teammate_from(member: dict | None, wanted: str) -> Teammate:
     if member.get("active") is False:
         raise TeammateMismatch(f"{member['name']} gets no work for now (see director-team list). "
                                "Choose another teammate or --as none.")
-    engine = canon(member.get("engine") or "")
-    return Teammate(member["id"], member["name"], engine, member.get("model") or "", member.get("effort") or "", True)
+    agents = tuple((canon(a["engine"]), a.get("model", ""), a.get("effort", "")) for a in member.get("agents", []))
+    return Teammate(member["id"], member["name"], agents, True)
+
+
+def assign_rule(root: str) -> str:
+    """Who takes the tickets: team, lead or both. A project without teammates has no rule to apply."""
+    try:
+        team = ticket_api().read_team(SETTINGS_DIR, root)
+    except (OSError, ValueError) as exc:
+        log.warning("Cannot read the team, so its rule for tickets is not applied: %s", exc)
+        return "both"
+    return ticket_api().assign_of(team) if team and team["members"] else "both"
+
+
+def is_running(root: str, slug: str) -> bool:
+    try:
+        return DevTerminal(slug, root).lookup() is not None
+    except (OSError, RuntimeError):
+        return False
 
 
 def pick_teammate(root: str, slug: str, wanted: str) -> Teammate:
-    """--as, else the open dev ticket's teammate. An id the private team does not hold brings nothing along."""
-    if wanted == "none":
-        return Teammate(explicit=True)
-    if wanted:
-        return teammate_from(find_member(root, wanted, by_name=True), wanted)
+    """--as, else the open dev ticket's teammate, within the project's rule. The rule never touches a running dev."""
+    rule = assign_rule(root)
+    named = [] if wanted else ticket_members(root, slug)
+    if rule == "lead" and (named or wanted not in ("", "none")) and not is_running(root, slug):
+        if wanted:
+            raise TeammateMismatch("Lead decides: new devs in this project run without a teammate. Omit --as. "
+                                   "The user can change this on the Team page.")
+        log.warning("%s: teammate %s ignored, the lead picks agents itself in this project", *named[0])
+        return Teammate()
+    choice = named_teammate(root, slug, wanted, named)
+    if rule == "team" and not choice.id and not is_running(root, slug):
+        raise TeammateMismatch("Team only: every new dev in this project is a teammate. "
+                               "Choose one with --as (see director-team list).")
+    return choice
+
+
+def ticket_members(root: str, slug: str) -> list[tuple[str, str]]:
+    """(ticket, teammate id) for the open dev tickets of this slug that name one."""
     api = ticket_api()
     try:
         meta = api.Folder.metadata(Path(root), create=False)
         if not meta:
-            return Teammate()
+            return []
         try:
             if '"member"' not in (meta.read("tickets.json") or ""):
-                return Teammate()  # a project without teammates pays for no second parse
+                return []  # a project without teammates pays for no second parse
         finally:
             meta.close()
-        named = [(t["id"], api.member_of(t)) for t in ticket_rows(root)
-                 if t.get("dev") == slug and t.get("assignee") == "dev" and api.member_of(t)]
+        return [(t["id"], api.member_of(t)) for t in ticket_rows(root)
+                if t.get("dev") == slug and t.get("assignee") == "dev" and api.member_of(t)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return Teammate()  # check_dispatch reports unreadable tickets
+        return []  # check_dispatch reports unreadable tickets
+
+
+def named_teammate(root: str, slug: str, wanted: str, named: list[tuple[str, str]]) -> Teammate:
+    """An id the private team does not hold brings nothing along."""
+    if wanted == "none":
+        return Teammate(explicit=True)
+    if wanted:
+        return teammate_from(find_member(root, wanted, by_name=True), wanted)
     found = {}
     for ticket_id, member_id in named:
         try:
@@ -2077,9 +2135,24 @@ def lead_context(root: Path, settings: DevSettings, engine: str) -> dict:
     def existing(files):
         return [part for path in dict.fromkeys(files) if (part := context_file(path))]
 
-    return {"state": state, "memory": memory, "claude_memory": existing(indexes),
+    return {"team": team_context(str(root)), "state": state, "memory": memory, "claude_memory": existing(indexes),
             "instructions": existing(paths), "instructions_truncated": truncated,
             "reminder": "Read .director/learned.md with director-ticket learned."}
+
+
+def team_context(root: str) -> dict | None:
+    """Who takes the tickets, at a glance. director-team list has the rest."""
+    try:
+        team = ticket_api().read_team(SETTINGS_DIR, root)
+    except (OSError, ValueError) as exc:
+        log.warning("Cannot read the team: %s", exc)
+        return None
+    if not team or not team["members"]:
+        return None
+    rule = ticket_api().assign_of(team)
+    return {"assign": rule, "rule": ticket_api().TEAM_RULES[rule],
+            "members": [{"id": m["id"], "name": m["name"], "role": m.get("role", ""), "active": m.get("active") is not False}
+                        for m in team["members"]]}
 
 
 def print_context(data: dict) -> None:
@@ -2090,6 +2163,11 @@ def print_context(data: dict) -> None:
             if part["truncated"]:
                 print(f"[truncated at {CONTEXT_BYTES} bytes]")
 
+    if data["team"]:
+        print("## Team")
+        print(data["team"]["rule"])
+        print(", ".join(f"{m['name']} ({m['role']}{'' if m['active'] else ', OFF'})" for m in data["team"]["members"])
+              + ". See director-team list.")
     print("## Handoff state")
     show(data["state"])
     print("## Project memory")
@@ -2417,34 +2495,115 @@ def spread_options(root: str, cwd: str, mode: str) -> dict[str, SpreadOption]:
     settings = DevSettings(root)
     if settings.dev.get("spread_load") is False:
         return {}
-    # A stable order breaks the last tie: the default first, then the full engines.
-    keys = [settings.default, *(k for k in FULL_ENGINES if k in settings.allowed and k != settings.default)]
+    # A stable order breaks the last tie: the default first, then the full engines and the added agents.
+    others = [*FULL_ENGINES, *(k for k, e in settings.engines.items() if e.acp and not e.doubt())]
+    keys = [settings.default, *(k for k in others if k in settings.allowed and k != settings.default)]
     if keys == [settings.default]:
         return {}
     resolved = {}
     for key in keys:
-        held: list[logging.LogRecord] = []
-
-        def hold(record, records=held):
-            records.append(record)
-            return False
-
-        log.addFilter(hold)
         try:
-            # The default is resolved as without --engine, keeping the checks of that path.
-            spec = resolve_spec(root, "" if key == settings.default else key, mode=mode, cwd=cwd)
+            with held_warnings() as held:
+                # The default is resolved as without --engine, keeping the checks of that path.
+                spec = resolve_spec(root, "" if key == settings.default else key, mode=mode, cwd=cwd)
         except (ValueError, OSError):
             continue
-        finally:
-            log.removeFilter(hold)
         if key == settings.default or spec.installed:
             resolved[key] = spec, held
     if not resolved or list(resolved) == [settings.default]:
         return {}
-    from concurrent.futures import ThreadPoolExecutor  # only a spread launch pays for this import
+    return measured(resolved)
+
+
+@contextmanager
+def held_warnings() -> Iterator[list[logging.LogRecord]]:
+    """What resolving a candidate says only matters if that candidate is picked."""
+    held: list[logging.LogRecord] = []
+
+    def hold(record):
+        held.append(record)
+        return False
+
+    log.addFilter(hold)
+    try:
+        yield held
+    finally:
+        log.removeFilter(hold)
+
+
+def measured(resolved: dict[str, tuple[DevSpec, list]]) -> dict[str, SpreadOption]:
+    from concurrent.futures import ThreadPoolExecutor  # only a choice between engines pays for this import
     with ThreadPoolExecutor(len(resolved)) as pool:  # each lookup may take USAGE_TIMEOUT_S
         used = list(pool.map(plan_used, [spec for spec, _ in resolved.values()]))
     return {key: SpreadOption(spec, percent, held) for (key, (spec, held)), percent in zip(resolved.items(), used)}
+
+
+@dataclass
+class Crew:
+    """A teammate's agents able to run this launch, best first."""
+    name: str
+    resolve: Callable[[str], DevSpec | None]  # any of their agents, for a live dev that already runs on it
+    options: dict[str, SpreadOption] = field(default_factory=dict)
+    passed: dict[str, str] = field(default_factory=dict)  # why the others were passed over
+    spread: bool = True
+
+    def pick(self, devs: list[dict]) -> str:
+        """The usual score when load spreading is on. Else the first agent with room, or the first one."""
+        first = next(iter(self.options))
+        room = [k for k, o in self.options.items() if o.used is None or o.used < SPREAD_FULL]
+        picked, why = (spread_pick(self.options, devs) if self.spread and len(self.options) > 1
+                       else (next(iter(room), first), ""))
+        for key, reason in self.passed.items():
+            log.info("%s: %s passed over. %s", self.name, key, reason)
+        if why:
+            log.info("%s", why)
+        elif picked != first:
+            log.info("%s: %s, as %s is %g%% used", self.name, picked, first, self.options[first].used)
+        return picked
+
+
+def teammate_crew(choice: Teammate, agents: tuple[tuple[str, str, str], ...], root: str, cwd: str, mode: str,
+                  model: str | None, effort: str | None, account: str | None) -> Crew:
+    """Flags win over the agent's own model and effort, which win over Settings. Settings keeps every permission."""
+    settings = DevSettings(root)
+    own = {key: values for key, *values in agents}
+
+    def resolve(key: str) -> DevSpec | None:
+        if key not in own:
+            return None
+        saved = dict(zip(("model", "effort"), own[key]))
+        extra = unsupported(key, saved, settings.engines.get(key))
+        if extra:
+            log.warning("%s: %s takes no %s, the saved one is ignored", choice.name, key, extra)
+            saved = {k: v for k, v in saved.items() if supports(key, settings.engines.get(key))[k]}
+        return resolve_spec(root, key, saved.get("model") or None if model is None else model,
+                            saved.get("effort") or None if effort is None else effort, mode, account, cwd=cwd)
+
+    crew = Crew(choice.name, resolve, spread=settings.dev.get("spread_load") is not False)
+    ready, doubtful, refused = {}, {}, {}
+    for key in own:
+        why = settings.unusable(key, cwd)
+        if not why:
+            try:
+                with held_warnings() as held:
+                    spec = resolve(key)
+                (doubtful if settings.engines[key].doubt() else ready)[key] = spec, held
+                continue
+            except (ValueError, OSError) as exc:
+                why = str(exc).replace("director-dev: ", "", 1)
+        refused[key] = why
+    able = ready or doubtful
+    if not able:
+        raise TeammateMismatch(f"{choice.name} cannot start. " + " ".join(refused.values()))
+    if (model, effort, account) != (None, None, None):
+        able = dict(list(able.items())[:1])  # these belong to one engine: no other can take over
+    if ready:
+        refused.update({key: settings.engines[key].doubt() for key in doubtful})
+    # Only an agent the user prefers to every remaining one was passed over.
+    before = list(own)[:list(own).index(next(iter(able)))]
+    crew.passed = {key: refused[key] for key in before}
+    crew.options = measured(able) if len(able) > 1 else {k: SpreadOption(spec, None, held) for k, (spec, held) in able.items()}
+    return crew
 
 
 def spread_pick(options: dict[str, SpreadOption], devs: list[dict]) -> tuple[str, str]:
@@ -2472,14 +2631,21 @@ def spread_pick(options: dict[str, SpreadOption], devs: list[dict]) -> tuple[str
 
 
 def spread_spec(name: str, cwd: str, root: str, mode: str, options: dict[str, SpreadOption],
-                devs: list[dict]) -> DevSpec:
+                devs: list[dict], crew: Crew | None = None) -> DevSpec:
     """Choose with the live devs at hand. A live dev of this name keeps its engine: it is reused, not spread."""
     term = term_name(name)
     live = next((d for d in devs if d.get("name") == term and d["labels"].get("director.project") == root), None)
     if live:
         picked = canon(live["labels"].get("director.engine"))
+        if crew and picked not in options:
+            spec = crew.resolve(picked)
+            if spec:
+                return spec
+            picked = next(iter(options))  # no longer one of their agents: launch_dev refuses the reuse
         if picked not in options:
             return resolve_spec(root, picked if picked in DevSettings(root).allowed else "", mode=mode, cwd=cwd)
+    elif crew:
+        picked = crew.pick(devs)
     else:
         picked, why = spread_pick(options, devs)
         log.info("%s", why)
@@ -2526,7 +2692,9 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
         info = old
     else:
         if spec.engine not in FULL_ENGINES and not spec.installed:
-            raise EngineMismatch(f"director-dev: engine {spec.engine} is not installed. Check director-dev engines.")
+            entry = DevSettings(root).engines.get(spec.engine)
+            why = entry.missing() if entry and entry.acp else f"engine {spec.engine} is not installed."
+            raise EngineMismatch(f"director-dev: {why} Check director-dev engines.")
         if old:
             hc("rm", dev.address)
             items = check_dispatch(dev, mandate, len(peers))  # removal can outlast the remaining mandate
@@ -2559,14 +2727,18 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
     cwd = str(Path(cwd).resolve())
     root = project_root(cwd)
     choice = pick_teammate(root, name, teammate)
-    engine, model, effort = choice.options(engine, model, effort)
-    # A model, effort or account belongs to one engine: they keep the default.
-    options = spread_options(root, cwd, mode) if not engine and (model, effort, account) == (None, None, None) else {}
+    agents = choice.runs_on(engine)
+    crew = teammate_crew(choice, agents, root, cwd, mode, model, effort, account) if agents else None
+    if crew:
+        options = crew.options
+    else:
+        # A model, effort or account belongs to one engine: they keep the default.
+        options = spread_options(root, cwd, mode) if not engine and (model, effort, account) == (None, None, None) else {}
     # With no usable option, resolving the default reports why.
-    try:
-        spec = None if options else resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
-    except EngineMismatch as exc:
-        raise EngineMismatch(f"{choice.name}: {exc}" if choice.id else str(exc)) from exc
+    spec = None if options else resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
+    if len(agents) == 1:  # nothing to choose, and no need for the devs of every project
+        spec = spread_spec(name, cwd, root, mode, options, [], crew)
+        options = {}
     if dry_run:
         assigned_tickets(DevTerminal(name, root))
         if options:
@@ -2574,13 +2746,13 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
                 devs = list_devs()
             except (RuntimeError, OSError, subprocess.SubprocessError):
                 devs = []  # a preview outside Herdr still works
-            spec = spread_spec(name, cwd, root, mode, options, devs)
+            spec = spread_spec(name, cwd, root, mode, options, devs, crew)
         return preview(run_args(name, cwd, spec, task, root, member=choice.id))
     with number_lock(root):
         # Picked under the slot lock, so the next start counts this dev. All projects share a plan.
         devs = list_devs() if options else None
         if options:
-            spec = spread_spec(name, cwd, root, mode, options, devs)
+            spec = spread_spec(name, cwd, root, mode, options, devs, crew)
         dev, info = launch_dev(name, cwd, task, root, spec, mandate, devs, choice)
     label_project(root)
     term = dev.display()
@@ -2588,9 +2760,10 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
         log.info("%s already live: reused", term)
         return dev
     answered: set[str] = set()
-    deadline = time.monotonic() + READY_S
-    while time.monotonic() < deadline:
+    began, limit = time.monotonic(), READY_S
+    while time.monotonic() - began < limit:
         st = state(info)
+        limit = ACP_READY_S if is_acp(spec.engine) and st == "working" else READY_S
         if st in IDLE:
             log.info("%s (%s) ready in %s", term, spec.engine, cwd)
             return dev
@@ -2613,7 +2786,7 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
             raise StartupBlocked(f"{term} is {st} at startup:\n{screen(dev.address)}")
         time.sleep(1)
         info = dev.poll()
-    raise TimeoutError(f"{term} not ready after {READY_S}s:\n{screen(dev.address)}")
+    raise TimeoutError(f"{term} not ready after {time.monotonic() - began:.0f}s:\n{screen(dev.address)}")
 
 
 def observe_turn(dev: DevTerminal, info: dict | None) -> None:
@@ -3184,8 +3357,8 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--cwd", required=cmd == "run")
             p.add_argument("--task", default="")
             p.add_argument("--engine", metavar="KEY", default="", help="see director-dev engines")
-            p.add_argument("--model", help="full engines only")
-            p.add_argument("--effort", help="full engines only")
+            p.add_argument("--model", help="not for basic engines")
+            p.add_argument("--effort", help="not for basic engines")
             p.add_argument("--mode", choices=MODES, default="")
             p.add_argument("--account",
                            help="a config folder for CLAUDE_CONFIG_DIR / CODEX_HOME, or 'default'")
@@ -3396,7 +3569,8 @@ def cli():
         sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] == "_feed":
         # hc run starts with the core's PATH. Make milestone commands available even with --no-bin.
-        os.environ["PATH"] = str(Path(__file__).resolve().parent) + os.pathsep + os.environ.get("PATH", os.defpath)
+        paths = [str(Path(__file__).resolve().parent), os.environ.get("PATH", os.defpath), os.environ.pop("DIRECTOR_PATH", "")]
+        os.environ["PATH"] = os.pathsep.join(filter(None, paths))
         feed_exec(sys.argv[2], sys.argv[3:])
     # Ended by the caller's time limit: exit normally, so the previous report is restored or its new name printed.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))

@@ -715,6 +715,9 @@ MEMBER_ID = re.compile(r"[a-z0-9-]{1,24}")
 TEAM_BYTES = 4 * 1024 * 1024
 TEAM_TEXTS = ("name", "role", "focus", "instructions")
 TEAM_AGENTS = 6
+TEAM_RULES = {"team": "Team only: every new dev is a teammate, launched with --as.",
+              "lead": "Lead decides: the lead picks agents itself, never with --as.",
+              "both": "Team and lead: a fitting teammate first, else a dev without a name."}
 
 
 def data_dir() -> Path:
@@ -776,7 +779,7 @@ def read_team(directory: Path, root: str) -> dict | None:
 def assign_of(team: dict | None) -> str:
     """Who takes the tickets, as chosen on the Team page: team, lead or both."""
     rule = (team or {}).get("assign")
-    return rule if rule in ("team", "lead") else "both"
+    return rule if isinstance(rule, str) and rule in TEAM_RULES else "both"
 
 
 def member_of(ticket: dict) -> str | None:

@@ -434,3 +434,20 @@ def test_text_output(team):
         "Team only: every new dev is a teammate, launched with --as.\n"
         "mia  Mia · Frontend  (claude · sonnet · high, then agy)  OFF\n    Screens\n"
         "    Problem: Antigravity is not allowed in this project. Allow it in Settings > Dev team.\n")
+
+
+def test_lead_context_shows_the_rule_first(team):
+    def context(*args):
+        result = team.raw("context", *args, tool="director-dev")
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    assert json.loads(context("--json"))["team"] is None and "## Team" not in context()
+    team("add", "Mia", "--role", "Frontend")
+    team("add", "Sam", "--role", "Backend", "--inactive")
+    team("assign", "team")
+    found = json.loads(context("--json"))["team"]
+    assert found["assign"] == "team" and [(m["id"], m["active"]) for m in found["members"]] == [("mia", True), ("sam", False)]
+    text = context()
+    assert text.startswith("## Team\nTeam only: ") and "\nMia (Frontend), Sam (Backend, OFF). See director-team list.\n" in text
+    assert team.raw("list").stdout.startswith(found["rule"])

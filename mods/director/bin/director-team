@@ -42,9 +42,6 @@ TEXTS = {"name": ("Name", 1, 24, False), "role": ("Role", 1, 40, False), "focus"
          "instructions": ("Instructions", 0, 4000, True), "model": ("Model", 0, 100, False),
          "effort": ("Effort", 0, 32, False)}
 COPIED = ("role", "focus", "instructions")
-ASSIGN = {"team": "Team only: every new dev is a teammate, launched with --as.",
-          "lead": "Lead decides: the lead picks agents itself, never with --as.",
-          "both": "Team and lead: a fitting teammate first, else a dev without a name."}
 
 
 class Invalid(ValueError):
@@ -470,7 +467,7 @@ def run(store: Store, args: argparse.Namespace) -> None:
         team = store.read()
         out = {**team, "assign": ticket_api().assign_of(team), "members": computed(store, team["members"]),
                "path": str(store.path)}
-        line = "\n".join([ASSIGN[out["assign"]], *map(describe, out["members"])]) if out["members"] else "No teammates."
+        line = "\n".join([ticket_api().TEAM_RULES[out["assign"]], *map(describe, out["members"])]) if out["members"] else "No teammates."
     elif args.cmd in ("show", "role"):
         member = find(store.read(), args.id)
         if args.cmd == "show":
@@ -491,7 +488,7 @@ def run(store: Store, args: argparse.Namespace) -> None:
         line = out["lead"].get("name") or "The lead has no name."
     elif args.cmd == "assign":
         out = assign(store, args)
-        line = ASSIGN[args.rule]
+        line = ticket_api().TEAM_RULES[args.rule]
     elif args.cmd == "move":
         out = move(store, args)
         line = " ".join(out["order"])
@@ -546,7 +543,7 @@ def parser() -> argparse.ArgumentParser:
         if cmd == "set":
             p.add_argument("--active", choices=("yes", "no"))
         if cmd == "assign":
-            p.add_argument("rule", choices=tuple(ASSIGN))
+            p.add_argument("rule", choices=("team", "lead", "both"))
         if cmd in ("set", "rm", "lead", "assign"):
             p.add_argument("--if-revision", type=revision, metavar="N", help="refuse if the team changed since")
         if cmd == "move":
