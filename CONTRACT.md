@@ -482,7 +482,7 @@ need one reinstall to record the path. Commands print one JSON object on success
   tag on origin. It returns and atomically caches
   `{"checked_at":1797497030,"current":"0.1.1","latest":"0.1.3","available":true,"source":"/abs/clone","error":null}`
   in `data/director/update.json`. A result for the same source and version is reused for 86400 seconds
-  by default. Use `--max-age 0` to refresh. Missing source, invalid clone or failed lookup still exit 0
+  by default, a failed lookup for 600 at most. Use `--max-age 0` to refresh. Missing source, invalid clone or failed lookup still exit 0
   with `available: false`, `latest: null` and an error string. Git runs without prompts with a 15 s timeout,
   using the SSH command configured for the clone (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`).
   In link mode the clone shows its new version even if `install.sh` then fails. `apply` records that install

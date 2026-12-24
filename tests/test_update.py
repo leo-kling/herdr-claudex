@@ -475,3 +475,20 @@ def test_link_unfinished_install_survives_an_offline_check(broken):
     assert update("check", "--max-age", "0")["error"]
     away.rename(c.origin)
     assert update("check", "--max-age", "0")["available"] is True
+
+
+def test_a_failed_check_is_retried_after_ten_minutes(clone):
+    release(clone)
+    away = clone.origin.with_name("offline")
+    clone.origin.rename(away)
+    failed = update("check")
+    away.rename(clone.origin)
+    assert update("check") == failed
+    clone.cache.write_text(json.dumps({**failed, "checked_at": int(time.time()) - 601}))
+    assert update("check", "--max-age", "300")["available"] is True
+    clone.cache.write_text(json.dumps({**failed, "checked_at": int(time.time()) - 601}))
+    fresh = update("check")
+    assert fresh["available"] is True and fresh["error"] is None
+    old = {**fresh, "checked_at": int(time.time()) - 80000}  # a real answer still lasts a day
+    clone.cache.write_text(json.dumps(old))
+    assert update("check") == old

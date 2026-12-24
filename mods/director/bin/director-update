@@ -21,6 +21,7 @@ TAG = re.compile(rf"refs/tags/v({VERSION})")
 HEADING = re.compile(rf"## \[({VERSION})\] - (\d{{4}}-\d{{2}}-\d{{2}})")
 COMMIT_PREFIX = re.compile(r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^)]+\))?!?:\s+", re.I)
 COMMIT_SUFFIX = re.compile(r"(?:^|\s+)\([0-9a-f]{7,64}\)$", re.I)
+ERROR_MAX_AGE = 600  # a failed check (offline, asleep) must not hide a release for a day
 ERRORS = (OSError, ValueError, subprocess.TimeoutExpired)
 
 
@@ -148,6 +149,8 @@ def check(path: Path, source: str, current: str, max_age: int, base: list | None
     pending = unfinished(read_json(path), source, current, base)
     if max_age > 0:
         previous = cached(path, source, current, base)
+        if previous.get("error"):
+            max_age = min(max_age, ERROR_MAX_AGE)
         if previous and 0 <= int(time.time()) - previous["checked_at"] < max_age:
             return previous
     result = {"checked_at": int(time.time()), "current": current, "latest": None,
