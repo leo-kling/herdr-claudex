@@ -10,7 +10,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox view list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused]
                                 [--hide-waiting]
        scripts/ui-sandbox open gallery | open settings [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
-       scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT]   the Add agent page
+       scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT] [--add]   the Add agent page
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
        scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--runs-on ENGINE] [--bottom] | --menu ID | --import]
                               (board: [--form T-n | --decision T-n]; any open: [--width PX] [--height FRACTION])
@@ -433,6 +433,7 @@ while rest:
     if flag == "--agent": spec["agent"] = rest.pop(0)
     elif flag == "--agents": spec["agents"] = rest.pop(0)
     elif flag == "--search": spec["search"] = rest.pop(0)
+    elif flag == "--add": spec["add"] = True
     elif flag == "--runs-on": spec["runsOn"] = rest.pop(0)
     elif flag == "--accent": spec["accent"] = rest.pop(0)
     elif flag == "--models": spec["models"] = rest.pop(0)

@@ -32,7 +32,7 @@ export default class UiTest extends Director {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
             props: { ...base, part: "files" } });
         } else {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: 0.9, height: 0.86, props: { ...base, part: "settings" } });
+          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.9, height: next.height || 0.86, props: { ...base, part: "settings" } });
         }
         if (P.overlay) closeOverlay(P.overlay);
       });
@@ -90,6 +90,7 @@ export default class UiTest extends Director {
         if (u.search) { part.input.search.set_value(u.search); part.filter(); }
         if (u.agents === "custom") part.view = "custom";
         else if (u.agents !== "list") part.pick(part.known(u.agents), cx);
+        if (u.add) part.add(cx, "acp:" + u.agents, ["add", u.agents]);
         cx.notify();
       }
     }
