@@ -250,7 +250,7 @@ export class EditorPart {
     this.code?.release(); this.code = null;
     this.gen = (this.gen ?? 0) + 1; // ends the previous follow() loop, even when the same file is reopened (Reload)
     if (root) this.root = norm(root);
-    Object.assign(this, { file, base: null, dirty: false, conflict: false, error: null, msg: null, pending: null, armed: 0, lang: null,
+    Object.assign(this, { file, real: null, base: null, dirty: false, conflict: false, error: null, msg: null, pending: null, armed: 0, lang: null,
       draft: null, draftError: null, recovery: false, saving: false, discarding: false, saveError: null,
       text: "", starts: [0], sel: null, matches: [], idx: -1, findOpen: false, gotoOpen: false });
     this.where(cx);
@@ -314,16 +314,27 @@ export class EditorPart {
     }
   }
 
-  // Size on disk in bytes, or null when the file is missing.
+  // Size on disk in bytes, or null when the file is missing. Also notes the file's real path.
   async size(file) {
     const out = (await python(`import os, sys
 try:
-    print(os.stat(sys.argv[1]).st_size)
+    print(os.stat(sys.argv[1]).st_size, flush=True)
+    sys.stdout.buffer.write(os.fsencode(os.path.realpath(sys.argv[1])))
 except FileNotFoundError:
     print("missing")`, file)).trim();
     if (out === "missing") return null;
-    if (!/^\d+$/.test(out)) throw new Error("Invalid file size from python3");
-    return Number(out);
+    const [, size, real] = /^(\d+)\n(.+)$/s.exec(out) ?? [];
+    if (!size) throw new Error("Invalid file size from python3");
+    if (file === this.file) this.real = real;
+    return Number(size);
+  }
+
+  // Whether a batch of folder events names the file or a folder above it. The watch covers the whole tree below the
+  // file's folder. Letter case, Unicode form and /private are ignored: an extra read is harmless, a missed one is not.
+  touches(paths, file) {
+    const plain = (p) => norm(p).normalize("NFC").toLowerCase().replace(/^\/private\//, "/");
+    const mine = [plain(file), plain(this.real || file)];
+    return paths.some((p) => { const at = plain(p); return mine.some((m) => m === at || m.startsWith(at + "/")); });
   }
 
   backup(cx) {
@@ -386,9 +397,19 @@ except FileNotFoundError:
   follow(file, cx) {
     const dir = file.slice(0, file.lastIndexOf("/")) || "/", gen = this.gen;
     cx.spawn(async (cx) => {
-      while (this.gen === gen) {
-        try { this.watch = watchFolder(dir); await this.watch; } catch { await cx.sleep(5000); }
+      for (let next = null; this.gen === gen;) {
+        let paths = null;
+        try {
+          this.watch = next ?? watchFolder(dir);
+          next = null;
+          paths = await this.watch;
+          if (this.gen !== gen || !this.code) return;
+          // Watch again before reading, so a change during the read is not lost.
+          next = this.watch = watchFolder(dir);
+          next.catch(() => {}); // awaited above, on the next turn
+        } catch { await cx.sleep(5000); }
         if (this.gen !== gen || !this.code) return;
+        if (paths && !this.touches(paths, file)) continue;
         let size, disk, base;
         try {
           // A read that overlaps Save can return the text from before it: read again after the save.

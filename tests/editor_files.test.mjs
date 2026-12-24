@@ -3,7 +3,7 @@ import test from "node:test";
 import { directorHost } from "./director-host.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as git from "../mods/director/gitstat.js";
 import * as terms from "../mods/director/terms.js";
@@ -376,6 +376,36 @@ test("a disk read that overlaps Save never brings the old text back", async t =>
   await until(() => editor.code.value() !== "mine", "the read is repeated, without another event");
   assert.equal(editor.code.value(), "theirs");
   assert.equal(editor.base, read(file));
+});
+
+test("the open editor reads the disk only for changes to its file or a folder above it", async t => {
+  const { dir, file, controls, cx, until, fire, start, sleep, draw } = following(t);
+  const editor = await start();
+  const reads = controls.python;
+  for (const path of [dir + "/other.txt", dir + "/build/notes.txt", file + ".swp", dir + "/notes"]) {
+    fire(path);
+    await sleep(30);
+  }
+  assert.equal(controls.python, reads, "nothing started for other files");
+  let text = 0;
+  const real = realpathSync(file);
+  for (const paths of [[file], [real], [dir + "/other.txt", file], [dir], [dir + "/"], ["/"], [real.toUpperCase()]]) {
+    writeFileSync(file, `version ${++text}`);
+    fire(...paths);
+    await until(() => editor.code.value() === `version ${text}`, paths.join());
+  }
+  // The next watch starts before the read, so a change during it is not lost.
+  let resume;
+  controls.afterRead = () => new Promise(resolve => { resume = resolve; });
+  writeFileSync(file, "during 1");
+  fire(file);
+  await until(() => resume, "reading");
+  controls.afterRead = null;
+  writeFileSync(file, "during 2");
+  fire(file);
+  resume();
+  await until(() => editor.code.value() === "during 2", "the last change shows");
+  assert.ok(draw().includes("Reloaded: changed on disk"));
 });
 
 test("Tab inserts a tab character in Makefiles, Go and files already indented with tabs", async t => {
