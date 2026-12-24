@@ -1604,6 +1604,8 @@ verified against rollout metadata. Otherwise require a single plausible rollout 
 (with 120 seconds of slack). Missing or ambiguous matches leave the session ID and rollout fields unknown.
 Status cache and snapshot writes use private, unique files in the destination directory and atomic replacement.
 
+- Optional `late: true` marks a status whose terminal or process lookup did not answer in time. Its `null`
+  fields can be known at the next refresh. Without it they are unknown. Terminals are looked up eight at a time.
 - Optional `dropped_args` names a launcher when a recognizable running engine lacks the argument
   recorded at launch. The check uses the outermost engine CLI in the terminal process tree. A lead
   also needs a live registration for that terminal and launcher. Unreadable or unrecognized processes,

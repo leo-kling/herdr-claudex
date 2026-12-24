@@ -77,6 +77,7 @@ import time
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from threading import Thread
 
 try:
     import tomllib
@@ -241,16 +242,45 @@ def place_of(cwd: object) -> dict | None:
 # ---------------------------------------------------------------- terminal and processes
 
 
+_late: set = set()  # terminals whose hc, and ps calls, that did not answer in time during this invocation
+
+
 def hc_get(addr: str) -> dict | None:
     """`hc get <addr> --json`, or None when the terminal is unknown or hc fails."""
     try:
         res = subprocess.run(["hc", "get", addr, "--json"], capture_output=True, text=True, timeout=3, check=False)
         data = json.loads(res.stdout) if res.stdout.strip() else None
+    except subprocess.TimeoutExpired:
+        _late.add(addr)
+        return None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if not isinstance(data, dict) or "error" in data:
         return None
     return data
+
+
+def hc_get_all(addrs: list[str]) -> dict[str, dict | None]:
+    """Every terminal at once, eight at a time: one slow answer must not add to the next."""
+    found: dict[str, dict | None] = dict.fromkeys(addrs)
+    todo = list(found)
+
+    def work():
+        while todo:
+            try:
+                addr = todo.pop()
+            except IndexError:
+                return
+            try:
+                found[addr] = hc_get(addr)
+            except Exception as exc:  # noqa: BLE001 - one terminal must not hide the others
+                report_crash(exc)
+    threads = [Thread(target=work) for _ in range(min(8, len(todo)))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return found
 
 
 HAS_PROC = Path("/proc/self/stat").is_file()
@@ -261,6 +291,9 @@ def _ps(*args: str) -> str:
         res = subprocess.run(["ps", *args], env={**os.environ, "LC_ALL": "C"}, capture_output=True,
                              text=True, errors="replace", timeout=2, check=False)
         return res.stdout if res.returncode == 0 else ""
+    except subprocess.TimeoutExpired:
+        _late.add(args)
+        return ""
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -1937,15 +1970,16 @@ def basic_names() -> dict[str, str]:
     return names
 
 
-def status_of(addr: str, cache: Cache) -> dict:
+def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
     """The Status of one terminal; any failure leaves the fields it could not fill as null."""
-    info = hc_get(addr)
     if not info:
-        return empty_status()
+        return {**empty_status(), "late": True} if addr in _late else empty_status()
     state = _dict(info.get("status")).get("state") or info.get("state")
+    before, inspected = len(_late), False
     try:
         engine = detect_engine(info, [])
         if engine in (None, "claude", "codex", "agy", "antigravity"):
+            inspected = True
             procs = process_tree(info.get("pid") or _dict(info.get("foreground")).get("pid"))
             engine = engine or detect_engine(info, procs)
         if engine == "claude":
@@ -1969,6 +2003,9 @@ def status_of(addr: str, cache: Cache) -> dict:
         st = empty_status()
         st["engine"] = locals().get("engine")
     st["state"] = state if isinstance(state, str) else None
+    # The process table is read once, by the first terminal that needs it.
+    if inspected and (len(_late) > before or any("-ww" in call for call in _late if isinstance(call, tuple))):
+        st["late"] = True
     try:
         st["place"] = place_of(_dict(info.get("foreground")).get("cwd") or info.get("cwd"))
     except Exception as exc:  # noqa: BLE001
@@ -2165,6 +2202,7 @@ def main(argv: list[str]) -> int:
                         format="director-status: %(message)s")
     _ps_table.cache_clear()
     _environs.clear()
+    _late.clear()
     basic_names.cache_clear()
     out: dict = {}
     try:
@@ -2183,9 +2221,10 @@ def main(argv: list[str]) -> int:
             log.debug("profile failed: %s", exc)
             out = {"engine": None, "account": None, "limits": None}
     else:
+        infos = hc_get_all(argv) if cache else {}
         for addr in argv:
             try:
-                out[addr] = status_of(addr, cache) if cache else empty_status()
+                out[addr] = status_of(addr, infos.get(addr), cache) if cache else empty_status()
             except Exception as exc:  # noqa: BLE001
                 report_crash(exc)
                 log.debug("status of %s failed: %s", addr, exc)

@@ -640,6 +640,53 @@ def test_never_fails_on_garbage(env):
     assert cs.parse_transcript(str(tr), cs.Cache()).get("last_usage") is None
 
 
+def test_terminals_are_looked_up_together(env, monkeypatch):
+    """A slow hc costs one wait, not one per terminal: the mod gives the whole batch five seconds."""
+    from threading import Barrier
+    together = Barrier(8)
+
+    def hc_get(addr):
+        together.wait(timeout=10)  # breaks unless all eight are asked at once
+        return {"cwd": addr, "labels": {"director.engine": "gemini"}, "status": {"state": "idle"}}
+    monkeypatch.setattr(cs, "hc_get", hc_get)
+    addrs = [f"t{i}" for i in range(8)]
+    out = _run_status(*addrs)
+    assert list(out) == addrs
+    assert [st["place"]["cwd"] for st in out.values()] == addrs
+
+
+def test_late_answers_are_told_apart_from_unknown_values(env, monkeypatch):
+    """`late` marks a status whose hc or ps did not answer in time. Otherwise the field is absent."""
+    real = subprocess.run
+    slow = set()
+
+    def run(args, **kw):
+        kind = args[0] if args[0] == "hc" else args[1]
+        if kind in slow:
+            raise subprocess.TimeoutExpired(args, 1)
+        if args[0] == "hc":
+            return subprocess.CompletedProcess(args, 0, json.dumps({
+                "pid": 20, "cwd": "/work", "labels": {"director.engine": "gemini" if args[2] == "basic" else "claude"}}))
+        if kind == "eww":
+            return subprocess.CompletedProcess(args, 0, "")
+        return subprocess.CompletedProcess(args, 0, " 20 1 Thu Dec 17 10:11:12 2026 claude\n") if args[0] == "ps" else real(args, **kw)
+    fresh = _load("director_status_late", "director-status")
+    monkeypatch.setattr(fresh, "HAS_PROC", False)
+    monkeypatch.setattr(fresh.subprocess, "run", run)
+    monkeypatch.setitem(globals(), "cs", fresh)
+    assert "late" not in _run_status("t1")["t1"]  # readable but empty: unknown, not late
+    slow.add("eww")
+    assert _run_status("t1")["t1"]["late"] is True
+    slow.add("-ww")
+    out = _run_status("t1", "t2", "basic")
+    assert [st.get("late") for st in out.values()] == [True, True, None]
+    slow.add("hc")
+    st = _run_status("t1")["t1"]
+    assert st["late"] is True and st["engine"] is None
+    slow.clear()
+    assert "late" not in _run_status("t1")["t1"]
+
+
 def test_never_fails_when_engine_code_raises(env, monkeypatch):
     """An exception inside an engine reader leaves nulls but keeps the engine and state."""
     _claude_term(env)
