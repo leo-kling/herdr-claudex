@@ -35,7 +35,7 @@ COMMANDS = {
     "dev": "start ask run wait reply stop note inbox away engines lead-sync context state memory integration decisions ls name",
     "ticket": "add list show set done comment progress stats learned board next enqueue ack report implement ci decide",
     "github": "list show reply skip",
-    "team": "list show add set rm lead move teams import role",
+    "team": "list show add set rm lead assign move teams import role",
     "agents": "list add rm set accept retry check resolve report",
     "acp": "run probe",
     "watch": "scan observe ack release ci",

@@ -378,7 +378,8 @@ Writers flock the folder across read, change and atomic replace. Unknown keys su
 
 - `registry.json`: last good registry body with its URL, ETag and time.
 - `agents.json`: `{"version": 1, "revision": N, "agents": [...]}`, in the order added.
-- `bin/<id>/<version>/`: unpacked downloads. Keep the current and last working versions, and any version still running.
+- `bin/<id>/<version>-<hash>/`: unpacked downloads. Keep the current and last working versions, any version named in `live/`, and any handed
+  out in the last hour.
 - `live/<terminal id>.json`: written by `director-acp` while it runs, `{engine, version, model, context: {used, size}, cost, session}`.
 
 #### Registry
@@ -409,7 +410,8 @@ agent, which keeps the last working version.
   `BASH_ENV`, `ENV`, `SHELL`, any case). The user accepts it in Settings.
 - **Downloads.** HTTPS only. Check `sha256` when published, else remember the first one seen for that version. Unpack in a temporary
   folder, refuse absolute paths, `..`, links leaving the folder, devices and more than 2 GB or 50,000 entries, then rename into place.
-  Two launches at once download once. `npx` and `uvx` run the exact version the registry names.
+  Two launches at once download once. `npx` and `uvx` run the exact version the registry names: a range, tag, file or address is refused.
+  A failed download starts the last working version and is tried again at the next launch. It does not mark the version as failed.
 
 Adding an agent runs its publisher's code with the user's rights, now and at each update. The Add screen says so in one sentence and shows
 the exact command. Director installs nothing before that.
@@ -418,15 +420,18 @@ the exact command. Director installs nothing before that.
 
 | Command | Effect |
 |---|---|
-| `list [--refresh]` | `{registry: {url, fetched_at, stale, error}, agents: [...], added: [...]}` |
+| `list [--refresh]` | `{registry: {url, fetched_at, stale, error}, agents: [...], added: [...], revision}`. Makes no request without `--refresh` |
 | `add ID [--local]` | registry agent. `--local` uses the program found on this machine instead of the registry's copy |
 | `add --custom NAME -- CMD [ARG...]` | any other ACP command, for example a private agent. It follows its own updates |
 | `rm ID` | refuses while a live dev uses it. Removes its downloads |
 | `set ID [--follow yes\|no] [--source registry\|local] [--if-revision N]` | |
 | `accept ID` / `retry ID` | release a held update / forget a failed version |
-| `check ID` | starts it once in an empty private folder, without any prompt, and stores what it offers |
-| `resolve ID [--no-download]` | `{id, engine, name, version, argv, env, source, previous}` for the next launch, downloading if needed |
-| `report ID --version V (--ok [--options JSON] \| --failed TEXT)` | from `director-acp` |
+| `check ID` | starts it once in an empty private folder, without any prompt, and stores what it offers. A failure is shown, never a rollback |
+| `resolve ID [--no-download]` | `{id, engine, name, version, argv, env, source, previous}` for the next launch, downloading if needed. `previous` is null or `{version, argv, env}`. `--no-download` makes no request and no change |
+| `report ID --version V (--ok [--options JSON] \| --failed TEXT)` | from `director-acp`. `--options=-` reads the JSON from the input |
+
+`add`, `set`, `accept`, `retry`, `check` and `report` return the added row with `revision`, `rm` returns `{id, revision}`. The revision moves on the
+user's changes only, so a dev that starts never makes a save in Settings fail.
 
 An `agents` row: `{id, name, description, version, website, repository, license, authors, launch: "binary"\|"npx"\|"uvx"\|"", command, checksum: bool,
 available: bool, reason, native: bool, local: null\|"<path>", added: bool}`. `command` is the text shown before Add. `local` is a program with the same
@@ -435,14 +440,15 @@ name found on this machine. It is only a suggestion until `check` succeeds.
 An `added` row: `{id, engine, name, source, version, latest, follow, state, problem, options, added_at}` with `state` one of `ready`, `new` (never
 checked), `sign_in`, `held`, `failed` (runs the last working version if there is one), `missing` (cannot run here) and `problem` null or one sentence.
 `options` is `{models: [{id, name, description}], model, efforts: [{id, name}], effort, modes: [...], sign_in: [{id, name, type}], load: bool, checked_at, version}`,
-empty lists when the agent offers none.
+empty lists when the agent offers none. `sign_in` is filled only when sign-in is needed now. `version` is empty for local and custom agents.
 
 Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed since `--if-revision` or in use, 5 cannot run on this machine.
 
 #### `director-acp`
 
 `director-acp run ID [--model M] [--effort E] [--mode yolo|safe]` is what the dev's terminal runs. `director-acp probe ID --json` does
-`initialize` and `session/new`, sends no prompt, prints the options and ends (used by `check`). Both get the command from `director-agents resolve`.
+`initialize` and `session/new`, sends no prompt, prints the options and ends (used by `check`): 0 also when sign-in is needed, 1 on failure, or the exit code of `resolve`. Both get the command from
+`director-agents resolve`. After reporting a failed version the runner asks `resolve` again and starts the result only if it differs.
 
 - **Protocol.** ACP v1 over stdio, one session, `cwd` = the dev's folder. Accept what v1 allows and ignore the rest: unknown updates, fields, content
   types, stop reasons and option categories never end a session. Unknown requests get `-32601`. Declare no file or terminal access.
@@ -456,7 +462,8 @@ Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed s
 - **Sign-in.** When the agent asks for it, list its methods and stay `blocked`. Run the chosen one in this terminal. Never store or print a secret.
 - **Model and effort** are the agent's session options (`model`, `thought_level`), or its older `models` list. A saved value the agent no longer offers falls back to the
   agent's default with one clear line. It never fails the launch.
-- **Agent stops.** During a turn: say why, restart once, reload the session when the agent can, and report `error`. Never send a prompt twice by itself.
+- **Agent stops.** During a turn: say why, restart once, reload the session when the agent can, and report `error`. Waiting messages are held until
+  someone presses Enter. Between turns, a conversation that comes back returns to `idle`. Never send a prompt twice by itself.
 - **Screen.** Remove control characters and terminal sequences from everything the agent sends. Bound memory, queues and line length. A slow or silent
   agent never blocks input, interruption or exit.
 - **Exit.** End the agent's whole process group on every exit path, including a closed terminal and a kill.
@@ -465,7 +472,8 @@ Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed s
 
 `engines --json` lists each added agent: `key: "acp:<id>"`, `support: "acp"`, `installed` (state is not `missing`), `supports` (`model` and `effort` when the agent offers them, `account` false) and
 `acp: {id, version, latest, state, problem, options}`. Settings, `dev.engines`, `dev.agents[<key>]` (`model`, `effort`, `mode` `yolo` or `safe`), `--model`, `--effort`, spread load, slots and
-teammates treat it like a full engine without accounts. Its plan usage is unknown (50) unless the agent reports it. Allowing it stays a choice in Settings → Dev team.
+teammates treat it like a full engine without accounts. An agent in `sign_in`, or `failed` with nothing to run, is passed over when another can run. Its terminal gets the
+lead's `PATH` through `DIRECTOR_PATH`. A first start may download: readiness waits 90 s, and up to 600 s only while the dev reports `working`. Its plan usage is unknown (50) unless the agent reports it. Allowing it stays a choice in Settings → Dev team.
 
 ### Concurrent devs per project
 
