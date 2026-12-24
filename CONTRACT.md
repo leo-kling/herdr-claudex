@@ -482,9 +482,9 @@ need one reinstall to record the path. Commands print one JSON object on success
   tag on origin. It returns and atomically caches
   `{"checked_at":1797497030,"current":"0.1.1","latest":"0.1.3","available":true,"source":"/abs/clone","error":null}`
   in `data/director/update.json`. A result for the same source and version is reused for 86400 seconds
-  by default, a failed lookup for 600 at most. Use `--max-age 0` to refresh. Missing source, invalid clone or failed lookup still exit 0
-  with `available: false`, `latest: null` and an error string. Git runs without prompts with a 15 s timeout,
-  using the SSH command configured for the clone (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`).
+  by default, a failed lookup for 600 at most. Use `--max-age 0` to refresh.
+  Missing source, invalid clone or failed lookup still exit 0 with `available: false`, `latest: null` and an error string.
+  Git runs without prompts with a 15 s timeout, using the SSH command configured for the clone (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`).
   In link mode the clone shows its new version even if `install.sh` then fails. `apply` records that install
   as `install_pending: true` with `install_base` (the `commit` and `installed_at` of the manifest) before running it.
   While both still match, a successful `check` returns `available: true`, with `latest` equal to `current` when
@@ -750,10 +750,10 @@ a known component (see `--help`) and three generic single lines of at most 240 c
 Off is a no-op. Refuse unsafe text or unreadable project context with exit 2. Report the rule
 locally without echoing the input. Private names are the project, ticket, dev and branch names, the owner
 and repository of each Git remote, the Git user name and mailbox name, the login and the host name.
-Ignore those last five when shorter than three characters or generic (`admin`, `contact`, `macbook`).
-Match private names at word boundaries, ignoring case and
-internal separators. Refuse numbers of eight digits or more. Exempt the project names `director` and `herdr-director` and the default
-branch names `main`, `master`, `trunk`, `develop` and `dev`, and the public repository's own owner.
+Skip a remote, Git, login or host name shorter than three characters or generic (`admin`, `contact`, `macbook`).
+Match private names at word boundaries, ignoring case and internal separators. Refuse numbers of eight digits
+or more. Exempt the project names `director` and `herdr-director`, the default branch names `main`,
+`master`, `trunk`, `develop` and `dev`, and the public repository's own owner.
 
 Crash hooks supply only fixed identifiers and Director frames. No diagnostic strings,
 argument values or project data enter a crash report. The mod supplies a fixed site and
@@ -766,7 +766,8 @@ most 20 pending reports plus sent fingerprints and the rolling 24-hour limit of 
 across the installation. Each pending entry pairs the report with a local hash of the main
 checkout path and its consent generation. Discard unbound or revoked entries and recheck
 consent immediately before posting. A damaged file moves to `issue-queue.json.bad` and new reports wait a day,
-because the number already posted is unknown. In link mode only changed tracked files pause reports. Only the report contributes to the fingerprint and public content.
+because the number already posted is unknown. In link mode only changed tracked files pause reports.
+Only the report contributes to the fingerprint and public content.
 A worker lock serializes submissions. A separate lock protects local changes during network I/O.
 
 ## Accounts: `director-accounts`
@@ -1613,6 +1614,7 @@ limits" below). Prefer an explicit `codex resume ID` or a terminal session ID
 verified against rollout metadata. Otherwise require a single plausible rollout updated since launch
 (with 120 seconds of slack). Missing or ambiguous matches leave the session ID and rollout fields unknown.
 Status cache and snapshot writes use private, unique files in the destination directory and atomic replacement.
+The first snapshot of a terminal deletes the snapshots unwritten for 30 days and temporary files over a day old.
 Parallel calls merge their changes to the caches under `status-cache.lock`, and skip saving when it stays busy.
 The cache keeps the last 128 transcripts, 128 rollouts and 256 entries of each other kind. A cached transcript or
 rollout is read only from where it stopped. Earlier releases can read the file and ignore what they do not know.

@@ -848,6 +848,23 @@ def test_statusline_starts_without_what_it_does_not_use(tmp_path):
     assert [p.name for p in snap.parent.iterdir()] == ["t1.json"]
 
 
+def test_a_new_terminal_clears_old_snapshots(tmp_path):
+    """The snapshots of closed terminals would only pile up."""
+    folder = tmp_path / "cache/director/claude"
+    folder.mkdir(parents=True)
+    ages = {"t1.json": 31, "t2.json": 29, "tmpabc": 2, "tmpnew": 0, "notes.txt": 90}
+    for name, days in ages.items():
+        (folder / name).write_text("{}")
+        os.utime(folder / name, (time.time() - days * 86400,) * 2)
+    (folder / "tmpdir").mkdir()
+    os.utime(folder / "tmpdir", (0, 0))
+    raw = json.dumps(STATUS_JSON).encode()
+    assert _statusline(tmp_path, raw, HC_TERMINAL_ID="t2")[0].stdout
+    assert {p.name for p in folder.iterdir()} == {*ages, "tmpdir"}  # a known terminal: nothing to look for
+    assert _statusline(tmp_path, raw, HC_TERMINAL_ID="t3")[0].stdout
+    assert {p.name for p in folder.iterdir()} == {"t2.json", "t3.json", "tmpnew", "notes.txt", "tmpdir"}
+
+
 def test_compact_line_parts():
     assert sl.compact_line({}) == "Claude"
     assert sl.compact_line({"model": "x", "cost": {"total_cost_usd": 1234.5}}) == "x · $1,234.50"

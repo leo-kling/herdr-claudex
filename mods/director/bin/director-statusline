@@ -43,15 +43,31 @@ def save_snapshot(data: dict) -> None:
     folder.mkdir(mode=0o700, exist_ok=True)
     snap = dict(data)
     snap["saved_at"] = round(time.time(), 3)
-    # Not tempfile: its import costs as much as the rest of this command.
+    target = folder / f"{term}.json"
+    new = not target.exists()
+    # Not tempfile: loading it takes a third of the time of this command.
     tmp = folder / f"tmp{os.getpid()}-{time.time_ns()}"
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with open(fd, "w") as fh:
             json.dump(snap, fh)
-        os.replace(tmp, folder / f"{term}.json")
+        os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
+    if new:  # once per terminal is often enough
+        clear_old(folder)
+
+
+def clear_old(folder: Path) -> None:
+    """Delete the snapshots nothing has written for 30 days, and what a killed write left behind."""
+    now = time.time()
+    for path in folder.iterdir():
+        days = 30 if path.suffix == ".json" else 1 if path.name.startswith("tmp") else None
+        try:
+            if days and now - path.stat().st_mtime > days * 86400:
+                path.unlink()
+        except OSError:
+            pass  # a folder, or another session deleted it first
 
 
 def _read_json(path: Path) -> dict:

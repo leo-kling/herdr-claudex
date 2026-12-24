@@ -27,8 +27,8 @@ Sources
     Claude Code pipes to it): model, cost, context_window, rate_limits, effort, session_id, transcript_path;
   * else the session file Claude Code keeps per process (`<config>/sessions/<pid>.json`: sessionId, cwd) to find the
     transcript (`<config>/projects/<cwd with non-alphanumerics as '-'>/<sessionId>.jsonl`);
-  * the transcript, parsed incrementally (offset cached): last assistant usage or compaction (context), token totals, model,
-    per-turn `effort`, last permission mode (a `permission-mode` entry, or the `permissionMode` of a prompt entry:
+  * the transcript, parsed incrementally (offset cached): last assistant usage or compaction (context),
+    token totals, model, per-turn `effort`, last permission mode (a `permission-mode` entry, or the `permissionMode` of a prompt entry:
     default, acceptEdits, plan, auto, bypassPermissions, dontAsk…), last skill (Skill tool_use, or a /slash command
     that is not a built-in, like ccstatusline's skills hook).
 - Codex CLI: the session's rollout (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`) whose `session_meta.cwd` is the
