@@ -2714,6 +2714,9 @@ test("a failed reload keeps the open Settings form and its edits, then retries b
   assert.match(render(), /Cannot read or parse state\.json/);
   assert.doesNotMatch(render(), /Lead paused/);
   assert.ok(h.labels.includes("Save"));
+  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { max_concurrent: 0 } } } });
+  for (let i = 0; i < 6; i++) await tick();
+  assert.match(render(), /leave it empty\. Your edits are kept/);
   h.files[state] = good;
   for (let i = 0; i < 6; i++) await tick();
   assert.doesNotMatch(render(), /Cannot read/);

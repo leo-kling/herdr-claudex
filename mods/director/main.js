@@ -5584,7 +5584,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .child(v_flex().id("s-error").flex_1().min_w(210)
           .children([...warnings].map(message => note(message).text_color(t.attention)))
           .child(this.error ? div().text_color(t.ansi1).child(this.error)
-            : this.reloadError ? loadError(this.reloadError + ". Your edits are kept. Retrying…") : note(restartNote)))
+            : this.reloadError ? loadError(this.reloadError.replace(/\.$/, "") + ". Your edits are kept. Retrying…") : note(restartNote)))
         .child(this.actionButton(t, "s-cancel", "Cancel", "Close without saving", saving ? null : () => closeOverlay(P.overlay)))
         .child(this.actionButton(t, "s-save", saving ? "Saving…" : "Save", "Save and keep the lead running", saving ? null : save(false), "primary"))
         .child(this.actionButton(t, "s-apply", "Save and restart lead", "Save, then restart the lead with these settings", saving ? null : save(true))
