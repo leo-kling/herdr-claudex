@@ -759,7 +759,7 @@ except FileNotFoundError:
     t = t || directorTheme();
     this.nextPalette = t;
     const s = settings();
-    const root = v_flex().id("director-editor").size_full().min_h(0).overflow_hidden().rounded(radius.dialog).bg(t.backdrop).text_color(t.text)
+    const root = v_flex().id("director-editor").size_full().min_h(0).overflow_hidden().bg(t.backdrop).text_color(t.text)
       .font_family(t.type.ui).border_1().border_color(t.stroke);
     if (!this.findInput) return root.child(div().p(12).text_size(12.5).text_color(t.muted).child("Loading…")); // not initialised
     const path = this.file ? this.folderOf() + this.file.split("/").pop() : "";

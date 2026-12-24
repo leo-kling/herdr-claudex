@@ -17,7 +17,7 @@ function load(name, part, imports) {
 
 function ui() {
   const icons = [], labels = [], clicks = new Map(), lists = [], heights = new Map();
-  const tooltips = [], loops = [], keys = new Map(), colors = new Map(), transitions = [], fills = [];
+  const tooltips = [], loops = [], keys = new Map(), colors = new Map(), transitions = [], fills = [], limits = new Map(), rounded = new Map();
   let settingsCalls = 0, inRow = false;
   function element(path) {
     if (typeof path === "string" && path.endsWith(".svg")) icons.push(path);
@@ -28,6 +28,8 @@ function ui() {
       if (method === "bg") fills.push(args[0]);
       if (method === "transition") transitions.push([id, args[0], args[1].duration]);
       if (method === "h") heights.set(id, args[0]);
+      if (method === "max_h") limits.set(id, args[0]);
+      if (method === "rounded") rounded.set(id, args[0]);
       if (method === "on_size_change") args[0]({ height: 600 }, { notify() {} });
       if (method === "when" && args[0]) args[1](el);
       if (method === "child" && typeof args[0] === "string") { labels.push(args[0]); colors.set(args[0], color); }
@@ -54,7 +56,7 @@ function ui() {
     settings() { settingsCalls++; return { font_family: "Test", zoom: 1.5 }; },
     ...directorHost(element), shared: () => false, home: () => "/home", props: () => ({}),
   };
-  return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, settingsCalls: () => settingsCalls };
+  return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, limits, rounded, settingsCalls: () => settingsCalls };
 }
 
 function fixture(t) {
@@ -533,6 +535,12 @@ test("the editor says when Save replaces a read-only file or separates hard link
   await until(() => !editor.saving && !editor.dirty, "saved");
   await until(() => !draw().includes(linked), "separated");
   assert.equal(readFileSync(dir + "/other", "utf8"), "disk");
+});
+
+test("the editor leaves its corners to Herdr's dialog frame", t => {
+  const { draw, rounded } = following(t);
+  draw();
+  assert.equal(rounded.get("director-editor"), undefined);
 });
 
 test("text that is not UTF-8 is refused in plain words", async t => {
