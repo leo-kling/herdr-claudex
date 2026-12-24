@@ -38,7 +38,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
-import { acpAgents, acpName, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, isAcp, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, programIcons, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
+import { acpAgents, acpName, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, programIcons, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, lostJob, paneHeader, radius, shareWork, validDevSlug } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
@@ -165,7 +165,8 @@ const validKey = (key) => validText(key) && key !== MOD;
 const engineKey = (key) => (typeof key === "string" && Object.hasOwn(ENGINE_ALIASES, key) ? ENGINE_ALIASES[key] : key);
 const fullEngine = (key) => FULL_ENGINES.includes(key);
 const leadEngine = (key) => LEAD_ENGINES.includes(key);
-const hasModel = (key) => fullEngine(key) || isAcp(key); // Director sets its model, effort and permissions
+const acpEngine = (key) => String(key).startsWith("acp:"); // an agent added with director-agents
+const hasModel = (key) => fullEngine(key) || acpEngine(key); // Director sets its model, effort and permissions
 // Rows come from director-dev engines, director-agents or its file. Each view reads names and options from acpAgents.
 function learnAcp(rows) {
   acpAgents.clear();
@@ -487,7 +488,7 @@ function accountDefaults(view, cx, engine, account, refresh = false) {
   const dir = tilde(account) || "default", key = JSON.stringify([engine, dir]), now = Date.now();
   const cached = defaultsCache.get(key);
   if (!refresh && cached?.expires > now && !(cx && lostJob(cached, view))) return cached;
-  if (isAcp(engine)) return acpDefaults(engine);
+  if (acpEngine(engine)) return acpDefaults(engine);
   if (!cx || !fullEngine(engine)) return {};
   for (const [k, entry] of defaultsCache) if (entry.expires <= now) defaultsCache.delete(k);
   const entry = { ...cached, expires: now + 180000, view, settled: false };
@@ -1198,7 +1199,7 @@ export default class Director extends View {
       const rows = await this.engineRows();
       if (this.closed) return;
       this.engines = rows;
-      if (rows.some(e => isAcp(e.key))) cx.spawn(async cx => { await this.agentsPart?.read(); cx.notify(); });
+      if (rows.some(e => acpEngine(e.key))) cx.spawn(async cx => { await this.agentsPart?.read(); cx.notify(); });
       // The list resolves the dev settings. Unsaved lead edits stay.
       this.draftBase.dev = this.roles().dev;
       const dev = this.draft.dev = JSON.parse(JSON.stringify(this.draftBase.dev));
@@ -1230,7 +1231,7 @@ export default class Director extends View {
       { cwd, timeout: 20000 });
     const rows = result.code === 0 && JSON.parse(result.stdout);
     if (!Array.isArray(rows) || !rows.some((e) => e.default)) throw new Error("Cannot list the agents. Check director-dev engines --json.");
-    learnAcp(rows.filter(e => isAcp(e.key)).map(e => ({ id: e.key.slice(4), name: e.name, ...e.acp })));
+    learnAcp(rows.filter(e => acpEngine(e.key)).map(e => ({ id: e.key.slice(4), name: e.name, ...e.acp })));
     return rows.sort((a, b) => Number(b.installed) - Number(a.installed));
   }
   // An agent was added, checked, changed or removed. Unsaved choices about the others stay.
@@ -1239,7 +1240,7 @@ export default class Director extends View {
     try { rows = await this.engineRows(); } catch (e) { this.error = String(e?.message ?? e); }
     if (!rows || this.closed || !this.engines) return;
     this.engines = rows;
-    const { dev } = this.draft, gone = key => isAcp(key) && !rows.some(e => e.key === key);
+    const { dev } = this.draft, gone = key => acpEngine(key) && !rows.some(e => e.key === key);
     dev.engines = dev.engines.filter(key => !gone(key));
     for (const { agents } of [this.draftBase.dev, dev]) {
       for (const key of Object.keys(agents)) if (gone(key)) delete agents[key];
@@ -1266,7 +1267,7 @@ export default class Director extends View {
   engineName(key, reported) {
     const configured = this.config?.engines ?? live.get(this.spaceId)?.engines;
     const name = Object.hasOwn(configured || {}, key) && configured[key]?.name;
-    if (isAcp(key)) return acpAgents.get(key)?.name || reported || acpName(key);
+    if (acpEngine(key)) return acpAgents.get(key)?.name || reported || acpName(key);
     return name || programs.get(key)?.name || reported
       || ({ __proto__: null, claude: "Claude", codex: "Codex", agy: "Antigravity" }[key] ?? key);
   }
@@ -1396,7 +1397,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
           || (role === "dev" && "engines" in r && (!Array.isArray(r.engines) || r.engines.some((key) => !validKey(key))))
           || (role === "dev" && "agents" in r && (!object(r.agents) || Object.entries(r.agents).some(([key, a]) =>
             !validKey(key) || !object(a) || ("mode" in a && !["safe", "yolo", "auto"].includes(a.mode))
-            || (fullEngine(key) ? ["account", "model", "effort"] : isAcp(key) ? ["model", "effort"] : ["command"]).some((k) => k in a && typeof a[k] !== "string"))))
+            || (fullEngine(key) ? ["account", "model", "effort"] : acpEngine(key) ? ["model", "effort"] : ["command"]).some((k) => k in a && typeof a[k] !== "string"))))
           || ("mode" in r && !["safe", "yolo"].includes(r.mode) && !(role === "dev" && r.mode === "auto"))
           || ["account", "model", "effort"].some((k) => k in r && typeof r[k] !== "string")))
         throw new Error(`Invalid ${role} settings in state.json`);
@@ -1446,7 +1447,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     const legacy = dev.engine === key ? dev : null;
     const mode = saved?.mode ?? legacy?.mode ?? resolved?.mode ?? dev.mode ?? "yolo";
     // Resolved commands are redacted launch previews, never project overrides.
-    if (isAcp(key)) return { model: saved?.model ?? resolved?.model ?? "", effort: saved?.effort ?? resolved?.effort ?? "", mode };
+    if (acpEngine(key)) return { model: saved?.model ?? resolved?.model ?? "", effort: saved?.effort ?? resolved?.effort ?? "", mode };
     if (!fullEngine(key)) return { mode, command: saved?.command ?? "" };
     const values = saved ?? { ...resolved, ...legacy };
     return { model: values.model ?? "", effort: values.effort ?? "", mode,
@@ -4201,7 +4202,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const agent = key => view.agentSettings(key, dev, engines.find(e => e.key === key)?.settings);
     const approvals = key => ({ yolo: "auto-approve", safe: "asks before acting", auto: "engine review" })[agent(key).mode] ?? agent(key).mode;
     const rows = key => {
-      if (isAcp(key)) return acpCatalog(key);
+      if (acpEngine(key)) return acpCatalog(key);
       const account = view.teamAccount(key, roles), id = catalogKey(key, account);
       if (!view.catalogs.has(id)) view.fetchCatalog(cx, id, key, account);
       return view.catalogs.get(id);
@@ -4213,7 +4214,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       model: (key, model) => rows(key).models.find(m => m.id === model)?.label || model,
       facts: key => {
         const limit = dev.max_concurrent ? `up to ${dev.max_concurrent} devs at once` : "no limit on devs";
-        if (!key || isAcp(key)) return `From Settings: ${approvals(key || devDefault)} · ${limit}.`;
+        if (!key || acpEngine(key)) return `From Settings: ${approvals(key || devDefault)} · ${limit}.`;
         const account = view.teamAccount(key, roles);
         const label = accountDefaults(view, cx, key, account).accountLabel || (account && account !== "default" ? base(account) : "default");
         return `From Settings: ${approvals(key)} · account ${label} · ${limit}.`;
@@ -4500,7 +4501,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   // ── Per-engine terms (also used by Settings) ──
   modeChoices(engine) {
-    if (isAcp(engine)) return [
+    if (acpEngine(engine)) return [
       { value: "yolo", label: BASIC_MODES.yolo, tip: "Director accepts what the agent asks, one time each. The agent decides what it asks: this is not a sandbox." },
       { value: "safe", label: BASIC_MODES.safe, tip: "The dev waits for the lead each time the agent asks. The agent decides what it asks: this is not a sandbox." },
     ];
@@ -5193,9 +5194,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const keys = Array.isArray(dev.engines) ? dev.engines
       : dev.multi_account?.enabled === true ? LEAD_ENGINES : dev.lead_as_dev !== false ? [lead.engine] : [];
     // Before Herdr's catalog loads, trust the saved list.
-    const known = (key) => fullEngine(key) || (isAcp(key) ? acpAgents.has(key) : !programs.size) || programs.has(key) || Object.hasOwn(custom, key);
-    const catalog = [...FULL_ENGINES, ...acpAgents.keys(), ...programs.keys(), ...Object.keys(custom)];
-    const present = key => isAcp(key) ? acpAgents.get(key)?.state !== "missing" : programs.get(key)?.installed !== false;
+    const known = (key) => fullEngine(key) || (acpEngine(key) ? acpAgents.has(key) : !programs.size) || programs.has(key) || Object.hasOwn(custom, key);
+    const catalog = [...FULL_ENGINES, ...keys.filter(acpEngine), ...programs.keys(), ...Object.keys(custom)];
+    const present = key => acpEngine(key) ? acpAgents.get(key)?.state !== "missing" : programs.get(key)?.installed !== false;
     const rank = (key) => (present(key) ? 0 : 1e4) + (catalog.indexOf(key) + 1 || 1e3);
     const others = [...new Set(keys)].filter((key) => key !== dev.engine && validKey(key) && known(key))
       .sort((a, b) => rank(a) - rank(b));
@@ -5234,7 +5235,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const agent = roles.dev.agents?.[key] || {};
     const model = concrete(agent.model), effort = variantLevel(key, model) || concrete(agent.effort);
     const defaults = !model || !effort ? accountDefaults(this, cx, key, account) : {};
-    if (isAcp(key) && !effort && !defaults.effort) return `Model: ${model || defaultChoice(defaults.model)}`;
+    if (acpEngine(key) && !effort && !defaults.effort) return `Model: ${model || defaultChoice(defaults.model)}`;
     const tag = modelTag(key, model || defaultChoice(defaults.model), effort || defaultChoice(defaults.effort));
     return `Model and ${this.termsFor(key).effort.toLowerCase()}: ${tag}`;
   }
@@ -5286,7 +5287,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const mode = roles.dev.agents?.[a.key]?.mode ?? saved?.agents?.[a.key]?.mode ?? saved?.mode ?? "yolo";
       const access = hasModel(a.key) ? this.accessOf({ engine: a.key, mode })?.label : BASIC_MODES[mode] ?? mode;
       const why = multi ? "Multiple account devs: each dev's header shows its own usage"
-        : isAcp(a.key) ? "This agent reports no plan usage"
+        : acpEngine(a.key) ? "This agent reports no plan usage"
         : !fullEngine(a.key) && !prof?.limits ? "Basic agent: no usage data"
         : !a.allowed ? "No usage report: not allowed for new devs"
         : prof ? "No usage report yet for this account: it shows after its first session" : "No usage report yet";
@@ -5343,7 +5344,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const effortSource = concrete(st?.effort) ? "Session status" : variant ? "Model variant"
       : effort ? "Director settings" : origin(defaults.effortSource);
     return { ...(st ?? { limits: [] }), engine, model_label: model || defaults.model || "Default",
-      effort: effort || defaults.effort || (isAcp(engine) ? "" : "Default"), modelSource, effortSource };
+      effort: effort || defaults.effort || (acpEngine(engine) ? "" : "Default"), modelSource, effortSource };
   }
 
   devBanner(t, dev, st, roles, opened, { ticket, progress } = {}, cx, taken = false) {
@@ -5488,7 +5489,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const limitWidth = limits.length * (compact ? compactWidth : 70 + gap);
     const w = budget - limitWidth;
     const tk = st.tokens, claude = engine === "claude";
-    const meter = pct != null && w >= 150, cost = (claude || isAcp(engine)) && st.cost_usd != null && budget >= 440;
+    const meter = pct != null && w >= 150, cost = (claude || acpEngine(engine)) && st.cost_usd != null && budget >= 440;
     const unknown = st.limits == null && w >= 440 && claude, tokens = codex && Boolean(tk?.total) && budget >= 640;
     const model = st.model_label || st.model, effort = hasModel(engine) && st.effort;
     const accessLabel = access && w >= 240 && cut(access.label, 34);
@@ -5730,7 +5731,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   agentIcon(t, { key, name }, size) {
     const agent = programs.get(key);
-    if (isAcp(key)) return engineIcon(t, key, size);
+    if (acpEngine(key)) return engineIcon(t, key, size);
     if (agent?.icon) return (agent.tint ? svg(agent.icon).text_color(t.foreground) : image(agent.icon)).size(size).flex_none();
     return h_flex().flex_none().size(size).items_center().justify_center().rounded(4).bg(t.selected)
       .text_color(this.engineTint(t, key)).font_semibold().child(name.slice(0, 1).toUpperCase());
@@ -5744,7 +5745,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       }, locked, compact);
   }
   supportPill(t, key, acp) {
-    if (isAcp(key)) {
+    if (acpEngine(key)) {
       const [label, color] = { held: ["Update to review", t.attention], failed: ["Update failed", t.danger], sign_in: ["Sign-in needed", t.attention],
         missing: ["Cannot run", t.danger], new: ["Not checked", t.doing] }[acp?.state] || [];
       return this.pill(t, label || "ACP", color || t.dim, acp?.problem || "Runs over the Agent Client Protocol, in Director’s own terminal view");
@@ -5772,7 +5773,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .child(this.allowAgent(t, dev, row, true))
         .child(pressable(t, this, h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height), `s-dev-agent-${key}`,
         (_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); }, `Settings for ${name}`, 4)
-          .hover(s => s.bg(t.hover)).tooltip(isAcp(key) ? `${name} · ACP` : `${name} (${key})`)
+          .hover(s => s.bg(t.hover)).tooltip(acpEngine(key) ? `${name} · ACP` : `${name} (${key})`)
           .child(this.agentIcon(t, row, 16))
           .child(v_flex().flex_1().min_w(0).py(3).gap(2)
             .child(div().truncate().when(selected, el => el.font_semibold().text_color(t.accent)).child(name))
@@ -5797,13 +5798,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .child(this.agentIcon(t, row, 20))
         .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(name).child(name))
         .child(this.supportPill(t, key).flex_none())
-        .when(!isAcp(key), el => el.child(div().text_size(11.5).text_color(t.dim).child(installed ? "installed" : "not installed"))))
+        .when(!acpEngine(key), el => el.child(div().text_size(11.5).text_color(t.dim).child(installed ? "installed" : "not installed"))))
       .child(h_flex().gap(12).items_center().flex_wrap()
         .child(this.allowAgent(t, dev, row, false))
         .child(dev.engine === key ? badge(t, "Default", t.action).tooltip("The default is always allowed.")
           : this.actionButton(t, `s-dev-default-${key}`, "Use by default",
             installed ? `Allow ${name} and use it by default` : "Not installed", makeDefault)));
-    if (isAcp(key)) return fullSettings(detail.child(this.agentsPart.status(t, key, name, row.acp))
+    if (acpEngine(key)) return fullSettings(detail.child(this.agentsPart.status(t, key, name, row.acp))
       .when(installed && !dev.engines.includes(key), el => el.child(div().text_size(12).text_color(t.muted).whitespace_normal()
         .child("Tick Allowed, then Save, so the devs of this project can use it."))), "dev", agent, key)
       .child(this.agentsPart.about(t, key, name, row.acp, line, dev.engine === key));
@@ -5976,7 +5977,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const terms = this.termsFor(engine), agy = engine === "agy";
       const account = role === "dev" ? this.teamAccount(engine, D) : this.leadAccountDir(R);
       const defaults = accountDefaults(this, cx, engine, account);
-      const acp = isAcp(engine);
+      const acp = acpEngine(engine);
       const catalog = acp ? acpCatalog(engine) : this.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
       const pinned = (this.config.models?.[engine] || []).filter(validText);
       // Keep the saved version available if the user tries another model before saving.
