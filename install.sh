@@ -123,7 +123,7 @@ fi
 if [[ $action = install && -f $herdr/data/director/install.json ]]; then
   {
     IFS= read -r -d '' saved_bin && IFS= read -r -d '' saved_skills || exit 1
-  } < <(python3 - "$herdr/data/director/install.json" <<'PY'
+  } < <(python3 -I - "$herdr/data/director/install.json" <<'PY'
 import json, os, sys
 from pathlib import Path
 try:
@@ -152,7 +152,8 @@ PY
 fi
 
 # Files and JSON entries, planned in full (ownership, collisions, JSON validity) before the first change.
-python3 - "$action" "$here" "$herdr" "$bin" "$skills" "$mode" "$tools" "$backup" <<'PY'
+# -I: the folder the user is in may hold a json.py or shutil.py of its own.
+python3 -I - "$action" "$here" "$herdr" "$bin" "$skills" "$mode" "$tools" "$backup" <<'PY'
 import ctypes, errno, fcntl, hashlib, json, os, re, runpy, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 

@@ -1376,3 +1376,15 @@ def test_killed_switch_between_copy_and_link(clone, flags):
     assert (c.app / "mods/director").is_symlink() == bool(flags) and not leftovers(c)
     c.install("--uninstall")
     assert payload(c) == {} and not leftovers(c)
+
+
+def test_python_files_in_the_current_folder_are_not_imported(clone):
+    c = clone
+    other = c.home / "é project"
+    other.mkdir()
+    (other / "json.py").write_text("raise SystemExit(7)\n")
+    env = dict(HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools), CLAUDE_SKILLS=str(c.skills), LC_ALL="C")
+    for flags in ([], [], ["--uninstall"]):  # the second run also reads the saved destinations
+        result = c.run(c.repo / "install.sh", *flags, cwd=other, check=False, **env)
+        assert result.returncode == 0, result.stderr
+    assert payload(c) == {}
