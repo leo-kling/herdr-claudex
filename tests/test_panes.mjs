@@ -1166,6 +1166,58 @@ test("Director selects the current destination and New ticket preserves an open 
   assert.ok(!tab.board.form, "a request cannot transfer to another project");
 });
 
+test("Open ticket behind an unfinished Board edit is dropped with a notice, not opened later", async () => {
+  const h = host(), { view } = await h.main();
+  h.git = () => noGit;
+  const tickets = ["T-1", "T-2"].map(id => ({ id, title: id, status: "todo", assignee: "dev", created_at: "2026-01-01" }));
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
+  publishBoard(h);
+  const tab = h.init({ ...space, part: "board" });
+  await h.drain();
+  tab.syncBoard(h.cx);
+  await h.drain();
+  const board = tab.board, notice = "Finish editing the current ticket first";
+  const ask = id => { view.live.awayTarget = { id, folder: "/project" }; tab.syncBoard(h.cx); };
+  ask("T-2");
+  assert.equal(board.form.ticket.id, "T-2");
+  board.form.title.type("Draft");
+  ask("T-2");
+  assert.equal(board.closeNotice ?? null, null, "the requested ticket is already open");
+  ask("T-1");
+  assert.equal(view.live.awayTarget, null);
+  assert.equal(board.closeNotice, notice);
+  assert.equal(board.form.title.value(), "Draft");
+  board.closeForm();
+  tab.syncBoard(h.cx);
+  assert.ok(!board.form, "the old request does not open on its own");
+  assert.equal(board.closeNotice, null, "the notice leaves with the edit");
+  ask("T-1");
+  assert.equal(board.form.ticket.id, "T-1");
+});
+
+test("the Board button is disabled while a decision dialog is open", async () => {
+  const h = host();
+  await h.main();
+  h.git = () => noGit;
+  const decision = { id: "D-1", question: "Q?", status: "open", revision: 1, linked_tickets: ["T-1"], options: [] };
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [
+    { id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01", decisions: [decision] }] }) } : undefined;
+  publishBoard(h);
+  const tab = h.init({ ...space, part: "board" });
+  await h.drain();
+  const render = () => { delete h.clicks["director-board"]; tab.renderBoard(ui); };
+  tab.board.setView({ boardView: "decisions", showDecisions: true }, h.cx);
+  render();
+  assert.ok(h.clicks["director-board"]);
+  tab.board.startDecision("answer", tab.board.decisions[0], h.cx);
+  render();
+  assert.equal(h.clicks["director-board"], undefined);
+  assert.match(h.tips["director-board"], /decision/);
+  tab.board.closeDecision();
+  render();
+  assert.ok(h.clicks["director-board"]);
+});
+
 test("compact Director uses the pane width at host zoom, keeps labels in tips and ignores stale branches", async () => {
   const h = host(), { view, term } = await h.main();
   h.zoom = 0.5;

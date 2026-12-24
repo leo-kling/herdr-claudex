@@ -68,6 +68,7 @@ const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
 const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)
 const isFiles = (p) => p?.mod === MOD && [FILES_NAME, "Director files"].includes(p.name);
 const BOARD_TITLE = "Director Board";
+const BOARD_EDITING = "Finish editing the current ticket first";
 const decisionCount = tickets => tickets?.error ? 0
   : TicketsPart.decisionCount((tickets?.items || []).flatMap(t => t.decisions || []));
 const openCount = tickets => tickets?.error ? "!" : tickets?.open?.length ?? "…";
@@ -3878,6 +3879,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
       }
     }
+    else if (target && board.items && !board.saving && this.boardFolder === target.folder) {
+      // Say why nothing opened. A request kept behind an edit would open by itself much later.
+      data.awayTarget = null;
+      if (target.id !== (board.form?.ticket?.id ?? board.decisionDraft?.d?.id)) {
+        board.closeNotice = BOARD_EDITING;
+        cx.notify();
+      }
+    } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.decisionDraft) {
+      board.closeNotice = null;
+      cx.notify();
+    }
     // Consume this once, even when switching to an existing draft. Never queue a second edit behind it.
     if (data?.newTicketFolder) {
       const folder = data.newTicketFolder;
@@ -3924,9 +3936,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (!this.board) this.openBoard();
       else if (!active) this.board.setView({ boardView: "board" }, cx);
     };
-    return navTab(t, this, "director-board", "Board", active, open, count,
+    // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
+    const deciding = Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving));
+    return navTab(t, this, "director-board", "Board", active, deciding ? null : open, count,
       { icon: directorIcon(t, "board", active ? t.text : t.secondary), compact })
-      .tooltip(count === "!" ? "Cannot read tickets. Open Director Board" : "Open Director Board");
+      .tooltip(deciding ? "Send or cancel the open decision first" : count === "!" ? "Cannot read tickets. Open Director Board" : "Open Director Board");
   }
   decisionButton(t, compact) {
     const state = this.reviewState(), tickets = this.board || state?.files?.tickets;

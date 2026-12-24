@@ -202,6 +202,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    - Brief shows recent plain-text exchanges, the latest report’s check totals, Board decisions,
      CI, integration evidence, waits, live dev states and the handoff. Each update names its source.
      **Make decision** opens the Board’s answer form. Empty projects offer **Open terminal**.
+     If the Board is editing another ticket, it keeps that edit, asks you to finish it first and drops the request.
      Keep the last sync and **Message your lead…** below the scrolling updates. In a short Brief
      with decisions, let them scroll with the cards so the questions remain reachable. Enter and **↑**
      submit one message. **Queued** waits for an idle lead and **Sent** confirms delivery.
