@@ -516,6 +516,8 @@ need one reinstall to record the path. Commands print one JSON object on success
 - `apply` requires a branch with no tracked edits. It runs `git pull --ff-only` with Director auto-update
   suppressed for that pull, then `./install.sh` with `--link` for link mode and `--no-bin` when `options.bin`
   is false, preserving the hook choice. The Update click authorizes installer and hook changes.
+  If the pull fails or passes its 15 s limit once the clone is on the new commit (a slow post-merge hook),
+  it still installs.
   On success it refreshes the cache and returns
   `{"from":"0.1.1","to":"0.1.3","installer_changed":true,"restart_lead":true}`.
   `installer_changed` covers `install.sh` and `hooks/` since the recorded install commit (pre-pull HEAD

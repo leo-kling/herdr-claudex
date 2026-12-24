@@ -565,3 +565,21 @@ def test_a_merge_cut_while_writing_files_does_not_blame_them(clone, monkeypatch)
     assert "15 seconds" in message and "git pull" in message
     assert "new.txt" not in message and "in the way" not in message and str(c.repo) not in message
     assert not c.calls.exists()
+
+
+@pytest.mark.parametrize("mode", ["link", "copy"])
+def test_a_merge_cut_after_the_clone_moved_is_still_installed(clone, monkeypatch, mode):
+    """A post-merge hook of the user's own can outlast the limit once Git is done with the files."""
+    c = clone
+    c.manifest.write_text(json.dumps({**json.loads(c.manifest.read_text()), "mode": mode}))
+    release(c)
+    result = cut_merge(c, monkeypatch, lambda merge: merge())
+    assert result["to"] == "1.0.10" and c.calls.read_text() == ("--link\n" if mode == "link" else "\n")
+
+
+def test_a_failed_install_after_a_cut_merge_is_offered_again(broken, monkeypatch):
+    c = broken
+    with pytest.raises(ValueError, match="boom"):
+        cut_merge(c, monkeypatch, lambda merge: merge())
+    result = update("check", "--max-age", "0")
+    assert result["available"] is True and result["install_pending"] is True and result["current"] == "1.0.10"

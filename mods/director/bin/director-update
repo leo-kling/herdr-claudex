@@ -256,6 +256,24 @@ def in_the_way(source: str, target: str) -> str | None:
     return next((name for name in added if name and os.path.lexists(os.path.join(source, name))), None)
 
 
+def at_commit(source: str, target: str) -> bool:
+    try:
+        return git(source, "rev-parse", "HEAD") == target
+    except ERRORS:
+        return False
+
+
+def merge_failure(source: str, target: str, error: ValueError) -> str:
+    if isinstance(error, TimedOut):
+        # The files it already wrote are not in the way: never tell the user to move them.
+        return ("Git needed over 15 seconds to apply the update and was stopped. The clone may hold part of it. "
+                "Run git pull there to see what is left, then ./install.sh.")
+    blocker = in_the_way(source, target)
+    if blocker:
+        return f"The untracked file {blocker} is in the way. Move it, then update."
+    return "Could not apply the update to this clone. Run git pull there to see why."
+
+
 def require_idle(data: Path, *, no_sessions=False) -> None:
     """Scan all local projects, including hidden leads and pane-less devs. Fail closed."""
     deadline = time.monotonic() + 10
@@ -451,14 +469,10 @@ def apply(path: Path, source: str, current: str, manifest: dict, gate_fd: int, l
         require_idle(path.parent)
     try:
         git(source, "merge", "--ff-only", "--no-overwrite-ignore", target)
-    except TimedOut:
-        # The files it already wrote are not in the way: never tell the user to move them.
-        raise ValueError("Git needed over 15 seconds to apply the update and was stopped. The clone may hold part of it. "
-                         "Run git pull there to see what is left, then ./install.sh.") from None
-    except ValueError:
-        blocker = in_the_way(source, target)
-        raise ValueError(f"The untracked file {blocker} is in the way. Move it, then update." if blocker else
-                         "Could not apply the update to this clone. Run git pull there to see why.") from None
+    except ValueError as exc:
+        # Git moves HEAD once every file is written, then runs the user's post-merge hook. From there on, install.
+        if not at_commit(source, target):
+            raise ValueError(merge_failure(source, target, exc)) from None
     changed = bool(git(source, "diff", "--name-only", previous, "HEAD", "--", "install.sh", "hooks", "migration"))
     version = (Path(source) / "VERSION").read_text(encoding="utf-8").strip()
     if not re.fullmatch(VERSION, version):
