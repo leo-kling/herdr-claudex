@@ -5634,6 +5634,25 @@ test("one or two late status answers change nothing, then the bar says it is slo
   assert.match(bar(), /Cannot run director-status\. Check python3/);
 });
 
+test("an update that installed nothing is not announced as done", async () => {
+  for (const [to, want, failed] of [
+    ["0.1.3", "Nothing was installed: this copy stays on v0.1.3. Check the branch of its clone.", true],
+    ["0.1.5", "v0.1.5 is installed. Restart the lead to use it.", false], // finishing an interrupted install
+  ]) {
+    const h = await updateHost();
+    await h.poll(4000);
+    h.render();
+    const exec = h.exec;
+    h.exec = (cmd, args) => args[1] === "apply" ? { code: 0, stdout: JSON.stringify({ from: to, to, restart_lead: true }) } : exec(cmd, args);
+    h.click("director-update");
+    await h.drain();
+    const labels = h.render();
+    assert.ok(!labels.some((l) => String(l).startsWith("Updated to")));
+    assert.ok(labels.includes(want), labels.join("\n"));
+    assert.equal(h.updatesStore.failed, failed);
+  }
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

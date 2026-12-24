@@ -345,13 +345,16 @@ function applyUpdate(cx, space, version) {
       // Queued composer text lives only in this module. The CLI cannot see it before a reload.
       if ([...live.values()].some(s => s.message?.pending || s.sending?.()))
         throw new Error("Update deferred, retry when idle. A message is pending.");
-      const { to } = await updateTool("apply");
+      const { from, to } = await updateTool("apply");
       if (!to) throw new Error("Missing version from director-update apply");
+      if (from === to && to !== version)
+        throw new Error(`Nothing was installed: this copy stays on v${to}. Check the branch of its clone.`);
       if (installation?.mode === "link") installation = { mode: "link", version: to };
       updates.check = { current: to };
       updates.latest = null;
       updates.failed = false;
-      updates.notice = `Updated to v${to}. Restart the lead to use it.`;
+      // The same version again: this finished an install that had been interrupted.
+      updates.notice = `${from === to ? `v${to} is installed` : `Updated to v${to}`}. Restart the lead to use it.`;
       updates.releases = null;
     } catch (e) {
       updates.failed = true;
