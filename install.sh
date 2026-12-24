@@ -239,8 +239,8 @@ def write_atomic(path, text, expected=None):
     real.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=f".{real.name}.")
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, perm)
@@ -714,6 +714,7 @@ staged = {}
 changes = []
 links = []
 json_done = False
+json_written = []  # (path, raw bytes or None before, bytes written)
 created_skills = set()
 transaction = None
 backups = None
@@ -731,6 +732,19 @@ def git(*args):
 
 def recover():
     """Undo this run. Paths it never reached are already as they were."""
+    for p, raw, text in json_written:
+        try:
+            now = p.read_bytes() if p.exists() else None
+            if now == raw:
+                continue
+            if now != text:
+                print(f"Could not restore {p}: it changed during the install", file=sys.stderr)
+            elif raw is None:
+                p.unlink()
+            else:
+                write_atomic(p, raw, now)
+        except (OSError, RuntimeError) as exc:
+            print(f"Could not restore {p}: {exc}", file=sys.stderr)
     steps = list(enumerate(changes)) + [(f"link{i}", change) for i, change in enumerate(links)]
     for i, change in reversed(steps):
         try:
@@ -925,7 +939,9 @@ try:
             p.unlink()
             print(f"  removed {p}")
             continue
-        write_atomic(p, json.dumps(new, indent=2) + "\n", raw or b"")
+        text = (json.dumps(new, indent=2) + "\n").encode()
+        json_written.append((p, raw, text))
+        write_atomic(p, text, raw or b"")
         if raw is None:
             created[p.name] = True
         print(f"  {p} ({'Director entry' if action == 'install' else 'Director entry removed'})")

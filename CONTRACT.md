@@ -423,9 +423,9 @@ The rollback directory contains `previous.json` with release metadata, ordered `
 account `links` of that attempt. Write it before staging anything. A run that only adds account links writes
 one too, deletes it at the end and keeps the saved rollback. Each numbered item holds the displaced
 payload for that zero-based index. On failure, or on SIGINT, SIGTERM or SIGHUP before the manifest is
-written, restore already published paths only if they still match the attempted update. Keep the
-staging directory for inspection until the next run. Retire the last verified rollback after a successful
-replacement or rollback.
+written, restore already published paths, `programs.json` and `keys.json` only if they still match the
+attempted update. Keep the staging directory for inspection until the next run. Retire the last verified
+rollback after a successful replacement or rollback.
 
 **Interrupted runs.** Before planning, every action undoes each `.publish-…` attempt the manifest does not
 name, newest first. A path is restored only if it holds exactly what the attempt recorded and the manifest

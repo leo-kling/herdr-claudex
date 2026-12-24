@@ -1515,3 +1515,23 @@ def test_unreadable_account_folder_never_blocks(clone, update):
     finally:
         links.chmod(0o755)
     assert result.returncode == 0 and "Could not link" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("before", [None, '{"mine":  {"a": "\u00e9"}}'])
+def test_stopped_install_restores_the_menu_and_the_keys(clone, before):
+    c = clone
+    files = [c.app / "programs.json", c.app / "keys.json"]
+    for file in files if before else []:
+        file.write_text(before, encoding="utf-8")
+    interrupt(c, "SIGTERM", BEFORE_MANIFEST.values[0])
+    assert payload(c) == {}
+    assert [f.read_text(encoding="utf-8") if f.exists() else None for f in files] == [before] * 2
+
+
+def test_stopped_install_keeps_a_menu_edited_meanwhile(clone):
+    c = clone
+    point = BEFORE_MANIFEST.values[0]
+    patch_installer(c, point, "    (herdr / 'programs.json').write_text('{}')\n    os.kill(os.getpid(), signal.SIGTERM)\n" + point)
+    result = c.install(check=False)
+    assert result.returncode and "programs.json: it changed during the install" in result.stderr
+    assert (c.app / "programs.json").read_text() == "{}" and not (c.app / "keys.json").exists()
