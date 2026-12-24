@@ -1036,6 +1036,23 @@ test("the worktree chips scroll by whole rows, with no slice of a cut row", () =
   assert.equal((height + gap) % (row + gap), 0, `${height} px`);
 });
 
+test("a file list cut at Herdr's output limit says so and shows no half name", async () => {
+  const limit = 8 << 20, name = i => `folder/file-${String(i).padStart(8, "0")}.txt`;
+  let list = "";
+  for (let i = 0; list.length <= limit; i++) list += `?? ${name(i)}\0`;
+  const status = { full: "?? a\0", half: list.slice(0, limit), whole: list.slice(0, limit - 32) + "?? " + "b".repeat(28) + "\0" };
+  for (const [kind, stdout] of Object.entries(status)) {
+    const { part, imports, labels } = files(async (cmd, args) => ({ code: 0, stderr: "",
+      stdout: args.includes("rev-parse") ? "abc\n" : args.includes("status") ? stdout : "" }));
+    if (kind !== "full") assert.equal(stdout.length, limit);
+    part.stats = await part.measure("/r", { path: "/r", branch: "main" });
+    assert.ok(part.stats.items.every(({ rel }) => /^(a|b{28}|folder\/file-\d{8}\.txt)$/.test(rel)), kind);
+    Object.assign(part, { sel: "/r", mainPath: "/r", worktrees: [{ path: "/r", branch: "main" }], tickets: { root: "/r" } });
+    part.render(imports.directorTheme());
+    assert.equal(labels.includes("Too many files for Git to list here: some are missing"), kind !== "full", kind);
+  }
+});
+
 test("submodules and nested repositories are shown as folders and never open in the editor", async t => {
   const { part, root, home, run, runIn, measure, lists, tooltips, clicks, opened, calls } = repository(t, "-b", "main");
   mkdirSync(home + "/lib");

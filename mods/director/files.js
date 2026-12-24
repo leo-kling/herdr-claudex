@@ -385,10 +385,16 @@ export class FilesPart {
     }
     const [ns, st, us] = await Promise.all([
       git(["diff", "--numstat", "-z", "-M", against, "--"]),
-      git(["diff", "--raw", "-z", "-M", against, "--"]),
+      git(["diff", "--raw", "--abbrev=4", "-z", "-M", against, "--"]),
       git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
     ]);
     if (ns.code !== 0) return { root, label, items: [], error: cut(ns.stderr.trim(), 200) || "git diff failed" };
+    // exec() keeps the first 8 MiB and reports success: drop the half record and say that files are missing.
+    let partial = false;
+    for (const r of [ns, st, us]) {
+      const end = r.stdout.lastIndexOf("\0") + 1;
+      if (r.code === 0 && (end < r.stdout.length || end >= 8 << 20)) { partial = true; r.stdout = r.stdout.slice(0, end); }
+    }
     const lines = parseNumstatZ(ns.stdout);
     const codes = st.code === 0 ? parseNameStatusZ(st.stdout) : Object.create(null);
     const status = us.code === 0 ? parseStatusZ(us.stdout) : { untracked: [], conflicts: [], changed: [] };
@@ -423,7 +429,7 @@ export class FilesPart {
       }
     }
     const sum = totals(list);
-    return { root, label, isMain, items: list, byRel: new Map(list.map((it) => [it.rel, it])), dirLines, dirStates, sum,
+    return { root, label, isMain, items: list, byRel: new Map(list.map((it) => [it.rel, it])), dirLines, dirStates, sum, partial,
       uncounted: Math.max(0, untracked.length - counted.length) };
   }
 
@@ -913,6 +919,7 @@ export class FilesPart {
     if (S.items.length) list.child(this.fileList(t, false, S, S.items, Math.min(MAX_ROWS, S.items.length)));
     else list.child(note("No changes"));
     return root.child(list
+      .when(Boolean(S.partial), (el) => el.child(note("Too many files for Git to list here: some are missing", t.attention)))
       .when(S.items.length > MAX_ROWS, (el) => el.child(note(`Showing ${thousands(MAX_ROWS)} of ${thousands(S.items.length)} files`)))
       .when(S.uncounted > 0, (el) => el.child(note(`Lines not counted for ${plural(S.uncounted, "untracked file")} (over ${MAX_UNTRACKED})`))));
   }
