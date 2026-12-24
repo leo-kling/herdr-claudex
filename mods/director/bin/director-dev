@@ -1298,7 +1298,8 @@ def send_line(term: str, text: str, force: bool = False, seen: dict | None = Non
     (3 attempts in all) only after a pause shows the dev with the same state and turn and without the text at the
     bottom of its screen. Anything else stops the retries: a reaction means the text landed, the rest is an error.
     """
-    args = ["send", term, *(["--force"] if force else []), text]
+    # hc takes text starting with a dash for an option.
+    args = ["send", term, *(["--force"] if force else []), *(["--"] if text.startswith("-") else []), text]
     checks = list(SEND_CHECK_WAITS) if seen is not None and state(seen) in IDLE else []
     timeouts = starting = 0
     pasted = False

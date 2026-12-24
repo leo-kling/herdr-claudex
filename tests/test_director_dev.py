@@ -3549,3 +3549,10 @@ def test_one_idle_poll_during_a_turn_is_not_its_end(fake):
     hc = fake([("idle", 1), ("working", 1), ("idle", 1), ("working", 1), ("idle", 2)])
     assert cd.main(["reply", "x", "yes"]) == 0
     assert not hc.states
+
+
+def test_text_starting_with_a_dash_is_sent_as_text(fake):
+    """hc reads it as an option otherwise."""
+    hc = fake([("blocked", 1), ("working", 1), ("idle", 2)])
+    assert cd.main(["reply", "x", "--", "-1 is the right value"]) == 0
+    assert hc.sent("send") == [["hc", "send", "--json", "t9", "--force", "--", "-1 is the right value"]]
