@@ -2,11 +2,13 @@
 import json
 import os
 from pathlib import Path
+import pty
 import re
 import runpy
 import signal
 import subprocess
 import sys
+import termios
 import textwrap
 import time
 
@@ -413,6 +415,68 @@ def test_helper_bash_follows_flag_in_place_safely(tmp_path):
     idle, working = (f"\033]7501;state={state}:app=director\007" for state in ("idle", "working"))
     assert out == f"{spec.message}\n{idle}{working}{idle}"
     assert not (tmp_path / "nope").exists()
+
+
+@pytest.mark.parametrize("stdin", ["terminal", "typing", "closed", "empty"])
+def test_helper_waits_without_spinning_or_starting_processes(tmp_path, stdin):
+    """In its terminal the helper waits on its own. Any input that ends the wait early costs one sleep, never a spin."""
+    log, flag = tmp_path / "sleeps", tmp_path / "flag"
+    fake = tmp_path / "sleep"
+    fake.write_text(f'#!/bin/sh\necho x >> "{log}"\nexec /bin/sleep "$@"\n')
+    fake.chmod(0o755)
+    trace = tmp_path / "trace"
+    spec = MOD["HelperSpec"](key="t2", lead="t1", base_name="dev1-alpha", message="Dev #1")
+    watcher = subprocess.Popen(["/bin/sleep", "60"])
+    command = MOD["_helper_args"](spec, "dev1-alpha", "tab", "w1", watcher.pid, str(flag))
+    command = command[command.index("--") + 1:]
+    assert command[:2] == ["bash", "-c"]
+    # Count loop turns through the liveness check, on the oldest supported bash when there is one.
+    script = f'kill() {{ echo x >> "{trace}"; builtin kill "$@"; }}; ' + command[2]
+    bash = "/bin/bash" if os.path.exists("/bin/bash") else "bash"
+    master, slave = pty.openpty()
+    os.set_blocking(master, False)
+    settings = termios.tcgetattr(slave)
+    settings[3] &= ~termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, settings)
+    argv = [bash, "-c", 'exec "$@" <&-', "x"] if stdin == "closed" else []
+    source = subprocess.DEVNULL if stdin == "empty" else slave
+    proc = subprocess.Popen([*argv, bash, "-c", script, *command[3:]], stdin=source, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    try:
+        began = time.monotonic()
+        while time.monotonic() < began + 4:
+            if stdin == "typing":
+                try:
+                    os.write(master, b"hello\n" * 20)
+                except BlockingIOError:
+                    pass  # the terminal buffer is full, so input is always waiting
+            if time.monotonic() > began + 2:
+                flag.touch()
+            time.sleep(0.05)
+        elapsed = time.monotonic() - began
+        turns = len(trace.read_text().splitlines())
+        sleeps = len(log.read_text().splitlines()) if log.exists() else 0
+        watcher.kill()
+        watcher.wait()
+        died = time.monotonic()
+        out, err = proc.communicate(timeout=20)
+        assert time.monotonic() - died < 2 + 3  # two seconds, with room for a loaded machine
+    finally:
+        for p in (proc, watcher):
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        os.close(master)
+        os.close(slave)
+    assert proc.returncode == 0 and err == ""
+    idle, working = (f"\033]7501;state={state}:app=director\007" for state in ("idle", "working"))
+    assert out == f"Dev #1\n{idle}{working}"
+    # A wait cut short may straddle one second, so allow two turns for each.
+    assert 2 <= turns <= 2 * elapsed + 3
+    if stdin == "terminal":
+        assert sleeps <= 1
+    else:
+        assert sleeps >= 2
 
 
 def test_reused_dev_number_recreates_later_helpers_in_order():

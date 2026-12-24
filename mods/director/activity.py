@@ -218,6 +218,8 @@ def _run_hc(args):
 
 def _helper_args(spec, name, tab, watcher_id, pid, flag):
     # Screen line $1, watcher PID $2, flag file $3: nothing is shell-interpolated.
+    # Wait with the builtin read on the helper's own terminal: sleep would start a process every second.
+    # Closed or incoming input ends read at once, so sleep whenever the clock has not moved.
     return [
         "run", "--bg", "--rm", "--no-notify", "--json",
         "--parent", spec.lead,
@@ -230,7 +232,7 @@ def _helper_args(spec, name, tab, watcher_id, pid, flag):
         'printf "%s\\n" "$1"; old=; while kill -0 "$2" 2>/dev/null; do '
         'new=idle; [ -e "$3" ] && new=working; '
         '[ "$new" = "$old" ] || printf "\\033]7501;state=%s:app=director\\007" "$new"; '
-        'old=$new; sleep 1; done',
+        'old=$new; at=$SECONDS; read -r -t 1 _ 2>/dev/null; [ "$SECONDS" != "$at" ] || sleep 1; done',
         "director-activity", spec.message, str(pid), flag,
     ]
 
