@@ -241,7 +241,16 @@ export function usageStatus(limits, now = Date.now()) {
   }
   const named = shown.length > 1 && worst.rank > 0;
   return { level: worst.level, label: worst.label, window: window.label,
-    text: named ? `${limitName(window.label)}: ${worst.text}` : worst.text };
+    text: named ? `${limitTitle(window)}: ${worst.text}` : worst.text };
+}
+
+// The two limits a row has room for: the first two, or the first and the worst one when it comes later.
+export function usageBars(limits, now = Date.now()) {
+  const rank = (l) => windowVerdict(l, now).rank;
+  const [first, ...rest] = usageLimits(limits);
+  if (!rest.length) return first ? [first] : [];
+  const worst = rest.reduce((a, b) => rank(b) > rank(a) ? b : a);
+  return [first, rank(worst) > Math.max(rank(first), rank(rest[0])) ? worst : rest[0]];
 }
 
 // Plain verdict text ("Plenty left", "Week: Burning fast: out around Dec 21 14:00 at this pace"…); null without data.
@@ -277,15 +286,18 @@ export function limitName(label) {
 }
 
 // The windows that report a percentage, 5h first, then day, then week, then the others in their order.
+// `model`: the model group of a limit whose window another limit of the account also has (Antigravity).
 export function usageLimits(limits) {
   const rank = (l) => ({ "5h": 0, day: 1, week: 2 })[l.label] ?? 3;
-  return (Array.isArray(limits) ? limits : []).filter((l) => Number.isFinite(l?.percent))
-    .map((l, i) => [l, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([l]) => l);
+  const shown = (Array.isArray(limits) ? limits : []).filter((l) => Number.isFinite(l?.percent));
+  return shown.map((l, i) => [l.group && shown.some((o) => o !== l && o.label === l.label) ? { ...l, model: l.group } : l, i])
+    .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([l]) => l);
 }
+const limitTitle = (limit) => limitName(limit.label) + (limit.model ? ` · ${limit.model}` : "");
 
 // "Week ▓▓▓▓▓▓░░░░ 58% used · 31% of the week gone · resets Dec 22 09:00".
 export function usageLine(limit, now = Date.now()) {
   const reset = fmtReset(limit.resets_at, now), pace = usagePaceText(limit, now);
-  return `${limitName(limit.label)} ${usageBar(limit.percent)} ${Math.round(Number(limit.percent))}% used`
+  return `${limitTitle(limit)} ${usageBar(limit.percent)} ${Math.round(Number(limit.percent))}% used`
     + (pace ? ` · ${pace}` : "") + (reset ? ` · resets ${reset}` : "");
 }

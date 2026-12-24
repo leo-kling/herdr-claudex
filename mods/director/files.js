@@ -17,7 +17,7 @@ import { exec, openOverlay, props, run, settings, terminals, watchFolder } from 
 import { READ, EMPTY_TREE, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart, ticketCommand } from "./tickets.js";
-import { engineTint, limitName, usageLevel, usageLine, usageStatus } from "./terms.js";
+import { engineTint, limitName, usageBars, usageLevel, usageLine, usageStatus } from "./terms.js";
 
 const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": { sel, filter, base, usage } }
 const PER_FOLDER = 500, TOTAL = 5000;       // "All" tree limits
@@ -823,7 +823,8 @@ export class FilesPart {
   usageBar(t, limit, tint, id) {
     const used = Math.max(0, Math.min(100, Number(limit.percent))), level = usageLevel(limit);
     return h_flex().id(id).flex_1().min_w(0).gap(8).items_center().tooltip(usageLine(limit))
-      .child(div().flex_none().text_color(t.muted).child(limit.label === "week" ? "wk" : limitName(limit.label)))
+      .child(div().flex_none().text_color(t.muted)
+        .child((limit.label === "week" ? "wk" : limitName(limit.label)) + (limit.model ? ` ${cut(limit.model, 7)}` : "")))
       .child(div().flex_1().min_w(0).child(progressBar(t, used, usageColor(t, level, tint))))
       .child(data(t, `${Math.round(used)}%`, 12).flex_none().text_color(usageColor(t, level, t.text)));
   }
@@ -840,7 +841,7 @@ export class FilesPart {
         .child(div().flex_none().text_size(13).font_semibold().child(row.name))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(cut(row.account?.label ?? "default", 28)))
         .child(div().flex_none().text_color(usageColor(t, status?.level, t.secondary)).child(status?.label ?? "")))
-      .child(h_flex().gap(16).items_center().children(row.limits.slice(0, 2).map(l => this.usageBar(t, l, tint, id + "-" + l.label))));
+      .child(h_flex().gap(16).items_center().children(usageBars(row.limits).map((l, i) => this.usageBar(t, l, tint, `${id}-${i}`))));
   }
 
   usageCard(t) {

@@ -279,8 +279,10 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      with usage data, from the main copy's poll (the accounts the Dev Team header reads, every 16 s and as soon as
      the account changes or a limit resets, then the lead's own when it is another one), generic over engines: the engine name in its tint, the account label dim
      (`default` when unknown) and the short verdict on the right (dim while ok, `ansi3` for **Getting high** or
-     **Burning fast**, `ansi1` for **Nearly out**); below, its first two windows (`5h`, `Day`, then `wk`) with a
+     **Burning fast**, `ansi1` for **Nearly out**); below, its first two windows (`5h`, `Day`, then `wk`), the
+     second giving way to a later one with a worse verdict, each with a
      56×4px bar and the percentage, colored `ansi2`, `ansi3` or `ansi1` by that window's verdict level, pace included.
+     When two limits of an account share a window (Antigravity's model groups), each also names its group.
      Hover over a bar for its window, share used and reset time, over a row for the engine,
      who uses the account (Lead, Devs or both), the account and every window. Before the first poll it reads
      "Waiting for the first usage report…"; with no data, "No usage reported yet: it shows after each agent's

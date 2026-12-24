@@ -940,6 +940,22 @@ test("the Plan usage card shows each account's 5h and week bars, and collapses t
   assert.ok(!labels.includes("Plan usage") && !labels.includes("Usage ▴"));
 });
 
+test("Plan usage names the model group when two limits share a window, and always shows the worst one", () => {
+  const { part, imports, labels, tooltips } = files();
+  const limit = (label, percent, group) => ({ label, percent, resets_at: null, group });
+  const draw = (...limits) => {
+    labels.length = tooltips.length = 0;
+    part.usageRow(imports.directorTheme(), { engine: "agy", name: "Antigravity", roles: ["devs"], account: null, limits: terms.usageLimits(limits) }, 0);
+    return labels.join("|");
+  };
+  assert.match(draw(limit("week", 95, "Gemini Models"), limit("week", 20, "Other Models")), /Nearly out\|wk Gemini…\|95%\|wk Other …\|20%$/);
+  assert.ok(tooltips.some(tip => /\nWeek · Gemini Models ▓+░* 95% used\nWeek · Other Models ▓+░* 20% used\nWeek · Gemini Models: Nearly out$/.test(tip)), tooltips.join("\n\n"));
+  assert.match(draw(limit("5h", 10, "A"), limit("5h", 5, "B"), limit("week", 30, "A"), limit("week", 92, "B")), /5h A\|10%\|wk B\|92%$/);
+  // One group needs no name.
+  assert.match(draw(limit("week", 40, "Gemini Models")), /\|wk\|40%$/);
+  assert.ok(tooltips.includes("Week ▓▓▓▓░░░░░░ 40% used"));
+});
+
 test("Inspector keeps its magnifier in the pane and overlay while loading or editing", () => {
   for (const overlay of [false, true]) {
     const { part, imports, icons, labels } = files(undefined, undefined, { props: () => ({ overlay }) });
