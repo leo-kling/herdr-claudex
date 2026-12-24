@@ -171,19 +171,19 @@ async function boardFiles({ root, path }, queue) {
 
 /* The CLI's board JSON text, shared by every view that asks for the same root and options.
  * The CLI runs only if one of its files changed, a displayed time is due, 30 seconds passed, a command
- * of this process wrote since, or a file cannot be read. fresh: true always runs it. */
+ * of this process wrote since, or a file cannot be read. */
 const boards = new Map();
-export function readBoard(root, { queue, done, fresh = false } = {}) {
+export function readBoard(root, { queue, done } = {}) {
   const args = ["board", "--root", root, ...(queue ? ["--queue", queue] : []), ...(done == null ? [] : ["--done", String(done)])];
   const key = JSON.stringify(args), entry = boards.get(key) ?? {};
   boards.set(key, entry);
-  if (entry.reading?.writes === ticketWrites && !fresh) return entry.reading.text;
+  if (entry.reading?.writes === ticketWrites) return entry.reading.text;
   const reading = entry.reading = { writes: ticketWrites };
   const read = async () => {
     const now = Date.now(), last = entry.last;
     // The CLI resolves the main checkout, so the first read has no files to compare yet.
     const files = entry.place && await boardFiles(entry.place, queue);
-    if (!fresh && files && last?.writes === reading.writes && now >= last.at && now < last.until
+    if (files && last?.writes === reading.writes && now >= last.at && now < last.until
         && files.every((text, i) => text === last.files[i])) return last.text;
     entry.last = null;
     const text = await ticketCommand(args);
