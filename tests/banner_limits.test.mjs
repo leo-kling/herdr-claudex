@@ -345,6 +345,14 @@ test("usage pace: window lengths, share gone, projection at the reset and when i
   assert.equal(terms.usagePace({ label: "5h", percent: 40, resets_at: NOW / 1000 - 60 }, NOW).elapsed, 1);
 });
 
+test("a few percent used right after a reset never announce running out now", () => {
+  for (const [percent, gone, outAfter] of [[5, 0, 0.95], [6, 0.01, 47 / 60]]) {
+    const { outAt, projected } = terms.usagePace(fiveAt(percent, gone), NOW);
+    assert.ok(projected >= 100, "still burning fast");
+    assert.ok(Math.abs(outAt - (NOW / 1000 + outAfter * 5 * 3600)) <= 1, `${percent}%: ${(outAt - NOW / 1000) / 60} min`);
+  }
+});
+
 test("usage verdicts follow the pace: plenty, on track, getting high, burning fast, nearly out", () => {
   const one = (limit) => terms.usageVerdict([limit], NOW);
   assert.equal(one(weekAt(20, 0.5)), "Plenty left");

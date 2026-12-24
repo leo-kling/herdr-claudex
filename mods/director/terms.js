@@ -190,8 +190,8 @@ function windowNoun(label) {
 
 // How fast a window is being used (now in ms): {used, elapsed, projected, outAt}.
 // elapsed: share of the window gone (0–1), null without a known length and a reset within it;
-// projected: % used at the reset at this rate, null until PACE_MIN of the window is gone;
-// outAt: epoch seconds when it would reach 100% at this rate, only if that comes before the reset.
+// projected: % used at the reset at this rate, counting at least PACE_MIN of the window as gone;
+// outAt: epoch seconds when it would reach 100% at that same rate, only if that comes before the reset.
 export function usagePace(limit, now = Date.now()) {
   const used = Number(limit?.percent);
   const length = windowSeconds(limit?.label), reset = Number(limit?.resets_at);
@@ -201,9 +201,10 @@ export function usagePace(limit, now = Date.now()) {
   if (left > length * 1.02) return pace; // a reset further away than the window is long: not this window's
   pace.elapsed = Math.max(0, Math.min(1, 1 - left / length));
   // Early in a window, floor the time gone so a burst still projects (conservatively) instead of reading calm.
-  pace.projected = used / Math.max(pace.elapsed, PACE_MIN);
+  const gone = Math.max(pace.elapsed, PACE_MIN);
+  pace.projected = used / gone;
   if (used > 0 && used < 100) {
-    const outAt = nowSec + ((100 - used) / used) * pace.elapsed * length;
+    const outAt = nowSec + ((100 - used) / used) * gone * length;
     if (outAt < reset) pace.outAt = Math.round(outAt);
   }
   return pace;
