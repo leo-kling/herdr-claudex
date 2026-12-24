@@ -1659,17 +1659,34 @@ def ticket(root: str, *args: str) -> str:
                           capture_output=True, text=True, check=True, timeout=5).stdout
 
 
-def open_tickets(dev: DevTerminal) -> list[dict]:
-    if not (Path(dev.root) / ".director/tickets.json").exists():
+def ticket_rows(root: str) -> list[dict]:
+    """The rows of `director-ticket list --json --with-revision`, without starting it: these reads guard each dispatch."""
+    api = ticket_api()
+    meta = api.Folder.metadata(Path(root), create=False)
+    if not meta:
         return []
     try:
-        items = json.loads(ticket(dev.root, "list", "--json", "--with-revision"))
-    except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
+        tickets = api.parse_tickets(meta.read("tickets.json"), f"{root}/.director/tickets.json")["tickets"]
+    finally:
+        meta.close()
+    for item in tickets:
+        item["revision"] = api.ticket_revision(item)  # the stored record, before the computed fields
+        if "decisions" in item:
+            item["decisions"] = [api.current_decision(d) for d in item["decisions"]]
+    index = api.TicketIndex(tickets, api.now())
+    rows = sorted((t for t in tickets if t["status"] not in api.CLOSED), key=lambda t: t.get("priority") != "now")
+    for item in rows:
+        item.setdefault("kind", "change")
+        item.update(index.computed(item))
+    return rows
+
+
+def open_tickets(dev: DevTerminal) -> list[dict]:
+    try:
+        return [t for t in ticket_rows(dev.root) if t.get("dev") == dev.name]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         log.warning("cannot list tickets for %s: %s", dev.display(), exc)
         return []
-    if not isinstance(items, list):
-        return []
-    return [t for t in items if isinstance(t, dict) and t.get("dev") == dev.name]
 
 
 class AssignmentMismatch(ValueError):

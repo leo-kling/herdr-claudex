@@ -2303,17 +2303,17 @@ def test_stop_and_wait_skip_foreign_and_paused_tickets(fake, tmp_path, cmd):
 def test_review_does_not_overwrite_intervening_user_edit(fake, tmp_path, monkeypatch, edit):
     store = bound_tickets(tmp_path, dict(title="Job"))
     fake([("working", 0), None])
-    ticket = cd.ticket
+    rows = cd.ticket_rows
     saved = []
 
-    def interleave(root, *args):
-        result = ticket(root, *args)
-        if args[0] == "list" and not saved:
-            ticket(root, "set", "T-1", "--by", "user", *edit)
+    def interleave(root):
+        result = rows(root)
+        if not saved:
+            cd.ticket(root, "set", "T-1", "--by", "user", *edit)
             saved.append(store.read_bytes())
         return result
 
-    monkeypatch.setattr(cd, "ticket", interleave)
+    monkeypatch.setattr(cd, "ticket_rows", interleave)
     assert cd.wait("x") == 4
     assert saved == [store.read_bytes()]
 
@@ -3305,3 +3305,38 @@ def test_successful_run_keeps_its_exit_code_when_the_dev_cannot_be_checked_for_c
     failing_gets(monkeypatch, set(range(5, 100)), "failed")
     assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path)]) == 0
     assert "left open" in caplog.text and not hc.sent("kill")
+
+
+def test_ticket_rows_match_the_cli_list(tmp_path):
+    """Conditional ticket writes depend on every field, revisions included."""
+    store = bound_tickets(
+        tmp_path, {}, dict(priority="now", dev="y", kind="investigation"), dict(status="review", depends_on=["T-1", "T-4"]),
+        dict(status="done"), dict(status="canceled"), dict(status="backlog", assignee="user", paused_at="2026-12-20T10:00:00Z"),
+        dict(title="Été ✓", activity={"phase": "fixing", "at": "2026-12-20T10:00:00Z"}, progress=40))
+    data = json.loads(store.read_text())
+    decision = {"id": "D-1", "revision": 1, "kind": "user_choice", "status": "deferred", "defer_until": "2026-01-02",
+                "wait": True, "linked_tickets": ["T-1", "T-2"], "question": "Which?", "why": "Both work",
+                "options": [{"label": "a", "cost": "low"}, {"label": "b", "cost": "high"}], "recommended": "a"}
+    data["tickets"][0].update(created_at="2026-12-20T10:00:00Z", decisions=[decision], history=[
+        {"at": "2026-12-20T11:00:00Z", "by": "lead", "field": "status", "from": "todo", "to": "doing"}])
+    store.write_text(json.dumps(data))
+    listed = json.loads(cd.ticket(str(tmp_path), "list", "--json", "--with-revision"))
+    rows = cd.ticket_rows(str(tmp_path))
+    # Time spent is counted to the minute from now: it can tick between the two reads.
+    for a, b in zip(rows, listed):
+        assert abs(a.pop("spent_min") - b.pop("spent_min")) <= 1
+    assert rows == listed and [t["id"] for t in rows] == ["T-2", "T-1", "T-3", "T-6", "T-7"]
+    assert rows[0]["waiting_on"] == ["D-1"] and rows[1]["decisions"][0]["status"] == "open"  # its deferral is over
+
+
+def test_owner_check_starts_no_ticket_process(fake, tmp_path, monkeypatch, caplog):
+    """A slow director-ticket used to skip the check and dispatch a ticket the user had taken back."""
+    bound_tickets(tmp_path, {"assignee": "user"})
+    hc = fake([("idle", 1), ("working", 1), ("idle", 2)])
+
+    def hook(argv, kwargs):
+        if str(argv[1]).endswith("director-ticket"):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+    hc_hook(monkeypatch, hook)
+    assert cd.main(["ask", "x", "--file", _brief(tmp_path)]) == 2
+    assert "T-1 is assigned to user" in caplog.text and not hc.sent("send")
