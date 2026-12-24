@@ -343,7 +343,8 @@ before contacting Herdr. There is no automatic retry with another profile.
 `skill/director-issues/SKILL.md` and `mods/director/lead/ISSUES.md` → `$CLAUDE_SKILLS/director-issues/`,
 and (unless `--no-bin`) `mods/director/bin/director-*`
 → `$DIRECTOR_BIN` (default `~/.local/bin`: a convenience for the user's shell; the mod runs its tools from its own
-folder). `--link` symlinks instead of copying. It merges one `programs.director` entry into `programs.json` and a
+folder). `--link` symlinks instead of copying.
+Options are not remembered: an install without the previous `--link` or `--no-bin` prints what that changed. It merges one `programs.director` entry into `programs.json` and a
 `"mod:director"` section into `keys.json`. The menu runs the absolute path of the mod's `bin/director-open` with
 `--menu`. For a Herdr home other than `~/.config/herdr-app`, it appends `--home` and the absolute home path
 as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.

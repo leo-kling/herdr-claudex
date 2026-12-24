@@ -1440,3 +1440,13 @@ def test_waiting_for_another_install_is_announced_in_a_terminal(clone, terminal)
     if not terminal:
         assert os.read(reader, 4096) == b""  # programs read this text as an error message
     os.close(reader)
+
+
+def test_plain_reinstall_says_what_it_changes(clone):
+    c = clone
+    assert "link mode" not in c.install("--link", "--no-bin").stdout
+    out = c.install().stdout
+    assert "Switched from link mode to a copy" in out and "./install.sh --link" in out
+    assert f"added to {c.tools}" in out and "--no-bin" in out
+    again = c.install().stdout
+    assert "Switched" not in again and "added to" not in again

@@ -651,6 +651,14 @@ for name, section, mine, before in (("programs.json", "programs", PROGRAM, OLD_P
     if new != doc:
         json_plan.append((p, raw, new))
 
+if action == "install" and old and not legacy:
+    options = old.get("options")
+    if old.get("mode") == "link" and not link:
+        notes.append(f"  Switched from link mode to a copy: edits in {here} no longer reach Herdr. "
+                     "Go back with ./install.sh --link.")
+    if tools == "yes" and isinstance(options, dict) and options.get("bin") is False:
+        notes.append(f"  The director-* commands were added to {bindir}. Remove them with --no-bin.")
+
 # Only the payload changes on rollback. Reuse publication and verification, without
 # replaying JSON writes, hook setup, or an old snapshot of account registrations.
 previous = (old or {}).get("rollback", "")

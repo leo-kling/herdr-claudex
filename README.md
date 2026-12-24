@@ -640,6 +640,8 @@ repeating any `--link` or `--no-bin` option you installed with:
 git pull --ff-only && ./install.sh
 ```
 
+Without them the installer goes back to a copy and to the shell commands, and says so.
+
 <details>
 <summary>Install locations, backups and automatic updates</summary>
 
