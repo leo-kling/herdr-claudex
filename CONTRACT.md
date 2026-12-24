@@ -1601,6 +1601,8 @@ percentages used (`5h`, `wk`). Both forms keep the reported percentage and avail
 
 `director-status <terminal>...` prints one JSON object: `{ "<terminal address>": Status, ... }`, never fails
 (unknown fields are `null`), and answers in well under a second (it is called every few seconds per tab).
+The mod allows 5 s and keeps the last answer when the next one is late. From the third late answer in a row the bar says
+that the command is slow, while a command that fails is reported at once.
 
 ```json
 {

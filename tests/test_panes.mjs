@@ -5604,6 +5604,36 @@ test("a restart never interrupts the lead before its session is known", async ()
   }
 });
 
+test("one or two late status answers change nothing, then the bar says it is slow, not that it cannot run", async () => {
+  const h = host();
+  let late = 0, broken = false;
+  const at = statusHost(h, { lead: () => {
+    if (broken) return { code: 1, stdout: "" };
+    if (late-- > 0) { h.now += 5000; return Promise.reject(new Error("timed out")); }
+    return { "t-lead": { engine: "claude", session_id: null, context: { percent: 10 } } };
+  } });
+  const { view } = await settledTab(h);
+  const bar = () => { h.labels.length = 0; view.renderBar(ui, h.cx); return h.labels.join("\n"); };
+  await elapse(h, 5000);
+  const batch = view.live.batch;
+  assert.ok(batch);
+  const wait = async (n) => { const from = at("lead").length; while (at("lead").length < from + n) await elapse(h, 500); };
+  late = 2;
+  await wait(2);
+  assert.equal(view.live.batch, batch, "the last answer stays");
+  assert.doesNotMatch(bar(), /director-status/);
+  await wait(1);
+  late = 3;
+  await wait(3);
+  assert.match(bar(), /director-status is slow to answer\. Showing the last known status\./);
+  assert.doesNotMatch(bar(), /Cannot run/);
+  await wait(1);
+  assert.doesNotMatch(bar(), /director-status/);
+  broken = true;
+  await wait(1);
+  assert.match(bar(), /Cannot run director-status\. Check python3/);
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

@@ -104,7 +104,7 @@ const CARD_W = 640, CARD_H = 148;
 const FILES_W = 320;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
-const POLL_MS = 4000, PROFILE_MS = 16000, REDRAW_MS = 20000;
+const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000;
 const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
@@ -2571,7 +2571,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       try {
         // The team header shows even with no dev running: each engine's account and its last known usage.
         const ask = async (args) => {
-          const r = await tool("director-status", args, 5000);
+          const r = await tool("director-status", args, STATUS_MS);
           if (r.code !== 0 || !r.stdout) throw new Error();
           return JSON.parse(r.stdout);
         };
@@ -2598,10 +2598,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         this.batchText = text;
         if (news) { this.batchDrawn = Date.now(); redraw(); }
         this.statusMissing = false;
+        this.statusLate = 0;
         const st = got[lead?.terminal];
         if (target?.marker && target === this.owned.lead && engineIn(current) === st?.engine)
           await this.saveLeadSession(target, st);
-      } catch (e) { modFault(root, "status", e, roles?.lead?.engine); this.statusMissing = true; }
+      } catch (e) {
+        modFault(root, "status", e, roles?.lead?.engine);
+        // Late is not broken. The last batch stays on screen, without a word for one or two late answers.
+        const late = Date.now() - asked >= STATUS_MS;
+        this.statusLate = late ? (this.statusLate || 0) + 1 : 0;
+        this.statusMissing = !late;
+      }
       finally { this.polling = false; }
       cx.notify();
     });
@@ -4668,7 +4675,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .on_size_change((size, cx) => this.measureBar(size, cx));
     const roles = this.ready && !this.settingsError ? this.roles() : null;
     root.child(this.navigation(t, roles));
-    const issue = this.settingsError || this.toolError || (this.statusMissing && `Cannot run director-status. Check python3 and ${toolPath("director-status")}`);
+    const issue = this.settingsError || this.toolError || (this.statusMissing && `Cannot run director-status. Check python3 and ${toolPath("director-status")}`)
+      || (this.statusLate > 2 && "director-status is slow to answer. Showing the last known status.");
     const guarded = this.needsConsent() && lead?.program?.shell;
     const updateNotice = updates.space === this.spaceId && updates.notice;
     const folder = this.folder(), notice = updateNotice || issue || (guarded ? outsideGit : this.notice);
