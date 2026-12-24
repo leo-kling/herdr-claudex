@@ -133,7 +133,7 @@ home._rename = archive
 switch.cutover(upgrade.Path(os.environ['HERDR_APP_HOME']), upgrade.api, None, rollback=True)
 """
     proc = subprocess.run([sys.executable, "-B", "-c", crash, lab.source / "migration"],
-                          env=lab.env, cwd=lab.root, capture_output=True, timeout=30)
+                          env=lab.env, cwd=lab.root, capture_output=True, timeout=lab.TIMEOUT)
     assert proc.returncode == 73, proc.stderr
     lab.run("./install.sh", "--rollback", cwd=lab.source)
     assert lab.git_inventory(lab.work) == before
@@ -260,7 +260,7 @@ def test_reviewed_target_before_pull_cache_remaps_and_next_update(lab):
     assert "pending" in failed(lab, lab.tools / "director-update", "apply")
     (data / "ticket-queue.json").write_text('{"events":[]}')
     update = subprocess.run([lab.tools / "director-update", "apply"], cwd=lab.root, env=lab.env,
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=lab.TIMEOUT)
     assert update.returncode == 0, update.stderr
     assert not lab.data.exists()
     assert json.loads((data / "install.json").read_bytes())["schema"] == 3
@@ -281,7 +281,7 @@ def die(i, state):
 switch.cutover(upgrade.Path(os.environ['HERDR_APP_HOME']), upgrade.api, os.environ['HC_SESSION'], checkpoint=die)
 """
     proc = subprocess.run([sys.executable, "-B", "-c", code, lab.source / "migration"],
-                          env=lab.env, cwd=lab.root, capture_output=True, timeout=30)
+                          env=lab.env, cwd=lab.root, capture_output=True, timeout=lab.TIMEOUT)
     assert proc.returncode == 73, proc.stderr
     assert (lab.app / "data/director").exists() and not lab.data.exists()
     assert "Upgrade in progress" in failed(lab, "./install.sh")

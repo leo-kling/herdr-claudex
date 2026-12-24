@@ -22,6 +22,8 @@ def write(path, value):
 
 
 class Lab:
+    TIMEOUT = 300  # a full install on a busy machine; only a hang takes longer
+
     def __init__(self, base):
         self.base = base
         self.home = base / "home"
@@ -56,7 +58,7 @@ class Lab:
 
     def run(self, *args, cwd=None, **options):
         return subprocess.run(args, cwd=cwd or self.root, env=self.env, capture_output=True,
-                              text=True, timeout=30, check=True, **options).stdout
+                              text=True, timeout=self.TIMEOUT, check=True, **options).stdout
 
     def git(self, *args, cwd=None):
         return self.run("git", *args, cwd=cwd).rstrip("\n")

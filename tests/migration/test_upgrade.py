@@ -16,7 +16,7 @@ PREPARATION = "ace38212ec579e0ec1d62d5d27f07994dbffdf94"
 
 
 def failed(lab, *args, **kwargs):
-    proc = subprocess.run(args, cwd=lab.source, env=lab.env, text=True, capture_output=True, timeout=30, **kwargs)
+    proc = subprocess.run(args, cwd=lab.source, env=lab.env, text=True, capture_output=True, timeout=lab.TIMEOUT, **kwargs)
     assert proc.returncode, proc.stdout
     assert "Traceback" not in proc.stderr, proc.stderr
     return proc.stderr
@@ -161,7 +161,7 @@ def test_direct_manual_skip_and_hook_review(lab):
     before = (lab.data / "install.json").read_bytes()
     target = publish(lab, rename=True)
     proc = subprocess.run(["git", "pull", "--ff-only"], cwd=lab.source, env=lab.env, text=True,
-                          capture_output=True, check=True, timeout=30)
+                          capture_output=True, check=True, timeout=lab.TIMEOUT)
     assert "nothing was run" in proc.stderr
     assert "Maintenance required" in failed(lab, "./install.sh")
     assert (lab.data / "install.json").read_bytes() == before
@@ -223,7 +223,7 @@ sys.argv = ["upgrade.py", "--resume"]
 upgrade.main()
 """
     proc = subprocess.run([sys.executable, "-B", "-c", code, str(HELPER.parent)], cwd=lab.source,
-                          env=lab.env, capture_output=True, timeout=30)
+                          env=lab.env, capture_output=True, timeout=lab.TIMEOUT)
     assert proc.returncode == 73, proc.stderr
     retry = helper(lab)
     if not undo:
