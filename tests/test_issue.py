@@ -428,3 +428,33 @@ def test_moving_a_grant_cannot_authorize_another_projects_pending_report(app):
     app.mode.write_text("ok")
     app.run("_check", "--wait", cwd=other)
     assert not app.posts.exists() and not app.state()["pending"] and not app.state()["seen"]
+
+
+def identify(app, **config):
+    for key, value in config.items():
+        subprocess.run(["git", "config", "--add", key.replace("__", "."), value], cwd=app.project, env=app.env, check=True)
+
+
+@pytest.mark.parametrize("text", [
+    "Jane Roe cannot open the board", "JaneRoe sees an empty board", "The board of j-roe-work is empty",
+    "The Example Corp board is empty", "example-corp sees no card", "web_store never loads", "The tools group is empty",
+    "mirror-store never loads", "Case 12345678 stays open",
+])
+def test_refuse_names_of_the_user_and_their_organization(app, text):
+    identify(app, user__name="Jane Roe", user__email="mail+j-roe-work@example.invalid",
+             remote__origin__url="git@example.invalid:example-corp/tools/web-store.git",
+             remote__mirror__url="/srv/shared/mirror-store.git")
+    app.opt_in()
+    result = app.report(text, code=2)
+    assert "report refused" in result.stderr.lower() and text not in result.stderr
+    assert not app.queue.exists()
+
+
+def test_generic_identities_never_block_a_report(app):
+    """Short, common or public names would refuse ordinary wording."""
+    identify(app, user__name="Al", user__email="contact@example.invalid",
+             remote__origin__url="https://token@github.com/leo-kling/herdr-director",
+             remote__copy__url="../shared/Director.git")
+    app.enable()
+    app.report("All contact cards of the shared Director board vanish after 1234567 ms")
+    assert "vanish" in app.posted(1)[0]["body"]

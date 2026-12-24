@@ -13,8 +13,10 @@ import json
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import secrets
+import socket
 import stat
 import subprocess
 import sys
@@ -306,6 +308,39 @@ def project_root(folder):
         return None
 
 
+# Words that name nobody: common logins, mailboxes and default Mac host names.
+GENERIC = {"root", "admin", "user", "users", "runner", "ubuntu", "debian", "git", "dev", "developer", "test", "tester",
+           "contact", "hello", "info", "mail", "noreply", "support", "team", "localhost", "mac", "macbook",
+           "macbookpro", "macbookair", "macmini", "macstudio", "imac"}
+
+
+def identities():
+    """Names that point to the user, their machine or their organization. A missing one is not an error."""
+    def config(*args):
+        try:
+            return git("config", "-z", *args).split("\0")
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:  # 1: not set
+                raise
+            return []
+
+    names = {*config("--get-all", "user.name"), socket.gethostname().split(".")[0]}
+    names.update(name for email in config("--get-all", "user.email") for name in email.partition("@")[0].split("+"))
+    try:
+        names.add(pwd.getpwuid(os.getuid()).pw_name)
+    except KeyError:
+        pass  # a container user without an entry
+    for entry in config("--get-regexp", r"^remote\..*\.url$"):
+        url = entry.partition("\n")[2].rstrip("/")
+        remote = re.match(r"[\w+.-]+://[^/]+/(.+)|(?!/|\.)[^/:]+:(?!//)(.+)", url)
+        # A local path has no owner, only the repository's folder.
+        parts = (remote[1] or remote[2]).split("/") if remote else [url.rsplit("/", 1)[-1]]
+        names.update(part.removesuffix(".git") for part in parts)
+    public = {"director", "herdr-director", REPO.split("/")[0]}
+    return {name for name in names if name.casefold() not in public
+            and len("".join(tokens(name))) > 2 and "".join(tokens(name)) not in GENERIC}
+
+
 def private_words(root):
     """Fail closed if we can't identify the project or read its metadata."""
     cwd = Path.cwd()
@@ -347,6 +382,7 @@ def private_words(root):
         "project name": {p for p in projects if p.casefold() not in ("director", "herdr-director")},
         "ticket title": titles,
         "dev name": slugs,
+        "personal, organization or repository name": identities(),
         "branch": {b for b in branches if b.casefold() not in ("main", "master", "trunk", "develop", "dev")},
     }
 
@@ -360,7 +396,7 @@ class UnsafeText(ValueError):
 
 
 def lead_text(root, values):
-    clean = []
+    clean, private = [], []
     for value in values:
         text = unicodedata.normalize("NFKC", value).strip()
         # One printable line, rendered as indented code. No links except the exact repository.
@@ -380,9 +416,12 @@ def lead_text(root, values):
                      r"\b(?:bearer|password|token|secret|api[-_ ]?key)\b\s*[:= ]\s*\S+|"
                      r"[a-f\d]{16,}|[\w+=-]{24,}|(?=[\w-]{14,})(?=\w*\d)\w*[a-z]", probe):
             raise UnsafeText("secret-like text")
+        if re.search(r"\d{8,}", probe):
+            raise UnsafeText("long number")
         clean.append(text)
+        private.append(probe)  # the exact public repository names nobody
     # Ignore separators inside a name, but require complete words on both sides.
-    parts = tokens(" ".join(clean))
+    parts = tokens(" ".join(private))
     joined = "".join(parts)
     boundaries = {0, *accumulate(map(len, parts))}
     for rule, names in private_words(root).items():
