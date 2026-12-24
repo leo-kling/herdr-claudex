@@ -776,7 +776,7 @@ a known component (see `--help`) and three generic single lines of at most 240 c
 Off is a no-op. Refuse unsafe text or unreadable project context with exit 2. Report the rule
 locally without echoing the input. Private names are the project, ticket, dev and branch names, the owner
 and repository of each Git remote, the Git user name and mailbox name, the login and the host name.
-Skip a remote, Git, login or host name shorter than three characters or generic (`admin`, `contact`, `macbook`).
+Skip a remote, Git, login or host name shorter than three characters or generic (`admin`, `github`, `macbook`).
 Match private names at word boundaries, ignoring case and internal separators. Refuse numbers of eight digits
 or more. Exempt the project names `director` and `herdr-director`, the default branch names `main`,
 `master`, `trunk`, `develop` and `dev`, and the public repository's own owner.

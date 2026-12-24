@@ -328,10 +328,10 @@ def project_root(folder):
         return None
 
 
-# Words that name nobody: common logins, mailboxes and default Mac host names.
+# Words that name nobody: common logins, mailboxes, tags of a plus address and default Mac host names.
 GENERIC = {"root", "admin", "user", "users", "runner", "ubuntu", "debian", "git", "dev", "developer", "test", "tester",
-           "contact", "hello", "info", "mail", "noreply", "support", "team", "localhost", "mac", "macbook",
-           "macbookpro", "macbookair", "macmini", "macstudio", "imac"}
+           "contact", "hello", "info", "mail", "noreply", "support", "team", "github", "gitlab", "localhost",
+           "mac", "macbook", "macbookpro", "macbookair", "macmini", "macstudio", "imac"}
 
 
 def identities():

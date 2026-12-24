@@ -460,6 +460,16 @@ def test_generic_identities_never_block_a_report(app):
     assert "vanish" in app.posted(1)[0]["body"]
 
 
+@pytest.mark.parametrize("host", ["github", "GitLab"])
+def test_a_git_host_in_a_plus_address_does_not_block_reports(app, host):
+    identify(app, user__name="Jane Roe", user__email=f"j-roe-work+{host}@example.invalid")
+    app.enable()
+    app.report(f"The {host} issues list never loads")
+    assert "never loads" in app.posted(1)[0]["body"]
+    app.report("The board of j-roe-work is empty", code=2)
+    app.report("Jane Roe sees an empty board", code=2)
+
+
 def test_an_untracked_file_in_a_linked_clone_does_not_pause_reports(app):
     source = app.home / "source"
     subprocess.run(["git", "init", "-q", source], env=app.env, check=True)
