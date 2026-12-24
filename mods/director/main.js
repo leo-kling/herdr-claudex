@@ -1417,6 +1417,15 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       next.agents = { ...next.agents, [key]: agent };
     }
   }
+  // What an open dialog compares its next save with: the file's new values for the fields just saved. The others keep
+  // the value the user saw, so a change made elsewhere is still noticed.
+  settleDraft(sent, snapshot) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const settle = (before, edit, saved) => Object.fromEntries(Object.keys({ ...before, ...edit }).map(k =>
+      [k, same(edit[k], before[k]) ? before[k] : k === "agents" ? settle(before[k], edit[k], saved[k]) : saved?.[k]]));
+    const saved = this.roles(snapshot);
+    for (const name of Object.keys(sent)) this.draftBase[name] = settle(this.draftBase[name], sent[name], saved[name]);
+  }
   async saveRoles(roles, original = this.draftBase || this.roles(), retried = false) {
     // The bar edits only the chosen lead settings. Skip dev defaults and legacy agent migration.
     const barEdit = !roles.dev && this.part !== "settings";
@@ -1424,12 +1433,15 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     const latest = await this.readSettings(), current = this.roles(latest);
     const { stateFile, stateText, stateKey } = latest;
     const project = { ...stateFile.projects?.[stateKey] };
-    if (this.part === "settings" && this.tagDraft !== this.tagBase) {
+    // The dialog stays usable during the write. Only what is merged here counts as saved.
+    const tag = this.tagDraft;
+    if (this.part === "settings") roles = JSON.parse(JSON.stringify(roles));
+    if (this.part === "settings" && tag !== this.tagBase) {
       const currentTag = projectTag(latest);
-      if (currentTag !== this.tagBase && currentTag !== this.tagDraft)
+      if (currentTag !== this.tagBase && currentTag !== tag)
         throw new Error("Project tag changed elsewhere. Reopen Settings.");
-      if (this.tagDraft === "none") delete project.tag;
-      else project.tag = this.tagDraft;
+      if (tag === "none") delete project.tag;
+      else project.tag = tag;
     }
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     for (const name of Object.keys(roles)) {
@@ -1480,6 +1492,11 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       const entry = text => JSON.stringify(JSON.parse(text ?? "{}").projects?.[stateKey]);
       if (now === stateText || entry(now) !== entry(stateText)) throw error;
       return this.saveRoles(roles, original, true);
+    }
+    // The dialog stays open when a later step fails. Without this, going back to an earlier value looks unchanged.
+    if (this.part === "settings" && this.draftBase) {
+      this.settleDraft(roles, { ...latest, stateFile: next });
+      this.tagBase = tag;
     }
     // Both Settings and the bar save here. Compare the net change across quick edits.
     const data = live.get(this.spaceId);

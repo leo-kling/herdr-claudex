@@ -3000,6 +3000,82 @@ test("a failed Auto issue save says that the other settings were saved and the l
   assert.ok(h.closed && h.shared["director.restart"]);
 });
 
+test("a value set back after a save where only Auto issue failed is written, not taken for unchanged", async () => {
+  const start = { tag: "work", lead: { engine: "claude", mode: "yolo", integration: "ask" }, dev: { engine: "codex", engines: ["codex"], max_concurrent: 2 } };
+  const open = async () => {
+    const h = host();
+    h.files[state] = JSON.stringify({ projects: { "/project": start } });
+    const popup = h.init({ ...space, part: "settings" });
+    await h.drain();
+    popup.renderSettings(ui);
+    h.controls["s-auto-issue"].on_change(true, h.cx);
+    h.issueFails = true;
+    const save = async () => { popup.renderSettings(ui); h.clicks["s-save"]({}, h.cx); await h.drain(); };
+    return { h, popup, save, disk: () => JSON.parse(h.files[state]).projects["/project"],
+      click: id => { popup.renderSettings(ui); h.clicks[id]({}, h.cx); } };
+  };
+  const partly = "Settings saved. Could not save Auto issue.";
+  for (const reload of [false, true]) {
+    const { h, popup, save, disk, click } = await open();
+    for (const id of ["s-lead-integration-push", "s-lead-o-safe", "s-tag-personal"]) click(id);
+    popup.devLimitInput.set_value("5");
+    popup.draft.dev.agents.codex.mode = "safe";
+    await save();
+    assert.equal(popup.error, partly);
+    const first = disk();
+    assert.deepEqual([first.lead.integration, first.lead.mode, first.tag, first.dev.max_concurrent, first.dev.agents.codex.mode],
+      ["push", "safe", "personal", 5, "safe"]);
+    if (reload) { h.now += 500; h.tick(500); await h.drain(); }
+    // Back to the values the dialog opened with.
+    for (const id of ["s-lead-integration-ask", "s-lead-o-yolo", "s-tag-work"]) click(id);
+    popup.devLimitInput.set_value("2");
+    popup.draft.dev.agents.codex.mode = "yolo";
+    h.issueFails = false;
+    await save();
+    assert.ok(!popup.error, popup.error);
+    assert.ok(h.closed);
+    const { lead, dev, tag } = disk();
+    assert.deepEqual([lead.integration, lead.mode, tag, dev.max_concurrent, dev.agents.codex.mode], ["ask", "yolo", "work", 2, "yolo"], `reload ${reload}`);
+  }
+  // Several values in a row, including a grant that is removed from the file when off, are no conflict.
+  const { popup, save, disk } = await open();
+  for (const [branches, engine] of [[true, "codex"], [false, "claude"], [true, "codex"], [false, "claude"]]) {
+    popup.draft.lead.branches = branches;
+    popup.draft.lead.engine = engine;
+    await save();
+    assert.equal(popup.error, partly);
+    assert.deepEqual([disk().lead.branches, disk().lead.engine], [branches, engine]);
+  }
+});
+
+test("a choice made while Save is writing stays unsaved and goes with the next save", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  popup.renderSettings(ui);
+  h.clicks["s-lead-integration-push"]({}, h.cx);
+  h.clicks["s-tag-work"]({}, h.cx);
+  h.controls["s-auto-issue"].on_change(true, h.cx);
+  h.issueFails = true;
+  // "mkdir" runs after the values are merged and before the file is written.
+  h.exec = cmd => {
+    if (cmd !== "mkdir" || h.edited) return;
+    h.edited = true;
+    popup.draft.lead.integration = "ask";
+    popup.tagDraft = "none";
+  };
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.ok(h.edited);
+  const disk = () => JSON.parse(h.files[state]).projects["/project"];
+  assert.deepEqual([disk().lead.integration, disk().tag], ["push", "work"]);
+  h.issueFails = false;
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  assert.deepEqual([disk().lead.integration, disk().tag], ["ask", undefined]);
+});
+
 test("Save shows its progress, ignores a second click and offers itself again after an error", async () => {
   const h = host();
   h.files[state] = JSON.stringify({ projects: { "/project": {} } });

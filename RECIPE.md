@@ -423,7 +423,8 @@ settings fails while the dialog is open, the form and its edits stay, the footer
 
 The footer explains restart behavior beside **Cancel**, **Save** and **Save and restart lead** (`ansi3`).
 While a save runs, **Save** reads **Saving…** and the three buttons are disabled. If only Auto issue fails, the
-footer says that the other settings were saved.
+footer says that the other settings were saved. The next save then compares with those saved values, so going
+back to an earlier choice is written too.
 The **editor** is a 1100×760 window: the file, a
 status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and **Save  Ctrl+S** when edited.
 
