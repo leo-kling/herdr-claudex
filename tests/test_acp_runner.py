@@ -1,0 +1,453 @@
+"""Tests of bin/director-acp in a real pseudo-terminal, against a fake agent that can misbehave at every step."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent / "helpers"))
+from acp_pty import Acp, alive  # noqa: E402  pylint: disable=wrong-import-position
+
+NEW, OLD = "2.0", "1.0"
+
+
+@pytest.fixture(name="tmp")
+def _tmp(tmp_path):
+    return tmp_path.resolve()
+
+
+def ready(acp):
+    acp.state("idle")
+    return acp
+
+
+# ---------------------------------------------------------------- a normal session
+
+
+def test_a_session_from_start_to_end(tmp):
+    with Acp(tmp, args=["--model", "big", "--effort", "High"]) as acp:
+        ready(acp).turn('<hc from="t7 lead" reach="hc send t7">tool</hc>')
+        screen = acp.vt.text()
+        for text in ("Fake 1.0 · Big One · High", "t7 lead › tool", "Fake › I look.", "✓ Read app.py · line one (+1 more)",
+                     "✓ Edit app.py", "app.py +1 −1", "-b\n", "+c\n", "✗ Run tests · 2 failed", "Plan\n", "Fake › Fixed.",
+                     "Done in 0s · 34% context", "Ready · Big One · High · 34% context · 0.12 USD"):
+            assert text in screen
+        assert "secret thought" not in screen
+        assert acp.prompts() == ["tool"]
+        assert acp.vt.states == ["working", "idle", "working", "idle"]
+        assert [s["cwd"] for s in acp.received("session/new")] == [str(acp.work)]
+        assert acp.received("initialize")[0]["clientCapabilities"]["terminal"] is False
+        live = tmp / "app/data/director/acp/live/t1.json"
+        acp.until(lambda: json.loads(live.read_text())["context"], 5)
+        assert json.loads(live.read_text()) == {
+            "engine": "acp:fake", "version": "1.0", "model": "big", "context": {"used": 34000, "size": 100000},
+            "cost": {"amount": 0.12, "currency": "USD"}, "session": "s-1"}
+        assert (live.stat().st_mode & 0o777, live.parent.stat().st_mode & 0o777) == (0o600, 0o700)
+        acp.type("\x03")
+        acp.see("Press Ctrl+C again to leave.")
+        acp.type("\x03")
+        acp.until(lambda: acp.code is not None, 5)
+        assert acp.code == 0 and not live.exists()
+        (_, _, version, ok, options), = acp.reports()
+        assert (version, ok) == ("--version=1.0", "--ok")
+        options = json.loads(options.split("=", 1)[1])
+        assert options.pop("checked_at").endswith("Z")
+        assert options == {
+            "models": [{"id": "small", "name": "Small One", "description": ""}, {"id": "big", "name": "Big One", "description": ""}],
+            "model": "big", "efforts": [{"id": "low", "name": "Low"}, {"id": "high", "name": "High"}], "effort": "high",
+            "modes": [], "sign_in": [], "load": False, "version": "1.0"}
+    assert not alive(str(tmp))
+
+
+@pytest.mark.parametrize("flags,args,text,calls", [
+    ("", ["--model", "gone"], "The model “gone” is not used: it no longer offers it. Using Small One.", 0),
+    ("", ["--effort", "max"], "The effort “max” is not used", 0),
+    ("bare", ["--model", "big"], "it offers no choice of model. Using the agent’s own choice.", 0),
+    ("refuse-model", ["--model", "big"], "The model “big” is not used: not on your plan. Using Small One.", 1),
+    ("models", ["--model", "new"], "Ready · New", 0),
+])
+def test_a_saved_model_never_fails_the_launch(tmp, flags, args, text, calls):
+    with Acp(tmp, (NEW, flags), args=args) as acp:
+        ready(acp).see(text)
+        assert len(acp.received("session/set_config_option")) == calls
+
+
+def test_input_line(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).type("helo\x1b[Dl\x1b[F!\x7f?")
+        acp.type("\n\x1b\ré")
+        acp.type("\r")
+        acp.see("Done")
+        acp.turn("  indented\n\ttabbed\r\nlast  ")
+        long = "é漢🎉x" * 30_000
+        acp.turn(long, 40)
+        acp.see("[Pasted text") if "[Pasted text" in acp.vt.text() else None
+        assert acp.prompts() == ["hello?\n\né", "  indented\n\ttabbed\nlast  ", long]
+        acp.state("idle")
+        acp.type("\x1b[A\x1b[A\x1b[A")
+        acp.see("› hello?⏎ ⏎ é")
+        acp.type("\x1b")
+        acp.until(lambda: acp.vt.text().endswith("\n›"))
+        acp.type("\x1b[200~x" + "y" * 1000 + "\x1b[201~")  # director-dev looks for its first characters at the bottom
+        acp.until(lambda: "› xyyyyyyyyyyyyyyyyyyyyyyyy" in "\n".join(acp.vt.text().split("\n")[-12:]))
+
+
+def test_a_message_typed_during_a_turn_waits(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).send("wait")
+        acp.state("working")
+        acp.send("first")
+        acp.send("second")
+        acp.see("Next (and 1 more): first")
+        assert acp.prompts() == ["wait"]
+        acp.type("\x1b")
+        acp.see("echo: second")
+        acp.state("idle")
+        assert acp.prompts() == ["wait", "first", "second"]
+        assert "Interrupted." in acp.vt.text()
+
+
+# ---------------------------------------------------------------- questions
+
+
+def test_permission_by_number_and_by_arrows(tmp):
+    with Acp(tmp, args=["--mode", "safe"]) as acp:
+        ready(acp).turn("permission")
+        assert acp.vt.states[-1] == "blocked:kind=permission"
+        acp.see("Fake asks › Run rm -rf build\n    rm -rf build\n    ls\n")
+        acp.type("\r")  # Enter alone chooses nothing
+        acp.see("Choose with a number")
+        acp.send("please do")
+        acp.see("“please do” is not one of the choices.")
+        acp.type("3")
+        acp.pump(0.1)
+        acp.type("\r")
+        acp.see('"optionId": "no"')
+        acp.state("idle")
+        acp.turn("permission")
+        acp.type("\x1b[B\x1b[B\x1b[A\r")
+        acp.see('"optionId": "yes"')
+        acp.state("idle")
+        acp.turn("permission")
+        acp.send('<hc from="t7 lead">2</hc>')
+        acp.see('"optionId": "always"')
+        acp.state("idle")
+        acp.turn("permission")
+        acp.type("\x03")
+        acp.see('"outcome": "cancelled"')
+        assert acp.received("session/cancel")
+
+
+def test_what_was_being_typed_is_not_an_answer(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).type("1")
+        acp.see("› 1")
+        acp.send("")  # nothing: the draft is sent
+        acp.state("idle")
+        acp.send("late")
+        acp.state("idle")
+        acp.send("permission")
+        acp.type("1")
+        acp.state("blocked:kind=permission")
+        acp.pump(0.3)
+        assert acp.vt.states[-1] == "blocked:kind=permission"
+
+
+def test_yolo_takes_the_one_time_choice_only(tmp):
+    with Acp(tmp, args=["--mode", "yolo"]) as acp:
+        ready(acp).turn("permission")
+        acp.see('"optionId": "yes"')
+        acp.see("Allowed once: Run rm -rf build")
+        assert not any(s.startswith("blocked") for s in acp.vt.states)
+        acp.turn("no-options")
+        acp.see("Refused, it gave nothing to choose from")
+        acp.see('"outcome": "cancelled"')
+        acp.turn("only-always")
+        assert acp.vt.states[-1] == "blocked:kind=permission"
+
+
+def test_a_form_asks_one_field_at_a_time(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).turn("form")
+        assert acp.vt.states[-1] == "blocked:kind=question"
+        for shown, typed in (("Color (1 of 6)", "2\r"), ("Tags (2 of 6)", "1,2,3\r"), ("at most 2 choices", "\x1b[B \x1b[B\x1b[B \r"),
+                             ("Count (3 of 6)", "x\r"), ("Type a number", "1\r"), ("at least 2", "7\r"), ("Name (4 of 6)", "\r"),
+                             ("Password (5 of 6)", "hunter2"), ("› •••••••", "\r"), ("Sure (6 of 6)", "\r")):
+            acp.see(shown)
+            acp.type(typed)
+        acp.see('"action": "accept"')
+        answer = [m["result"]["content"] for m in acp.received() if m.get("result")]
+        assert answer == [{"color": "blue", "tags": ["a", "c"], "count": 7, "password": "hunter2", "sure": True}]
+        assert acp.vt.text().index("•••") < acp.vt.text().index("hunter2")  # only the agent's own echo
+        acp.state("idle")
+        acp.turn("form")
+        acp.type("3\r")
+        acp.see('{"action": "decline"}')
+        acp.state("idle")
+        acp.turn("url")
+        acp.see("Open this page: https://example.com/x")
+        acp.type("1\r")
+        acp.see('{"action": "accept"}')
+
+
+def test_the_agent_takes_its_question_back(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).turn("withdraw 0.5")
+        assert acp.vt.states[-1] == "blocked:kind=permission"
+        acp.see("no longer needs an answer")
+        acp.state("idle")
+        acp.see("-32800")
+
+
+# ---------------------------------------------------------------- a hostile agent
+
+
+def test_terminal_sequences_never_reach_the_screen(tmp):
+    with Acp(tmp) as acp:  # Vt refuses any sequence director-acp does not write itself
+        ready(acp).turn("escape")
+        acp.see("Fake › red5n ok")
+        acp.see("✓ title second")
+        assert "pwned" not in acp.vt.text()
+        assert acp.vt.states == ["working", "idle", "working", "idle"]
+
+
+def test_messages_the_protocol_does_not_allow(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).turn("junk")
+        screen = acp.vt.text()
+        assert screen.count("-32601") == 1 and screen.count("-32602") == 2 and "WRONG SESSION" not in screen
+        assert acp.vt.states[-1] == "idle"  # an unknown stop reason ends the turn like any other
+        acp.turn("same-id")
+        acp.type("1\r")
+        acp.see('"optionId": "a"' if '"optionId": "a"' in acp.vt.text() else '"a"')
+        acp.state("idle")
+        acp.turn("split")
+        acp.see("Fake › déjà 漢字 🎉")
+        acp.turn("huge", 40)
+        acp.see("Skipped a message over 16 MB.")
+        acp.see("after")
+
+
+def test_a_flood_keeps_the_input_alive(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).send("flood 20000")
+        acp.see("line 100")
+        acp.type("typed")
+        acp.see("› typed", 5)
+        acp.see("line 19999", 40)
+        acp.state("idle")
+
+
+@pytest.mark.parametrize("text,state,shown", [
+    ("stop refusal", "error", "It refused to continue."), ("stop max_tokens", "error", "one of its limits"),
+    ("stop end_turn", "idle", "Done in"), ("error", "error", "Internal error (quota used up)"),
+])
+def test_how_a_turn_ends(tmp, text, state, shown):
+    with Acp(tmp) as acp:
+        ready(acp).turn(text)
+        assert acp.vt.states[-1] == state
+        acp.see(shown)
+        acp.turn("hi")
+        assert acp.vt.states[-1] == "idle"
+
+
+def test_updates_outside_a_turn_are_work(tmp):
+    with Acp(tmp, patch={"LATE_S": 1}) as acp:
+        ready(acp).turn("last-words")
+        acp.see("last words")
+        assert acp.vt.states == ["working", "idle", "working", "idle"]
+        acp.send("late")
+        acp.see("background news")
+        acp.state("working")
+        acp.state("idle")
+        assert acp.vt.states[4:] == ["working", "idle", "working", "idle"]
+
+
+# ---------------------------------------------------------------- the agent stops
+
+
+@pytest.mark.parametrize("flags,back", [("load", "session/load"), ("resume", "session/resume"), ("", "")])
+def test_a_crash_during_a_turn(tmp, flags, back):
+    with Acp(tmp, (NEW, flags)) as acp:
+        ready(acp).turn("crash")
+        assert acp.vt.states[-1] == "error"
+        acp.see("Fake stopped during the turn (exit code 3: API_TOKEN=<hidden> boom).")
+        assert acp.prompts() == ["crash"]  # never sent twice
+        assert "OLD CONVERSATION" not in acp.vt.text()
+        if back:
+            assert acp.received(back)[0]["sessionId"] == "s-1"
+        else:
+            acp.see("starts again without it")
+        acp.turn("hi")
+        assert acp.vt.states[-1] == "idle"
+        acp.turn("crash")
+        acp.turn("crash")
+        acp.see("Fake is not running: it keeps stopping.")
+        acp.turn("hello again")
+        acp.see("echo: hello again")
+        assert acp.vt.states[-1] == "idle"
+        assert acp.prompts().count("crash") == 3
+
+
+def test_an_agent_that_ignores_the_interruption_is_restarted(tmp):
+    with Acp(tmp, (NEW, "load stubborn"), patch={"CANCEL_S": 1, "END_S": 0.3}) as acp:
+        ready(acp).send("hang")
+        acp.state("working")
+        acp.send("next")
+        acp.type("\x03")
+        acp.see("It did not stop when asked: restarting it.")
+        acp.see("echo: next")
+        acp.state("idle")
+
+
+@pytest.mark.parametrize("flags,why", [
+    ("crash", "it stopped (exit code 1: cannot find module 'x')"), ("deaf", "it did not answer in time"),
+    ("hang-session", "it did not answer in time"), ("v2", "it speaks version 2 of the protocol"),
+    ("chatty", "it does not speak the protocol: Welcome to the agent!"), (["/no/such/program"], "cannot start /no/such/program"),
+])
+def test_a_bad_new_version_gives_way_to_the_last_one_that_worked(tmp, flags, why):
+    with Acp(tmp, (NEW, flags), (OLD, "banner"), cols=200, patch={"START_S": 4, "END_S": 0.3}) as acp:
+        ready(acp).see(f"Version 2.0 did not start: {why}")
+        acp.see("Using 1.0, the last version that worked.")
+        acp.until(lambda: len(acp.reports()) == 2)
+        assert [r[2:4] if r[3] == "--ok" else [r[2], r[3][:9]] for r in acp.reports()] == [
+            ["--version=2.0", "--failed="], ["--version=1.0", "--ok"]]
+        assert acp.vt.states == ["working", "idle"]
+
+
+@pytest.mark.parametrize("flags,state", [("load", "idle"), ("", "error")])
+def test_a_crash_between_turns(tmp, flags, state):
+    with Acp(tmp, (NEW, flags)) as acp:
+        ready(acp).turn("leave")
+        acp.see("Fake stopped (exit code 4).")
+        acp.see("Starting it again.")
+        acp.until(lambda: acp.vt.states[-1] == state and len(acp.received("initialize")) == 2)
+        acp.turn("hi")
+        acp.see("echo: hi")
+
+
+def test_a_flood_on_the_error_output(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).turn("stderr")
+        acp.see("still here")
+        assert "noise" not in acp.vt.text()
+
+
+def test_no_version_works(tmp):
+    with Acp(tmp, (NEW, "crash")) as acp:
+        acp.state("error")
+        acp.see("Fake is not running")
+        (acp.bin / "versions.json").write_text((acp.bin / "versions.json").read_text().replace(NEW, "2.1").replace('"crash"', '"load"'))
+        acp.turn("hello")
+        acp.see("echo: hello")
+        assert acp.vt.states == ["working", "error", "working", "idle"]
+
+
+# ---------------------------------------------------------------- sign-in
+
+
+def test_sign_in(tmp):
+    with Acp(tmp, (NEW, "sign-in load")) as acp:
+        acp.state("blocked:kind=auth")
+        acp.see("3. Try again, I am signed in")
+        acp.type("2\r")
+        acp.see("code?")
+        acp.type("41\r")
+        acp.see("The sign-in did not finish.")
+        assert acp.vt.states[-1] == "blocked:kind=auth"
+        acp.type("1\r")
+        acp.see("Open https://example.com/device and type AB-12")
+        acp.state("idle")
+        acp.turn("expired")
+        acp.see("It needs you to sign in again.")
+        assert acp.vt.states[-1] == "blocked:kind=auth"
+        acp.type("2\r")
+        acp.pump(0.3)
+        acp.type("42\r")
+        acp.state("idle")
+        acp.turn("hi")
+        assert acp.prompts() == ["expired", "hi"] and acp.received("session/load")
+        first, last = (json.loads(r[4].split("=", 1)[1]) for r in (acp.reports()[0], acp.reports()[-1]))
+        assert [m["type"] for m in first["sign_in"]] == ["agent", "terminal"] and not first["models"]
+        assert last["sign_in"] == [] and len(last["models"]) == 2
+
+
+# ---------------------------------------------------------------- screen and processes
+
+
+@pytest.mark.parametrize("rows,cols", [(12, 24), (24, 60), (50, 160)])
+def test_resize_draws_everything_again(tmp, rows, cols):
+    with Acp(tmp, rows=24, cols=80) as acp:
+        ready(acp).turn("wide")
+        acp.turn("tool")
+        acp.size(rows, cols)
+        acp.see("Ready")
+        acp.pump(0.3)
+        text = acp.vt.text()
+        flat = "".join(text.split())
+        assert flat.count("漢字" * 60) == 1 and flat.count("x" * 200) == 1
+        assert text.count("› wide") == 1 and text.count("Ready") == 1
+        assert acp.vt.text(True).endswith("\n›")
+        acp.turn("permission")
+        acp.see("3. Reject")
+        acp.type("3\r")
+        acp.state("idle")
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGKILL])
+@pytest.mark.parametrize("flags", ["", "stubborn"])
+def test_nothing_is_left_behind(tmp, sig, flags):
+    with Acp(tmp, (NEW, flags), patch={"END_S": 0.3}) as acp:
+        ready(acp).turn("child")
+        child = int(acp.vt.text().split("child ")[-1].split()[0])
+        acp.kill(sig)
+        end = time.monotonic() + 5
+        while (alive(str(tmp)) or alive(f"{child} ")) and time.monotonic() < end:
+            time.sleep(0.05)
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+        assert not alive(str(tmp))
+        assert not (tmp / "app/data/director/acp/live/t1.json").exists()
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="the system's Python is often the oldest one")
+def test_system_python(tmp):
+    with Acp(tmp, (NEW, "crash"), (OLD, ""), python="/usr/bin/python3") as acp:
+        ready(acp).turn("tool")
+        acp.turn("junk")
+        acp.see("-32601")
+
+
+# ---------------------------------------------------------------- probe
+
+
+def probe(tmp, flags, agent_id="fake", **patch):
+    with Acp(tmp, (NEW, flags), patch=patch) as acp:
+        result = subprocess.run([*acp.argv, "probe", agent_id, "--json"], cwd=acp.work, env=acp.env, capture_output=True, text=True,
+                                timeout=20)
+    return result.returncode, json.loads(result.stdout) if result.stdout else {}, result.stderr
+
+
+def test_probe(tmp):
+    code, options, _ = probe(tmp, "load")
+    assert code == 0 and options["load"] is True and options["model"] == "small" and options["sign_in"] == []
+    code, options, _ = probe(tmp, "sign-in")
+    assert code == 0 and [m["id"] for m in options["sign_in"]] == ["web", "tty"] and options["models"] == []
+    assert not alive(str(tmp))
+
+
+def test_probe_failures(tmp):
+    assert probe(tmp, "crash")[::2] == (1, "director-acp: Fake: it stopped (exit code 1: cannot find module 'x')\n")
+    assert probe(tmp, "deaf", START_S=1)[::2] == (1, "director-acp: Fake: it did not answer in time\n")
+    assert probe(tmp, "", "unknown")[::2] == (3, "director-acp: unknown: director-agents: No agent has this id.\n")
+    assert probe(tmp, "", "../x")[0] == 2
+
+
+def test_run_needs_a_terminal(tmp):
+    with Acp(tmp) as acp:
+        result = subprocess.run([*acp.argv, "run", "fake"], env=acp.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 2 and "needs a terminal" in result.stderr

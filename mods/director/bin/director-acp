@@ -1,0 +1,1906 @@
+#!/usr/bin/env python3
+"""director-acp: run any agent that speaks the Agent Client Protocol in a terminal (see CONTRACT.md, "ACP agents").
+
+director-acp run ID [--model M] [--effort E] [--mode yolo|safe]
+    One session in the current folder: a transcript, one input line at the bottom and the state for Herdr (OSC 7501).
+director-acp probe ID --json
+    Start the agent once without a prompt and print what it offers.
+
+ID is an agent added with director-agents, which gives the command to run. yolo answers permission requests with the
+agent's one-time allow choice, safe (the default) asks each time. Neither is a sandbox: the agent decides what it asks.
+Enter sends, Ctrl+J adds a line, Esc or Ctrl+C interrupts the turn, Ctrl+C twice when idle leaves.
+Exit codes: 0 done, 1 error, 2 usage, else the exit code of director-agents resolve.
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import fcntl
+import json
+import math
+import os
+import re
+import selectors
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+import tty
+import unicodedata
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+START_S = 60  # an agent's time to answer initialize, then to open the session
+FETCH_START_S = 120  # the same when npx or uvx may download the agent first
+CHOOSE_S = 20  # setting the model or the effort
+CANCEL_S = 10  # an interrupted agent that has not ended its turn by then is restarted
+LATE_S = 8  # updates outside a turn count as work until this long without any
+SETTLE_S = 0.3  # some agents send their last words just after the end of the turn
+LEAVE_S = 2  # between the two Ctrl+C that leave
+END_S = 1.5  # between asking an agent to stop and killing it
+DRAW_S = 0.04
+MESSAGE_BYTES = 16 * 1024 * 1024  # a longer message from the agent is skipped
+UNREAD_BYTES = 16 * 1024 * 1024  # an agent that leaves this much unread is stuck
+PROMPT_CHARS = 1_000_000
+LINE_CHARS = 2000  # a longer line of the transcript is broken
+KEEP_LINES = 5000  # what a resize can draw again
+KEEP_TOOLS = 500
+JUNK_LINES = 200  # output that is not the protocol, before an agent is given up at startup
+FORM_FIELDS = 40
+
+BOLD, DIM, RED, GREEN, YELLOW, CYAN = "\033[1m", "\033[2m", "\033[31m", "\033[32m", "\033[33m", "\033[36m"
+RESET = "\033[0m"
+
+
+# ---------------------------------------------------------------- text
+
+SEQUENCES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x00-\x1f\x7f-\x9f]{0,4096}(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]?")
+# Control characters, invisible ones, text direction overrides and lone surrogates.
+UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff"
+                    "\ufff9-\ufffb\ud800-\udfff\U000e0000-\U000e007f]")
+SECRET = re.compile(r"(?i)\b([\w-]*(?:token|secret|password|api[-_]?key)[\w-]*[\"']?\s*[=:]\s*|bearer\s+)\S+")
+HC = re.compile(r'\s*<hc from="([^"]*)"[^>]*>(.*)</hc>\s*', re.S)
+
+
+def clean(text: object, tab: str = "    ") -> str:
+    """Text an agent or a paste may put on the screen: no terminal sequence, no control character."""
+    text = text if isinstance(text, str) else "" if text is None else str(text)
+    if text.isascii() and text.isprintable():
+        return text
+    text = SEQUENCES.sub("", text) if "\x1b" in text else text
+    return UNSAFE.sub("", text.replace("\r\n", "\n").replace("\r", "\n")).replace("\t", tab)
+
+
+def one_line(text: object, limit: int = 400) -> str:
+    return " ".join(clean(text)[:limit * 4].split())[:limit]
+
+
+def hide(text: str) -> str:
+    return SECRET.sub(r"\1<hidden>", text)
+
+
+@lru_cache(maxsize=4096)
+def cell(char: str) -> int:
+    """Columns a character takes. Too many is harmless (a shorter row), too few would break the redraw."""
+    if char == "\ufe0f":
+        return 1  # turns the character before it into a wide emoji
+    if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def columns(text: str) -> int:
+    return len(text) if text.isascii() else sum(map(cell, text))
+
+
+def fit(text: str, width: int) -> int:
+    """How many characters fit in width columns, at least one."""
+    if text.isascii():
+        return max(1, min(len(text), width))
+    used = 0
+    for i, char in enumerate(text):
+        used += cell(char)
+        if used > width:
+            return max(1, i)
+    return len(text)
+
+
+def cut(text: str, width: int) -> str:
+    return text if columns(text) <= width else text[:fit(text, width - 1)] + "…"
+
+
+def wrap(text: str, width: int, indent: str = "", words: bool = True) -> list[str]:
+    """Rows of a line. Text added at the end only changes the last one."""
+    rows, lead = [], ""
+    while True:
+        room = max(1, width - len(lead))
+        end = fit(text, room)
+        if end >= len(text):
+            return rows + [lead + text]
+        space = text.rfind(" ", room // 2, end + 1) if words else -1
+        rows.append(lead + text[:space if space > 0 else end])
+        text = text[space + 1 if space > 0 else end:]
+        lead = indent
+
+
+def elapsed(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s}s" if s < 60 else f"{s // 60}m {s % 60:02}s" if s < 3600 else f"{s // 3600}h {s % 3600 // 60:02}m"
+
+
+def few(lines: list[str], limit: int) -> list[str]:
+    return lines if len(lines) <= limit else lines[:limit] + [f"… {len(lines) - limit} more lines"]
+
+
+# ---------------------------------------------------------------- protocol
+
+
+@dataclass
+class Step:
+    """One thing to answer: a choice, several choices or a text."""
+    key: str = ""
+    label: str = ""
+    kind: str = "choice"  # choice, many, text, integer, number
+    choices: list = field(default_factory=list)  # (label, value)
+    default: object = None
+    required: bool = True
+    secret: bool = False
+    low: object = None
+    high: object = None
+
+
+@dataclass
+class Ask:
+    """A request waiting for a person. `kind` is Herdr's word for it."""
+    kind: str
+    title: str
+    steps: list
+    request: object = None
+    allow: object = None  # the one-time allow choice of a permission
+    tool: dict = field(default_factory=dict)
+    answers: dict = field(default_factory=dict)
+    shown: int = -1  # the step already printed
+
+
+class Acp:
+    """Agent Client Protocol, version 1: bytes in, plain events out. Nothing outside this class knows the protocol.
+
+    Events: started, ready, sign_in(message), lost(message), failed(message), chosen(what, error), signed(error),
+    end(reason, message), text(text, id), thought, tool(id, fields), plan(entries), usage(used, size, cost),
+    notice(text, severity), ask(Ask), withdrawn(request), offers.
+    """
+
+    VERSION = 1
+    AUTH_REQUIRED = -32000
+    ENDS = {"end_turn": "done", "cancelled": "cancelled", "max_tokens": "limit", "max_turn_requests": "limit",
+            "refusal": "refused"}
+
+    def __init__(self, cwd: str, start_s: float):
+        self.cwd, self.start_s = cwd, start_s
+        self.out, self.buf = bytearray(), bytearray()
+        self.skipping = self.muted = False
+        self.last_id = 0
+        self.waiting: dict = {}  # our request id: (kind, deadline)
+        self.asked: list = []  # ids of the agent's requests shown to a person
+        self.sid = None
+        self.caps: dict = {}
+        self.methods: list[dict] = []  # sign-in: {id, name, type, args, env}
+        self.config: list[dict] = []
+        self.models: dict = {}  # the older `models` list
+        self.modes: list[dict] = []
+        self.version = ""
+        self.junk, self.junk_text = 0, ""
+
+    # ---- out
+
+    def send(self, **message) -> None:
+        message = {"jsonrpc": "2.0", **message}
+        try:
+            data = json.dumps(message, ensure_ascii=False).encode()
+        except UnicodeEncodeError:
+            data = json.dumps(message).encode()
+        self.out += data + b"\n"
+
+    def request(self, kind: str, method: str, params: dict, limit: float | None = None) -> None:
+        self.last_id += 1
+        self.waiting[self.last_id] = (kind, time.monotonic() + limit if limit else math.inf)
+        self.send(id=self.last_id, method=method, params=params)
+
+    def start(self) -> None:
+        self.request("initialize", "initialize", {
+            "protocolVersion": self.VERSION, "clientInfo": {"name": "director", "title": "Director", "version": "1"},
+            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False,
+                                   "auth": {"terminal": True}, "elicitation": {"form": {}, "url": {}},
+                                   "session": {"compaction": {}, "notices": {}}}}, self.start_s)
+
+    def open(self, session: str | None = None) -> None:
+        """Open a session, or the one given when the agent can bring it back."""
+        place = {"cwd": self.cwd, "mcpServers": []}
+        resume = isinstance((self.caps.get("sessionCapabilities") or {}).get("resume"), dict)
+        if session and (resume or self.caps.get("loadSession") is True):
+            self.sid = session
+            self.muted = not resume  # session/load tells the whole conversation again
+            self.request("load", "session/resume" if resume else "session/load", {"sessionId": session, **place}, self.start_s)
+        elif session:
+            self.request("reopen", "session/new", place, self.start_s)
+        else:
+            self.request("session", "session/new", place, self.start_s)
+
+    def prompt(self, text: str) -> None:
+        self.request("prompt", "session/prompt", {"sessionId": self.sid, "prompt": [{"type": "text", "text": text}]})
+
+    def cancel(self) -> None:
+        self.send(method="session/cancel", params={"sessionId": self.sid})
+
+    def sign_in(self, method: str) -> None:
+        self.request("authenticate", "authenticate", {"methodId": method})
+
+    def choose(self, what: str, value: str) -> None:
+        option = self._option(what)
+        if option:
+            self.request(what, "session/set_config_option",
+                         {"sessionId": self.sid, "configId": option["id"], "value": value}, CHOOSE_S)
+            option["wanted"] = value
+        else:
+            self.models["wanted"] = value
+            self.request(what, "session/set_model", {"sessionId": self.sid, "modelId": value}, CHOOSE_S)
+
+    def answer(self, ask: Ask, answers: dict | None, declined: bool = False) -> None:
+        """answers None: the person interrupted, or the question no longer matters."""
+        if ask.request not in self.asked:
+            return
+        self.asked.remove(ask.request)
+        if ask.kind == "permission":
+            result = {"outcome": {"outcome": "cancelled"} if answers is None else
+                      {"outcome": "selected", "optionId": answers[""]}}
+        elif declined or answers is None:
+            result = {"action": "decline" if declined else "cancel"}
+        else:
+            result = {"action": "accept", **({"content": answers} if ask.steps[0].key else {})}
+        self.send(id=ask.request, result=result)
+
+    # ---- in
+
+    def feed(self, data: bytes) -> list[tuple]:
+        events: list[tuple] = []
+        start = len(self.buf)
+        self.buf += data
+        while True:
+            end = self.buf.find(b"\n", start)
+            if end < 0:
+                break
+            line = bytes(self.buf[:end])
+            del self.buf[:end + 1]
+            start = 0
+            if self.skipping:
+                self.skipping = False
+            elif line.strip():
+                events += self.line(line)
+        if len(self.buf) > MESSAGE_BYTES:
+            self.buf.clear()
+            if not self.skipping:
+                events.append(("notice", f"Skipped a message over {MESSAGE_BYTES >> 20} MB.", "warning"))
+            self.skipping = True
+        return events
+
+    def line(self, line: bytes) -> list[tuple]:
+        try:
+            # Python before 3.11 reads an endless number in quadratic time.
+            message = json.loads(line.decode("utf-8", "replace"), parse_constant=lambda _: None,
+                                 parse_int=lambda s: int(s) if len(s) < 40 else 0)
+        except (ValueError, RecursionError):
+            message = None
+        events: list[tuple] = []
+        for item in message if isinstance(message, list) else [message]:
+            try:
+                events += self.message(item)
+            except (AttributeError, IndexError, KeyError, OverflowError, RecursionError, TypeError, ValueError):
+                # Not what version 1 allows. A request still needs an answer.
+                self.junk += 1
+                self.junk_text = one_line(line[:2000].decode("utf-8", "replace"), 200)
+                if isinstance(item, dict) and "method" in item and "id" in item:
+                    self.send(id=item["id"], error={"code": -32602, "message": "Invalid params"})
+        return events
+
+    def message(self, m: dict) -> list[tuple]:
+        method = m.get("method")
+        if method is None:
+            known = self.waiting.pop(m["id"], None) if isinstance(m["id"], int) else None
+            if not known:
+                return []
+            error = m.get("error")
+            if error is None and "result" not in m:
+                error = {"message": "it sent an empty answer"}
+            return self.reply(known[0], m.get("result"), error)
+        params = m.get("params") or {}
+        if method == "session/update":
+            if self.muted or params.get("sessionId", self.sid) != (self.sid or params.get("sessionId")):
+                return []
+            return self.update(params["update"])
+        if method == "$/cancel_request":
+            if params["requestId"] in self.asked:
+                self.asked.remove(params["requestId"])
+                self.send(id=params["requestId"], error={"code": -32800, "message": "Request cancelled"})
+                return [("withdrawn", params["requestId"])]
+            return []
+        if "id" not in m or m["id"] in self.asked:
+            return []
+        make = {"session/request_permission": self.permission, "elicitation/create": self.form}.get(method)
+        if not make:
+            self.send(id=m["id"], error={"code": -32601, "message": "Method not found"})
+            return []
+        ask = make(params)
+        ask.request = m["id"]
+        self.asked.append(m["id"])
+        return [("ask", ask)]
+
+    def expire(self) -> list[tuple]:
+        events = []
+        now = time.monotonic()
+        for key, (kind, deadline) in list(self.waiting.items()):
+            if now > deadline:
+                del self.waiting[key]
+                events += self.reply(kind, None, {"message": "it did not answer in time"})
+        return events
+
+    def reply(self, kind: str, result: object, error: object) -> list[tuple]:
+        error = error if isinstance(error, dict) or error is None else {"message": error}
+        message = None
+        if error is not None:
+            data = error.get("data")
+            detail = data if isinstance(data, str) else data.get("message") or data.get("details") if isinstance(data, dict) else ""
+            message = one_line(error.get("message") or "unknown error")
+            detail = one_line(detail or "")
+            message += f" ({detail})" if detail and detail not in message else ""
+        auth = error is not None and error.get("code") == self.AUTH_REQUIRED
+        body = result if isinstance(result, dict) else {}
+        if kind == "initialize":
+            if message:
+                return [("failed", message)]
+            version = body.get("protocolVersion")
+            if version != self.VERSION:
+                return [("failed", f"it speaks version {one_line(version, 20)} of the protocol and Director speaks version "
+                         f"{self.VERSION}" if isinstance(version, int) else "its first answer makes no sense")]
+            self.caps = body.get("agentCapabilities") if isinstance(body.get("agentCapabilities"), dict) else {}
+            self.version = one_line((body.get("agentInfo") or {}).get("version") or "", 40) if isinstance(
+                body.get("agentInfo"), dict) else ""
+            for m in body.get("authMethods") if isinstance(body.get("authMethods"), list) else []:
+                if isinstance(m, dict) and isinstance(m.get("id"), str):
+                    args, env = m.get("args"), m.get("env")
+                    self.methods.append({
+                        "id": m["id"], "name": one_line(m.get("name") or m["id"], 80), "type": one_line(m.get("type") or "agent", 20),
+                        "description": one_line(m.get("description"), 200),
+                        "args": [str(a) for a in args] if isinstance(args, list) else [],
+                        "env": {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}})
+            return [("started",)]
+        if kind in ("session", "reopen", "load"):
+            self.muted = False
+            if auth:
+                return [("sign_in", message)]
+            if kind == "load":
+                if message:
+                    self.sid = None
+                    return [("lost", message)]
+            else:
+                if message or not isinstance(body.get("sessionId"), str) or not body["sessionId"]:
+                    return [("failed", message or "it opened a session without a name")]
+                self.sid = body["sessionId"]
+            self.offers(body)
+            return ([("lost", "")] if kind == "reopen" else []) + [("ready",)]
+        if kind == "authenticate":
+            return [("signed", message)]
+        if kind == "prompt":
+            if auth:
+                return [("end", "sign_in", message)]
+            reason = body.get("stopReason")
+            return [("end", "failed", message) if message else
+                    ("end", self.ENDS.get(reason, "done") if isinstance(reason, str) else "done", "")]
+        if not message:
+            if "configOptions" in body:
+                self.offers(body)
+            else:
+                option = self._option(kind)
+                (option or self.models)["currentValue" if option else "currentModelId"] = (option or self.models)["wanted"]
+        return [("chosen", kind, message)]
+
+    def offers(self, body: dict) -> None:
+        if isinstance(body.get("configOptions"), list):
+            self.config = [o for o in body["configOptions"] if isinstance(o, dict) and isinstance(o.get("id"), str)]
+        if isinstance(body.get("models"), dict):
+            self.models = body["models"]
+        if isinstance(body.get("modes"), dict):
+            self.modes = self._list(body["modes"].get("availableModes"), "id")
+
+    @staticmethod
+    def _list(items: object, key: str) -> list[dict]:
+        """[{id, name, description}] from a list, or from a list of groups."""
+        rows = []
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("options"), list):
+                rows += Acp._list(item["options"], key)
+            elif isinstance(item, dict) and isinstance(item.get(key), str):
+                rows.append({"id": item[key], "name": one_line(item.get("name") or item[key], 100),
+                             "description": one_line(item.get("description"), 200)})
+        return rows
+
+    def _option(self, what: str) -> dict | None:
+        names = {"model": ("model",), "effort": ("thought_level", "effort", "reasoning_effort"), "mode": ("mode",)}[what]
+        options = [o for o in self.config if isinstance(o.get("options"), list)]
+        return next((o for o in options if o.get("category") in names[:1]), None) or next(
+            (o for o in options if not o.get("category") and o["id"] in names), None)
+
+    def choices(self, what: str) -> tuple[list[dict], str]:
+        """What the agent offers for the model, the effort or the mode, and the current value."""
+        option = self._option(what)
+        if option:
+            current = option.get("currentValue")
+            return self._list(option["options"], "value"), current if isinstance(current, str) else ""
+        if what == "model":
+            current = self.models.get("currentModelId")
+            return self._list(self.models.get("availableModels"), "modelId"), current if isinstance(current, str) else ""
+        return (self.modes, "") if what == "mode" else ([], "")
+
+    # ---- what happens in the session
+
+    @staticmethod
+    def block(content: object) -> str:
+        """The readable part of a content block."""
+        if not isinstance(content, dict):
+            return ""
+        kind = content.get("type")
+        if kind == "text":
+            return clean(content.get("text"))
+        resource = content.get("resource") if isinstance(content.get("resource"), dict) else content
+        name = one_line(resource.get("name") or resource.get("uri") or "", 200)
+        return f"[{one_line(kind, 40).replace('_', ' ')}{': ' + name if name else ''}]"
+
+    def update(self, u: dict) -> list[tuple]:
+        kind = u.get("sessionUpdate")
+        if kind == "agent_message_chunk":
+            text = self.block(u.get("content"))
+            return [("text", text, u.get("messageId"))] if text else []
+        if kind == "agent_thought_chunk":
+            return [("thought",)]
+        if kind in ("tool_call", "tool_call_update"):
+            return [("tool", str(u["toolCallId"]), self.tool(u))]
+        if kind in ("plan", "plan_update"):
+            plan = u if kind == "plan" else u["plan"]
+            if plan.get("type") == "markdown":
+                return [("plan", [(line, "") for line in clean(plan.get("content")).splitlines()])]
+            return [("plan", [(one_line(e.get("content")), e.get("status")) for e in plan["entries"][:200] if isinstance(e, dict)])]
+        if kind == "usage_update":
+            used, size, cost = u.get("used"), u.get("size"), u.get("cost")
+            if not all(type(n) in (int, float) and 0 <= n < 1e15 for n in (used, size)):
+                return []
+            amount = cost.get("amount") if isinstance(cost, dict) else None
+            known = type(amount) in (int, float) and 0 <= amount < 1e9
+            return [("usage", int(used), int(size),
+                     {"amount": amount, "currency": one_line(cost.get("currency") or "USD", 3)} if known else None)]
+        if kind == "config_option_update":
+            self.offers(u)
+            return [("offers",)]
+        if kind == "notice":
+            text = ". ".join(filter(None, (one_line(u.get("title")), one_line(u.get("description")))))
+            return [("notice", text, u.get("severity"))] if text else []
+        if kind == "compaction_update" and u.get("status") in ("completed", "failed"):
+            return [("notice", "The agent summed up the conversation to free some context." if u["status"] == "completed" else
+                     f"The agent could not sum up the conversation. {one_line(u.get('error'))}", "info")]
+        return []
+
+    def tool(self, u: dict) -> dict:
+        """The fields an update gives, for one line and a short diff."""
+        fields: dict = {k: one_line(u[k]) for k in ("title", "kind", "status") if isinstance(u.get(k), str)}
+        raw = u.get("rawInput")
+        if isinstance(raw, dict) and isinstance(raw.get("command"), (str, list)):
+            command = raw["command"]
+            fields["command"] = clean(command if isinstance(command, str) else " ".join(map(str, command)))
+        if isinstance(u.get("locations"), list):
+            fields["paths"] = [one_line(x["path"]) for x in u["locations"][:20] if isinstance(x, dict) and x.get("path")]
+        if isinstance(u.get("content"), list):
+            items = [c for c in u["content"][:200] if isinstance(c, dict)]
+            fields["text"] = "\n".join(filter(None, (self.block(c.get("content")) for c in items if c.get("type") == "content")))
+            fields["diffs"] = [(one_line(c.get("path")), clean(c.get("oldText")), clean(c.get("newText")))
+                               for c in items if c.get("type") == "diff"]
+        if not fields.get("text") and isinstance(u.get("rawOutput"), str):
+            fields["text"] = clean(u["rawOutput"][:20000])
+        return fields
+
+    def permission(self, params: dict) -> Ask:
+        tool = self.tool(params["toolCall"])
+        options = [o for o in params.get("options") or [] if isinstance(o, dict) and isinstance(o.get("optionId"), str)]
+        once = next((o["optionId"] for o in options if o.get("kind") == "allow_once"), None)
+        choices = [(one_line(o.get("name") or o["optionId"], 200), o["optionId"]) for o in options]
+        return Ask("permission", tool.get("title") or "", [Step(choices=choices)], allow=once,
+                   tool={**tool, "id": str(params["toolCall"].get("toolCallId"))})
+
+    def form(self, params: dict) -> Ask:
+        title = clean(params.get("message")).strip()
+        if params.get("mode") == "url":
+            url = one_line(params["url"], 2000)
+            return Ask("question", f"{title}\nOpen this page: {url}",
+                       [Step(choices=[("I opened it", True), ("Refuse", None)])])
+        schema = params["requestedSchema"]
+        properties = schema.get("properties") or {}
+        if params.get("mode") != "form" or len(properties) > FORM_FIELDS:
+            raise ValueError("unsupported form")
+        steps = []
+        for key, p in properties.items():
+            one, items = p.get("oneOf") or p.get("enum"), p.get("items") or {}
+            many = items.get("anyOf") or items.get("oneOf") or items.get("enum")
+            kind = ("choice" if one or p.get("type") == "boolean" else "many" if many else
+                    p["type"] if p.get("type") in ("integer", "number") else "text")
+            listed = [("Yes", True), ("No", False)] if p.get("type") == "boolean" else [
+                (c, c) if isinstance(c, str) else (" · ".join(filter(None, (one_line(c.get("title") or c["const"]),
+                                                                          one_line(c.get("description"))))), c["const"])
+                for c in one or many or []]
+            label = one_line(p.get("title") or key, 200)
+            steps.append(Step(
+                key, label + (f"\n{clean(p['description'])}" if p.get("description") else ""), kind,
+                [(one_line(name), value) for name, value in listed], p.get("default"), key in (schema.get("required") or []),
+                bool(re.search(r"(?i)token|secret|password|api.?key|credential", f"{key} {label}")),
+                p.get("minItems", p.get("minLength", p.get("minimum"))), p.get("maxItems", p.get("maxLength", p.get("maximum")))))
+        return Ask("question", title, steps or [Step(choices=[("Continue", True), ("Refuse", None)])])
+
+
+# ---------------------------------------------------------------- processes
+
+
+def finish(group: int, process: subprocess.Popen | None = None) -> None:
+    """End a process group: ask, then kill."""
+    for sig, limit in ((signal.SIGTERM, END_S), (signal.SIGKILL, 0.5)):
+        try:
+            os.killpg(group, sig)
+            deadline = time.monotonic() + limit
+            while time.monotonic() < deadline:
+                if process:
+                    process.poll()  # a dead leader keeps its group until someone reads its exit code
+                os.killpg(group, 0)
+                time.sleep(0.02)
+        except OSError:  # nobody left (macOS answers EPERM for a group of zombies)
+            break
+    if process:
+        try:
+            process.wait(1)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def guard(live: Path | None) -> int:
+    """A helper that outlives this process, even killed, to end the agent's group. Returns the pipe that tells it which."""
+    reader, writer = os.pipe()
+    if os.fork():
+        os.close(reader)
+        return writer
+    try:
+        os.setsid()
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, signal.SIG_IGN)
+        os.closerange(0, reader)
+        os.closerange(reader + 1, 1024)
+        told = b""
+        while True:
+            data = os.read(reader, 4096)
+            if not data:
+                break
+            told += data
+        group = int(told.split()[-1]) if told.split() else 0
+        if group:
+            finish(group)
+        if live:
+            live.unlink()
+    except (OSError, ValueError):
+        pass
+    finally:
+        os._exit(0)
+
+
+class Job:
+    """A director-agents call that does not hold the screen."""
+
+    def __init__(self, runner: Runner, args: list[str], done):
+        self.runner, self.done = runner, done
+        self.text = {"out": bytearray(), "err": bytearray()}
+        self.process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().with_name("director-agents")), *args], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.open = {"out": self.process.stdout, "err": self.process.stderr}
+        for name, pipe in list(self.open.items()):
+            os.set_blocking(pipe.fileno(), False)
+            runner.selector.register(pipe, selectors.EVENT_READ, lambda name=name: self.read(name))
+
+    def read(self, name: str) -> None:
+        try:
+            data = os.read(self.open[name].fileno(), 65536)
+        except BlockingIOError:
+            return
+        if data:
+            self.text[name] = (self.text[name] + data)[-4_000_000:]
+            return
+        pipe = self.open.pop(name)
+        self.runner.selector.unregister(pipe)
+        pipe.close()
+        if not self.open:
+            self.runner.jobs.remove(self)
+            code = self.process.wait()
+            self.done(code, self.text["out"].decode("utf-8", "replace"), clean(self.text["err"].decode("utf-8", "replace")).strip())
+
+    @property
+    def progress(self) -> str:
+        return one_line(self.text["err"].decode("utf-8", "replace").strip().rpartition("\n")[2], 200)
+
+
+class Runner:
+    """Get the agent's command, start it, open its session, and go back to the last working version when a new one fails."""
+
+    probing = False
+
+    def __init__(self, agent_id: str, live: Path | None = None):
+        self.id, self.live = agent_id, live
+        self.guard = guard(live)
+        self.selector = selectors.DefaultSelector()
+        self.jobs: list[Job] = []
+        self.name, self.spec = agent_id, None
+        self.agent: subprocess.Popen | None = None
+        self.writing = False
+        self.acp: Acp | None = None
+        self.stderr = bytearray()
+        self.session = None  # the conversation to bring back
+        self.worked = False  # this version opened a session, or asked to sign in
+        self.fell_back = False
+        self.failure = ""
+        self.code: int | None = None  # set to leave
+
+    # ---- to override
+
+    def note(self, text: str, style: str = DIM) -> None:
+        pass
+
+    def on_dead(self, reason: str) -> None:
+        raise NotImplementedError
+
+    # ---- director-agents
+
+    def call(self, args: list[str], done) -> None:
+        self.jobs.append(Job(self, args, done))
+
+    def report(self, args: list[str], done=lambda *_: None) -> None:
+        """Tell director-agents how this version did. Its answer never changes what happens here."""
+        if self.probing:
+            done()
+            return
+        self.call(["report", self.id, f"--version={self.spec['version']}", *args], done)
+
+    def launch(self) -> None:
+        self.call(["resolve", self.id, "--json"], self.resolved)
+
+    def resolved(self, code: int, out: str, err: str) -> None:
+        last = one_line(err.rpartition("\n")[2])
+        try:
+            spec = json.loads(out) if not code else {}
+            argv, env = spec["argv"], spec.get("env") or {}
+            if not argv or not all(isinstance(a, str) for a in [*argv, *env, *env.values()]):
+                raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            self.code = code or 1
+            self.on_dead(last or "director-agents gave no command for it")
+            return
+        failed = self.spec if self.fell_back else {}
+        spec = {"argv": argv, "env": env, "version": one_line(spec.get("version"), 80), "name": one_line(spec.get("name") or self.id, 60)}
+        if spec == failed:
+            self.on_dead(self.failure)
+            return
+        self.spec, self.name = spec, spec["name"]
+        if self.fell_back:
+            self.note(f"Version {failed['version']} did not start: {self.failure}. Using {spec['version']}, the last version that worked.", YELLOW)
+        elif last:
+            self.note(last.replace("director-agents: ", ""))
+        self.start()
+
+    # ---- the agent
+
+    def start(self) -> None:
+        argv = self.spec["argv"]
+        self.stderr.clear()
+        fetches = os.path.basename(argv[0]) in ("npx", "uvx")
+        self.acp = Acp(os.getcwd(), FETCH_START_S if fetches else START_S)
+        try:
+            self.agent = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          bufsize=0, env={**os.environ, **self.spec["env"]}, start_new_session=True)
+        except (OSError, ValueError) as exc:
+            self.on_failed(f"cannot start {one_line(argv[0])}: {getattr(exc, 'strerror', None) or exc}")
+            return
+        os.write(self.guard, b"%d\n" % self.agent.pid)
+        for pipe, read in ((self.agent.stdout, self.read_agent), (self.agent.stderr, self.read_stderr)):
+            os.set_blocking(pipe.fileno(), False)
+            self.selector.register(pipe, selectors.EVENT_READ, read)
+        os.set_blocking(self.agent.stdin.fileno(), False)
+        self.acp.start()
+
+    def stop_agent(self) -> None:
+        agent, self.agent, self.writing = self.agent, None, False
+        if not agent:
+            return
+        for pipe in (agent.stdin, agent.stdout, agent.stderr):
+            try:
+                self.selector.unregister(pipe)
+            except (KeyError, ValueError):
+                pass
+        finish(agent.pid, agent)
+        os.write(self.guard, b"0\n")
+        for pipe in (agent.stdin, agent.stdout, agent.stderr):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+    def read_agent(self) -> bool:
+        """Read once. False when there is nothing more for now."""
+        try:
+            data = os.read(self.agent.stdout.fileno(), 262144)
+        except BlockingIOError:
+            return False
+        except OSError:
+            data = b""
+        if not data:
+            self.gone()
+            return False
+        agent = self.agent
+        self.dispatch(self.acp.feed(data))
+        if self.agent is agent and not self.worked and self.acp.junk > JUNK_LINES:
+            self.on_failed(f"it does not speak the protocol: {self.acp.junk_text}")
+        return self.agent is agent
+
+    def read_stderr(self) -> None:
+        try:
+            data = os.read(self.agent.stderr.fileno(), 65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        if not data and self.agent.stderr in self.selector.get_map():
+            self.selector.unregister(self.agent.stderr)
+        self.stderr = (self.stderr + data)[-4096:]
+        self.on_stderr(data)
+
+    def on_stderr(self, data: bytes) -> None:
+        pass
+
+    def write_agent(self) -> None:
+        try:
+            sent = os.write(self.agent.stdin.fileno(), self.acp.out[:65536])
+            del self.acp.out[:sent]
+        except BlockingIOError:
+            pass
+        except OSError:  # it closed its input: its exit follows, or a timeout
+            self.acp.out.clear()
+
+    def dispatch(self, events: list[tuple]) -> None:
+        acp = self.acp
+        for name, *args in events:
+            if self.acp is not acp or not self.agent:  # stopped by an earlier event
+                return
+            getattr(self, "on_" + name)(*args)
+
+    def gone(self) -> None:
+        """The agent exited or closed its output."""
+        try:
+            code = self.agent.wait(0.3)
+            how = f"exit code {code}" if code >= 0 else f"killed by {signal.Signals(-code).name}"
+        except subprocess.TimeoutExpired:
+            how = "it closed its output"
+        except ValueError:
+            how = "killed by a signal"
+        self.read_stderr()
+        said = [one_line(line, 300) for line in clean(self.stderr.decode("utf-8", "replace")).splitlines() if line.strip()]
+        last = hide(said[-1] if said else "" if self.worked else self.acp.junk_text)
+        self.stop_agent()
+        self.on_gone(how + (f": {last}" if last else ""))
+
+    def on_gone(self, reason: str) -> None:
+        self.on_failed(f"it stopped ({reason})")
+
+    def on_started(self) -> None:
+        self.acp.open(self.session)
+
+    def on_failed(self, reason: str) -> None:
+        """It did not open a session. A new version gives way, once, to the last one that worked."""
+        self.stop_agent()
+        self.failure = reason
+        if self.probing or self.worked or self.fell_back:
+            self.on_dead(reason)
+            return
+        self.fell_back = True
+        self.report(["--failed=" + hide(reason)], lambda *_: self.launch())
+
+    def options(self, sign_in: bool = False) -> dict:
+        models, model = self.acp.choices("model")
+        efforts, effort = self.acp.choices("effort")
+        methods = [{k: m[k] for k in ("id", "name", "type")} for m in self.acp.methods]
+        options = {"models": models[:500], "model": model, "efforts": [{"id": e["id"], "name": e["name"]} for e in efforts[:50]],
+                   "effort": effort, "modes": self.acp.choices("mode")[0][:50],
+                   "sign_in": (methods or [{"id": "", "name": "Sign in outside Director", "type": "none"}]) if sign_in else [],
+                   "load": self.acp.caps.get("loadSession") is True, "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                   "version": self.spec["version"] or self.acp.version}
+        if len(json.dumps(options)) > 100_000:  # Linux limits one argument to 128 KB
+            options["models"] = [{**m, "description": ""} for m in models[:300]]
+        return options
+
+    def report_ok(self, sign_in: bool = False) -> None:
+        self.worked = True
+        self.report(["--ok", "--options=" + json.dumps(self.options(sign_in))])
+
+    def step(self, wait: float) -> None:
+        """One turn of the loop."""
+        if self.agent and bool(self.acp.out) != self.writing:
+            self.writing = not self.writing
+            if self.writing:
+                self.selector.register(self.agent.stdin, selectors.EVENT_WRITE, self.write_agent)
+            else:
+                self.selector.unregister(self.agent.stdin)
+        for key, _ in self.selector.select(wait):
+            if key in self.selector.get_map().values():  # not closed by the one before
+                key.data()
+        agent = self.agent
+        if agent and agent.poll() is not None:
+            for _ in range(256):  # what it said before leaving
+                if not self.read_agent():
+                    break
+            if self.agent is agent:
+                self.gone()
+        if self.agent:
+            self.dispatch(self.acp.expire())
+        if self.agent and len(self.acp.out) > UNREAD_BYTES:
+            self.stop_agent()
+            self.on_gone("it no longer reads what it is sent")
+
+    def close(self) -> None:
+        self.stop_agent()
+        for job in self.jobs:
+            if job.process.args[2] == "resolve":
+                finish(job.process.pid, job.process)
+
+
+class Probe(Runner):
+    """What the agent offers, without a prompt, a version report or a rollback."""
+
+    probing = True
+
+    def run(self) -> int:
+        self.launch()
+        while self.code is None:
+            self.step(0.2)
+        self.close()
+        return self.code
+
+    def on_dead(self, reason: str) -> None:
+        print(f"director-acp: {self.name}: {reason}", file=sys.stderr)
+        self.code = self.code or 1
+
+    def on_ready(self, sign_in: bool = False) -> None:
+        print(json.dumps(self.options(sign_in), ensure_ascii=False))
+        self.code = 0
+
+    def on_sign_in(self, _message: str) -> None:
+        self.on_ready(True)
+
+    def on_ask(self, ask: Ask) -> None:
+        self.acp.answer(ask, None)
+
+    def __getattr__(self, name: str):
+        if name.startswith("on_"):  # what happens in a session does not matter here
+            return lambda *_: None
+        raise AttributeError(name)
+
+
+# ---------------------------------------------------------------- screen
+
+
+class Screen:
+    """A transcript that scrolls away and a footer drawn again below it. No alternate screen: the history stays."""
+
+    def __init__(self):
+        self.lines: deque = deque(maxlen=KEEP_LINES)  # (prefix, text, style, prefix style, clipped)
+        self.rows: list[str] = []  # ready to print
+        self.tail: list | None = None  # the line being received
+        self.tail_rows = 0  # how many of its rows are printed
+        self.fence = False
+        self.up = 0  # rows from the top of the footer to the cursor
+        self.size()
+
+    def size(self) -> None:
+        try:
+            rows, cols = struct.unpack("HHHH", fcntl.ioctl(1, termios.TIOCGWINSZ, bytes(8)))[:2]
+        except OSError:
+            rows, cols = 0, 0
+        self.height, self.width = max(rows or 24, 6), max((cols or 80) - 1, 8)
+
+    def lay(self, line) -> list[str]:
+        prefix, text, style, mark, clipped = line
+        if clipped:
+            rows = [cut(prefix + text, self.width)]
+        else:
+            rows = wrap(prefix + text, self.width, "  " if self.width > 20 else "")
+        head = rows[0][:len(prefix)]
+        first = f"{mark}{head}{RESET}" if mark else head
+        rows[0] = first + (f"{style}{rows[0][len(head):]}{RESET}" if style else rows[0][len(head):])
+        return rows[:1] + [f"{style}{r}{RESET}" if style else r for r in rows[1:]]
+
+    def add(self, text: str, prefix: str = "", style: str = "", mark: str = "", clipped: bool = False) -> None:
+        """Whole lines. The next ones line up under the text of the first."""
+        self.close()
+        for line in text.split("\n"):
+            while True:
+                self._add((prefix, line[:LINE_CHARS], style, mark, clipped))
+                line, prefix = line[LINE_CHARS:], " " * min(columns(prefix), 4)
+                if not line or clipped:
+                    break
+
+    def gap(self) -> None:
+        self.close()
+        if self.lines and self.lines[-1][1]:
+            self.add("")
+
+    def _add(self, line: tuple) -> None:
+        self.lines.append(line)
+        self.rows += self.lay(line)
+
+    def _style(self, text: str) -> str:
+        return CYAN if self.fence or text.startswith("```") else BOLD if re.match("#{1,6} ", text) else ""
+
+    def stream(self, text: str, prefix: str, mark: str) -> None:
+        """Text that arrives in pieces."""
+        if not self.tail:
+            text = text.lstrip("\n")
+            if not text:
+                return
+            self.fence = False
+            self.tail = [prefix, "", "", mark, False]
+        first = True
+        for part in text.split("\n"):
+            if not first:
+                self._end_line()
+            first = False
+            while len(self.tail[1]) + len(part) > LINE_CHARS:
+                room = LINE_CHARS - len(self.tail[1])
+                self.tail[1] += part[:room]
+                part = part[room:]
+                self._end_line()
+            self.tail[1] += part
+        self.tail[2] = self._style(self.tail[1])
+        rows = self.lay(self.tail)
+        self.rows += rows[self.tail_rows:-1]
+        self.tail_rows = max(self.tail_rows, len(rows) - 1)
+
+    def _end_line(self) -> None:
+        text = self.tail[1]
+        self.tail[2] = self._style(text)
+        self.fence ^= text.startswith("```")
+        self.lines.append(tuple(self.tail))
+        self.rows += self.lay(self.tail)[self.tail_rows:]
+        self.tail, self.tail_rows = ["  ", "", "", "", False], 0
+
+    def close(self) -> None:
+        """End the text being received."""
+        if self.tail:
+            if self.tail[1]:
+                self._end_line()
+            self.tail, self.tail_rows = None, 0
+
+    def write(self, text: str) -> None:
+        data = text.encode("utf-8", "replace")
+        while data:
+            try:
+                data = data[os.write(1, data):]
+            except BlockingIOError:
+                time.sleep(0.01)
+
+    def draw(self, footer: list[str], row: int, col: int, again: bool = False) -> None:
+        """Print what is new, then the footer with the cursor at row, col. again: everything, after a resize."""
+        out = ["\033[?2026h\033[?25l"]
+        tail = self.lay(self.tail) if self.tail else []
+        if again:
+            self.rows = [r for line in self.lines for r in self.lay(line)] + tail[:-1]
+            self.tail_rows = max(0, len(tail) - 1)
+        footer = tail[-1:] + footer
+        if again:
+            top = max(1, self.height - len(self.rows) - len(footer) + 1)
+            out.append(f"\033[H\033[2J\033[3J\033[{top};1H")
+        else:
+            out.append((f"\033[{self.up}A" if self.up else "") + "\r\033[J")
+        out += [r + "\r\n" for r in self.rows[-KEEP_LINES * 4:]]
+        self.up = row + len(tail[-1:])
+        back = len(footer) - 1 - self.up
+        out.append("\r\n".join(footer) + (f"\033[{back}A" if back else "") + "\r" + (f"\033[{col}C" if col else ""))
+        self.rows = []
+        self.write("".join(out) + "\033[?25h\033[?2026l")
+
+
+# ---------------------------------------------------------------- the terminal
+
+KEY = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|O[ -~]|\r)")
+PARTIAL_KEY = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*|O)?\Z")
+KEYS = {b"\x1b[A": "up", b"\x1bOA": "up", b"\x1b[B": "down", b"\x1bOB": "down", b"\x1b[C": "right", b"\x1bOC": "right",
+        b"\x1b[D": "left", b"\x1bOD": "left", b"\x1b[H": "home", b"\x1bOH": "home", b"\x1b[1~": "home", b"\x01": "home",
+        b"\x1b[F": "end", b"\x1bOF": "end", b"\x1b[4~": "end", b"\x05": "end", b"\x1b[3~": "delete", b"\x04": "delete",
+        b"\r": "enter", b"\n": "newline", b"\x1b\r": "newline", b"\x1b[13;2u": "newline", b"\x7f": "backspace",
+        b"\x08": "backspace", b"\x03": "interrupt", b"\x1b": "escape", b"\x15": "clear", b"\x17": "word", b"\x0c": "redraw"}
+PASTE, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+ICONS = {"completed": ("✓", GREEN), "failed": ("✗", RED)}
+
+
+class Terminal(Runner):
+    """What a person and `hc` see: the transcript, the input line and the state."""
+
+    def __init__(self, agent_id: str, live: Path | None, model: str, effort: str, mode: str):
+        super().__init__(agent_id, live)
+        self.wanted = {"model": model, "effort": effort}
+        self.yolo = mode == "yolo"
+        self.screen = Screen()
+        self.state = ""
+        self.dirty = self.again = True
+        self.drawn = self.resized = 0.0
+        self.live_saved: dict = {}
+        self.live_at = 0.0
+        self.login: subprocess.Popen | None = None
+        self.wake: list[int] = []  # signals to handle
+        # the session
+        self.is_ready = self.dead = self.turn = self.signing = self.header = False
+        self.restarted = False  # since the last turn that ended well
+        self.fault = False  # a person must look
+        self.began = time.monotonic()  # this turn, or this start
+        self.heard = self.began
+        self.busy_until = self.settled = self.cancelled_at = 0.0
+        self.activity = ""
+        self.message_id = None
+        self.tools: OrderedDict = OrderedDict()
+        self.plan: list = []
+        self.asks: list[Ask] = []
+        self.context: dict | None = None
+        self.cost: dict | None = None
+        # the input line
+        self.keys = bytearray()
+        self.keys_at = 0.0
+        self.pasting = False
+        self.text, self.at = "", 0
+        self.draft = ""  # kept while a question is on the screen
+        self.history: list[str] = []
+        self.past = 0
+        self.queue: list[tuple] = []  # (sender, text)
+        self.hint = ""
+        self.leave_until = 0.0
+        self.pick, self.picked = -1, set()
+
+    # ---- loop
+
+    def run(self) -> int:
+        self.cooked = saved = termios.tcgetattr(0)
+        reader, writer = os.pipe()
+        os.set_blocking(writer, False)
+        os.set_blocking(reader, False)
+        self.selector.register(reader, selectors.EVENT_READ, lambda: os.read(reader, 4096))
+        signal.set_wakeup_fd(writer)
+        for sig in (signal.SIGWINCH, signal.SIGINT):
+            signal.signal(sig, lambda number, _: self.wake.append(number))
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda number, _: sys.exit(128 + number))
+        try:
+            self.raw()
+            self.tell("working")
+            self.launch()
+            while self.code is None:
+                self.tick()
+            return self.code
+        finally:
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                signal.signal(sig, signal.SIG_IGN)
+            self.quit(saved)
+
+    def quit(self, saved: list) -> None:
+        try:
+            self.close()
+        finally:
+            if self.login and self.login.poll() is None:
+                self.login.kill()
+            try:
+                if self.live and self.live.exists():
+                    self.live.unlink()
+                self.screen.close()
+                self.screen.draw([""], 0, 0)
+                self.screen.write("\033[?2004l")
+                termios.tcsetattr(0, termios.TCSANOW, saved)
+            except (OSError, termios.error):  # the terminal is gone
+                pass
+
+    def raw(self) -> None:
+        tty.setraw(0)
+        self.screen.write("\033[?2004h")
+        self.selector.register(0, selectors.EVENT_READ, self.read_keys)
+
+    def tick(self) -> None:
+        now = time.monotonic()
+        wait = 0.02 if self.keys and not self.pasting else DRAW_S if self.dirty or self.again else (
+            0.25 if self.state != "idle" or self.keys or self.leave_until > now else 2)
+        self.step(wait)
+        now = time.monotonic()
+        while self.wake:
+            if self.wake.pop() == signal.SIGWINCH:
+                self.again, self.resized = True, now
+            elif not self.login:
+                self.key("interrupt")
+        if self.keys and now - self.keys_at > (LEAVE_S if self.pasting else 0.05):  # the rest is not coming
+            keys, pasting, self.pasting = bytes(self.keys), self.pasting, False
+            self.keys.clear()
+            if pasting:
+                self.paste(keys)
+            elif keys[:1] == b"\x1b":
+                self.key("escape")
+        if self.leave_until and now > self.leave_until:
+            self.leave_until, self.dirty = 0.0, True
+        if self.login:
+            if self.login.poll() is not None:
+                self.login_ended()
+            return
+        if self.cancelled_at and now - self.cancelled_at > CANCEL_S:
+            self.cancelled_at = 0.0
+            self.end_turn("It did not stop when asked: restarting it.", YELLOW)
+            self.restart()
+        if self.queue and self.is_ready and not (self.turn or self.fault or self.asks or self.signing):
+            self.begin_turn(*self.queue.pop(0))
+        state = self.current(now)
+        if state != self.state and state[:4] == "idle":
+            self.screen.close()
+        # A clock ticks while it works. Many updates share one redraw, but a new state shows at once.
+        if state.startswith(("working", "blocked")) and now - self.drawn > 1:
+            self.dirty = True
+        if self.again and now - self.resized > 0.1 or not self.again and (
+                state != self.state or self.dirty and now - self.drawn > DRAW_S):
+            if self.again:
+                self.screen.size()
+            footer, row, col = self.footer(state, now)
+            self.screen.draw(footer, row, col, self.again and self.drawn > 0)
+            self.dirty = self.again = False
+            self.drawn = now
+        if state != self.state and not self.again:
+            self.tell(state)
+        self.save_live(now)
+
+    def current(self, now: float) -> str:
+        if self.asks or self.signing:
+            return "blocked:kind=" + (self.asks[0].kind if self.asks else "auth")
+        if self.dead:
+            return "error"
+        if not self.is_ready or self.turn or now < self.busy_until:
+            return "working"
+        return "error" if self.fault else "idle"
+
+    def tell(self, state: str) -> None:
+        self.state = state
+        self.screen.write(f"\033]7501;state={state}:app=director-acp\007")
+
+    def save_live(self, now: float) -> None:
+        """What director-dev and Settings show about this dev."""
+        if not self.live or not self.spec or now < self.live_at:
+            return
+        data = {"engine": f"acp:{self.id}", "version": self.spec["version"], "model": self.acp.choices("model")[1] if self.acp else "",
+                "context": self.context, "cost": self.cost, "session": self.session}
+        if data == self.live_saved:
+            return
+        self.live_saved, self.live_at = data, now + 1
+        try:
+            self.live.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = self.live.with_name(f".{self.live.name}.{os.getpid()}")
+            with open(os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as stream:
+                json.dump(data, stream)
+            os.replace(tmp, self.live)
+        except OSError:
+            pass  # only information
+
+    # ---- transcript
+
+    def note(self, text: str, style: str = DIM) -> None:
+        self.screen.add(text, "  ", style)
+        self.dirty = True
+
+    def begin_turn(self, sender: str, text: str) -> None:
+        self.screen.gap()
+        self.screen.add("\n".join(few(clean(text).split("\n"), 30)), f"{sender or 'You'} › ", "", BOLD + CYAN)
+        self.screen.add("")
+        self.turn, self.began, self.heard = True, time.monotonic(), time.monotonic()
+        self.activity, self.message_id, self.plan = "", None, []
+        self.acp.prompt(text)
+        self.dirty = True
+
+    def end_turn(self, text: str, style: str = DIM) -> None:
+        now = time.monotonic()
+        self.screen.close()
+        for tool in self.tools.values():
+            if not tool.get("done"):
+                self.tool_line(tool, "stopped")
+        self.tools.clear()
+        for ask in self.asks:
+            self.acp.answer(ask, None)
+        self.set_asks([])
+        self.turn, self.cancelled_at = False, 0.0
+        self.busy_until = self.settled = now + SETTLE_S
+        self.note(text, style)
+
+    def on_end(self, reason: str, message: str) -> None:
+        if not self.turn:
+            return
+        took = elapsed(time.monotonic() - self.began)
+        used = self.used()
+        if self.cancelled_at or reason == "cancelled":
+            self.end_turn("Interrupted.", YELLOW)
+        elif reason == "done":
+            self.restarted = False
+            self.end_turn(f"Done in {took}" + (f" · {used}" if used else ""))
+        else:
+            self.fault = reason != "sign_in"
+            self.end_turn({"limit": "It stopped before the end: it reached one of its limits.", "sign_in": "It needs you to sign in again.",
+                           "refused": "It refused to continue."}.get(reason, f"It stopped with an error: {hide(message)}"), RED)
+            if reason == "sign_in":
+                self.on_sign_in(message)
+
+    def used(self) -> str:
+        if not self.context or not self.context["size"]:
+            return ""
+        return f"{min(100, round(100 * self.context['used'] / self.context['size']))}% context"
+
+    def alive(self) -> None:
+        """Something happened in the session. Outside a turn it means the agent works by itself."""
+        self.heard = time.monotonic()
+        if self.is_ready and not self.turn and self.heard > self.settled:
+            self.busy_until = self.heard + LATE_S
+        self.dirty = True
+
+    def on_text(self, text: str, message_id: object) -> None:
+        self.alive()
+        self.activity = "Writing"
+        if message_id != self.message_id:
+            self.screen.close()
+            self.message_id = message_id
+        self.screen.stream(text, f"{self.name} › ", BOLD + GREEN)
+
+    def on_thought(self) -> None:
+        self.alive()
+        self.activity = "Thinking"
+
+    def on_tool(self, key: str, fields: dict) -> None:
+        self.alive()
+        self.activity = ""
+        tool = self.tools.setdefault(key, {})
+        if tool.get("done"):
+            return
+        tool.update(fields)
+        if tool.get("status") in ICONS:
+            self.tool_line(tool, tool["status"])
+            self.tools[key] = {"done": True}
+        while len(self.tools) > KEEP_TOOLS:
+            _, old = self.tools.popitem(last=False)
+            if not old.get("done"):
+                self.tool_line(old, "stopped")
+
+    @staticmethod
+    def tool_name(tool: dict) -> str:
+        paths = ", ".join(p for p in tool.get("paths") or [] if p not in tool.get("title", ""))
+        name = tool.get("title") or one_line(tool.get("command")) or tool.get("kind") or "tool"
+        return name + (f" {paths}" if paths and len(paths) < 200 else "")
+
+    def tool_line(self, tool: dict, status: str) -> None:
+        icon, color = ICONS.get(status, ("–", DIM))
+        lines = [line.strip() for line in tool.get("text", "")[:100_000].splitlines() if line.strip(" `")]
+        result = f" · {lines[0][:300]}" + (f" (+{len(lines) - 1} more)" if len(lines) > 1 else "") if lines else ""
+        if status == "stopped":
+            result = " · not finished"
+        self.screen.add(self.tool_name(tool) + result, f"  {icon} ", "", color, True)
+        if not tool.get("shown"):
+            self.diffs(tool)
+
+    def diffs(self, tool: dict) -> None:
+        """The first changed lines of each file."""
+        tool["shown"] = True
+        for path, old, new in (tool.get("diffs") or [])[:10]:
+            before, after = old.splitlines(), new.splitlines()
+            if len(before) + len(after) > 4000 or len(old) + len(new) > 400_000:
+                self.screen.add(f"{path}: {len(before)} → {len(after)} lines", "    ", DIM, "", True)
+                continue
+            changes = [line for line in list(difflib.unified_diff(before, after, n=1, lineterm=""))[2:]]
+            added = sum(line[0] == "+" for line in changes)
+            self.screen.add(f"{path} +{added} −{sum(line[0] == '-' for line in changes)}", "    ", DIM, "", True)
+            for line in few([c for c in changes if c[0] != "@"], 12):
+                self.screen.add(line, "    ", {"+": GREEN, "-": RED}.get(line[0], DIM), "", True)
+
+    def on_plan(self, entries: list) -> None:
+        self.alive()
+        new = [text for text, _ in entries] != [text for text, _ in self.plan]
+        self.plan = entries
+        if new and entries:
+            self.screen.add("Plan", "  ", BOLD)
+            for text in few([text for text, _ in entries], 20):
+                self.screen.add(text, "  - ")
+
+    def on_usage(self, used: int, size: int, cost: dict | None) -> None:
+        self.context = {"used": used, "size": size}
+        self.cost = cost or self.cost
+        self.dirty = True
+
+    def on_notice(self, text: str, severity: object) -> None:
+        self.note(hide(text), {"error": RED, "warning": YELLOW}.get(severity if isinstance(severity, str) else "", DIM))
+
+    def on_offers(self) -> None:
+        self.dirty = True
+
+    # ---- start, sign-in and stop
+
+    def launch(self) -> None:
+        if not self.fell_back:
+            self.began = time.monotonic()
+        self.dead = self.is_ready = False
+        super().launch()
+
+    def on_ready(self) -> None:
+        self.session = self.acp.sid
+        self.signing = False
+        self.set_asks([a for a in self.asks if a.kind != "auth"])
+        self.choose_next(["model", "effort"])
+
+    def choose_next(self, left: list[str]) -> None:
+        """Select the saved model, then the effort it offers. Never a reason to fail."""
+        self.choosing = left
+        while left:
+            what = left.pop(0)
+            wanted = self.wanted[what]
+            rows, current = self.acp.choices(what)
+            if not wanted or wanted == current:
+                continue
+            found = next((r["id"] for r in rows if wanted == r["id"]), None) or next(
+                (r["id"] for r in rows if wanted.lower() in (r["id"].lower(), r["name"].lower())), None)
+            if found == current:
+                continue
+            if found:
+                self.acp.choose(what, found)
+                return
+            self.fallback(what, "it no longer offers it" if rows else f"it offers no choice of {what}")
+        self.is_ready = True
+        self.report_ok()
+        if not self.header:
+            self.header = True
+            self.screen.add(" · ".join(filter(None, (f"{self.name} {self.spec['version'] or self.acp.version}".strip(), *self.chosen()))),
+                            "", BOLD)
+            self.screen.add(f"{os.getcwd()} · " + ("allows what the agent asks, once each time" if self.yolo else
+                                                     "asks you before what the agent wants approved"), "", DIM)
+        self.dirty = True
+
+    def chosen(self) -> list[str]:
+        """The names of the current model and effort."""
+        names = []
+        for what in ("model", "effort"):
+            rows, current = self.acp.choices(what) if self.acp else ([], "")
+            names.append(next((r["name"] for r in rows if r["id"] == current), one_line(current, 60)))
+        return [n for n in names if n]
+
+    def fallback(self, what: str, why: str) -> None:
+        current = self.chosen()[:1] if what == "model" else []
+        self.note(f"The {what} “{one_line(self.wanted[what], 100)}” is not used: {why}. "
+                  f"Using {current[0] if current else 'the agent’s own choice'}.", YELLOW)
+
+    def on_chosen(self, what: str, error: str | None) -> None:
+        if error:
+            self.fallback(what, error)
+        if not self.is_ready:
+            self.choose_next(self.choosing)
+
+    def on_lost(self, message: str) -> None:
+        """The conversation cannot come back."""
+        if message:
+            self.acp.open()
+        self.session = None
+        self.fault = self.restarted  # not when a message asked for the start
+        self.note("The agent could not bring the conversation back: it starts again without it"
+                  + (f" ({hide(message)})." if message else "."), YELLOW)
+
+    def on_sign_in(self, message: str) -> None:
+        self.is_ready = self.signing = False
+        if not self.worked:
+            self.report_ok(True)
+        methods = [(" · ".join(filter(None, (m["name"], m["description"]))), m) for m in self.acp.methods]
+        title = f"{self.name} needs you to sign in." + (f" {hide(message)}" if message else "")
+        if not methods:
+            title += "\nIt offers no way to do it from here: sign in with its own command in another terminal."
+        self.set_asks([Ask("auth", title, [Step(choices=[*methods, ("Try again, I am signed in", {})])])])
+
+    def sign_in(self, method: dict) -> None:
+        self.signing = True
+        if method.get("type") == "terminal":
+            self.run_login(method)
+        elif method:
+            self.note("Signing in. Follow what the agent shows, here or in the browser. Esc goes back.")
+            self.acp.sign_in(method["id"])
+        else:
+            self.acp.open(self.session)
+
+    def run_login(self, method: dict) -> None:
+        """The agent's own sign-in screen takes this terminal until it ends."""
+        self.screen.close()
+        self.screen.draw([""], 0, 0)
+        self.screen.write("\033[?2004l")
+        self.selector.unregister(0)
+        termios.tcsetattr(0, termios.TCSADRAIN, self.cooked)
+        try:
+            self.login = subprocess.Popen([*self.spec["argv"], *method["args"]],
+                                          env={**os.environ, **self.spec["env"], **method["env"]})
+        except (OSError, ValueError) as exc:
+            self.note(f"Cannot start the sign-in: {exc}", RED)
+            self.login = subprocess.Popen(["false"])
+
+    def login_ended(self) -> None:
+        code, self.login = self.login.returncode, None
+        self.cooked = termios.tcgetattr(0)
+        self.raw()
+        self.again, self.resized, self.signing = True, 0.0, False
+        if code:
+            self.note("The sign-in did not finish.", YELLOW)
+            self.on_sign_in("")
+        else:
+            self.note("Signed in.")
+            self.stop_agent()
+            self.start()
+
+    def on_signed(self, error: str | None) -> None:
+        if not self.signing:
+            return
+        if error:
+            self.on_sign_in(f"The sign-in failed: {error}")
+        else:
+            self.note("Signed in.")
+            self.acp.open(self.session)
+
+    def on_stderr(self, data: bytes) -> None:
+        if self.signing:  # an address to open or a code to type
+            for line in clean(data.decode("utf-8", "replace")).splitlines()[:20]:
+                if line.strip():
+                    self.note(hide(line)[:500], "")
+
+    def on_gone(self, reason: str) -> None:
+        self.signing = False
+        if self.turn:
+            self.end_turn(f"{self.name} stopped during the turn ({reason}).", RED)
+            self.fault = True
+        elif not self.worked:
+            self.on_failed(f"it stopped ({reason})")
+            return
+        else:
+            self.screen.close()
+            self.set_asks([])
+            self.note(f"{self.name} stopped ({reason}).", RED)
+        if self.restarted:
+            self.on_dead("it keeps stopping")
+        else:
+            self.restart()
+
+    def restart(self) -> None:
+        """Start the same version again, with its conversation when it can bring it back."""
+        self.restarted = True
+        self.is_ready, self.busy_until, self.began = False, 0.0, time.monotonic()
+        self.note("Starting it again.")
+        self.stop_agent()
+        self.start()
+
+    def on_dead(self, reason: str) -> None:
+        self.stop_agent()
+        self.set_asks([])
+        self.dead, self.is_ready, self.turn, self.signing, self.fell_back = True, False, False, False, False
+        self.code = None
+        self.note(f"{self.name} is not running: {hide(reason)}.", RED)
+        self.note("Send a message to start it again, or press Ctrl+C twice to leave.")
+
+    # ---- questions
+
+    def set_asks(self, asks: list[Ask]) -> None:
+        if bool(asks) != bool(self.asks):  # what was being typed is not an answer
+            self.draft, self.text = (self.text, "") if asks else ("", self.draft)
+            self.at = len(self.text)
+        self.asks = asks
+        self.pick, self.picked, self.hint = -1, set(), ""
+        self.dirty = True
+        self.show_ask()
+
+    def on_ask(self, ask: Ask) -> None:
+        self.alive()
+        if ask.kind == "permission":
+            tool = self.tools.get(ask.tool["id"]) or {}
+            ask.tool = {**{k: v for k, v in tool.items() if k != "done"}, **{k: v for k, v in ask.tool.items() if v}}
+            ask.title = self.tool_name(ask.tool)
+            if not ask.steps[0].choices:
+                self.note(f"Refused, it gave nothing to choose from: {ask.title}", YELLOW)
+                self.acp.answer(ask, None)
+                return
+            if self.yolo and ask.allow is not None:
+                self.note(f"Allowed once: {ask.title}")
+                self.acp.answer(ask, {"": ask.allow})
+                return
+        if self.cancelled_at:
+            self.acp.answer(ask, None)
+        elif self.asks:
+            self.asks.append(ask)
+        else:
+            self.set_asks([ask])
+
+    def on_withdrawn(self, request: object) -> None:
+        if self.asks and self.asks[0].request == request:
+            self.note("The agent no longer needs an answer.")
+        self.set_asks([a for a in self.asks if a.request != request])
+
+    def show_ask(self) -> None:
+        """Print the question once. Its choices stay in the footer."""
+        if not self.asks or self.asks[0].shown == len(self.asks[0].answers):
+            return
+        ask = self.asks[0]
+        step = ask.steps[len(ask.answers)]
+        if ask.shown < 0:
+            self.screen.gap()
+            if ask.kind == "permission":
+                self.screen.add(ask.title, f"{self.name} asks › ", "", BOLD + YELLOW)
+                command = ask.tool.get("command", "")
+                if command and command not in ask.title:
+                    self.screen.add("\n".join(few(command.split("\n"), 40)), "    ", CYAN)
+                if ask.tool.get("text"):
+                    self.screen.add("\n".join(few(ask.tool["text"].split("\n"), 40)), "    ")
+                self.diffs(ask.tool)
+                if ask.tool["id"] in self.tools:
+                    self.tools[ask.tool["id"]]["shown"] = True
+            else:
+                self.screen.add("\n".join(few(ask.title.split("\n"), 60)), f"{self.name} asks › ", "", BOLD + YELLOW)
+        if step.label:
+            count = f" ({len(ask.answers) + 1} of {len(ask.steps)})" if len(ask.steps) > 1 else ""
+            self.screen.add("\n".join(few(step.label.split("\n"), 20)) + count, "  ", BOLD)
+        ask.shown = len(ask.answers)
+
+    def rows(self, step: Step) -> list[tuple]:
+        """The choices, with a way out of a form."""
+        return step.choices + ([("Do not answer", None)] if step.key and step.kind == "choice" else [])
+
+    def submit_answer(self) -> None:
+        ask = self.asks[0]
+        step = ask.steps[len(ask.answers)]
+        rows, text = self.rows(step), self.text.strip()
+        typed = HC.fullmatch(text)
+        text = typed[2].strip() if typed else text
+        self.text, self.at, self.hint, self.dirty = "", 0, "", True
+        names = [name for name, _ in rows]
+        if step.kind in ("choice", "many"):
+            words = re.split(r"[\s,]+", text) if step.kind == "many" and text else [text]
+            chosen = {int(w.rstrip(".)")) - 1 for w in words if re.fullmatch(r"\d{1,4}[.)]?", w)}
+            if text and len(chosen) != len(set(words)) or not chosen <= set(range(len(rows))):
+                chosen = {i for i, n in enumerate(names) if n.lower() == text.lower()}
+                if not chosen:
+                    self.hint = f"“{one_line(text, 60)}” is not one of the choices."
+                    return
+            if not text:
+                chosen = self.picked or ({self.pick} if self.pick >= 0 else set())
+            values = [rows[i][1] for i in sorted(chosen)]
+            shown = ", ".join(names[i] for i in sorted(chosen))
+        else:
+            values, shown = [text] if text else [], text
+            if text and step.kind != "text":
+                try:
+                    values = [int(text) if step.kind == "integer" else float(text)]
+                    if len(text) > 40 or not math.isfinite(values[0]):
+                        raise ValueError
+                except ValueError:
+                    self.hint = "Type a number."
+                    return
+        size = len(values) if step.kind == "many" else len(text) if step.kind == "text" else values[0] if values else 0
+        limits = [n if type(n) in (int, float) else None for n in (step.low, step.high)]
+        if values and step.kind != "choice" and (limits[0] is not None and size < limits[0] or limits[1] is not None and size > limits[1]):
+            unit = {"many": " choices", "text": " characters"}.get(step.kind, "")
+            self.hint = "Expected " + " and ".join(f"{word} {n}{unit}" for word, n in zip(("at least", "at most"), limits) if n is not None) + "."
+            return
+        if not values and step.default is not None and step.key:
+            values = step.default if step.kind == "many" and isinstance(step.default, list) else [step.default]
+            shown = "the default"
+        elif not values and (step.required or not step.key):
+            self.hint = "Choose with a number, or ↑ ↓, then Enter." if rows else "This one needs an answer. Esc interrupts."
+            return
+        self.pick, self.picked = -1, set()
+        self.screen.add(("•••" if step.secret else one_line(shown)) or "no answer", "  → ", "", GREEN)
+        declined = values == [None]
+        ask.answers[step.key] = (values if step.kind == "many" else values[0]) if values and not declined else None
+        if len(ask.answers) < len(ask.steps) and not declined:
+            self.show_ask()
+            return
+        self.set_asks(self.asks[1:])
+        self.heard = time.monotonic()
+        if ask.kind == "auth":
+            self.sign_in(ask.answers[""])
+        else:
+            self.acp.answer(ask, {k: v for k, v in ask.answers.items() if v is not None}, declined)
+
+    # ---- keys
+
+    def read_keys(self) -> None:
+        try:
+            data = os.read(0, 65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        if not data:  # the terminal is closed
+            self.code = 0
+            return
+        self.keys_at, self.dirty = time.monotonic(), True
+        searched = max(0, len(self.keys) - len(PASTE_END))
+        self.keys += data
+        while self.keys and self.code is None and not self.login:
+            if self.pasting:
+                end = self.keys.find(PASTE_END, searched)
+                if end < 0:
+                    return
+                self.pasting, searched = False, 0
+                text = bytes(self.keys[:end])
+                del self.keys[:end + len(PASTE_END)]
+                self.paste(text)
+            elif self.keys.startswith(PASTE):
+                self.pasting, searched = True, 0
+                del self.keys[:len(PASTE)]
+            elif self.keys[0] < 32 or self.keys[0] == 127:
+                if PARTIAL_KEY.match(self.keys):
+                    return  # wait for the rest, or take it as Esc
+                found = KEY.match(self.keys)
+                code = found[0] if found else bytes(self.keys[:1])
+                del self.keys[:len(code)]
+                self.key(KEYS.get(code, ""))
+            else:
+                end = next((i for i, b in enumerate(self.keys) if b < 32 or b == 127), len(self.keys))
+                try:
+                    text = self.keys[:end].decode()
+                except UnicodeDecodeError as exc:
+                    if exc.reason == "unexpected end of data" and end == len(self.keys):
+                        end = exc.start  # half a character
+                        if not end:
+                            return
+                    text = self.keys[:end].decode("utf-8", "replace")
+                del self.keys[:end]
+                self.insert(clean(text))
+
+    def paste(self, data: bytes) -> None:
+        self.insert(clean(data.decode("utf-8", "replace"), "\t"))
+
+    def insert(self, text: str) -> None:
+        if len(self.text) + len(text) > PROMPT_CHARS:
+            self.hint = f"Not added: a message takes at most {PROMPT_CHARS:,} characters."
+            return
+        step = self.asks[0].steps[len(self.asks[0].answers)] if self.asks else None
+        if text == " " and step and step.kind == "many" and self.pick >= 0 and not self.text:
+            self.picked ^= {self.pick}
+            return
+        self.text = self.text[:self.at] + text + self.text[self.at:]
+        self.at += len(text)
+        self.hint = ""
+
+    def key(self, name: str) -> None:
+        self.dirty = True
+        if name != "interrupt":
+            self.leave_until = 0.0
+        if name == "enter":
+            self.submit_answer() if self.asks else self.submit()
+        elif name in ("interrupt", "escape"):
+            self.interrupt(name)
+        elif name in ("up", "down"):
+            self.move(-1 if name == "up" else 1)
+        elif name == "newline":
+            self.insert("\n")
+        elif name in ("left", "right"):
+            self.at = min(len(self.text), max(0, self.at + (1 if name == "right" else -1)))
+        elif name in ("home", "end"):
+            self.at = 0 if name == "home" else len(self.text)
+        elif name in ("backspace", "word", "clear"):
+            kept = self.text[:max(0, self.at - 1)] if name == "backspace" else "" if name == "clear" else re.sub(
+                r"\S*\s*\Z", "", self.text[:self.at])
+            self.text, self.at = kept + self.text[self.at:], len(kept)
+        elif name == "delete":
+            self.text = self.text[:self.at] + self.text[self.at + 1:]
+        elif name == "redraw":
+            self.again, self.resized = True, 0.0
+
+    def move(self, by: int) -> None:
+        if self.asks:
+            ask = self.asks[0]
+            count = len(self.rows(ask.steps[len(ask.answers)]))
+            if count:
+                self.pick = (self.pick + by) % count if self.pick >= 0 else (0 if by > 0 else count - 1)
+        elif self.history:
+            self.past = min(len(self.history), max(0, self.past + by))
+            self.text = self.history[self.past] if self.past < len(self.history) else ""
+            self.at = len(self.text)
+
+    def submit(self) -> None:
+        text, sender = self.text, ""
+        wrapped = HC.fullmatch(text)
+        if wrapped:
+            sender, text = one_line(wrapped[1], 40), wrapped[2]
+        self.text, self.at, self.hint = "", 0, ""
+        if not text.strip():
+            if self.queue:
+                self.fault = False
+            return
+        if not wrapped:
+            self.history = [*self.history[-99:], text]
+        self.past = len(self.history)
+        self.queue.append((sender, text))
+        self.fault = False
+        if self.dead:
+            if self.spec and self.worked:
+                self.dead = False
+                self.restart()
+            else:
+                self.launch()
+            self.restarted = False
+
+    def interrupt(self, name: str) -> None:
+        now = time.monotonic()
+        if self.signing:
+            self.on_sign_in("")
+        elif self.turn or self.is_ready and (self.asks or self.settled < now < self.busy_until):
+            if self.cancelled_at:
+                return
+            for ask in self.asks:
+                self.acp.answer(ask, None)
+            self.set_asks([])
+            self.acp.cancel()
+            if self.turn:
+                self.cancelled_at = now
+            else:
+                self.busy_until = 0.0
+                self.note("Interrupted.", YELLOW)
+        elif self.text:
+            self.text, self.at, self.hint = "", 0, ""
+        elif name == "interrupt":
+            if now < self.leave_until:
+                self.code = 0
+            self.leave_until = now + LEAVE_S
+
+    # ---- footer
+
+    def footer(self, state: str, now: float) -> tuple[list[str], int, int]:
+        width, budget = self.screen.width, self.screen.height - 2
+        prompt, shown, at = self.input_text()
+        entry = wrap(prompt + shown + " ", width, "  ", words=False)
+        # The start of a long text stays visible: director-dev looks for it there.
+        before = wrap(prompt + shown[:at] + "\0", width, "  ", words=False)
+        row, col = len(before) - 1, columns(before[-1]) - 1
+        most = max(3, min(8, budget - 3))
+        if len(entry) > most:
+            first = max(2, min(row - (most - 4), len(entry) - (most - 3)))
+            row = row if row < 2 else row - first + 3 if row >= first else 2
+            entry = entry[:2] + [f"{DIM}  …{RESET}"] + entry[first:first + most - 3]
+        status = [f"{style}{cut(text, width)}{RESET}" for text, style in self.status(state, now)]
+        room = budget - len(entry) - len(status)
+        above: list[str] = []
+        if self.asks:
+            above = self.choice_rows(max(1, room - 1))
+        else:
+            running = [t for t in self.tools.values() if not t.get("done")]
+            above = [f"{DIM}{cut('  … ' + self.tool_name(t), width)}{RESET}" for t in running[-3:]]
+            if self.queue:
+                more = f" (and {len(self.queue) - 1} more)" if len(self.queue) > 1 else ""
+                above.append(f"{DIM}{cut(f'  Next{more}: ' + one_line(self.queue[0][1]), width)}{RESET}")
+            above = above[-max(0, room - 1):] if room > 1 else []
+        rows = ([""] if room > len(above) else []) + above + status
+        return rows + entry, len(rows) + row, col
+
+    def input_text(self) -> tuple[str, str, int]:
+        """What the input line shows, and where its cursor is."""
+        text, at = self.text, self.at
+        if self.asks and self.asks[0].steps[len(self.asks[0].answers)].secret:
+            text = "•" * len(text)
+        if len(text) > 4000:
+            lines = text.count("\n") + 1
+            text = f"{text[:200]} … [Pasted text: {len(text):,} characters, {lines} lines] … {text[-100:]}"
+            at = len(text)
+        head = clean(text[:at]).replace("\n", "⏎ ")
+        return "› ", head + clean(text[at:]).replace("\n", "⏎ "), len(head)
+
+    def choice_rows(self, room: int) -> list[str]:
+        ask = self.asks[0]
+        step = ask.steps[len(ask.answers)]
+        blocks = []
+        for i, (name, value) in enumerate(self.rows(step)):
+            box = ("[x] " if i in self.picked else "[ ] ") if step.kind == "many" else ""
+            default = " (default)" if step.default is not None and value == step.default else ""
+            text = f"{'❯' if i == self.pick else ' '} {i + 1}. {box}{name}{default}"
+            blocks.append([(f"{BOLD}{r}{RESET}" if i == self.pick else r) for r in wrap(text, self.screen.width, "     ")][:max(1, room - 1)])
+        first = 0
+        while first < self.pick and sum(map(len, blocks[first:self.pick + 1])) > room - 1:
+            first += 1
+        rows: list[str] = []
+        for i, block in enumerate(blocks[first:], first):
+            last = i == len(blocks) - 1 and not first
+            if len(rows) + len(block) > room - (not last):
+                break
+            rows += block
+        else:
+            i = len(blocks)
+        hidden = len(blocks) - (i - first)
+        return rows + ([f"{DIM}  … {hidden} more, ↑ ↓ to see them{RESET}"] if hidden and blocks else [])
+
+    def status(self, state: str, now: float) -> list[tuple[str, str]]:
+        """One line on what happens and what can be done, with a hint above it when there is one."""
+        rows = [(self.hint, YELLOW)] if self.hint else []
+        facts = [*self.chosen(), self.used()]
+        if self.cost and self.cost["amount"]:
+            facts.append(f"{self.cost['amount']:.2f} {self.cost['currency']}")
+        facts = [f for f in facts if f]
+        clock = elapsed(now - self.began)
+        if now < self.leave_until:
+            return rows + [("Press Ctrl+C again to leave.", YELLOW)]
+        if state.startswith("blocked"):
+            if self.signing:
+                return rows + [("Waiting for the sign-in. Esc goes back.", YELLOW)]
+            step = self.asks[0].steps[len(self.asks[0].answers)]
+            how = {"choice": "a number, or ↑ ↓, then Enter", "many": "numbers like 1,3, or ↑ ↓ and Space, then Enter"}.get(
+                step.kind, "type it, then Enter")
+            skip = "" if step.required or not step.key else ", Enter alone skips it"
+            more = f" · {len(self.asks) - 1} more waiting" if len(self.asks) > 1 else ""
+            return rows + [(f"Waiting for your answer: {how}{skip}{more}", YELLOW)]
+        if state == "error":
+            what = "Not running" if self.dead else "Needs a look"
+            waiting = " · Enter sends the waiting message" if self.queue and not self.dead else ""
+            return rows + [(f"{what}{waiting}", RED)]
+        if state == "idle":
+            return rows + [(" · ".join(["Ready", *facts]), DIM)]
+        if self.jobs and not self.agent:
+            progress = next((j.progress for j in self.jobs if j.progress), "")
+            return rows + [(f"Preparing {self.name} {clock}" + (f" · {progress}" if progress else ""), DIM)]
+        if not self.is_ready:
+            return rows + [(f"Starting {self.name} {clock}", DIM)]
+        if self.cancelled_at:
+            return rows + [("Interrupting…", YELLOW)]
+        steps = [s for _, s in self.plan if s]
+        parts = [f"{self.activity or 'Working'} {clock}" if self.turn else "Working by itself"]
+        if now - self.heard > 60:
+            parts.append(f"no news for {elapsed(now - self.heard)}")
+        if steps:
+            parts.append(f"step {min(len(steps), steps.count('completed') + 1)} of {len(steps)}")
+        return rows + [(" · ".join([*parts, "Esc interrupts", *facts]), DIM)]
+
+
+# ---------------------------------------------------------------- commands
+
+
+def live_file() -> Path | None:
+    terminal = os.environ.get("HC_TERMINAL_ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,100}", terminal):
+        return None
+    home = os.environ.get("HERDR_APP_HOME") or str(Path.home() / ".config/herdr-app")
+    return Path(home) / "data/director/acp/live" / f"{terminal}.json"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="director-acp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="one session in this terminal")
+    probe = commands.add_parser("probe", help="print what the agent offers, without a prompt")
+    for command in (run, probe):
+        command.add_argument("id")
+    run.add_argument("--model", default="", help="one of the agent's models, else its own choice")
+    run.add_argument("--effort", default="", help="one of the efforts it offers for that model")
+    run.add_argument("--mode", choices=("yolo", "safe"), default="safe")
+    probe.add_argument("--json", action="store_true", help="the only format")
+    args = parser.parse_args()
+    if not ID.fullmatch(args.id):
+        parser.error("ID is the id of an added agent (director-agents list)")
+    if args.command == "probe":
+        return Probe(args.id).run()
+    if not (os.isatty(0) and os.isatty(1)):
+        parser.error("run needs a terminal")
+    return Terminal(args.id, live_file(), args.model, args.effort, args.mode).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
