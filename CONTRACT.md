@@ -430,8 +430,8 @@ rollback after a successful replacement or rollback.
 **Interrupted runs.** Before planning, every action undoes each `.publish-…` attempt the manifest does not
 name, newest first. A path is restored only if it holds exactly what the attempt recorded and the manifest
 does not already describe it. Edited, foreign and since removed paths stay as they are and follow the usual
-ownership rules. Then delete the attempt and its `.stage-…` folders, only if everything in them is a
-recorded copy. The checkout and Git hook baseline remain at the pulled revision.
+ownership rules. So do the `bin/` paths of an attempt older than a manifest with `options.bin: false`.
+Then delete the attempt and its `.stage-…` folders, only if everything in them is a recorded copy. The checkout and Git hook baseline remain at the pulled revision.
 
 **README check**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` for the clone and all its
 worktrees. It skips installation when `core.hooksPath` is set. An existing hook moves to

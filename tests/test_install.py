@@ -1535,3 +1535,31 @@ def test_stopped_install_keeps_a_menu_edited_meanwhile(clone):
     result = c.install(check=False)
     assert result.returncode and "programs.json: it changed during the install" in result.stderr
     assert (c.app / "programs.json").read_text() == "{}" and not (c.app / "keys.json").exists()
+
+
+def test_old_attempt_never_takes_a_command_after_no_bin(clone):
+    c = clone
+    c.install()
+    change_every_tool(c)
+    interrupt(c, "SIGKILL", BEFORE_MANIFEST.values[0])
+    attempt = next(p for p in c.data.glob(".publish-*"))
+    saved = c.home / "saved"
+    shutil.copytree(attempt, saved, symlinks=True)
+    c.install("--no-bin")
+    assert not list(c.tools.glob("director-*"))
+    shutil.copytree(saved, attempt, symlinks=True)  # an earlier installer kept it after a failure
+    mine = c.tools / "director-dev"
+    shutil.copy2(c.repo / "mods/director/bin/director-dev", mine)
+    content = mine.read_bytes()
+    c.install("--no-bin")
+    assert mine.read_bytes() == content and not leftovers(c)
+
+
+@pytest.mark.parametrize("flags", [[], ["--no-bin"]])
+def test_killed_return_of_the_commands_is_finished_or_undone(clone, flags):
+    c = clone
+    c.install("--no-bin")
+    interrupt(c, "SIGKILL", 6)
+    assert list(c.tools.glob("director-*"))
+    assert "skipped" not in c.install(*flags).stderr
+    assert bool(list(c.tools.glob("director-*"))) is not bool(flags) and not leftovers(c)

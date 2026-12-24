@@ -410,10 +410,17 @@ def finish_interrupted():
         elif folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
     restored = 0
+    options = (old or {}).get("options")
+    no_tools = isinstance(options, dict) and options.get("bin") is False
     for _, folder, attempt in sorted(attempts, key=lambda item: item[0], reverse=True):
+        # Has an install without the commands succeeded since? Then those in the shell folder are the user's.
+        started = attempt.get("release") or {}
+        skip_tools = no_tools and any(started.get(key) != old.get(key) for key in ("installed_at", "options"))
         steps = list(enumerate(attempt["changes"])) + [(f"link{i}", link) for i, link in enumerate(attempt["links"])]
         for i, change in reversed(steps):
             path, before = change["path"], change["before"]
+            if skip_tools and change.get("label", "").startswith("bin/"):
+                continue
             rec = owned.get(path, {}).get("fp")
             try:
                 now = fingerprint(Path(path))
