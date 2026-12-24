@@ -174,7 +174,7 @@ function host() {
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, ticketCommand }", { TextareaState: imports.InputState });
+  const tickets = load("tickets", "{ TicketsPart, ticketCommand, readBoard }", { TextareaState: imports.InputState });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
   const FilesPart = load("files", "FilesPart", { ...tickets, ...git });
@@ -5662,6 +5662,31 @@ test("a late lookup keeps the last known values instead of blanking the header, 
   const { late, ...unknown } = empty;
   await next(unknown);
   assert.deepEqual(status(), unknown);
+});
+
+test("the Dev Team cards start the ticket command only when a ticket changed", async () => {
+  const h = host(), path = "/project/.director/tickets.json";
+  const ticket = { id: "T-1", title: "First", status: "doing", assignee: "dev", dev: "one", created_at: "2026-01-01T00:00:00Z", paused_at: "2026-01-01T00:00:00Z" };
+  h.files[path] = JSON.stringify({ tickets: [ticket] });
+  let boards = 0;
+  h.exec = (_, args) => {
+    if (args[1] !== "board") return;
+    boards++;
+    return { code: 0, stdout: JSON.stringify({ root: "/project", path, tickets: JSON.parse(h.files[path]).tickets }) };
+  };
+  await h.main();
+  const feed = h.init({ ...space, part: "head", slot: "feed" });
+  await h.drain();
+  const titles = () => feed.reviewState().cards.tasks.map(t => t.title).join();
+  const poll = async (n) => { for (let i = 0; i < n; i++) { h.now += 2000; feed.pollDevCards(h.cx); await h.drain(); } };
+  await poll(3);
+  assert.equal(titles(), "First");
+  boards = 0;
+  await poll(30);
+  assert.ok(boards <= 3, `${boards} commands in an idle minute`);
+  h.files[path] = JSON.stringify({ tickets: [{ ...ticket, title: "Renamed" }] });
+  await poll(1);
+  assert.equal(titles(), "Renamed", "a change shows at the next check");
 });
 
 test("an update that installed nothing is not announced as done", async () => {

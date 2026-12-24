@@ -88,7 +88,7 @@ function host() {
       return { code: 1, stderr: "unreadable" };
     },
   };
-  const tickets = load("tickets", "({ TicketsPart, ticketCommand })", imports);
+  const tickets = load("tickets", "({ TicketsPart, ticketCommand, readBoard })", imports);
   const FilesPart = load("files", "FilesPart", { ...imports, ...tickets, ...git });
   const { Director, live, devCounts, ticketMessage } = load("main", "({ Director, live, devCounts, ticketMessage })",
     { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees, FilesPart });

@@ -46,7 +46,7 @@ import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
-import { TicketsPart, ticketCommand } from "./tickets.js";
+import { TicketsPart, readBoard, ticketCommand } from "./tickets.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 import { EditorPart } from "./editor.js";
 
@@ -2450,7 +2450,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (!files) {
           // Share the Devs poll with the bar when Files is closed. Even --done 0 includes pending closures.
           const done = live.get(this.spaceId)?.brief ? "10" : "0";
-          const { tickets, root } = JSON.parse(await ticketCommand(["board", "--root", folder, "--done", done]));
+          const { tickets, root } = JSON.parse(await readBoard(folder, { done }));
           const open = tickets.filter(t => t.status !== "done" && t.status !== "canceled");
           const worktrees = open.some(t => t.status === "review" && t.dev && t.kind !== "investigation")
             ? await projectWorktrees(folder).catch(() => []) : [];
