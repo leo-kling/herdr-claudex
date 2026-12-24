@@ -729,7 +729,8 @@ same guards and prints the exact comment and actions without making changes.
 
 After posting, add `🤖 Director (AI)` (create with color `8250df` if missing). For `question`,
 also apply the existing `question` label if available. Missing label rights produce a warning.
-Report a failed close separately so the comment is never reposted. Exit 0 on success,
+Report a failed close separately so the comment is never reposted. Repeating the command with the same stage
+and `--close` on an open issue without fresh activity only closes it. Exit 0 on success,
 1 on error (including invalid input or missing GitHub access), 4 on guard refusal with no post.
 
 ## Auto issue

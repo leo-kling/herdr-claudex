@@ -396,8 +396,25 @@ def test_failed_close_does_not_repost(app):
     app.set(issue(), fail=f"repos/{REPO}/issues/1")
     error = app.reply("answer", "--close", "completed", code=1).stderr
     assert "Comment posted" in error and "closing failed" in error
-    app.reply("answer", "--close", "completed", code=4)
+    # The same command again only retries the close.
+    assert "already posted" in app.reply("answer", "--close", "completed", code=1).stderr
+    app.reply("answer", code=4)
     assert sum(path.endswith("/comments") for path, _ in app.writes()) == 1
+
+
+def test_close_after_a_posted_reply_never_posts_again(app):
+    app.set(issue(1, comment("viewer", stage="answer")), label=True)
+    app.reply("fixed", "--close", "completed", code=4)  # a later stage still needs its own commit and comment
+    preview = app.reply("answer", "--close", "completed", "--dry-run")
+    assert "only close" in preview.stderr and not preview.stdout and not app.writes()
+    assert "Closed" in app.reply("answer", "--close", "not-planned").stdout
+    assert app.writes() == [(f"repos/{REPO}/issues/1", dict(state="closed", state_reason="not_planned"))]
+    # New activity needs a new answer first, and a closed issue has nothing left to do.
+    app.set(issue(1, comment("viewer", stage="answer"), comment(days=1)), label=True)
+    app.reply("answer", "--close", "completed", "--dry-run")
+    app.set({**issue(1, comment("viewer", stage="answer")), "state": "CLOSED"}, label=True)
+    app.reply("answer", "--close", "completed", code=4)
+    assert len(app.writes()) == 1
 
 
 def test_failed_post_stops_before_labels_and_close(app):

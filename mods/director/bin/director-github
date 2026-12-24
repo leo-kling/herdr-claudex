@@ -364,9 +364,25 @@ def build_reply(args, repo, item, data):
             f"from @{item.login}'s account.\n\n{body}\n\n<!-- director:issue-reply stage={args.stage} -->")
 
 
+def close(args, issue, failure):
+    try:
+        api(issue, "--method", "PATCH", payload=dict(state="closed", state_reason=args.close.replace("-", "_")))
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"{failure} {exc}")
+
+
 def reply(args, repo, item, data):
-    comment = build_reply(args, repo, item, data)
     issue = f'repos/{repo}/issues/{item.issue["number"]}'
+    # The comment of this stage is there, but its close failed or GitHub's answer was lost: finish, never repost.
+    if (args.close and not args.force and item.marker and not item.fresh and item.marker["stage"] == args.stage
+            and args.stage in ("answer", "fixed") and item.issue["state"] == "OPEN"):
+        if args.dry_run:
+            print(f"Already replied ({args.stage}). Would only close as {args.close}.", file=sys.stderr)
+            return
+        close(args, issue, "Closing failed again. The comment is already posted.")
+        print(f"Already replied ({args.stage}). Closed " + clean(item.issue["url"]))
+        return
+    comment = build_reply(args, repo, item, data)
     labels = [LABEL]
     if args.stage == "question" and data["question"]:
         labels.append(data["question"]["name"])
@@ -393,10 +409,7 @@ def reply(args, repo, item, data):
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             print(f"Warning: could not add labels: {clean(str(exc))}", file=sys.stderr)
     if args.close:
-        try:
-            api(issue, "--method", "PATCH", payload=dict(state="closed", state_reason=args.close.replace("-", "_")))
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
-            raise ValueError(f"Comment posted, but closing failed. Do not repost. {exc}")
+        close(args, issue, "Comment posted, but closing failed. Do not repost. Run the same command to retry closing.")
 
 
 class Parser(argparse.ArgumentParser):
