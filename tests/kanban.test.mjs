@@ -433,7 +433,7 @@ test("Board List keeps the same groups, counts and filters and restores the mode
   assert.equal(h.elements.get("director-tickets-board-list").maxWidth, undefined);
   assert.deepEqual(h.rows(), cards);
   assert.deepEqual(h.cards(), []);
-  assert.deepEqual([...h.elements.keys()].filter(k => k.startsWith("director-tickets-section-")),
+  assert.deepEqual([...h.elements.keys()].filter(k => k.startsWith("director-tickets-section-") && !k.endsWith("-key")),
     ["backlog", "todo", "doing", "blocked", "review"].map(s => "director-tickets-section-" + s));
   assert.equal(h.labels[h.labels.indexOf("To do") + 1], "4");
   assert.ok(h.labels.includes("Filters · 0"));
@@ -2421,9 +2421,10 @@ test("a new ticket hidden by the filters says so, a visible one does not", async
 test("every control in List, Filters and the editor can be reached and pressed from the keyboard", async () => {
   const reachable = (h, scope) => {
     const missing = [...h.clicks.keys()].filter(id => {
-      const node = h.elements.get(id);
+      // Rows and headings keep their handle on a child, see pressable.
+      const key = h.elements.has(id + "-key") ? id + "-key" : id, node = h.elements.get(key);
       // The status Popup handles its own keys.
-      return !(node.focus && node.tab && h.keys.has(id)) && id !== "director-tickets-status-trigger";
+      return !(node.focus && node.tab && h.keys.has(key)) && id !== "director-tickets-status-trigger";
     });
     assert.deepEqual(missing, [], scope);
   };
@@ -2448,6 +2449,24 @@ test("every control in List, Filters and the editor can be reached and pressed f
   reachable(panel, "Inspector editor");
 });
 
+test("a click on a List row or a section heading never takes the keyboard", async () => {
+  const h = host();
+  h.items = [ticket(1, "backlog"), ticket(2, "todo")];
+  await h.open("board");
+  await h.click("view-list");
+  for (const [id, name] of [["section-todo", "To do, open"], ["T-2-edit", "Edit T-2 · Task 2"]]) {
+    const node = h.elements.get("director-tickets-" + id), key = h.elements.get(`director-tickets-${id}-key`);
+    assert.ok(!node.focus && !node.tab && !h.keys.has("director-tickets-" + id), id);
+    assert.ok(node.children.includes(key) && key.focus && key.tab, id);
+    assert.equal(key.width, 0);
+    assert.equal(key.accessibility_label, name);
+  }
+  // The Inspector gives its rows no focus handle: no tab stop that would do nothing.
+  await h.open("panel");
+  assert.ok(h.clicks.has("director-tickets-T-2-edit"));
+  assert.ok(!h.elements.has("director-tickets-T-2-edit-key") && !h.elements.get("director-tickets-T-2-edit").tab);
+});
+
 test("Enter and Space act like a click on a List row, its shortcut, a section and an editor choice", async () => {
   for (const keystroke of ["enter", "space"]) {
     const h = host();
@@ -2458,7 +2477,8 @@ test("Enter and Space act like a click on a List row, its shortcut, a section an
       let stopped = false;
       const stop = h.cx.stop_propagation;
       h.cx.stop_propagation = () => { stopped = true; };
-      h.keys.get("director-tickets-" + id)({ keystroke, ...event }, h.cx);
+      const key = "director-tickets-" + id;
+      (h.keys.get(key + "-key") ?? h.keys.get(key))({ keystroke, ...event }, h.cx);
       h.cx.stop_propagation = stop;
       await h.render();
       return stopped;

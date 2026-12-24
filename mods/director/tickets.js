@@ -12,7 +12,7 @@ import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHan
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, type, validDevSlug } from "./director.js";
-import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
+import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
 import { openEditor } from "./editor.js";
 
 const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
@@ -549,18 +549,6 @@ function activeConflicts(form) {
 function overwriteKey(form) {
   const keys = activeConflicts(form);
   return keys.length ? JSON.stringify(keys.map(key => [key, draftValue(form, key)])) : null;
-}
-
-// Whole rows and headings press like the shared buttons. Without a focus handle they stay pointer only.
-function pressable(t, view, id, el, click) {
-  el.cursor_pointer().on_click(click);
-  const handle = view.directorFocus?.get(id);
-  if (!handle) return el;
-  return focusRing(t, el.track_focus(handle)).role("button").on_key_down((e, cx) => {
-    if (e.keystroke !== "enter" && e.keystroke !== "space") return;
-    cx.stop_propagation();
-    if (!e.is_held) click(e, cx);
-  });
 }
 
 // Same look as FilesPart.seg, with the keyboard support of the shared buttons. view owns the focus handles.
@@ -1727,12 +1715,17 @@ export class TicketsPart {
     const info = [estimate && `est ${estimate}`, spent && `Time in doing ${spent} (excluding pauses)`,
       count && `${count} comment${count > 1 ? "s" : ""}`, age(updated_at)].filter(Boolean).join(" · ");
     const tip = [title, detail, info, needsReason(status) && reasonText(ticket, this)].filter(Boolean).join("\n");
+    const open = (_, cx) => this.startForm(ticket, cx);
     const row = (narrow ? v_flex().py(8).gap(4) : h_flex().items_center().h(grouped ? 48 : 32).gap(grouped ? 12 : 5))
       .id(`director-tickets-${id}-edit`).flex_none().px(grouped ? 16 : 8).border_b_1().border_color(t.divider)
       .when(grouped, el => el.text_size(type.control).bg(t.panel))
       .when(this.form?.ticket?.id === id, (el) => el.bg(t.selected))
-      .when(!this.locked, (el) => pressable(t, this, `director-tickets-${id}-edit`, el.hover((s) => s.bg(t.hover)),
-        (_, cx) => this.startForm(ticket, cx)));
+      .when(!this.locked, (el) => {
+        el.hover((s) => s.bg(t.hover));
+        // The Inspector owns no focus handles: there a tab stop would do nothing.
+        if (!this.directorFocus) return el.cursor_pointer().on_click(open);
+        return pressable(t, this, el, `director-tickets-${id}-edit`, open, `Edit ${id} · ${title}`, 0);
+      });
     const heading = narrow ? h_flex().items_center().gap(5) : row;
     heading
       .when(ticket.priority === "now", (el) => el.child(nowBadge(t)))
@@ -1978,12 +1971,12 @@ export class TicketsPart {
       const working = status === "doing" && tickets.some(item => TicketsPart.matchDev(item, live)?.state === "working");
       const header = h_flex().id(`director-tickets-section-${status}`).h(list ? 40 : 52).px(compact ? 4 : 12)
         .gap(compact ? 4 : 8).flex_none().items_center().text_size(compact ? 13 : type.body)
-        .when(stacked && tickets.length > 0, el => pressable(t, this, `director-tickets-section-${status}`, el.hover(s => s.bg(t.hover)),
+        .when(stacked && tickets.length > 0, el => pressable(t, this, el.hover(s => s.bg(t.hover)), `director-tickets-section-${status}`,
           (_, cx) => {
             if (folded) this.collapsed.delete(status);
             else this.collapsed.add(status);
             cx.notify();
-          }))
+          }, `${STATUS_LABEL[status]}, ${folded ? "closed" : "open"}`, 0))
         .when(stacked, el => el.child(div().text_color(t.muted).child(folded ? "▸" : "▾")))
         .child(div().size(compact ? 7 : 10).flex_none().rounded_full().bg(statusColor(t, status)))
         .child(div().min_w(0).truncate().font_semibold().tooltip(STATUS_LABEL[status]).child(STATUS_LABEL[status]))
