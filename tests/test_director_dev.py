@@ -3496,3 +3496,14 @@ def test_sigterm_never_hides_the_previous_report(tmp_path, sent):
         assert len(kept) == 1 and kept[0] in errors
     else:
         assert not kept and (work / "report.json").read_text() == "previous"
+
+
+def test_a_handoff_cut_inside_a_character_is_reported_as_too_long(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    for body in ("a" * cd.CONTEXT_BYTES + "é", "é" * cd.CONTEXT_BYTES):
+        (tmp_path / "handoff").write_text(body, encoding="utf-8")
+        caplog.clear()
+        assert cd.main(["state", "--file", "handoff"]) == 1
+        assert caplog.messages == [f"lead-state.md exceeds {cd.CONTEXT_BYTES} bytes"]
+    (tmp_path / "handoff").write_bytes(b"\xff")
+    assert cd.main(["state", "--file", "handoff"]) == 1 and "utf-8" in caplog.text

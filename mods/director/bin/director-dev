@@ -1915,6 +1915,8 @@ def edit_context(root: Path, args, entry: object) -> None:
         # Read the supplied file before taking the shared ticket lock.
         engine = context_engine(args, DevSettings(str(root)), entry)
         body = context_bytes(Path(args.file))
+        if len(body) > CONTEXT_BYTES:  # the read stops there, maybe inside a character
+            raise ValueError(f"{name} exceeds {CONTEXT_BYTES} bytes")
         snapshot = f"updated_at: {api.now()}\nengine: {engine}\n\n" + body.decode("utf-8")
     meta = api.Folder.metadata(root, create=not show)
     if not meta:
