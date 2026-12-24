@@ -5563,6 +5563,47 @@ test("two leads asked to restart at the same time both restart, and the old requ
   assert.ok(JSON.parse(h.files["/app/data/director/restart.json"]).done);
 });
 
+test("a restart never interrupts the lead before its session is known", async () => {
+  const known = { engine: "claude", session_id: "session-1", account: { dir: "/home/test/.claude" } };
+  const late = () => { throw new Error("timed out"); };
+  for (let [name, answers, want] of [
+    ["on time", [known], "resume"],
+    ["late once, then known", [late, known], "resume"],
+    ["incomplete once, then known", [{ engine: "claude", session_id: null, account: null }, { ...known, engine: null }, known], "resume"],
+    ["always late", [late], "kept"],
+    ["always failing", [() => ({ code: 1, stdout: "" })], "kept"],
+    ["another account", [{ ...known, account: { dir: "/elsewhere" } }], "fresh"],
+    ["no session yet", [{ ...known, session_id: null }], "fresh"],
+  ]) {
+    const h = host(), { view, pane } = await h.main(), exec = h.exec;
+    let asked = 0;
+    h.exec = (cmd, args) => {
+      if (cmd === "test" && args[1] === "-ef") return { code: args[0] === args[2] ? 0 : 1 };
+      if (cmd !== "python3" || !args[0]?.endsWith("director-status") || args[1] !== pane.terminal) return exec?.(cmd, args);
+      const answer = answers[Math.min(asked++, answers.length - 1)];
+      return typeof answer === "function" ? answer() : { code: 0, stdout: JSON.stringify({ [pane.terminal]: answer }) };
+    };
+    h.hc = () => { pane.program = shell; };
+    view.restartLead(h.cx, "Settings saved");
+    h.sample(4);
+    await h.drain();
+    if (want === "kept") {
+      assert.deepEqual(h.keys, [], name);
+      assert.ok(asked >= 2, "asked again");
+      assert.equal(view.notice, "Restart cancelled. The lead's session could not be read. Try again, or quit the lead and use Start lead.");
+      assert.ok(!view.restarting && !view.restartPending);
+      // The next request works once the answer comes back.
+      answers = [known];
+      view.restartLead(h.cx, "Settings saved");
+      h.sample(4);
+      await h.drain();
+    }
+    assert.deepEqual(h.keys.map((k) => k[0]), ["keys", "send"], name);
+    const sent = h.files[h.keys.at(-1)[2].match(/source (\/tmp\/director\.\w+\/lead)/)[1]];
+    assert.equal(/session-1/.test(sent), want !== "fresh", name);
+  }
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

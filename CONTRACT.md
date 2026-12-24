@@ -820,7 +820,9 @@ keeps the pick (`account`), the mod and `director-dev` apply it.
   can use `~/.claude/skills/director`. A link failure does not stop the engine.
 - **Resume**. Before stopping the lead, read its live `director-status`. Resume only with a known session ID
   when the running engine and resolved `account.dir` match the selected engine and effective config folder.
-  If either is unknown or changed, or the resume command fails, start a new session with the lead prompt.
+  If there is no session yet, either changed, or the resume command fails, start a new session with the lead prompt.
+  When the status is late, fails or lacks the engine or account, ask up to three times (5 s each). Without an answer,
+  cancel the restart with a notice and never interrupt the lead.
 - **Dev engines and accounts**. `director-dev start` and `run` apply the same rules on `--dry-run`.
   On the lead engine (default or additional), devs use the effective lead folder. With multiple accounts
   off, Settings shows a read-only **Same as lead · <label>** and ignores saved dev accounts without

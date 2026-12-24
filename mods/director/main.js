@@ -3102,15 +3102,22 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const same = await exec("test", [dir, "-ef", st.account.dir], { timeout: 500 });
     return same.code === 0 ? st.session_id : null;
   }
-  async leadStatus(terminal) {
+  async leadStatus(terminal, timeout = 1200) {
     // The header can still describe a previous process in this same pane. Sample before quitting.
     try {
-      const r = await tool("director-status", [terminal], 1200);
+      const r = await tool("director-status", [terminal], timeout);
       return r.code === 0 ? JSON.parse(r.stdout)[terminal] : null;
     } catch { return null; }
   }
-  async leadSession(terminal, roles) {
-    return this.matchingSession(await this.leadStatus(terminal), roles.lead.engine).catch(() => null);
+  // The session to resume, null to start fresh (another account, no session yet), false when the answer never came.
+  async leadSession(terminal, roles, waiting = () => true) {
+    for (let attempt = 0; attempt < 3 && waiting(); attempt++) {
+      const st = await this.leadStatus(terminal, 5000);
+      // Under load the answer can also come without its engine or account.
+      if (st === null || (st && (!st.engine || !st.account?.dir))) continue;
+      try { return await this.matchingSession(st, roles.lead.engine); } catch {}
+    }
+    return false;
   }
   currentLead(target) {
     if (!target || target !== this.owned.lead || this.building || !this.onScreen()) return;
@@ -3203,8 +3210,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
         if (!valid(cx)) return;
         const roles = this.roles(), prepared = this.leadBase;
-        const resume = engine === roles.lead.engine ? await this.leadSession(target.terminal, roles) : null;
+        const resume = engine === roles.lead.engine
+          ? await this.leadSession(target.terminal, roles, () => !req.cancelled && req.since === since) : null;
         if (!valid(cx)) return;
+        // Interrupting now would lose the conversation.
+        if (resume === false) {
+          this.notice = "Restart cancelled. The lead's session could not be read. Try again, or quit the lead and use Start lead.";
+          return;
+        }
         // The settings moved on during the lookup: start over with the new ones.
         if (this.settingsError || this.loadingSettings || !prepared || prepared !== this.leadBase) { requeue(); return; }
         req.stopping = true;
