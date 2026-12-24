@@ -50,6 +50,7 @@ PERMISSION = "Paused · Grant GitHub access to write issues."
 ACTIVE = "Active"
 UNKNOWN = "Active · Issue write access unverified"
 MAX_PENDING = 20
+DAILY_POSTS = 3
 
 
 def read(path, default=None):
@@ -97,6 +98,25 @@ def grants(prefs):
             and isinstance(entry.get("generation"), str) and entry["generation"]}
 
 
+def queue():
+    """The saved reports, under issue.lock. Set a damaged file aside: GitHub's search still prevents duplicates,
+    but how many reports went out today is unknown, so hold the next ones for a day."""
+    try:
+        state = read(QUEUE)
+        if state is None:
+            return {"pending": {}, "seen": [], "posts": []}
+        if (isinstance(state, dict) and isinstance(state.get("pending"), dict)
+                and all(isinstance(state.get(key), list) for key in ("seen", "posts"))
+                and all(type(t) in (int, float) for t in state["posts"])):
+            return state
+    except ValueError:
+        pass
+    os.replace(QUEUE, QUEUE.with_name(QUEUE.name + ".bad"))
+    state = {"pending": {}, "seen": [], "posts": [time.time()] * DAILY_POSTS}
+    write(QUEUE, state)
+    return state
+
+
 def discard_revoked(state, active):
     pending = state["pending"]
     valid = {key: item for key, item in pending.items() if item.get("grant") in active}
@@ -121,7 +141,7 @@ def configure(root, enabled):
             write(CONFIG, prefs)
         # Also discard legacy reports and stale work after a process died while disabling.
         if QUEUE.exists():
-            discard_revoked(read(QUEUE), grants(prefs).values())
+            discard_revoked(queue(), grants(prefs).values())
         if enabled:
             write(CONFIG, prefs)
     if enabled:
@@ -147,7 +167,7 @@ def session(grant):
     if manifest.get("mode") == "link":
         try:
             source = manifest["source"]
-            dirty = git("status", "--porcelain", cwd=source)
+            dirty = git("status", "--porcelain", "--untracked-files=no", cwd=source)
             version = (Path(source) / "VERSION").read_text().strip()
         except (OSError, KeyError, subprocess.SubprocessError):
             set_status("Paused · Cannot verify Director checkout.")
@@ -184,7 +204,7 @@ def enqueue(current, report):
     with lock("issue.lock"):
         if grant not in consent().values():
             return
-        state = read(QUEUE, {"pending": {}, "seen": [], "posts": []})
+        state = queue()
         if key in state["seen"] or key in state["pending"] or len(state["pending"]) >= MAX_PENDING:
             return
         state["pending"][key] = dict(grant=grant, report=report)
@@ -581,12 +601,12 @@ def drain(wait=False):
                 status = access()
                 set_status(status)
                 with lock("issue.lock"):
-                    state = read(QUEUE, {"pending": {}})
+                    state = queue()
                     discard_revoked(state, consent().values())
                     if not state["pending"]:
                         return
                     key, item = next(iter(state["pending"].items()))
-                    if sum(t > time.time() - 86400 for t in state["posts"]) >= 3:
+                    if sum(t > time.time() - 86400 for t in state["posts"]) >= DAILY_POSTS:
                         return
                 if key != fingerprint(item["report"]):
                     raise ValueError()

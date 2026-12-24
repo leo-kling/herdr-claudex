@@ -458,3 +458,33 @@ def test_generic_identities_never_block_a_report(app):
     app.enable()
     app.report("All contact cards of the shared Director board vanish after 1234567 ms")
     assert "vanish" in app.posted(1)[0]["body"]
+
+
+def test_an_untracked_file_in_a_linked_clone_does_not_pause_reports(app):
+    source = app.home / "source"
+    subprocess.run(["git", "init", "-q", source], env=app.env, check=True)
+    (source / "VERSION").write_text("1.2.3\n")
+    for args in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=source, env=app.env, check=True)
+    app.manifest.write_text(json.dumps({"version": "1.2.3", "mode": "link", "source": str(source)}))
+    (source / "notes.txt").write_text("mine")
+    app.enable()
+    (source / "VERSION").write_text("1.2.4\n")  # a changed file still does
+    app.run("_check", "--wait")
+    app.status("Modified Director installation")
+
+
+@pytest.mark.parametrize("damage", ['{"pend', "[]", '{"pending":[],"seen":[],"posts":[]}', '{"pending":{}}'])
+def test_a_damaged_queue_is_set_aside_without_lifting_the_daily_limit(app, damage):
+    app.enable()
+    app.queue.write_text(damage)
+    app.report()
+    wait_for(lambda: len(app.state()["pending"]) == 1)
+    app.run("_check", "--wait")
+    app.status("Active")
+    assert not app.posts.exists()  # how many were posted today is unknown
+    assert app.queue.with_name("issue-queue.json.bad").read_text() == damage
+    state = app.state()
+    app.queue.write_text(json.dumps({**state, "posts": [t - 86401 for t in state["posts"]]}))
+    app.run("_check", "--wait")
+    assert len(app.posted(1)) == 1

@@ -764,7 +764,8 @@ Search failures never authorize a post. The private, atomic 0600 `issue-queue.js
 most 20 pending reports plus sent fingerprints and the rolling 24-hour limit of three posts
 across the installation. Each pending entry pairs the report with a local hash of the main
 checkout path and its consent generation. Discard unbound or revoked entries and recheck
-consent immediately before posting. Only the report contributes to the fingerprint and public content.
+consent immediately before posting. A damaged file moves to `issue-queue.json.bad` and new reports wait a day,
+because the number already posted is unknown. In link mode only changed tracked files pause reports. Only the report contributes to the fingerprint and public content.
 A worker lock serializes submissions. A separate lock protects local changes during network I/O.
 
 ## Accounts: `director-accounts`
