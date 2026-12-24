@@ -484,6 +484,10 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   until it exits, even while idle or paused. Lowering the limit keeps current devs running.
 - **Auto-approve** lets an agent act without asking. **Ask first** keeps the tool's own approval prompts.
   The lead answers the devs' prompts within the scope of their task.
+- **Named teammates.** Give devs a name, a role and, if you like, their own agent, with
+  `director-team add Mia --role Frontend --focus "Screens and forms" --engine claude`. The lead hands each ticket to
+  whoever fits and starts the dev as that teammate. Settings still decide what every dev may do. Teams stay in your
+  private Herdr data, never in the repository. See `director-team --help`.
 - **Engine review** is a third choice under **Dev team**. Select Claude Code or Codex, choose **Engine review**
   and click **Save**. Claude Code reviews tool requests in auto mode. Codex reviews approval requests
   for the initial conversation in its workspace-write sandbox. Paths outside the project, including

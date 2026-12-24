@@ -298,6 +298,8 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
   Remove a copy once no team uses it.
 - `lead` holds only a name and an avatar. Its engine and options stay in Settings → Tech lead.
 - The engine key is the only link between a teammate and what runs it, so a new kind of agent needs no team change.
+  What an engine takes comes from one place: `supports` (`{"model", "effort", "account"}`, booleans) on each row of
+  `director-dev engines --json`. A teammate's model or effort it does not support is refused, or shown as a `problem` once stored.
 
 `director-team [--root DIR] [--data DIR] COMMAND` (`--json` everywhere):
 
@@ -327,11 +329,13 @@ codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since 
 the command's flags and the Settings values. `--engine` naming another engine than the teammate's exits 2, like an engine that is
 not allowed, an inactive teammate or an unknown one. A flag never widens permissions. A teammate has one live dev at a time: a
 second slug exits 75 (`Mia is busy on <slug>`). `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
-Launch and reuse store `member` on the open dev tickets of that slug.
+Launch and reuse store `member` on the open dev tickets of that slug. `--as none` clears it there, since the dev is not that
+teammate. Tickets of one slug naming different teammates exit 2 until `--as` chooses. Reuse requires the same teammate.
 
 **Role.** Before the first brief of a launch, write the role text (name, role, focus, instructions) atomically to
 `<root>/.director/runs/<slug>/role.md`. The one line sent to the dev points to it before the brief. The text ends by
 saying that the brief wins and that a role grants no permission. Nothing is sent when the dev has no teammate.
+After a delivered brief the terminal gets `director.role-sent=yes`, so later briefs of that launch do not repeat it.
 
 **Ticket.** Optional `member` (id or null) sits beside `dev`. `director-ticket add|set --member ID|none` checks the id in the private
 team, implies `--assignee dev` when no assignee is given, and appends a `member` history entry. Assigning to `lead` or `user`
@@ -960,6 +964,8 @@ Reject aliases instead of normalizing or truncating them.
 | `director.launch` | SHA-256 of the resolved working directory, mode, feed setting and effective engine command including the account |
 | `director.wrapper` | optional `kind:program` for one argument sent to a full engine through a wrapper, without option values or paths |
 | `director.instance` | unique random value per launch |
+| `director.member` | the teammate's id, absent for a generic dev |
+| `director.role-sent` | `yes` once the teammate's role was sent with a brief |
 | `director.lead` | the lead's hc terminal id (`$HC_TERMINAL_ID`), may be absent |
 | `director.project` | the repository's main checkout (also for a worktree) |
 
@@ -978,7 +984,7 @@ engine, working directory and launch settings.
   dev terminal prevents the launch.
 - `director-dev ls` lists live devs of this project (`--all` includes other projects). Each row has
   tab-separated terminal name, address, state, engine, task, cwd and number (`Dev #N`, or `-`
-  for an older terminal without a number).
+  for an older terminal without a number), with a teammate's name before it (`Mia · Dev #2`).
 - `ask` accepts only idle or done devs. A busy or starting dev receives no input and keeps its report.
   For every engine, `hc send` submits a single line pointing to the brief with Enter. A timed-out send to an
   idle dev is repeated (3 attempts, under 30 s) only while it stays idle on the same turn without the text on
@@ -1323,7 +1329,7 @@ current folder). Outside Git, that folder is the root.
   `{at, by, text}` oldest first, with a UTC timestamp, author (`user`, `lead` or `dev`) and 1–4000 trimmed characters.
   A ticket is paused while `paused_at` holds a UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`). Missing or null
   means unpaused. Closing a ticket clears `paused_at` with a `resumed` entry.
-- Changes to assignee, status, dev, priority, `estimate_min` or `depends_on` append `{at, by, field, from, to}` (`by` is `lead`, or `user`
+- Changes to assignee, status, dev, member, priority, `estimate_min` or `depends_on` append `{at, by, field, from, to}` (`by` is `lead`, or `user`
   with `--by user`). Pause and resume use fields `paused` and `resumed` with the old and new `paused_at`
   values. `--by user` also records title and detail changes. Times use UTC ISO-8601 seconds with
   `Z`. Replace the file atomically, preserving unknown keys, two-space indentation and final newline.

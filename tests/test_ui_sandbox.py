@@ -102,5 +102,9 @@ def test_sandbox_offers_the_newer_release(tmp_path):
         result = json.loads(subprocess.check_output([update, "check", "--max-age", "0"], env=env, text=True))
         assert result["current"] == (SCRIPT.parents[1] / "VERSION").read_text().strip()
         assert result["available"] and result["error"] is None
+        team = subprocess.check_output([update.with_name("director-team"), "--root", folder / "acme-shop", "list", "--json"],
+                                       env=env, text=True)
+        members = json.loads(team)["members"]
+        assert [m["active"] for m in members] == [True, True, True, False] and [m["engine"] for m in members].count("") == 1
     finally:
         assert sandbox("stop").returncode == 0

@@ -21,7 +21,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox stop                     close the window, end its core and delete the sandbox
 
 start   installs Director with ./install.sh --link --no-bin into a private HERDR_APP_HOME, makes a Git project
-        "acme-shop" with worktrees and ~26 tickets (through director-ticket), opens Herdr on its own
+        "acme-shop" with worktrees, 4 teammates and ~26 tickets (through director-ticket), opens Herdr on its own
         herdr-core (HC_SESSION) and opens the Director tab on the project. The lead (a short demo conversation)
         and four devs on Claude Code, Codex and Antigravity are stand-ins (scripts/ui-sandbox-lib/fake-agent):
         no model is called. --no-devs leaves the Devs list empty (start them later with `devs start`).
@@ -254,6 +254,16 @@ open(path, "w").write(json.dumps({"projects": {project: {"lead": lead, "dev": de
 PY
 }
 
+seed_team() { # four teammates: two working, one free, one without work for now
+  local team=(sx python3 "$home/mods/director/bin/director-team" --root "$project")
+  "${team[@]}" add Mia --role Frontend --focus "Screens, forms and accessibility" --engine claude --model sonnet --effort high \
+    --instructions "Check every screen at a narrow width and by keyboard." &&
+  "${team[@]}" add Sam --role Backend --focus "Services, data and sign-in" --engine claude \
+    --instructions "Keep public APIs stable. Test failures as well as successes." &&
+  "${team[@]}" add Noa --role "Search and data" --focus "Indexing, queries and slow pages" &&
+  "${team[@]}" add Kit --role Writer --focus "Guides, release notes and examples" --engine agy --inactive
+}
+
 window_json() { # $1: narrow | wide | demo. Read by Herdr at start only.
   if [[ $1 == wide ]]; then
     printf '{"state": "maximized", "bounds": [0.0, 30.0, 1440.0, 860.0]}\n'
@@ -292,13 +302,13 @@ open(path, "w").write(json.dumps(data, indent=2) + "\n")
 PY
 }
 
-dev() { # number slug engine state task [say [engine flags...]]
+dev() { # number slug engine state task [say [engine flags...]], $member names the teammate
   local number=$1 slug=$2 engine=$3 state=$4 task=$5 say=${6:-}
   shift $(( $# < 6 ? $# : 6 ))
   sx hc run --bg --json --no-parent --name "dr-$slug" --cwd "$project/.director/worktrees/$slug" \
     --label director.role=dev --label "director.engine=$engine" --label "director.task=$task" \
     --label "director.slug=$slug" --label "director.number=$number" --label "director.instance=sandbox-$slug-$$" \
-    --label "director.project=$project" \
+    --label "director.project=$project" ${member:+--label "director.member=$member"} \
     -- env "CLAUDE_CONFIG_DIR=$userhome/.claude" "CODEX_HOME=$userhome/.codex" \
     "$sb/fakebin/$engine" --state "$state" ${say:+--say "$say"} "$@" >/dev/null
 }
@@ -307,11 +317,11 @@ devs_start() {
   [[ -d $project ]] || die "not started"
   devs_stop
   # Dev #1 to #4 on three engines: two working, one waiting on the lead, one finished (in review).
-  dev 1 auth-refactor claude working "Refactor session handling into an auth service" auth/service.ts
-  dev 2 search-index codex working "Build the product search index" search/indexer.ts
-  dev 3 docs-sweep agy blocked "Sweep the docs for outdated API examples" "Wants to run: npx markdown-link-check docs/" \
+  member=sam dev 1 auth-refactor claude working "Refactor session handling into an auth service" auth/service.ts
+  member=noa dev 2 search-index codex working "Build the product search index" search/indexer.ts
+  member='' dev 3 docs-sweep agy blocked "Sweep the docs for outdated API examples" "Wants to run: npx markdown-link-check docs/" \
     --dangerously-skip-permissions --model gemini-helium-high
-  dev 4 billing-export codex idle "Export invoices as CSV"
+  member='' dev 4 billing-export codex idle "Export invoices as CSV"
 }
 
 devs_stop() {
@@ -473,6 +483,7 @@ start() {
   echo "Making the update source, the project and its tickets…"
   make_update_source "$newer" > "$sb/update-source.log" 2>&1 || { cat "$sb/update-source.log" >&2; die "update source failed"; }
   (make_project) > "$sb/project.log" 2>&1 || { cat "$sb/project.log" >&2; die "project setup failed"; }
+  seed_team > "$sb/team.log" 2>&1 || { cat "$sb/team.log" >&2; die "team setup failed"; }
   sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
   # Antigravity's model labels, cached as Settings would ask for them (from the stand-in agy).

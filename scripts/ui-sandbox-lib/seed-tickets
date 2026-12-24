@@ -78,10 +78,10 @@ run(3 * DAY - 14, "done", t)
 auth = add(2 * HOUR, "Refactor session handling into an auth service with refresh-token rotation, a revocation "
            "list and audit log entries for every sign-in", "--assignee", "dev", "--estimate", "45",
            "--detail", "Move the cookie/session code out of the routes into src/auth/. Keep the public API.")
-life(auth, 0, (32 * MIN, ["--status", "doing", "--dev", "auth-refactor"]), (31 * MIN, ["--priority", "now"]))
+life(auth, 0, (32 * MIN, ["--status", "doing", "--dev", "auth-refactor", "--member", "sam"]), (31 * MIN, ["--priority", "now"]))
 run(4 * MIN, "progress", "60", "--ticket", auth)
 search = add(3 * HOUR, "Build the product search index", "--assignee", "dev", "--estimate", "20")
-life(search, 0, (95 * MIN, ["--status", "doing", "--dev", "search-index"]))
+life(search, 0, (95 * MIN, ["--status", "doing", "--dev", "search-index", "--member", "noa"]))
 run(6 * MIN, "progress", "85", "--ticket", search)
 docs = add(70 * MIN, "Sweep the docs for outdated API examples", "--assignee", "dev", "--estimate", "15")
 life(docs, 0, (12 * MIN, ["--status", "doing", "--dev", "docs-sweep"]))
@@ -117,7 +117,7 @@ old = add(7 * DAY, "Keep the old admin dashboard working on IE11", "--assignee",
 run(7 * DAY - 60, "set", old, "--status", "canceled", "--comment", "Nobody uses IE11 any more.")
 
 # Ready to start, some waiting on others.
-add(90 * MIN, "Add product reviews with star ratings and moderation", "--assignee", "dev", "--estimate", "40",
+add(90 * MIN, "Add product reviews with star ratings and moderation", "--member", "mia", "--estimate", "40",
     "--depends-on", search)
 add(80 * MIN, "Email receipts after checkout", "--assignee", "dev", "--estimate", "25", "--depends-on", f"{bill},{pay}")
 add(75 * MIN, "Gift cards", "--assignee", "dev", "--estimate", "60", "--depends-on", loyal)

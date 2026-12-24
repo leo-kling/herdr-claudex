@@ -1822,6 +1822,14 @@ def pick_teammate(root: str, slug: str, wanted: str) -> Teammate:
         return teammate_from(find_member(root, wanted, by_name=True), wanted)
     api = ticket_api()
     try:
+        meta = api.Folder.metadata(Path(root), create=False)
+        if not meta:
+            return Teammate()
+        try:
+            if '"member"' not in (meta.read("tickets.json") or ""):
+                return Teammate()  # a project without teammates pays for no second parse
+        finally:
+            meta.close()
         named = [(t["id"], api.member_of(t)) for t in ticket_rows(root)
                  if t.get("dev") == slug and t.get("assignee") == "dev" and api.member_of(t)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):

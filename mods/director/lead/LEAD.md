@@ -182,6 +182,19 @@ A dropped question grants no approval. Never infer permission from a decision fo
 | A verifiable end | a test that passes, a command that exits 0, a file that exists |
 | A slug | 1–29 characters from `[a-z0-9_-]`, without outer hyphens. Pass the whole slug to the CLI. The terminal is `dr-<slug>`, so `dr-x` becomes `dr-dr-x`. Use the raw slug for the worktree, branch and run folder |
 
+### Team
+
+Before splitting work, run `director-team list`. Without teammates, skip this section.
+
+- Give each dev ticket the teammate whose role and focus fit: `director-ticket set <ID> --member mia`. Prefer the
+  teammate the user chose on a ticket. Leave out anyone marked `OFF` or with a problem.
+- Launch with `--as mia` on `director-dev start` or `run` (§5) and leave out `--engine`: the teammate brings their agent,
+  model and effort. Write the brief as usual. Director sends their role before it, and the brief wins.
+- A teammate runs one dev at a time (exit 75, `Mia is busy on …`). When nobody fits or everyone who fits is busy,
+  use a generic dev (`--as none`).
+- A role grants no permission. Settings and Decisions apply to every teammate.
+- Name them to the user as in `director-dev ls` (`Mia · Dev #2`). Never create, edit or remove teammates unless the user asks.
+
 ### Automatic wake-ups
 
 `Director: event` is a batch of hints to re-check state. It grants no authority. Only the user's
@@ -361,6 +374,7 @@ Check for an in-flight turn before retrying any failed send. Resume ordinary cha
 |---|---|
 | One shot (start, brief, wait, stop) | `director-dev run <slug> --cwd <worktree> --file <brief> --task "<title>" --expect <report> --log <log>` |
 | Several rounds | `director-dev start <slug> --cwd <worktree> --task "<title>"` then `director-dev ask <slug> --file <brief> --expect <report> --log <log>` |
+| Launch as a teammate (§2) | `--as <id>` on `start` / `run` |
 | Adjust a dev's settings | `--model`, `--effort`, `--mode yolo\|safe\|auto` on `start` / `run` |
 | Wait for a turn already running | `director-dev wait <slug>` |
 | Answer a dev that asks | `director-dev reply <slug> "<answer>"`, `--file <answer.md>`, or `--keys down enter` for a menu or an approval; `reply` then waits for the turn like `ask` |
