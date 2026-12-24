@@ -26,7 +26,8 @@ const PER_FOLDER = 500, TOTAL = 5000;       // "All" tree limits
 const MAX_UNTRACKED = 400;                  // untracked files whose lines are counted
 const MAX_ROWS = 2000;                      // rows of the "Changed" list
 const POLL_MS = 10000, DEBOUNCE_MS = 300, REST_MS = 2000;
-// Changes that cannot alter what the main checkout shows: files inside a dev's worktree and Git's own storage.
+// Changes that Git does not report for the main checkout: files inside a dev's worktree and Git's own storage.
+// They show only in All, in an open folder (showsInTree).
 const ELSEWHERE = /^(\.director\/worktrees\/[^/]+|\.git\/objects|\.git\/worktrees\/[^/]+)\//;
 const FEW_WORKTREES = 6;                    // more than this: the selector shows the useful ones and "+N"
 const USAGE_ROWS = 4, TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
@@ -292,13 +293,19 @@ export class FilesPart {
           const paths = await w.pending;
           if (this.watching !== w) return;
           const inside = real(root) + "/";
-          if (paths.some((p) => !real(p).startsWith(inside) || !ELSEWHERE.test(real(p).slice(inside.length)))) this.dirtyAt ||= Date.now();
+          const matters = (p) => !p.startsWith(inside) || !ELSEWHERE.test(p.slice(inside.length)) || this.showsInTree(root, p.slice(inside.length));
+          if (paths.some((p) => matters(real(p)))) this.dirtyAt ||= Date.now();
         } catch {
           if (this.watching !== w) return;
           await cx.sleep(60000); // missing or too big to watch: the timer polls meanwhile
         }
       }
     });
+  }
+  // Whether a change at rel can add or remove a row of All: it is in an open folder, is one, or holds one.
+  showsInTree(root, rel) {
+    if (this.filter !== "all" || this.treeRoot !== root) return false;
+    return this.folders.has(parent(rel)) || [...this.folders].some((f) => f === rel || f.startsWith(`${rel}/`));
   }
   cancelWatch() {
     this.watching?.pending?.cancel();

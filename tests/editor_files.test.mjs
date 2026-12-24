@@ -1141,7 +1141,7 @@ test("new binary files count as binary, new symlinks as one line and new text as
 });
 
 // The real refresh loop on a fake clock: 100 ms steps, each scan taking scanMs. events: { <ms>: [paths] }.
-async function scanning({ events = {}, until = 30000, scanMs = 300, root = "/repo" }) {
+async function scanning({ events = {}, until = 30000, scanMs = 300, root = "/repo", filter = "changed", open = [] }) {
   let now = 1e6, disk = 0;
   const waits = [], watchers = [], scans = [], ticks = [];
   const sleep = ms => new Promise(resolve => waits.push([now + ms, resolve]));
@@ -1154,7 +1154,7 @@ async function scanning({ events = {}, until = 30000, scanMs = 300, root = "/rep
   const cx = { notify() {}, sleep, spawn: fn => fn(cx), focus_handle: () => ({ release() {}, on() {} }), timer: { every: (ms, fn) => ticks.push([ms, fn]) } };
   Object.assign(part.view, { space: () => ({ id: "s" }), reviewState: () => null, onScreen: () => true, devs: () => [] });
   part.tickets = { root: "/repo", poll() {} };
-  part.loadView = () => { part.sel = root; };
+  part.loadView = () => { Object.assign(part, { sel: root, filter, treeRoot: root, folders: new Set(open) }); };
   part.measure = async checkout => {
     const scan = { at: now - 1e6, seen: disk };
     scans.push(scan);
@@ -1213,6 +1213,23 @@ test("the main checkout ignores files inside dev worktrees and Git's object stor
   }
   const own = await scanning({ root: "/repo/.director/worktrees/fix", until: 9900, events: { 5000: ["/repo/.director/worktrees/fix/src/a.js"] } });
   assert.equal(own.scans.length, 2, "its own files");
+});
+
+test("All shows a file created or deleted in an open folder of a dev worktree at once, and only then", async () => {
+  const dev = ".director/worktrees/fix", open = [".director", ".director/worktrees", dev, dev + "/src"];
+  const scans = async (path, more) => (await scanning({ until: 9900, filter: "all", open, events: { 5000: [path] }, ...more })).scans.map(s => s.at);
+  // In an open folder, the folder itself, or one that holds an open folder: only those can change the rows.
+  for (const path of [`/repo/${dev}/new.js`, `/repo/${dev}/src/new.js`, `/private/repo/${dev}/src/new.js`, `/repo/${dev}/src`]) {
+    const at = await scans(path);
+    assert.equal(at.length, 2, path);
+    assert.ok(at[1] <= 5500, `${path}: ${at}`);
+  }
+  assert.equal((await scans(`/repo/${dev}/src`, { open: [dev + "/src/deep"] })).length, 2, "above an open folder");
+  // Everything else still waits for the poll.
+  for (const path of [`/repo/${dev}/lib/deep.js`, `/repo/${dev}/src/deep/a.js`, `/repo/${dev}/src-old/a.js`, "/repo/.director/worktrees/other/src/new.js",
+    "/repo/.git/objects/ab/cdef", "/repo/.git/worktrees/fix/index"]) assert.deepEqual(await scans(path), [0], path);
+  assert.deepEqual(await scans(`/repo/${dev}/src/new.js`, { filter: "changed" }), [0], "Changed does not show it");
+  assert.deepEqual(await scans(`/repo/${dev}/src/new.js`, { open: [".director", ".director/worktrees"] }), [0], "closed folder");
 });
 
 test("the worktree chips scroll by whole rows, with no slice of a cut row", () => {
