@@ -5418,6 +5418,31 @@ test("two spaces on one project give a mandate to one lead only", async () => {
   assert.deepEqual(JSON.parse(h.files["/app/data/director/ticket-queue.json"]).events, []);
 });
 
+test("a check or a changelog read lost in a module reload does not stay on screen", async () => {
+  for (const left of [{ checking: true }, { checking: {} }, { loading: {} }]) {
+    const h = host();
+    Object.assign(h.updatesStore, left);
+    await settledTab(h);
+    await elapse(h, 5000);
+    assert.ok(!h.updatesStore.checking && !h.updatesStore.loading, JSON.stringify(left));
+  }
+  // This copy's own check is never cut short.
+  const h = host(), { view } = await settledTab(h);
+  let answer;
+  h.exec = (cmd, args) => args[0]?.endsWith("director-update") && args.includes("--max-age")
+    ? new Promise((done) => { answer = done; }) : undefined;
+  view.renderBar(ui, h.cx);
+  h.clicks["director-check"]({}, h.cx);
+  h.drain(); // the check does not settle yet
+  await new Promise((done) => setImmediate(done));
+  h.now += 60000;
+  h.tick(4000);
+  assert.ok(h.updatesStore.checking);
+  answer({ code: 0, stdout: JSON.stringify({ current: "0.1.0", available: false, checked_at: 1 }) });
+  await new Promise((done) => setImmediate(done));
+  assert.ok(!h.updatesStore.checking);
+});
+
 const installing = "Director: project unavailable. Director installation or maintenance in progress. Retry later.";
 function gated(answer) {
   const h = host();

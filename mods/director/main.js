@@ -252,8 +252,15 @@ const MODULE = {};
 // survives. A busy flag set by an earlier copy of the module, or older than the apply timeout, belongs
 // to such a lost task: drop it and re-check at once (the check reports the installed version).
 function expireUpdate() {
-  if (!updates.busy) return false;
-  if (updates.owner === MODULE && Date.now() - (updates.busyAt || 0) < APPLY_MS + 30000) return false;
+  // The same goes for a check or a release notes read, except that their own timeouts bound them here.
+  const lost = (updates.checking && updates.checking !== MODULE) || (updates.loading && updates.loading.owner !== MODULE);
+  if (lost) {
+    updates.checking = false;
+    updates.loading = null;
+    nextUpdateCheck = 0;
+  }
+  if (!updates.busy) return lost;
+  if (updates.owner === MODULE && Date.now() - (updates.busyAt || 0) < APPLY_MS + 30000) return lost;
   updates.busy = false;
   updates.owner = null;
   nextUpdateCheck = 0;
@@ -267,7 +274,7 @@ async function updateTool(command, args = []) {
 }
 
 async function loadChangelog() {
-  const request = updates.loading = {};
+  const request = updates.loading = { owner: MODULE };
   let releases, failed = false;
   try {
     releases = (await updateTool("changelog")).releases;
@@ -301,7 +308,7 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 // Check failed stay for CHECK_SHOWN_MS. An available release turns the button into Update to vX.
 function checkNow(cx) {
   if (updates.busy || updates.checking) return;
-  updates.checking = true;
+  updates.checking = MODULE;
   updates.result = null;
   redraw();
   cx.spawn(async (cx) => {
