@@ -3340,3 +3340,23 @@ def test_owner_check_starts_no_ticket_process(fake, tmp_path, monkeypatch, caplo
     hc_hook(monkeypatch, hook)
     assert cd.main(["ask", "x", "--file", _brief(tmp_path)]) == 2
     assert "T-1 is assigned to user" in caplog.text and not hc.sent("send")
+
+
+@pytest.mark.parametrize("bad", ["missing", "empty", "same output", "linked output", "wrong report"])
+def test_run_checks_its_files_before_launching(started, settings, tmp_path, bad):
+    hc = started([None, ("idle", 0)])
+    brief, extra = Path(_brief(tmp_path)), []
+    if bad == "missing":
+        brief.unlink()
+    elif bad == "empty":
+        brief.write_text(" \n")
+    elif bad == "same output":
+        extra = ["--expect", str(brief)]
+    elif bad == "linked output":
+        (tmp_path / "log").symlink_to(brief)
+        extra = ["--log", str(tmp_path / "log")]
+    else:
+        bound_tickets(Path(settings.root), dict(kind="investigation"))
+        extra = ["--expect", str(tmp_path / "other.json")]
+    assert cd.main(["run", "x", "--cwd", settings.root, "--task", "T", "--file", str(brief), *extra]) == 1
+    assert not hc.calls

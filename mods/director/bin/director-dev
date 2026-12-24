@@ -2529,6 +2529,15 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
     return dispatch_turn(expect, send, finish)
 
 
+def check_prompt(prompt_file: str) -> Path | None:
+    """The resolved prompt file, or None with an error when there is nothing to read."""
+    prompt = Path(prompt_file).resolve()
+    if prompt.is_file() and prompt.read_text(encoding="utf-8").strip():
+        return prompt
+    log.error("prompt %s is missing or empty", prompt)
+    return None
+
+
 def ask(name: str, prompt_file: str, expect: str = "", log_path: str = "", timeout: float = 3600,
         cwd: str = "", run_dev: DevTerminal | None = None, if_clean: str | None = None,
         mandate: str = "") -> int:
@@ -2546,9 +2555,8 @@ def ask(name: str, prompt_file: str, expect: str = "", log_path: str = "", timeo
     if state(info) not in IDLE:
         log.error("%s is %s: wait for it first", dev.display(), state(info))
         return 1
-    prompt = Path(prompt_file).resolve()
-    if not prompt.is_file() or not prompt.read_text(encoding="utf-8").strip():
-        log.error("prompt %s is missing or empty", prompt)
+    prompt = check_prompt(prompt_file)
+    if not prompt:
         return 1
     expect = investigation_expect(dev, expect, items)
     validate_outputs(prompt_file, expect, log_path)
@@ -2970,6 +2978,12 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                         if heading:
                             a.task = re.sub(r"\s+#+$", "", heading[1]).strip()
                             break
+            if a.cmd == "run" and not a.dry_run:
+                # ask checks these again: refuse them before a dev takes a slot for nothing.
+                if not check_prompt(a.file):
+                    return 1
+                target = DevTerminal(a.name, project_root(a.cwd))
+                validate_outputs(a.file, investigation_expect(target, a.expect, open_tickets(target)), a.log)
             dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.mode, a.dry_run, a.account, a.mandate)
             if isinstance(dev, str) or a.cmd == "start":
                 print(dev if isinstance(dev, str) else term_name(a.name))
