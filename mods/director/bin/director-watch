@@ -19,6 +19,8 @@ from types import SimpleNamespace
 # The installed tools are extensionless siblings. Share the ticket parser, safe directory I/O and lock protocol.
 ticket = SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-ticket"))))
 GRACE = 120
+CLAIM = 130
+CI_BACKOFF = 1800
 KINDS = {"ci-failed", "dev-ended", "dev-asking", "dev-gone", "unblocked", "ready"}
 
 
@@ -118,7 +120,7 @@ def observe_tickets(data, now, meta, tickets):
         age = ticket.elapsed(item.get("updated_at"), index.stamp)
         if not waiting and item["status"] == "todo":
             # A dependency may have just cleared on a ticket that was created weeks ago.
-            since = max(old.get("since", now if old else now - age), now - age)
+            since = min(now, max(old.get("since", now if old else now - age), now - age))
             current["since"] = since
             # Edits keep this stay in todo. Moves and pauses start another, even between two scans.
             stay = current["stay"] = sum(isinstance(e, dict) and e.get("field") in ("status", "paused", "resumed")
@@ -208,14 +210,15 @@ def observe_away(data, now, ended):
 
 
 def reserve(data, now, enabled, follow_ci):
-    if data.get("claim", {}).get("until", 0) > now:
+    # A date beyond the longest reservation was written before the clock moved back.
+    if now < data.get("claim", {}).get("until", 0) <= now + CLAIM:
         return {}
     events = [e for e in data["events"] if e["kind"] == "away-ended" or
               (enabled and e["kind"] in KINDS and (follow_ci or e["kind"] != "ci-failed"))][:64]
     if not events:
         return {}
     token = secrets.token_hex(16)
-    data["claim"] = {"token": token, "until": now + 130, "events": events}
+    data["claim"] = {"token": token, "until": now + CLAIM, "events": events}
     return {"token": token, "events": events}
 
 
@@ -274,7 +277,8 @@ def due_ci(data, items, now):
         groups.setdefault(key, {})[item["id"]] = ci
     schedule = data["watch"].setdefault("ci", {})
     for key in list(schedule):
-        if key not in groups and schedule[key]["next_at"] <= now:
+        at = schedule[key]["next_at"]
+        if at > now + CI_BACKOFF or (at <= now and key not in groups):
             del schedule[key]
     if groups:
         key = min(groups, key=lambda k: schedule.get(k, {}).get("next_at", 0))
@@ -371,7 +375,7 @@ def poll_ci(args, root):
         if not ticket.ci_enabled(args.data, root):
             return {"enabled": False}
         if result.get("state") == "not_followed":
-            delay = min(1800, delay * 2)
+            delay = min(CI_BACKOFF, delay * 2)
             data["watch"]["ci"][key] = dict(next_at=now + delay, delay=delay)
 
         def failed(item, run):

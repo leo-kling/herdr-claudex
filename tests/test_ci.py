@@ -181,6 +181,20 @@ def test_backoff_auth_origin_expiry_and_stop(ci):
     assert (ci.root / "calls").read_text().count("auth") == 1
 
 
+def test_polling_continues_after_the_clock_moves_back(ci):
+    ci.settings()
+    ci.ticket("ci", "T-1", "--revision", SHA)
+    ci.checks(check(conclusion=None))
+    ci.watch()
+    path = next((ci.data / "events").glob("*.json"))
+    events = json.loads(path.read_text())
+    target, = events["watch"]["ci"].values()
+    assert "ci_due" not in ci.watch("scan")  # the current reservation holds
+    target["next_at"] += 86400
+    path.write_text(json.dumps(events))
+    assert ci.watch("scan")["ci_due"]
+
+
 def test_shared_target_passed_and_paused(ci):
     ci.settings()
     ci.ticket("add", "Other", "--status", "review")

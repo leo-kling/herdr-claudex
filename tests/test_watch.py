@@ -169,6 +169,31 @@ def test_ready_wakes_the_lead_once_per_stay_in_todo(project):
     assert woken() == ["ready"]
 
 
+def test_wakes_continue_after_the_clock_moves_back(project):
+    """Reservations written under a later clock must not hold until that time returns."""
+    _, _, save, run, _, path = project
+    day = 86400
+
+    def shift(change):
+        data = json.loads(path().read_text())
+        change(data)
+        path().write_text(json.dumps(data))
+
+    save(item(status="todo"))
+    first = run(claim=True)["token"]
+    assert "token" not in run(claim=True)  # a current reservation still holds
+    shift(lambda data: data["claim"].update(until=data["claim"]["until"] + day))
+    second = run(claim=True)
+    assert second["token"] != first and [e["kind"] for e in second["events"]] == ["ready"]
+    run(cmd="ack", token=second["token"])
+
+    # The quiet period of a ticket seen under the later clock restarts now.
+    shift(lambda data: data["watch"]["tickets"]["T-1"].update(ready=False, since=data["watch"]["tickets"]["T-1"]["since"]
+                                                             + 100 * 365 * day))
+    assert run()["pending"] == 0
+    assert json.loads(path().read_text())["watch"]["tickets"]["T-1"]["since"] <= time.time()
+
+
 def test_an_edit_keeps_an_undelivered_ready_hint(project):
     _, _, save, run, _, _ = project
     save(item(status="todo"))
