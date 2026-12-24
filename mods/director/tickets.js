@@ -2023,7 +2023,16 @@ export class TicketsPart {
     };
     const modal = this.decisionModal;
     const header = h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8);
-    const countLabel = () => div().text_color(t.secondary).tooltip(this.path).child(`${this.open.length} open`);
+    const inBoard = board && this.view.boardView === "board";
+    const wake = board && !deciding && this.watch && watchLabel(this.watch);
+    const wakeTip = wake + "\nSettings → Tech lead → Wake on events";
+    const wakeColor = wake && (this.watch.error ? t.danger : this.watch.pending && this.watch.enabled ? t.attention : null);
+    // The other controls take about this much, a character 6 px and the dev slots 150. Without room for the wake
+    // status, New ticket would wrap alone: the open count then carries its color and tooltip.
+    const wakeFits = (this.panelWidth ?? Infinity) - 32 >= (inBoard ? 810 : 615) + (wake || "").length * 6 + (this.limit ? 150 : 0);
+    const inCount = wake && !wakeFits;
+    const countLabel = () => div().id("director-tickets-open").text_color((inCount && wakeColor) || t.secondary)
+      .tooltip([this.path, inCount && wakeTip].filter(Boolean).join("\n")).child(`${this.open.length} open`);
     const busy = this.locked, add = cx => this.startForm(null, cx);
     if (!board) return header.px(8).py(8).border_b_1().border_color(t.divider)
       .child(countLabel().flex_1().min_w(0).truncate().text_size(12))
@@ -2053,10 +2062,9 @@ export class TicketsPart {
         this.error ? null : (_, cx) => this.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
         .tooltip(this.error ? this.locked : "Ask a question about one or more tickets")));
     return header
-      .when(Boolean(this.watch), el => el.child(div().id("director-tickets-watch").min_w(0).truncate().text_size(12)
-        .text_color(this.watch.error ? t.danger : this.watch.pending && this.watch.enabled ? t.attention : t.muted)
-        .tooltip(watchLabel(this.watch) + "\nSettings → Tech lead → Wake on events").child(watchLabel(this.watch))))
-      .child(h_flex().id("director-tickets-width").items_center().gap(4)
+      .when(Boolean(wake && wakeFits), el => el.child(div().id("director-tickets-watch").min_w(0).truncate().text_size(12)
+        .text_color(wakeColor || t.muted).tooltip(wakeTip).child(wake)))
+      .when(inBoard, el => el.child(h_flex().id("director-tickets-width").items_center().gap(4)
         .child(div().text_size(12).text_color(t.muted).child("Board layout"))
         .children([["default", "Default", "Fixed-width columns"], ["auto", "Auto", "Fit columns to the window"]]
           .map(([boardWidth, label, tip]) => {
@@ -2065,7 +2073,7 @@ export class TicketsPart {
               if (!selected) this.setView({ boardWidth }, cx);
             }, "ghost").tooltip(tip).px(8).text_size(12).text_color(selected ? t.text : t.muted)
               .when(selected, el => el.bg(t.selected));
-          })))
+          }))))
       .child(button(t, this, "director-tickets-filters", `Filters · ${count}`, (_, cx) => {
         this.filtersOpen = !this.filtersOpen;
         cx.notify();

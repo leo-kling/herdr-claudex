@@ -296,7 +296,9 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 
 The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List | To decide** switch,
 **Filters · N**, **Show done** and **+ New ticket**. Each project remembers its last view.
-The **Default | Auto** switch, captioned **Board layout**, starts on **Auto**.
+Without room for the wake status on that line, the open count takes its color and tooltip, so **New ticket** does not
+wrap alone.
+The **Default | Auto** switch, captioned **Board layout**, shows in the Board view and starts on **Auto**.
 **Auto** shares the space left by the drawer evenly between the visible columns, with no minimum
 and no horizontal scroll (card titles use up to two lines, the rest wraps, each column keeps its own
 vertical scroll), and lets the list use the full width. **Default** uses the fixed sizes below.

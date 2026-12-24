@@ -248,7 +248,8 @@ a dev exits. **Force now** gives a ready ticket priority within the limit.
 With **Wake on events** on, the lead also checks back when a dev finishes, writes a report, needs an
 answer or disappears, when the last dependency or decision clears, or when a ready ticket sits
 untouched for two minutes. Keep the Director tab open. You can switch tabs or hide the window. The Board header shows
-the number of pending events and when Director last woke the lead.
+the number of pending events and when Director last woke the lead. In a narrow window, hover over the open count instead.
+It changes color while events wait or if the event queue cannot be read.
 
 Director waits for the lead to be idle and groups updates into one `Director: event` message.
 These reminders grant no permissions. Your own ticket actions still arrive separately as

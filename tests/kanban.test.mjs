@@ -144,8 +144,8 @@ function host() {
       if (method === "children") node.children.push(...args[0].map(child => nodes.get(child)).filter(Boolean));
       if (method === "child" && nodes.has(args[0])) node.children.push(nodes.get(args[0]));
       if (method === "when" && args[0]) args[1](el);
-      if (method === "text_color") { color = args[0]; if (node.text) styles.push([node.text, color]); }
-      if (method === "tooltip") tips.push(args[0]);
+      if (method === "text_color") { color = node.color = args[0]; if (node.text) styles.push([node.text, color]); }
+      if (method === "tooltip") { tips.push(args[0]); node.tooltip = args[0]; }
       if (method === "on_size_change") sizes.set(id, args[0]);
       if (method === "max_w") node.maxWidth = args[0];
       if (method === "min_w") node.minWidth = args[0];
@@ -462,6 +462,34 @@ test("Board List keeps the same groups, counts and filters and restores the mode
   await h.click("view-board");
   await h.open("board");
   assert.deepEqual(h.cards(), ["T-3", "T-12"]);
+});
+
+test("the Board toolbar keeps New ticket on its first line in a 1280 px window", async () => {
+  const h = await idleBoard();
+  // The panel is 1003 px wide there with the sidebar open, 1163 px in a 1440 px window.
+  const at = async (width, watch, limit) => {
+    h.part.watch = { enabled: true, pending: 0, last_woken: h.now / 1000 - 300, ...watch };
+    h.part.limit = limit;
+    await h.resize({ width, height: 700 }, "panel");
+    h.draw();
+    const count = h.elements.get("director-tickets-open");
+    return { shown: h.elements.has("director-tickets-watch"), layout: h.elements.has("director-tickets-width"), count };
+  };
+  let bar = await at(1003);
+  assert.ok(!bar.shown && bar.layout);
+  assert.match(bar.count.tooltip, /tickets\.json\n0 pending events · lead woken 5 min ago\nSettings → Tech lead → Wake on events$/);
+  const calm = bar.count.color;
+  bar = await at(1003, { pending: 2 });
+  assert.ok(!bar.shown && bar.count.color !== calm, "waiting events still show");
+  assert.ok((await at(1003, { error: true })).shown, "a short status fits");
+  assert.ok(!(await at(1163, {}, 4)).shown, "the dev slots take their place too");
+  bar = await at(1163);
+  assert.ok(bar.shown && bar.count.color === calm);
+  assert.doesNotMatch(bar.count.tooltip, /pending/);
+  await h.click("view-list");
+  bar = await at(1003);
+  assert.ok(bar.shown && !bar.layout, "Board layout belongs to the Board view");
+  assert.ok(!(await at(820)).shown);
 });
 
 test("the time of the last good read is written like the other dates", async () => {
