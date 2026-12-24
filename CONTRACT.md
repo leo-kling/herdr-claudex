@@ -154,7 +154,7 @@ fields into the current project and reports conflicting edits. A final expected-
 - Optional `dev.engines` lists the allowed dev keys. The default (`dev.engine` > `roles.dev` > `codex`)
   is always allowed, even with an empty list. With a list, only the default and listed known keys
   are allowed, regardless of `lead_as_dev` or `multi_account`. A refusal exits 2 and lists the allowed
-  keys with a pointer to Settings > Devs. Without a list the legacy engine selection and refusal
+  keys with a pointer to Settings > Dev team. Without a list the legacy engine selection and refusal
   rules in **Dev engines and accounts** below apply. Multiple accounts then allow both full engines.
 - `dev.agents` stores each engine's settings independently of permission to launch it. Settings writes
   engine fields only under `dev.agents[<key>]`, preserving unknown fields. On first save, seed a missing
@@ -834,9 +834,9 @@ keeps the pick (`account`), the mod and `director-dev` apply it.
   Without `dev.engines` and with multiple accounts off, `--engine` can select a different engine only when
   `dev.lead_as_dev` is on and the engine matches the lead (`lead.engine` > `config.roles.lead` > `claude`).
   In this case a disallowed engine exits 2 with
-  `director-dev: --engine <X> is not allowed: devs run on <dev engine>[ or <lead engine> (Lead can also be dev)]. See Settings (Lead: Lead can also be dev; Devs).`
+  `director-dev: --engine <X> is not allowed: devs run on <dev engine>[ or <lead engine> (Lead can also be dev)]. See Settings (Tech lead: Lead can also be dev; Dev team).`
   Include the bracketed part only when the lead engine is distinct and allowed. A refused `--account`
-  identifies the lead or dev account and points to **Settings > Devs**.
+  identifies the lead or dev account and points to **Settings > Dev team**.
   With multiple account devs on, a saved agent account or `--account DIR|default` can select any
   account of a permitted full engine regardless of `lead_as_dev`.
 

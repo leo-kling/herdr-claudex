@@ -1867,7 +1867,7 @@ def test_engine_override_refused(started, settings, caplog, cmd, lead_engine, pe
     flags = ["--dry-run"] if cmd == "start" else ["--file", _brief(settings.tmp)]
     assert cd.main([cmd, "fix", "--cwd", settings.root, "--engine", requested, *flags]) == 2
     assert caplog.messages == [f"director-dev: --engine {requested} is not allowed: devs run on codex{extra}. "
-                               "See Settings (Lead: Lead can also be dev; Devs)."]
+                               "See Settings (Tech lead: Lead can also be dev; Dev team)."]
     assert not hc.calls
 
 
@@ -1920,7 +1920,7 @@ def test_account_override_refused(started, settings, caplog, cmd, multi, account
     extra = ["--dry-run"] if cmd == "start" else ["--file", _brief(settings.tmp)]
     assert cd.main([cmd, "fix", "--cwd", settings.root, "--account", account, *extra]) == 2
     assert caplog.messages == [f"director-dev: --account {account} differs from the dev account in Settings. "
-                               "Multiple account devs are off (Settings > Devs)."]
+                               "Multiple account devs are off (Settings > Dev team)."]
     assert not hc.calls
 
 

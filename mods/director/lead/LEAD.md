@@ -373,7 +373,7 @@ fresh), `<log>` = `.director/runs/<slug>/log.txt`. Run `director-dev --help` onc
 **Which engine for a dev**. Use the project default or pass `--engine <key>` on `start` or `run` for
 any engine marked installed and allowed by `director-dev engines`. Prefer the engine that fits the repo's
 rules, hooks and tools. Choose another for a second opinion or when it has more usage left.
-**Spread load across providers** is on unless unticked (Settings > Devs): omit `--engine` unless the task
+**Spread load across providers** is on unless unticked (Settings > Dev team): omit `--engine` unless the task
 needs a specific engine. With several allowed, Director picks the one with the most plan left and says which.
 
 Each engine has its own settings. In yolo mode, basic engines get their known auto-approval flags.
