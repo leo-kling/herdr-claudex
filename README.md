@@ -217,7 +217,8 @@ Follow each ticket from the backlog through review.
 In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo` and notify the lead without opening the editor.
 If the ticket has already left the backlog, nothing changes and the Board says so.
 Click a ticket to edit its title, detail, estimate, dependencies, owner and status, or to post a comment.
-Expand **History** to read earlier changes. Press **Esc** to close the editor without saving. If you changed something, it asks first and a second **Esc** discards it.
+Expand **History** to read earlier changes. In List, Filters and the editor, use **Tab** to reach a control and **Enter** or **Space** to press it.
+Press **Esc** to close the editor without saving. If you changed something, it asks first and a second **Esc** discards it.
 If the tickets cannot be read, the last ones stay on screen under the error. Editing resumes at the next good read.
 Cards show the estimate, the time spent in `doing`, the progress the dev reports and the comment count.
 On the Board, in List, in the Inspector and under **Assign to**, the starred person means **Lead**,

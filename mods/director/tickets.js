@@ -476,6 +476,26 @@ function overwriteKey(form) {
   return keys.length ? JSON.stringify(keys.map(key => [key, draftValue(form, key)])) : null;
 }
 
+// Whole rows and headings press like the shared buttons. Without a focus handle they stay pointer only.
+function pressable(t, view, id, el, click) {
+  el.cursor_pointer().on_click(click);
+  const handle = view.directorFocus?.get(id);
+  if (!handle) return el;
+  return focusRing(t, el.track_focus(handle)).role("button").on_key_down((e, cx) => {
+    if (e.keystroke !== "enter" && e.keystroke !== "space") return;
+    cx.stop_propagation();
+    if (!e.is_held) click(e, cx);
+  });
+}
+
+// Same look as FilesPart.seg, with the keyboard support of the shared buttons. view owns the focus handles.
+const segment = view => (t, id, label, on, tip, action) =>
+  smallButton(t, view, id, label, (_, cx) => action(cx), "ghost").font_normal()
+    .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
+    .when(Boolean(tip), el => el.tooltip(tip));
+const reportControls = id => ["report", "implement", "confirm-implement", "cancel-implement"]
+  .map(name => `director-tickets-${id}-${name}`);
+
 // flex_wrap moves whole items. Bound the text too, including the node inside a segment,
 // so GPUI can wrap even a single long path and grow the button to fit all lines.
 const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();
@@ -530,14 +550,13 @@ export class TicketsPart {
     cards.reviews = cards.reviews.filter(item => !ids.has(item.id)).concat(reports);
   }
 
-  static reportActions(t, host, root, ticket, onDone, disabled = "") {
+  static reportActions(t, host, root, ticket, onDone, disabled = "", view = host) {
     const id = ticket.id, key = JSON.stringify([root, id, ticket.dev, ticket.updated_at]);
     const action = host.reportAction?.key === key ? host.reportAction : {};
     const row = h_flex().flex_none().items_center().flex_wrap().gap(4).text_size(11);
-    const button = (name, label, click, primary = false) => h_flex().id(`director-tickets-${id}-${name}`)
-      .h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
-      .border_1().border_color(primary ? t.accent : t.border).text_color(primary ? t.accent : t.foreground)
-      .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); click(cx); }).child(label);
+    const button = (name, label, click, primary = false) => smallButton(t, view, `director-tickets-${id}-${name}`, label,
+      (_, cx) => { cx.stop_propagation(); click(cx); }, "ghost").rounded(5).font_normal().text_size(11)
+      .border_color(primary ? t.accent : t.border).text_color(primary ? t.accent : t.foreground);
     const request = (cmd, cx) => {
       if (host.reportAction?.busy) return;
       const state = host.reportAction = { key, busy: true };
@@ -682,7 +701,9 @@ export class TicketsPart {
   // bounded board snapshot can own dynamic controls.
   syncControls(cx) {
     if (!this.scroll) return;
-    const ids = new Set(this.items.map(item => `director-tickets-${item.id}-more`));
+    const ids = new Set(this.items.flatMap(item => [...["more", "edit"].map(name => `director-tickets-${item.id}-${name}`),
+      ...(item.status === "backlog" ? [`director-tickets-${item.id}-todo`] : []),
+      ...(investigationReview(item) ? reportControls(item.id) : [])]));
     for (const d of this.decisions) {
       const actions = leadDecision(d) ? ["ack", "revert", "confirm"] : ["make", "open", "text", "later", "drop", "confirm", "defer"];
       for (const name of actions) ids.add(`director-tickets-${d.id}-${name}`);
@@ -709,7 +730,8 @@ export class TicketsPart {
       this.scroll = new Map([...STATUSES, "horizontal", "stack", "list"].map(key => [key, ScrollHandle.new()]));
       initControls(this, cx, ["view-board", "view-list", "view-decisions", "new", "done", "filters",
         "menu-edit", "menu-comment", "menu-decision", "add-backlog", "add-todo", "new-decision", "all-decisions", "width-auto", "width-default",
-        "dismiss-notice", "dismiss-error"].map(key => "director-tickets-" + key));
+        "dismiss-notice", "dismiss-error", "now", "paused", "waiting",
+        ...STATUSES.flatMap(s => ["columns-" + s, "section-" + s]), ...OWNERS.map(([key]) => "owners-" + key)].map(key => "director-tickets-" + key));
     }
     const now = Date.now();
     if (this.layout === "board" && this.watch && this.watchText !== watchLabel(this.watch)) {
@@ -832,7 +854,9 @@ export class TicketsPart {
       pr: ticket ? InputState.new({ placeholder: "GitHub PR URL (optional)", value: ticket.ci?.pr ?? "" }) : null,
       comment: ticket ? TextareaState.new({ placeholder: "Comment", value: "", rows: 2 }) : null,
     };
-    initControls(form, cx, ["director-tickets-cancel", "director-tickets-save", "director-tickets-confirm", "director-tickets-keep", "director-tickets-history"]);
+    initControls(form, cx, ["director-tickets-cancel", "director-tickets-save", "director-tickets-confirm", "director-tickets-keep", "director-tickets-history",
+      ...["kind-change", "kind-investigation", "ci-toggle", "post", ...OWNERS.map(([key]) => "form-" + key),
+        `${ticket?.id}-pause`, `${ticket?.id}-force`].map(key => "director-tickets-" + key), ...reportControls(ticket?.id)]);
     form.estimate.set_step(1);
     for (const input of [form.title, form.detail, form.estimate, form.dependsOn, form.comment, form.revision, form.pr])
       input?.on("change", (_e, cx) => { form.confirmClose = false; cx.notify(); });
@@ -1501,7 +1525,7 @@ export class TicketsPart {
         return el.child(TicketsPart.reportActions(t, this, this.root, ticket, cx => {
           if (this.form === form && !formDirty(form)) this.closeForm();
           this.refresh(cx);
-        }, formDirty(form) ? "Save or cancel your edits first" : ""));
+        }, formDirty(form) ? "Save or cancel your edits first" : "", form));
       })
       .when(!id && required, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi3)
         .child("Detail is required and will also be posted as the reason.")))
@@ -1609,13 +1633,10 @@ export class TicketsPart {
 
   moveToTodoButton(t, id) {
     const disabled = this.locked;
-    return h_flex().id(`director-tickets-${id}-todo`).size(buttonSize.small).flex_none().items_center().justify_center()
-      .rounded(5).border_1().border_color(t.border).text_size(11).text_color(disabled ? t.dim : t.accent)
-      .tooltip(disabled || "Move to todo")
-      .when(!disabled, el => el.cursor_pointer().hover(s => s.bg(t.selected)).on_click((_e, cx) => {
-        cx.stop_propagation();
-        if (!this.locked && this.byId.get(id)?.status === "backlog") this.save(id, { status: "todo", ifStatus: "backlog" }, cx);
-      })).child("▶");
+    return iconButton(t, this, `director-tickets-${id}-todo`, "▶", disabled || "Move to todo", disabled ? null : (_, cx) => {
+      cx.stop_propagation();
+      if (!this.locked && this.byId.get(id)?.status === "backlog") this.save(id, { status: "todo", ifStatus: "backlog" }, cx);
+    }).size(buttonSize.small).rounded(5).border_color(t.border).text_size(11).text_color(disabled ? t.dim : t.accent);
   }
 
   row(t, ticket, live) {
@@ -1635,8 +1656,8 @@ export class TicketsPart {
       .id(`director-tickets-${id}-edit`).flex_none().px(grouped ? 16 : 8).border_b_1().border_color(t.divider)
       .when(grouped, el => el.text_size(type.control).bg(t.panel))
       .when(this.form?.ticket?.id === id, (el) => el.bg(t.selected))
-      .when(!this.locked, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.startForm(ticket, cx)));
+      .when(!this.locked, (el) => pressable(t, this, `director-tickets-${id}-edit`, el.hover((s) => s.bg(t.hover)),
+        (_, cx) => this.startForm(ticket, cx)));
     const heading = narrow ? h_flex().items_center().gap(5) : row;
     heading
       .when(ticket.priority === "now", (el) => el.child(nowBadge(t)))
@@ -1882,8 +1903,8 @@ export class TicketsPart {
       const working = status === "doing" && tickets.some(item => TicketsPart.matchDev(item, live)?.state === "working");
       const header = h_flex().id(`director-tickets-section-${status}`).h(list ? 40 : 52).px(compact ? 4 : 12)
         .gap(compact ? 4 : 8).flex_none().items_center().text_size(compact ? 13 : type.body)
-        .when(stacked && tickets.length > 0, el => el.cursor_pointer().hover(s => s.bg(t.hover))
-          .on_click((_, cx) => {
+        .when(stacked && tickets.length > 0, el => pressable(t, this, `director-tickets-section-${status}`, el.hover(s => s.bg(t.hover)),
+          (_, cx) => {
             if (folded) this.collapsed.delete(status);
             else this.collapsed.add(status);
             cx.notify();
@@ -2004,8 +2025,7 @@ export class TicketsPart {
     else root.flex_1();
     const note = (text, color) => div().p(10).text_size(12).text_color(color || t.dim).child(text);
     const editing = this.saving || this.form;
-    const choice = (...args) => seg(...args).h(buttonSize.small).rounded(radius.action).text_size(12);
-    const editor = () => this.saving ? note("Saving…") : this.editor(t, choice, live);
+    const editor = () => this.saving ? note("Saving…") : this.editor(t, segment(this.form), live);
     if (!board && editing) return root.child(editor());
     const notice = (key, text, color, clear) => h_flex().flex_none().items_center().pr(8)
       .child(note(text, color).flex_1().min_w(0))
@@ -2030,7 +2050,7 @@ export class TicketsPart {
     }
 
     const deciding = this.view.boardView === "decisions";
-    if (!deciding && this.filtersOpen) root.child(this.filters(t, choice, "Show or hide done tickets" + omitted));
+    if (!deciding && this.filtersOpen) root.child(this.filters(t, segment(this), "Show or hide done tickets" + omitted));
     // Measure the space left for tickets after the drawer has taken its share.
     const viewport = v_flex().id("director-tickets-viewport").flex_1().min_w(0).min_h(0).overflow_hidden()
       .on_size_change(({ width }, cx) => {

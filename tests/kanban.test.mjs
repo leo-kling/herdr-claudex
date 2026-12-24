@@ -164,6 +164,8 @@ function host() {
       if (method === "on_click") clicks.set(id, args[0]);
       if (method === "on_key_down") keys.set(id, args[0]);
       if (method === "on_key_up") node.keyUp = args[0];
+      if (method === "track_focus") node.focus = args[0];
+      if (method === "tab_index" || method === "tab_stop") node.tab = true;
       if (method === "on_confirm") keys.set(state, args[0]);
       if (method === "overflow_x_scrollbar" || method === "overflow_y_scrollbar") scroll.push([id, method]);
       return el;
@@ -2404,5 +2406,68 @@ test("a new ticket hidden by the filters says so, a visible one does not", async
     h.items = [...h.items, ticket(2, hidden && layout === "panel" ? "done" : "backlog", { title: "Mine", assignee: "dev" })];
     await h.click("save");
     assert.equal(h.labels.includes("T-2 created. The current filters hide it."), hidden, layout);
+  }
+});
+
+test("every control in List, Filters and the editor can be reached and pressed from the keyboard", async () => {
+  const reachable = (h, scope) => {
+    const missing = [...h.clicks.keys()].filter(id => {
+      const node = h.elements.get(id);
+      // The status Popup handles its own keys.
+      return !(node.focus && node.tab && h.keys.has(id)) && id !== "director-tickets-status-trigger";
+    });
+    assert.deepEqual(missing, [], scope);
+  };
+  const h = host();
+  h.items = [ticket(1, "backlog"), ticket(2, "doing", { assignee: "dev", dev: "fix" }),
+    ticket(3, "review", { kind: "investigation", dev: "audit" })];
+  await h.open("board");
+  await h.click("view-list");
+  await h.click("filters");
+  reachable(h, "List and Filters");
+  for (const id of ["T-2-edit", "T-3-edit"]) {
+    await h.click(id);
+    h.part.form.comment.set_value("Note");
+    h.draw();
+    reachable(h, id);
+    await h.click("cancel");
+  }
+  const panel = host();
+  panel.items = [h.items[2]];
+  await panel.open();
+  await panel.click("T-3-edit");
+  reachable(panel, "Inspector editor");
+});
+
+test("Enter and Space act like a click on a List row, its shortcut, a section and an editor choice", async () => {
+  for (const keystroke of ["enter", "space"]) {
+    const h = host();
+    h.items = [ticket(1, "backlog"), ticket(2, "todo")];
+    await h.open("board");
+    await h.click("view-list");
+    const press = async (id, event = {}) => {
+      let stopped = false;
+      const stop = h.cx.stop_propagation;
+      h.cx.stop_propagation = () => { stopped = true; };
+      h.keys.get("director-tickets-" + id)({ keystroke, ...event }, h.cx);
+      h.cx.stop_propagation = stop;
+      await h.render();
+      return stopped;
+    };
+    assert.ok(await press("section-todo"));
+    assert.deepEqual(h.rows(), ["T-1"]);
+    await press("section-todo");
+    assert.ok(!await press("T-2-edit", { keystroke: "down" }));
+    await press("T-2-edit", { is_held: true });
+    assert.equal(h.part.form ?? null, null);
+    assert.ok(await press("T-2-edit"));
+    assert.equal(h.part.form.ticket.id, "T-2");
+    await press("form-user");
+    assert.equal(h.part.form.assignee, "user");
+    await h.click("cancel");
+    // A nested shortcut must not also open its row.
+    assert.ok(await press("T-1-todo"));
+    assert.equal(h.part.form ?? null, null);
+    assert.ok(h.commands.some(c => c[2] === "set" && c[3] === "T-1"));
   }
 });
