@@ -663,7 +663,8 @@ if action == "install" and old and not legacy:
     if old.get("mode") == "link" and not link:
         notes.append(f"  Switched from link mode to a copy: edits in {here} no longer reach Herdr. "
                      "Go back with ./install.sh --link.")
-    if tools == "yes" and isinstance(options, dict) and options.get("bin") is False:
+    if (isinstance(options, dict) and options.get("bin") is False
+            and any(label.startswith("bin/") for label, *_ in plan)):
         notes.append(f"  The director-* commands were added to {bindir}. Remove them with --no-bin.")
 
 # Only the payload changes on rollback. Reuse publication and verification, without

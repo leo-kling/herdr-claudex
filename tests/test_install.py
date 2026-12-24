@@ -1563,3 +1563,16 @@ def test_killed_return_of_the_commands_is_finished_or_undone(clone, flags):
     assert list(c.tools.glob("director-*"))
     assert "skipped" not in c.install(*flags).stderr
     assert bool(list(c.tools.glob("director-*"))) is not bool(flags) and not leftovers(c)
+
+
+def test_commands_are_announced_only_if_one_was_added(clone):
+    c = clone
+    c.install("--no-bin")
+    c.tools.mkdir(exist_ok=True)
+    tools = [c.tools / p.name for p in (c.repo / "mods/director/bin").glob("director-*")]
+    for tool in tools:
+        tool.write_text("mine")
+    assert "commands were added" not in c.install().stdout
+    c.install("--no-bin")
+    tools[0].unlink()
+    assert "commands were added" in c.install().stdout
