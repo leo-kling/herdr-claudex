@@ -266,6 +266,73 @@ in chat. Choose the safest option satisfying the request and flag risks even if 
 With `repo_changes` off, ask on the Board unless explicitly approved. Sensitive keys
 still apply, including `external_data` for operations on shared databases.
 
+### Team
+
+A team is the project's list of named **teammates**: who does the work. **Settings → Dev team** keeps the rules every
+dev follows: allowed agents and the default one, each agent's default model and effort, approvals, accounts,
+command, concurrent limit and load spreading. A teammate never stores or widens any of those rules.
+With no teammate, devs work as before.
+
+`director-team` alone writes the private `<appHome>/data/director/team/<key>.json` (0600, folder 0700). `<key>` is the events
+key (SHA-256 of the UTF-8 main checkout path). Never read a team, a role or a picture from a checkout.
+Writers flock the team folder across read, change and atomic replace. Unknown keys survive a write.
+
+```json
+{"version": 1, "root": "/abs/root", "revision": 4,
+ "lead": {"name": "Sam", "avatar": {"kind": "preset", "id": "owl", "color": "#5B8DEF"}},
+ "members": [
+  {"id": "mia", "name": "Mia", "role": "Frontend", "focus": "Screens, forms and accessibility",
+   "instructions": "Check every screen at a narrow width.", "avatar": {"kind": "image", "file": "<sha256>.png"},
+   "engine": "claude", "model": "sonnet", "effort": "high", "active": true,
+   "created_at": "2026-12-24T17:00:00Z", "updated_at": "2026-12-24T17:00:00Z"}]}
+```
+
+- `id` is a slug (`[a-z0-9-]{1,24}`) made from the first name given, with `-2`, `-3` on a clash. It never changes and is never
+  reused in the file (`retired` lists removed ids with their last name). `name` is 1–24 characters, unique without case.
+  `role` is 1–40, `focus` 0–300 (what the lead should hand over), `instructions` 0–4000 (how the teammate works).
+  Members keep the user's order. At most 24.
+- `engine` is `""` (**Any agent**: the usual choice, load spreading included) or one engine key. `model` and `effort` need an
+  engine. Empty means the Settings value. `active: false` keeps a teammate without giving work.
+- `avatar` is null (initials), a preset (`id` from the shipped set and a `#RRGGBB` color) or an image. An image is copied to
+  `team/images/<sha256>.<png|jpg|webp>`: PNG, JPEG or WebP recognised by content, at most 5 MB, never SVG, never a link.
+  Remove a copy once no team uses it.
+- `lead` holds only a name and an avatar. Its engine and options stay in Settings → Tech lead.
+- The engine key is the only link between a teammate and what runs it, so a new kind of agent needs no team change.
+
+`director-team [--root DIR] [--data DIR] COMMAND` (`--json` everywhere):
+
+| Command | Effect |
+|---|---|
+| `list` | the whole file as above, plus `path` and, per member, computed `allowed` (engine permitted and installed now) and `problem` (null or one sentence) |
+| `show ID` | one member with the same computed fields |
+| `add NAME --role R [--focus F] [--instructions T] [--engine K] [--model M] [--effort E] [--avatar A] [--inactive]` | prints the member |
+| `set ID [--name N] [fields above] [--active yes\|no] [--if-revision N]` | edits only the given fields |
+| `rm ID [--if-revision N]` | refuses while a live dev is this teammate |
+| `lead [--name N] [--avatar A] [--if-revision N]` | an empty name clears it |
+| `move ID --before ID\|--last` | changes the order |
+| `teams` | other projects with a team: `root`, `name`, `members` count |
+| `import --from ROOT [ID...]` | copies teammates and pictures. A name already used is skipped and reported |
+| `role ID` | the role text a dev receives |
+
+`A` is `none`, `preset:<id>:<#RRGGBB>` or `image:<absolute path>`. Every change adds one to `revision` and returns it. Exit
+codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by a live dev.
+
+**Launch.** `director-dev start|run SLUG --as ID` (id or exact name without case) applies the teammate. Without `--as`, use the
+`member` of the open dev ticket for that slug, if any; `--as none` ignores it. The teammate's engine, model and effort sit between
+the command's flags and the Settings values. `--engine` naming another engine than the teammate's exits 2, like an engine that is
+not allowed, an inactive teammate or an unknown one. A flag never widens permissions. A teammate has one live dev at a time: a
+second slug exits 75 (`Mia is busy on <slug>`). `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
+Launch and reuse store `member` on the open dev tickets of that slug.
+
+**Role.** Before the first brief of a launch, write the role text (name, role, focus, instructions) atomically to
+`<root>/.director/runs/<slug>/role.md`. The one line sent to the dev points to it before the brief. The text ends by
+saying that the brief wins and that a role grants no permission. Nothing is sent when the dev has no teammate.
+
+**Ticket.** Optional `member` (id or null) sits beside `dev`. `director-ticket add|set --member ID|none` checks the id in the private
+team, implies `--assignee dev` when no assignee is given, and appends a `member` history entry. Assigning to `lead` or `user`
+clears it. Text output shows `(Mia · Dev #2 · slug)`. An id that is not in the team is shown as is and ignored at launch
+with a warning: a ticket from a clone never brings a role along.
+
 ### Concurrent devs per project
 
 Settings → Dev team → **Max concurrent devs** writes `projects[<root>].dev.max_concurrent` in
