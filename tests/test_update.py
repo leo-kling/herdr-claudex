@@ -382,3 +382,32 @@ def test_check_uses_the_ssh_command_git_would_use(clone, ssh, tmp_path, monkeypa
     monkeypatch.setenv("GIT_SSH_COMMAND", str(tmp_path / "ssh"))
     monkeypatch.setenv("GIT_SSH_VARIANT", "simple")
     assert used() == ("ssh", False)
+
+
+@pytest.mark.parametrize("branch", ["side", "main"])
+def test_apply_refuses_a_branch_without_the_offered_release(clone, branch):
+    c = clone
+    if branch == "side":
+        git(c.repo, "checkout", "-q", "-b", "side")
+        git(c.repo, "push", "-q", "-u", "origin", "side")
+        release(c)
+    else:  # tagged, but not on main yet
+        head = git(c.seed, "rev-parse", "HEAD")
+        release(c)
+        git(c.origin, "update-ref", "refs/heads/main", head)
+    assert update("check")["latest"] == "1.0.10"
+    message = update("apply", exit_code=1)
+    assert ("side" in message and "does not contain v1.0.10" in message and "main" in message
+            if branch == "side" else "v1.0.10 is not on main yet" in message)
+    assert not c.calls.exists()
+
+
+def test_apply_still_takes_an_intermediate_release(clone):
+    """A branch that has something newer, if not the latest, is not held back."""
+    c = clone
+    release(c)
+    head = git(c.seed, "rev-parse", "HEAD")
+    release(c, "1.0.11")
+    git(c.origin, "update-ref", "refs/heads/main", head)
+    assert update("check")["latest"] == "1.0.11"
+    assert update("apply")["to"] == "1.0.10"

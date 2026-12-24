@@ -345,6 +345,18 @@ def target_commit(source: str) -> str:
     return target
 
 
+def require_newer(source: str, target: str, branch: str, current: str, latest: str | None) -> None:
+    """Refuse a branch that brings nothing while a release is offered: it would report an update that never happened."""
+    try:
+        version = git(source, "show", f"{target}:VERSION")
+    except ERRORS:
+        return
+    if (latest and current and re.fullmatch(VERSION, version) and version_key(version) <= version_key(current)
+            and version_key(version) < version_key(latest)):
+        raise ValueError(f"v{latest} is not on main yet. Try again later." if branch == "main" else
+                         f"This clone is on {branch}, which does not contain v{latest}. Switch to main, then update.")
+
+
 def namespace_change(source, previous, target):
     def has_mod(commit):
         return bool(git(source, "ls-tree", "--name-only", commit, "--", "mods/director/mod.json"))
@@ -382,6 +394,7 @@ def apply(path: Path, source: str, current: str, manifest: dict, gate_fd: int, l
                HERDR_APP_HOME=str(path.parents[2]))
     if namespace_change(source, previous, target):
         raise ValueError("The target uses a different installation schema. Review migration before changing the checkout.")
+    require_newer(source, target, branch, current, cached(path, source, current).get("latest"))
     if "--link" in flags:
         require_idle(path.parent)
     git(source, "merge", "--ff-only", "--no-overwrite-ignore", target)
