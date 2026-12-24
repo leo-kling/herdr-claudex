@@ -165,7 +165,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board and **Decisions** shows **To decide**. Both tabs underline the current destination.
+   the project Board and **Decisions** shows **To decide**. Both show **!** when
+   the tickets cannot be read and underline the current destination.
    Board counts open tickets. Decisions highlights open questions and unreviewed lead choices in coral.
    A quiet **Check for updates** (**↻** in a bar under 1200px) runs a fresh check
    (`director-update check --max-age 0`) and shows **Checking…**, then **✓ Up to date** or **Check failed** (reason

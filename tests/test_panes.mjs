@@ -1225,6 +1225,33 @@ test("the Board button is disabled while a decision dialog is open", async () =>
   assert.ok(h.clicks["director-board"]);
 });
 
+test("Decisions shows ! like Board when tickets cannot be read, never a calm 0", async () => {
+  const h = host(), { view } = await h.main();
+  const nav = () => {
+    h.labels.length = 0;
+    view.renderBar(ui);
+    return h.labels.filter(label => label === "!").length;
+  };
+  // Dev team polls the Board command itself when Files is closed.
+  h.exec = () => ({ code: 1, stderr: "Invalid tickets.json" });
+  const head = h.init({ ...space, part: "head", slot: "feed" });
+  await h.drain();
+  head.onScreen = () => true;
+  head.pollDevCards(h.cx);
+  await h.drain();
+  assert.equal(view.reviewState().count, "!");
+  assert.equal(view.reviewState().decisions, "!");
+  assert.equal(nav(), 2);
+  assert.equal(h.tips["director-decisions"], "Cannot read tickets. Open Director Board");
+  // Files and Board publish their own error.
+  view.reviewState().files = { tickets: { error: "Invalid tickets.json", items: [] } };
+  assert.equal(nav(), 2);
+  // Numbers come back as before, with the accent only when something waits.
+  view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "open" }] }] } };
+  assert.equal(nav(), 0);
+  assert.match(h.tips["director-decisions"], /^To decide · 1\n/);
+});
+
 test("compact Director uses the pane width at host zoom, keeps labels in tips and ignores stale branches", async () => {
   const h = host(), { view, term } = await h.main();
   h.zoom = 0.5;
