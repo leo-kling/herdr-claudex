@@ -278,12 +278,12 @@ key (SHA-256 of the UTF-8 main checkout path). Never read a team, a role or a pi
 Writers flock the team folder across read, change and atomic replace. Unknown keys survive a write.
 
 ```json
-{"version": 1, "root": "/abs/root", "revision": 4,
+{"version": 1, "root": "/abs/root", "revision": 4, "assign": "both",
  "lead": {"name": "Sam", "avatar": {"kind": "preset", "id": "owl", "color": "#5B8DEF"}},
  "members": [
   {"id": "mia", "name": "Mia", "role": "Frontend", "focus": "Screens, forms and accessibility",
    "instructions": "Check every screen at a narrow width.", "avatar": {"kind": "image", "file": "<sha256>.png"},
-   "engine": "claude", "model": "sonnet", "effort": "high", "active": true,
+   "agents": [{"engine": "claude", "model": "sonnet", "effort": "high"}, {"engine": "acp:opencode", "model": "", "effort": ""}], "active": true,
    "created_at": "2026-12-24T17:00:00Z", "updated_at": "2026-12-24T17:00:00Z"}]}
 ```
 
@@ -291,8 +291,13 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
   reused in the file (`retired` lists removed ids with their last name). `name` is 1–24 characters, unique without case.
   `role` is 1–40, `focus` 0–300 (what the lead should hand over), `instructions` 0–4000 (how the teammate works).
   Members keep the user's order. At most 24.
-- `engine` is `""` (**Any agent**: the usual choice, load spreading included) or one engine key. `model` and `effort` need an
-  engine. Empty means the Settings value. `active: false` keeps a teammate without giving work.
+- `agents` is what the teammate can run on, best first: 0 to 6 `{engine, model, effort}` with different engines. Empty means **Any agent**: the usual
+  choice, load spreading included. An empty `model` or `effort` means the Settings value. `active: false` keeps a teammate without giving work.
+- `assign` is who takes the tickets, for the whole project. Missing or unknown means `both`.
+  - `team` (**Team only**): every new dev is a teammate. A launch without one exits 2 and says so.
+  - `lead` (**Lead decides**): the lead picks agents itself, as without a team. `--as` exits 2, a ticket's `member` is ignored with a warning.
+  - `both` (**Team and lead**, the default): a fitting teammate first, else a dev without a name.
+  It never touches a running dev, and does not apply while the team has no member.
 - `avatar` is null (initials), a preset (`id` from the shipped set and a `#RRGGBB` color) or an image. An image is copied to
   `team/images/<sha256>.<png|jpg|webp>`: PNG, JPEG or WebP recognised by content, at most 5 MB, never SVG, never a link.
   Remove a copy once no team uses it. The Team page cuts a chosen photo to a square in `data/director/team-drafts/` (0700) first,
@@ -308,7 +313,8 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
 |---|---|
 | `list` | the whole file as above, plus `path` and, per member, computed `allowed` (engine permitted and installed now) and `problem` (null or one sentence) |
 | `show ID` | one member with the same computed fields |
-| `add NAME --role R [--focus F] [--instructions T] [--engine K] [--model M] [--effort E] [--avatar A] [--inactive]` | prints the member |
+| `add NAME --role R [--focus F] [--instructions T] [--agents JSON] [--avatar A] [--inactive]` | prints the member |
+| `assign team\|lead\|both [--if-revision N]` | who takes the tickets |
 | `set ID [--name N] [fields above] [--active yes\|no] [--if-revision N]` | edits only the given fields |
 | `rm ID [--if-revision N]` | refuses while a live dev is this teammate |
 | `lead [--name N] [--avatar A] [--if-revision N]` | an empty name clears it |
@@ -320,15 +326,16 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
 With `--json`, `list` prints the file with `path` and computed members, `show`, `add` and `set` one member (`add` and `set` with
 `revision`), `teams` an array, `role` `{id, text}`, `rm` `{id, revision}`, `lead` `{lead, revision}`, `move` `{id, order, revision}`
 and `import` `{imported, skipped: [{id, name, reason}], revision}`. A project without a team lists revision 0 and no members.
-A `set` that changes nothing keeps the revision. `allowed` is true without an engine. Changing `--engine` while a model or effort
-is saved needs both flags too, empty for the Settings value. Write `--focus=TEXT` when a value may start with a dash.
+A `set` that changes nothing keeps the revision. `--agents` replaces the whole list. Each listed agent also gets computed `allowed` and `problem`. The member's
+`allowed` is true with no agent or at least one allowed, and its `problem` is set only when none can run. Write `--focus=TEXT` when a value may start with a dash.
 `A` is `none`, `preset:<id>:<#RRGGBB>` or `image:<absolute path>`. Every change adds one to `revision` and returns it. Exit
 codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by a live dev.
 
 **Launch.** `director-dev start|run SLUG --as ID` (id or exact name without case) applies the teammate. Without `--as`, use the
-`member` of the open dev ticket for that slug, if any; `--as none` ignores it. The teammate's engine, model and effort sit between
-the command's flags and the Settings values. `--engine` naming another engine than the teammate's exits 2, like an engine that is
-not allowed, an inactive teammate or an unknown one. A flag never widens permissions. A teammate has one live dev at a time: a
+`member` of the open dev ticket for that slug, if any; `--as none` ignores it. Of the teammate's agents, take those allowed and able to run now. With load
+spreading on, the usual score picks among them, their order breaking ties. With it off, take the first one under 95 % used, else the first. Say on stderr
+when the preferred one was passed over and why. The picked agent's model and effort sit between the command's flags and the Settings values. `--engine` may choose
+among the teammate's agents. Another engine exits 2, like a teammate with no agent able to run, an inactive teammate or an unknown one. A flag never widens permissions. A teammate has one live dev at a time: a
 second slug exits 75 (`Mia is busy on <slug>`). `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
 Launch and reuse store `member` on the open dev tickets of that slug. `--as none` clears it there, since the dev is not that
 teammate. Tickets of one slug naming different teammates exit 2 until `--as` chooses. Reuse requires the same teammate.
@@ -342,6 +349,123 @@ After a delivered brief the terminal gets `director.role-sent=yes`, so later bri
 team, implies `--assignee dev` when no assignee is given, and appends a `member` history entry. Assigning to `lead` or `user`
 clears it. Text output shows `(Mia · Dev #2 · slug)`. An id that is not in the team is shown as is and ignored at launch
 with a warning: a ticket from a clone never brings a role along.
+
+### ACP agents
+
+Besides Claude Code, Codex and Antigravity in their own terminals, a dev can run on any agent that speaks the
+[Agent Client Protocol](https://agentclientprotocol.com). To the lead, the Board, Team and `director-dev` it is a dev like any other:
+a Herdr terminal with the same labels, states, exit codes, notes, pauses, slots and logs. The lead stays on `claude` or `codex`.
+
+**Nothing about an agent is written in Director.** Names, versions and launch commands come from the public ACP registry. Models,
+efforts, modes and sign-in come from the agent. A new agent, a new version, a new launch command or a new model therefore
+reaches users without a Director update. Only a new major version of the protocol itself needs one.
+
+Three parts, each with one owner:
+
+| Part | Owns |
+|---|---|
+| `director-agents` | the registry copy, the agents the user added, their versions, downloads and last working version |
+| `director-acp` | the protocol, the terminal transcript and the state reported to Herdr |
+| `director-dev` | the engine row, permissions, launch and everything after it, unchanged |
+
+#### Keys and files
+
+An added agent is the engine `acp:<id>`. `<id>` is the registry id, or a slug for a custom command, `[a-z0-9][a-z0-9-]{0,39}`. The key stays
+opaque everywhere else. `acp:opencode` and Herdr's own `opencode` (basic support, its own terminal) are two engines.
+
+Private folder `<appHome>/data/director/acp/` (0700, files 0600). Only `director-agents` writes here, except `live/`.
+Writers flock the folder across read, change and atomic replace. Unknown keys survive a write.
+
+- `registry.json`: last good registry body with its URL, ETag and time.
+- `agents.json`: `{"version": 1, "revision": N, "agents": [...]}`, in the order added.
+- `bin/<id>/<version>/`: unpacked downloads. Keep the current and last working versions, and any version still running.
+- `live/<terminal id>.json`: written by `director-acp` while it runs, `{engine, version, model, context: {used, size}, cost, session}`.
+
+#### Registry
+
+`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, or `config.json` `acp.registry`, or `$DIRECTOR_ACP_REGISTRY` (HTTPS,
+or HTTP on loopback). Fetch only when the user opens the agent list, or before a launch, check or refresh of an **added** registry
+agent when the copy is older than one hour. With nothing added, Director makes no request. Send the ETag and a plain
+`User-Agent: Director`, nothing about the user. A launch waits at most 3 s for it and otherwise uses the copy.
+
+Read it tolerantly. Skip a bad entry without losing the others. Ignore unknown fields and distribution types. Refuse the whole body only
+when it is not JSON with an `agents` array, is over 10 MB, or would remove every known agent: then keep the last good copy and say so.
+
+An entry can run here through, in this order, `binary` for this platform (musl hosts need the `-musl` target), `npx` or `uvx` when that
+command exists. Otherwise it is listed with the reason. `claude-acp`, `codex-acp` and `antigravity-acp` are `native`: Director already runs
+them in their own terminal with full support, so they are listed without Add.
+
+#### Versions follow the registry
+
+Each launch uses the version the registry names at that moment. Running devs keep theirs. Settings can turn **Update automatically** off per
+agent, which keeps the last working version.
+
+- **Rollback.** A version counts as working after `initialize` and `session/new` succeed (needing sign-in counts too). When a new version exits, answers nonsense or does not
+  answer in time, `director-acp` reports it, starts the last working version once and says so in the transcript. The failed version is
+  not tried again until the registry names another one or the user presses Retry.
+- **Held.** Adding an agent accepts its publisher. An update is held, and the last working version kept, when the package name, the archive's
+  host or its GitHub owner and repository change, when a published checksum disappears, when the same version comes with another checksum, or when
+  `env` sets a variable that changes how programs load (`PATH`, `HOME`, `NODE_*`, `NPM_*`, `UV_*`, `PYTHON*`, `LD_*`, `DYLD_*`, `*_PROXY`,
+  `BASH_ENV`, `ENV`, `SHELL`, any case). The user accepts it in Settings.
+- **Downloads.** HTTPS only. Check `sha256` when published, else remember the first one seen for that version. Unpack in a temporary
+  folder, refuse absolute paths, `..`, links leaving the folder, devices and more than 2 GB or 50,000 entries, then rename into place.
+  Two launches at once download once. `npx` and `uvx` run the exact version the registry names.
+
+Adding an agent runs its publisher's code with the user's rights, now and at each update. The Add screen says so in one sentence and shows
+the exact command. Director installs nothing before that.
+
+#### `director-agents [--data DIR] COMMAND` (`--json` everywhere)
+
+| Command | Effect |
+|---|---|
+| `list [--refresh]` | `{registry: {url, fetched_at, stale, error}, agents: [...], added: [...]}` |
+| `add ID [--local]` | registry agent. `--local` uses the program found on this machine instead of the registry's copy |
+| `add --custom NAME -- CMD [ARG...]` | any other ACP command, for example a private agent. It follows its own updates |
+| `rm ID` | refuses while a live dev uses it. Removes its downloads |
+| `set ID [--follow yes\|no] [--source registry\|local] [--if-revision N]` | |
+| `accept ID` / `retry ID` | release a held update / forget a failed version |
+| `check ID` | starts it once in an empty private folder, without any prompt, and stores what it offers |
+| `resolve ID [--no-download]` | `{id, engine, name, version, argv, env, source, previous}` for the next launch, downloading if needed |
+| `report ID --version V (--ok [--options JSON] \| --failed TEXT)` | from `director-acp` |
+
+An `agents` row: `{id, name, description, version, website, repository, license, authors, launch: "binary"\|"npx"\|"uvx"\|"", command, checksum: bool,
+available: bool, reason, native: bool, local: null\|"<path>", added: bool}`. `command` is the text shown before Add. `local` is a program with the same
+name found on this machine. It is only a suggestion until `check` succeeds.
+
+An `added` row: `{id, engine, name, source, version, latest, follow, state, problem, options, added_at}` with `state` one of `ready`, `new` (never
+checked), `sign_in`, `held`, `failed` (runs the last working version if there is one), `missing` (cannot run here) and `problem` null or one sentence.
+`options` is `{models: [{id, name, description}], model, efforts: [{id, name}], effort, modes: [...], sign_in: [{id, name, type}], load: bool, checked_at, version}`,
+empty lists when the agent offers none.
+
+Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed since `--if-revision` or in use, 5 cannot run on this machine.
+
+#### `director-acp`
+
+`director-acp run ID [--model M] [--effort E] [--mode yolo|safe]` is what the dev's terminal runs. `director-acp probe ID --json` does
+`initialize` and `session/new`, sends no prompt, prints the options and ends (used by `check`). Both get the command from `director-agents resolve`.
+
+- **Protocol.** ACP v1 over stdio, one session, `cwd` = the dev's folder. Accept what v1 allows and ignore the rest: unknown updates, fields, content
+  types, stop reasons and option categories never end a session. Unknown requests get `-32601`. Declare no file or terminal access.
+- **State** (OSC 7501, `app=director-acp`): `working` while starting and during a turn, `idle` when ready for a message, `blocked` for a permission, a question or
+  sign-in, `error` when the agent stopped or refused and a person must look. Updates outside a turn are `working` again until 8 s of silence. `idle`
+  is never reported before the end of a turn is drawn.
+- **Input.** One line at the bottom, usable by a person and by `hc send`: bracketed paste, several lines, the `<hc from=…>` wrapper removed, history, `Esc` or
+  `Ctrl+C` interrupts the turn, `Ctrl+C` twice when idle leaves. A message typed during a turn waits for its end.
+- **Requests.** Numbered choices, answered by the number then Enter, or arrows then Enter, so `director-dev reply --keys` works as with other devs. `yolo` picks the agent's
+  one-time allow choice and prints it, `safe` asks each time. Neither is a sandbox: the agent decides what it asks. Forms (`elicitation`) ask one field at a time.
+- **Sign-in.** When the agent asks for it, list its methods and stay `blocked`. Run the chosen one in this terminal. Never store or print a secret.
+- **Model and effort** are the agent's session options (`model`, `thought_level`), or its older `models` list. A saved value the agent no longer offers falls back to the
+  agent's default with one clear line. It never fails the launch.
+- **Agent stops.** During a turn: say why, restart once, reload the session when the agent can, and report `error`. Never send a prompt twice by itself.
+- **Screen.** Remove control characters and terminal sequences from everything the agent sends. Bound memory, queues and line length. A slow or silent
+  agent never blocks input, interruption or exit.
+- **Exit.** End the agent's whole process group on every exit path, including a closed terminal and a kill.
+
+#### In `director-dev`
+
+`engines --json` lists each added agent: `key: "acp:<id>"`, `support: "acp"`, `installed` (state is not `missing`), `supports` (`model` and `effort` when the agent offers them, `account` false) and
+`acp: {id, version, latest, state, problem, options}`. Settings, `dev.engines`, `dev.agents[<key>]` (`model`, `effort`, `mode` `yolo` or `safe`), `--model`, `--effort`, spread load, slots and
+teammates treat it like a full engine without accounts. Its plan usage is unknown (50) unless the agent reports it. Allowing it stays a choice in Settings → Dev team.
 
 ### Concurrent devs per project
 
