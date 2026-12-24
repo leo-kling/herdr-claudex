@@ -1331,20 +1331,21 @@ const decision = { id: "D-1", question: "Which format?", kind: "user_choice", st
   options: [{ label: "CSV", cost: "Plain text" }, { label: "XLSX", cost: "Two days" }],
   recommended: "CSV", why: "Already supported", linked_tickets: ["T-4"], wait: true };
 
-test("the decision header tracks letters inside words and lets the whole chip wrap separately", async () => {
+test("a question names its ticket once, keeps its own ID quiet and the dialog title tracks letters inside words", async () => {
   const h = host();
-  h.items = [ticket(4, "doing", { decisions: [decision] })];
+  h.items = [ticket(4, "doing", { decisions: [decision, { ...decision, id: "D-2", kind: "external_wait" }] })];
   await h.open("board");
   await h.decisions();
   await h.resize({ width: 320 });
-  const header = h.elements.get("director-tickets-decision-D-1").children[0];
-  const [label, chip] = header.children;
-  assert.equal(label.accessibility_label, "T-4");
-  assert.equal(label.children.map(word => word.children.map(letter => letter.text).join("")).join(" "), "T-4");
+  const texts = id => descendants(h.elements.get("director-tickets-decision-" + id)).filter(node => node.text);
+  assert.deepEqual(texts("D-1").filter(node => node.text.includes("T-4")).map(node => node.text), ["T-4 Task 4 (Doing)"]);
+  assert.equal(texts("D-1").find(node => node.text === "D-1").color, "dim");
+  assert.ok(!texts("D-1").some(node => node.text === "External wait") && texts("D-2").some(node => node.text === "External wait"));
+  assert.ok(h.elements.get("director-tickets-decision-D-1").children[0].flexWrap);
+  await h.click("D-1-make");
+  const label = descendants(h.elements.get("director-tickets-answer")).find(node => node.accessibility_label === "Your decision / T-4");
+  assert.equal(label.children.map(word => word.children.map(letter => letter.text).join("")).join(" "), "YOUR DECISION / T-4");
   assert.ok(label.children.every(word => word.gap === 1));
-  assert.equal(chip.text, "D-1");
-  assert.ok(header.flexWrap && header.gap >= 12);
-  assert.equal(chip.flex, "flex_none");
 });
 
 test("Decisions bounds long text and grows answer buttons without changing the saved option", async () => {
@@ -1454,7 +1455,9 @@ test("returning to Decisions cannot strand an inline form or lose a typed answer
   await h.open("board");
   await h.decisions();
   await h.click("D-1-later");
-  await h.click("view-board");
+  h.part.showTickets(h.cx);
+  await h.render();
+  assert.equal(h.part.decisionDraft, null);
   await h.decisions();
   await h.click("D-1-text");
   h.part.decisionDraft.text.set_value("My answer");
@@ -1673,7 +1676,7 @@ test("lead choices have read-only options, one-click OK and a revision-bound Rev
   h.items = [ticket(4, "done", { decisions: [choice] })];
   await h.open("board");
   await h.decisions();
-  assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("Your lead's choices are below."));
+  assert.ok(h.labels.includes("Nothing needs you") && !h.labels.includes("No questions or choices to review"));
   assert.ok(h.labels.includes("Decided by your lead") && h.labels.includes("Chosen · CSV — Already supported"));
   assert.ok(!h.labels.includes("XLSX") && !h.clicks.has("director-tickets-ack-all"));
   await h.click("D-1-details");
@@ -1715,10 +1718,55 @@ test("Decisions puts what needs the user first and names the owner once per sect
   await h.click("all-decisions");
   assert.ok(at("Choice 6") < at("Choice 5") && at("Choice 5") < at("Postponed or closed"));
   assert.ok(h.clicks.has("director-tickets-D-5-revert") && !h.clicks.has("director-tickets-D-5-ack"));
-  // The Board and List segment leads back. The navigation owns the Decisions tab.
-  assert.ok(!h.clicks.has("director-tickets-view-decisions"));
-  await h.click("view-list");
-  assert.equal(h.part.view.boardView, "list");
+});
+
+test("Decisions has its own header and leads back to the Board or List used last, even after a reload", async () => {
+  const h = host();
+  h.items = [ticket(4, "doing", { decisions: [decision, { ...decision, id: "D-2" }] })];
+  await h.open("board");
+  for (const last of ["list", "board"]) {
+    await h.click("view-" + last);
+    await h.decisions();
+    assert.deepEqual(h.labels.slice(0, 4), ["Decisions", "2 questions need you", "Show all", "Decision"]);
+    assert.ok(!h.clicks.has("director-tickets-view-board") && !h.clicks.has("director-tickets-view-list"));
+    await h.click("all-decisions"); // another change of the view keeps the way back
+    await h.click("all-decisions");
+    await h.open("board");
+    assert.equal(h.part.view.boardView, "decisions");
+    h.part.showTickets(h.cx);
+    await h.render();
+    assert.equal(h.part.view.boardView, last);
+  }
+  await h.decisions();
+  await h.click("D-1-later"); // the header keeps its place while a form is open
+  assert.ok(h.labels.includes("Show all") && !h.clicks.has("director-tickets-all-decisions"));
+  h.items[0].decisions = [];
+  h.part.refresh(h.cx);
+  await h.render();
+  await h.click("decision-cancel");
+  assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("No questions or choices to review"));
+  h.items = null;
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(!h.labels.includes("Nothing needs you"), "an unreadable board is not calm");
+});
+
+test("a wide Decisions page shows questions and lead choices side by side, one centred column otherwise", async () => {
+  const h = host();
+  const show = async (width, decisions) => {
+    h.items = [ticket(4, "doing", { decisions })];
+    await h.open("board");
+    await h.decisions();
+    await h.resize({ width });
+    const body = h.elements.get("director-tickets-decisions").children.at(-1).children[0];
+    const columns = body.children.find(node => node.children.some(child => child.flex === "flex_1"
+      && descendants(child).includes(h.elements.get("director-tickets-lead-choices"))));
+    return { width: body.maxWidth, columns: columns?.children.map(node => descendants(node).some(n => n.text === "Needs you")) };
+  };
+  assert.deepEqual(await show(1100, [decision, leadChoice(2)]), { width: 1360, columns: [true, false] });
+  assert.deepEqual(await show(1099, [decision, leadChoice(2)]), { width: 820, columns: undefined });
+  assert.deepEqual(await show(1800, [decision]), { width: 820, columns: undefined });
+  assert.deepEqual(await show(1800, [leadChoice(2)]), { width: 820, columns: undefined });
 });
 
 test("OK to all sends the revision on screen for each lead choice and lists the refused ones", async () => {
@@ -2413,7 +2461,7 @@ test("decision actions wait for a readable board", async () => {
   assert.ok(h.labels.includes(decision.question));
   for (const id of ["D-1-make", "D-1-text", "D-1-later", "D-1-drop", "D-1-open", "new-decision"])
     assert.ok(!h.clicks.has("director-tickets-" + id), id);
-  assert.ok(h.clicks.has("director-tickets-view-board"));
+  assert.ok(h.clicks.has("director-tickets-all-decisions"));
 });
 
 test("save errors and close notices can be dismissed", async () => {

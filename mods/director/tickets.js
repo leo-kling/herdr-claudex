@@ -38,6 +38,8 @@ export function ticketView(view) {
   const selected = Array.isArray(view?.columns) ? view.columns : null;
   return {
     boardView: ["list", "decisions"].includes(view?.boardView) ? view.boardView : "board",
+    // Where the Board tab returns to from Decisions.
+    ticketsView: (view?.boardView === "decisions" ? view.ticketsView : view?.boardView) === "list" ? "list" : "board",
     showDecisions: view?.showDecisions === true,
     // Older views saved "default" even when the user never chose a layout.
     widthVersion: 1,
@@ -371,6 +373,10 @@ function progressTip(ticket, dev) {
 }
 
 const commentBadge = (t, count) => pill(`💬 ${count}`, t.dim).tooltip(count === 1 ? "1 comment" : `${count} comments`);
+const linkedTickets = (d, byId) => d.linked_tickets.map(id => {
+  const linked = byId.get(id);
+  return linked ? `${id} ${linked.title} (${STATUS_LABEL[linked.status]})` : id;
+}).join("  ·  ");
 const leadDecision = d => d.status === "decided_by_lead" || d.status === "reverted";
 const unreviewed = d => d.status === "decided_by_lead" && !d.acknowledged_at;
 
@@ -774,9 +780,14 @@ export class TicketsPart {
     this.closePrompt();
     this.collapsed.clear();
     // Files and Board can be open at once. Preserve the other view's latest preferences.
-    this.view = { ...loadView(this.viewKey), ...changes };
+    this.view = ticketView({ ...loadView(this.viewKey), ticketsView: this.view.ticketsView, ...changes });
     localStorage.setItem(this.viewKey, JSON.stringify(this.view));
     cx.notify();
+  }
+
+  // From Decisions back to the Board or the List, whichever was used last.
+  showTickets(cx) {
+    this.setView({ boardView: this.view.ticketsView }, cx);
   }
 
   // Reuse keyboard focus across polls. Only the cards and decisions in the
@@ -1480,16 +1491,12 @@ export class TicketsPart {
       .on_scroll_wheel((_, cx) => cx.stop_propagation()).child(dialog);
   }
 
-  // Categories, quoted limits and linked tickets, the same for a question and for a choice of the lead.
-  decisionContext(t, d) {
+  // Categories and quoted limits, the same for a question and for a choice of the lead.
+  static decisionLimits(t, d) {
     const line = (text, color) => decisionText().flex_none().text_color(color).child(text);
     return [
       Array.isArray(d.categories) && line(`Categories · ${d.categories.join(", ")}${d.integration ? " (" + d.integration + ")" : ""}`, t.secondary),
       d.user_limit && line(`User limit · ${d.user_limit}`, t.attention),
-      line(d.linked_tickets.map(id => {
-        const linked = this.byId.get(id);
-        return linked ? `${id} ${linked.title} (${STATUS_LABEL[linked.status]})` : id;
-      }).join("  ·  "), t.secondary),
     ].filter(Boolean);
   }
 
@@ -1501,17 +1508,19 @@ export class TicketsPart {
     const act = (key, label, action, primary = false) => actionButton(t, this, `director-tickets-${d.id}-${key}`, label,
       this.saving || this.error ? null : (_, cx) => action(cx), primary ? "primary" : "secondary");
     const ticket = this.byId.get(d.linked_tickets[0]);
-    // The section above says who decides. Name only what differs from one card to the next.
+    const pattern = open && this.width >= 680;
+    // The section above says who decides. The card starts with the ticket it is about.
     const item = card(t, open).id(`director-tickets-decision-${d.id}`).flex_none().w_full().bg(t.panel)
       .p(this.width < 260 ? 8 : this.width < 480 ? 12 : 20).text_size(type.control)
-      .when(open && this.width >= 680, el => el.relative()
+      .when(pattern, el => el.relative()
         .child(directorIcon(t, "decision", t.action, 172).absolute().top(8).right(12).h(45)))
-      .child(row().gap(16)
-        .child(sectionLabel(t, d.linked_tickets[0]).flex_none().max_w("100%").flex_wrap().text_color(open ? t.action : t.muted))
-        .child(chip(t, d.id + (d.kind === "external_wait" ? " · External wait" : "")).max_w("100%").whitespace_normal())
+      .child(row().when(pattern, el => el.min_h(28).pr(180))
+        .child(decisionText().text_color(t.secondary).child(linkedTickets(d, this.byId)))
+        .child(data(t, d.id, 12).flex_none().text_color(t.muted))
+        .when(d.kind === "external_wait", el => el.child(chip(t, "External wait").max_w("100%").whitespace_normal()))
         .when(d.status === "deferred", el => el.child(badge(t, `Later · ${decisionDate(d.defer_until)}`, t.attention).max_w("100%").whitespace_normal())))
       .child(decisionText().flex_none().text_size(type.section).font_semibold().child(d.question))
-      .children(this.decisionContext(t, d));
+      .children(TicketsPart.decisionLimits(t, d));
     if (resolved) return item.child(decisionText().flex_none().text_color(t.muted).child(d.status === "dropped" ? "Dropped"
       : `Answered ${age(d.answered_at)} · ${d.answer}${d.answer_text ? " · " + d.answer_text : ""}`));
     item.child(decisionText().flex_none().text_color(t.text).child(`Recommended · ${d.recommended} — ${d.why}`));
@@ -1562,7 +1571,8 @@ export class TicketsPart {
         .child(act("confirm", "Confirm revert", "Create the ticket", cx => this.changeDecision(d, "revert", [], cx), "primary")).child(cancel())))
       .when(shown, el => el.child(v_flex().min_w(0).gap(4).p(8).rounded(radius.action).bg(t.tile)
         .child(decisionText().text_color(t.muted).child(`${d.id} · ${age(d.answered_at)}`))
-        .children(this.decisionContext(t, d))
+        .child(decisionText().text_color(t.secondary).child(linkedTickets(d, this.byId)))
+        .children(TicketsPart.decisionLimits(t, d))
         .children(d.options.map(option => h_flex().min_w(0).items_center().flex_wrap().gap(8)
           .child(decisionText().font_semibold().child(option.label))
           .child(decisionText().text_color(t.secondary).child(option.cost))))));
@@ -1585,7 +1595,25 @@ export class TicketsPart {
     });
   }
 
-  decisionList(t, seg, header) {
+  // The navigation's own tab opens this page and its Board tab leads back.
+  decisionHeader(t) {
+    const open = TicketsPart.decisionCount(this.decisions), busy = this.decisionDraft || this.saving;
+    const waiting = open === 1 ? "1 question needs you" : open ? `${open} questions need you` : "Nothing needs you";
+    return h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(12).p(16).py(24)
+      .child(v_flex().min_w(0).gap(4)
+        .child(decisionText().text_size(type.title).font_bold().child("Decisions"))
+        // An unreadable board has its own message. Never call that one calm.
+        .when(!this.error, el => el.child(decisionText().id("director-tickets-waiting").text_size(type.control).text_color(t.secondary).child(waiting))))
+      .child(div().flex_1())
+      .child(button(t, this, "director-tickets-all-decisions", this.view.showDecisions ? "✓ Show all" : "Show all",
+        busy ? null : (_, cx) => this.setView({ showDecisions: !this.view.showDecisions }, cx))
+        .tooltip("Include deferred, answered, dropped, acknowledged and reverted decisions"))
+      .child(button(t, this, "director-tickets-new-decision", "Decision",
+        busy || this.error ? null : (_, cx) => this.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
+        .tooltip(this.error ? this.locked : "Ask a question about one or more tickets"));
+  }
+
+  decisionPage(t, seg, header, scrollHeader) {
     const draft = this.decisionDraft;
     const cancel = () => seg(t, "director-tickets-decision-cancel", "Cancel", false, null, cx => {
       this.closeDecision(); this.saveError = null; cx.notify();
@@ -1602,27 +1630,39 @@ export class TicketsPart {
     // Only "Needs you" stands out.
     const heading = (text, quiet) => decisionText().text_size(quiet ? type.body : type.section).font_semibold()
       .text_color(quiet ? t.secondary : t.text).child(text);
-    const cards = (title, items, quiet) => items.length ? [heading(title, quiet).flex_none().when(quiet, el => el.pt(8)), ...items.map(d => this.decisionCard(t, d, cancel))] : [];
+    const pad = this.width < 260 ? 4 : this.width < 480 ? 8 : 16;
+    // Side by side once both have something and a comfortable width: yours on the left, the lead's on the right.
+    const two = Boolean(this.width >= 1100 && (open.length || past.length) && lead.length);
+    // One height for every heading, so that both columns start on the same lines.
+    const headRow = (...children) => h_flex().flex_none().min_w(0).min_h(buttonSize.height).items_center().flex_wrap().gap(8).children(children);
+    const cards = (title, items, quiet) => items.length ? [headRow(heading(title, quiet)), ...items.map(d => this.decisionCard(t, d, cancel))] : [];
     const questions = cards("Needs you", open, false);
-    const choices = lead.length ? [v_flex().id("director-tickets-lead-choices").flex_none().w_full().min_w(0).pt(8)
-      .child(h_flex().min_w(0).items_center().flex_wrap().gap(8).pb(8).child(heading("Decided by your lead", true).flex_1())
+    const choices = lead.length ? [v_flex().id("director-tickets-lead-choices").flex_none().w_full().min_w(0).pt(two ? 0 : 8)
+      .child(headRow(heading("Decided by your lead", true).flex_1()).mb(pad)
         .when(toReview.length > 1, el => el.child(smallButton(t, this, "director-tickets-ack-all", "OK to all",
           this.saving || this.error || draft ? null : (_, cx) => this.acknowledgeAll(toReview, cx), "secondary")
           .tooltip(`Keep these ${toReview.length} choices. Show all still lets you revert them`))))
       .children(lead.map(d => this.leadChoice(t, d, cancel)))] : [];
     // A link to one choice of the lead opens on it.
     const leadFirst = lead.length && lead[0].id === this.firstDecision;
-    const pad = this.width < 260 ? 4 : this.width < 480 ? 8 : 16;
-    return v_flex().id("director-tickets-decisions").flex_1().min_h(0).min_w(0).overflow_y_scrollbar()
+    const closed = cards("Postponed or closed", past, true);
+    const page = this.width < 160 ? 160 : two ? 1360 : 820;
+    // The header lines up with the text under it.
+    const centred = el => v_flex().flex_none().w_full().min_w(160).items_center()
+      .child(el.w_full().min_w(160).max_w(page));
+    const column = items => v_flex().flex_1().min_w(0).gap(pad).children(items);
+    const body = v_flex().gap(pad).px(pad).pb(pad)
+      .when(Boolean(stale),
+        el => el.child(h_flex().flex_wrap().gap(6).child(decisionText().child("This decision has changed.")).child(cancel())))
+      .when(!stale && !decisions.length, el => el.child(emptyState(t, "No questions or choices to review",
+        this.view.showDecisions ? "Your lead's questions will show here." : "Show all to see previous answers.").px(pad)));
+    if (two) body.child(h_flex().items_start().gap(32).child(column([...questions, ...closed])).child(column(choices)));
+    else body.children(leadFirst ? [...choices, ...questions] : [...questions, ...choices]).children(closed);
+    const list = v_flex().id("director-tickets-decisions").flex_1().min_h(0).min_w(0).overflow_y_scrollbar()
       .when(this.width < 160, el => el.overflow_scrollbar())
-      .when(header, el => el.child(header.min_w(160)))
-      .child(v_flex().flex_none().w_full().min_w(160).max_w(this.width < 160 ? 160 : 820).gap(pad).px(pad).pb(pad)
-        .when(Boolean(stale),
-          el => el.child(h_flex().flex_wrap().gap(6).child(decisionText().child("This decision has changed.")).child(cancel())))
-        .when(!stale && !open.length, el => el.child(emptyState(t, "Nothing needs you",
-          lead.length ? "Your lead's choices are below." : this.view.showDecisions ? "Questions for you will show here." : "Show all to see previous answers.").px(pad)))
-        .children(leadFirst ? [...choices, ...questions] : [...questions, ...choices])
-        .children(cards("Postponed or closed", past, true)));
+      .when(scrollHeader, el => el.child(centred(header.p(8).px(pad))))
+      .child(centred(body));
+    return scrollHeader ? list : v_flex().flex_1().min_h(0).min_w(0).child(centred(header.px(pad))).child(list);
   }
 
   editor(t, seg, live) {
@@ -2412,7 +2452,7 @@ export class TicketsPart {
 
   header(t, seg, doneTip, { showTitle = true } = {}) {
     const board = this.layout === "board";
-    const deciding = board && this.view.boardView === "decisions";
+    if (board && this.view.boardView === "decisions") return this.decisionHeader(t);
     const count = board ? filterCount(this.view) : 0;
     const showDone = board ? this.view.columns.some(closed) : this.view.showDone;
     const toggleDone = (cx) => {
@@ -2424,7 +2464,7 @@ export class TicketsPart {
     const modal = this.decisionModal;
     const header = h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8);
     const inBoard = board && this.view.boardView === "board";
-    const wake = board && !deciding && this.watch && watchLabel(this.watch);
+    const wake = board && this.watch && watchLabel(this.watch);
     const wakeTip = wake + "\nSettings → Tech lead → Wake on events";
     const wakeColor = wake && (this.watch.error ? t.danger : this.watch.pending && this.watch.enabled ? t.attention : null);
     // The other controls take about this much, a character 6 px and the dev slots 150. Without room for the wake
@@ -2446,8 +2486,7 @@ export class TicketsPart {
     header.p(16).gap(12)
       .when(showTitle, el => el.child(h_flex().items_center().gap(8).flex_none().child(directorMark(t))
         .child(div().text_size(type.title).font_bold().child("Director Board"))))
-      // On Decisions, "6 open" would read as six open questions.
-      .when(!deciding, el => el.child(countLabel().text_size(type.control)))
+      .child(countLabel().text_size(type.control))
       .child(h_flex().flex_wrap().max_w("100%").bg(t.panel).rounded(radius.card).p(4)
         .children(["board", "list"].map(boardView => {
           const label = boardView === "board" ? "Board" : "List";
@@ -2457,13 +2496,6 @@ export class TicketsPart {
           }).when(selected, el => el.bg(t.tile));
         })))
       .child(div().flex_1());
-    if (deciding) return header.when(!this.decisionDraft && !this.saving, el => el
-      .child(button(t, this, "director-tickets-all-decisions", this.view.showDecisions ? "✓ Show all" : "Show all",
-        (_, cx) => this.setView({ showDecisions: !this.view.showDecisions }, cx))
-        .tooltip("Include deferred, answered, dropped, acknowledged and reverted decisions"))
-      .child(button(t, this, "director-tickets-new-decision", "Decision",
-        this.error ? null : (_, cx) => this.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
-        .tooltip(this.error ? this.locked : "Ask a question about one or more tickets")));
     return header
       .when(Boolean(wake && wakeFits), el => el.child(div().id("director-tickets-watch").min_w(0).truncate().text_size(12)
         .text_color(wakeColor || t.muted).tooltip(wakeTip).child(wake)))
@@ -2522,8 +2554,9 @@ export class TicketsPart {
     const omitted = this.omitted ? ` (${this.omitted} older tickets omitted: director-ticket list --all)` : "";
     const header = this.header(t, seg, "Include done and canceled tickets" + omitted);
     // A wrapping toolbar can otherwise leave no viewport for decision cards.
-    const scrollHeader = board && this.view.boardView === "decisions" && (this.panelHeight < 300 || this.width < 260);
-    if (!scrollHeader) root.child(header);
+    const scrollHeader = this.panelHeight < 300 || this.width < 260;
+    const deciding = board && this.view.boardView === "decisions";
+    if (!deciding) root.child(header);
     if (!board) {
       const shown = listTickets(this.items, this.view.showDone);
       return root.child(v_flex().id("director-tickets-list").flex_1().min_h(0).overflow_y_scrollbar()
@@ -2531,7 +2564,6 @@ export class TicketsPart {
         .when(!shown.length, (el) => el.child(note(this.emptyMessage()))));
     }
 
-    const deciding = this.view.boardView === "decisions";
     if (!deciding && this.filtersOpen) root.child(this.filters(t, segment(this), "Show or hide done tickets" + omitted));
     // Measure the space left for tickets after the drawer has taken its share.
     const viewport = v_flex().id("director-tickets-viewport").flex_1().min_w(0).min_h(0).overflow_hidden()
@@ -2542,7 +2574,7 @@ export class TicketsPart {
         this.width = logical;
         this.wide = logical >= 700;
         cx.notify();
-      }).child(deciding ? this.decisionList(t, decisionSegment(seg), scrollHeader && header.p(8)) : this.board(t, live));
+      }).child(deciding ? this.decisionPage(t, decisionSegment(seg), header, scrollHeader) : this.board(t, live));
     if (this.move && !t.reducedMotion) viewport.relative().child(this.movingCard(t, live));
     const drag = this.drag;
     if (drag) viewport.on_window_mouse_move((e, cx) => this.moveDrag(e, cx)).on_window_mouse_up("left", (e, cx) => this.releaseDrag(e, cx));

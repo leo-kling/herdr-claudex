@@ -4064,7 +4064,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     class ProjectBoard extends TicketsPart {
       header(t, seg, doneTip) {
         const row = super.header(t, seg, doneTip, { showTitle: false }); // navigation owns the title
-        if (!this.limit) return row;
+        if (!this.limit || this.view.boardView === "decisions") return row;
         return row.child(div().flex_none().text_size(11.5).text_color(t.dim)
           .tooltip("Each live dev uses one slot until it exits.")
           .child(`${slotLabel(this.used, this.limit)} · ${freeSlots(this.used, this.limit)}`));
@@ -4169,7 +4169,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       else {
         const ticket = board.items.find(item => item.id === target.id);
         if (ticket) {
-          if (board.view.boardView === "decisions") board.setView({ boardView: "board" }, cx);
+          if (board.view.boardView === "decisions") board.showTickets(cx);
           board.startForm(ticket, cx);
         } else {
           board.closeNotice = `${target.id} is no longer on this Board.`;
@@ -4193,7 +4193,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const folder = data.newTicketFolder;
       data.newTicketFolder = null;
       if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.decisionDraft && !board.saving) {
-        if (board.view.boardView === "decisions") board.setView({ boardView: "board" }, cx);
+        if (board.view.boardView === "decisions") board.showTickets(cx);
         if (board.error) wait({ newTicketFolder: folder });
         else board.startForm(null, cx);
       }
@@ -4233,7 +4233,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const active = Boolean(this.board && this.board.view.boardView !== "decisions");
     const open = (_event, cx) => {
       if (!this.board) this.openBoard();
-      else if (!active) this.board.setView({ boardView: "board" }, cx);
+      else if (!active) this.board.showTickets(cx);
     };
     // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
     const deciding = Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving));

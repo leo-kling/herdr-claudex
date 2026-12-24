@@ -318,8 +318,9 @@ Choose **Resume normal dispatch** to lift the hold or **New mandate** to select 
 
 Click **Decisions** in the top row. The tab lights up with a dot when questions wait for you, including those
 on closed tickets. Hover for how many. A plain tab means nothing needs you, even when the lead made choices.
-**Needs you** comes first. **Decided by your lead** lists its choices below: **OK** keeps one, **OK to all** keeps
-them all, **Revert** asks the lead to undo one and **Details** shows the other options.
+**Needs you** comes first. **Decided by your lead** lists its choices below, or beside it in a wide window: **OK**
+keeps one, **OK to all** keeps them all, **Revert** asks the lead to undo one and **Details** shows the other options.
+The **Board** tab takes you back to the Board or List, whichever you used last.
 Each question lists the affected tickets. Choose **Make decision** to review the options and their
 trade-offs. You can change the recommended selection, add a note or choose **Text only** for your own answer.
 Scroll through long questions and options while **Cancel** and **Send decision** stay in view. With an

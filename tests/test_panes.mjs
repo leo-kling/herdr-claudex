@@ -1160,6 +1160,14 @@ test("Director selects the current destination and New ticket preserves an open 
   click("board");
   tab.render();
   assert.equal(h.controls["director-board"].aria_selected, true);
+  tab.board.setView({ boardView: "list" }, h.cx);
+  tab.render();
+  click("decisions");
+  tab.render();
+  h.controls["director-board"].on_key_down({ keystroke: "enter", key: "enter" }, h.cx);
+  assert.equal(tab.board.view.boardView, "list", "the Board tab goes back to the List");
+  tab.board.setView({ boardView: "board" }, h.cx);
+  tab.render();
   click("decisions");
   click("overview");
   assert.equal(h.calls.at(-1)[0], "tab.select");

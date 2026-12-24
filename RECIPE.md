@@ -321,9 +321,13 @@ The narrow stacked layout does not change.
   estimate, time spent, progress, comment count and pending dependencies. Below 700 px the details
   wrap under the title.
 - **Decisions** opens from the navigation tab, or from the icon beside **Show done** in the side panel's Tickets view,
-  which follows the same highlight. **Needs you** lists open questions first, including on closed tickets.
-  With none, the page says **Nothing needs you**. Text wraps inside each card, including
-  linked tickets, costs and long paths. Show categories, the required integration level and
+  which follows the same highlight. It has no **Board | List** switch: the **Board** tab returns to the one used last.
+  Its header shows **Decisions**, what waits (**2 questions need you** or **Nothing needs you**), **Show all** and
+  **+ Decision**. **Needs you** lists open questions first, including on closed tickets.
+  From 1100 px, **Needs you** and **Decided by your lead** sit side by side, up to 1360 px together and centered.
+  Below that, or with only one of them, the page is one centered column of up to 820 px.
+  A card starts with its linked tickets (ID, title and status) and a quiet decision ID. Text wraps inside each card,
+  including linked tickets, costs and long paths. Show categories, the required integration level and
   any quoted user limit below the question. **Make decision** opens the options with their trade-offs.
   The answer and **+ Decision** dialogs grow with their content up to 820 px wide and the available
   pane height. Reduce padding in small panes. Keep the title, close button and actions outside the

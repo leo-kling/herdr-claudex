@@ -81,7 +81,6 @@ export function renderBrief(t, view, brief, team, message, navigate, date) {
   // Reuse the Board card. Route edits to its single revision-checked draft, including Later and Drop.
   const board = {
     width: view.headW - 2 * pad, byId: new Map(items.map(item => [item.id, item])),
-    decisionContext: TicketsPart.prototype.decisionContext,
     startDecision: (mode, d) => navigate(d.id, mode, d.revision),
     startForm: ticket => navigate(ticket.id),
   };
