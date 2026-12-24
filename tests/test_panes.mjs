@@ -2360,6 +2360,51 @@ test("An unavailable saved review mode shows the reason and remains selected unt
   assert.equal(JSON.parse(h.files[state]).projects[space.folder].dev.agents.codex.mode, "safe");
 });
 
+test("Settings gives an ACP agent its own model, effort and permissions, and keeps unsaved edits when one is added", async () => {
+  const h = host();
+  const acp = { id: "opencode", version: "1.0.0", latest: "1.0.0", state: "ready", problem: null, options: { checked_at: "2026-12-24T10:00:00Z",
+    models: Array.from({ length: 300 }, (_, i) => ({ id: `lab/model-${i}`, name: `Model ${i}` })), model: "lab/model-0", efforts: [{ id: "low" }, { id: "high" }], effort: "low" } };
+  h.engines = [{ key: "codex", name: "Codex", support: "full", installed: true, allowed: true, default: true }];
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  const render = () => { h.labels.length = 0; h.scoped = popup.renderSettings(ui, h.cx); };
+  render();
+  h.clicks["s-dev-o-safe"]({}, h.cx);
+  h.engines = [...h.engines, { key: "acp:opencode", name: "OpenCode", support: "acp", installed: true, allowed: false,
+    supports: { model: true, effort: true, account: false }, settings: { model: "", effort: "", mode: "yolo" }, acp }];
+  await popup.agentsChanged(h.cx, "acp:opencode");
+  render();
+  assert.equal(popup.draft.dev.agents.codex.mode, "safe");
+  assert.ok(h.labels.includes("OpenCode") && h.labels.includes("ACP"));
+  assert.ok(!h.labels.some(label => label.includes("acp:")));
+  assert.equal(h.labels.filter(label => label === "Account").length, 1, "only the lead has an account here");
+  h.clicks["s-dev-model-trigger"]({ }, h.cx);
+  render();
+  assert.ok(h.labels.includes("261 more. Type to narrow the list."));
+  popup.menus["s-dev-model"].search.type("model 299");
+  render();
+  assert.ok(!h.labels.some(label => /more\. Type/.test(label)));
+  popup.menus["s-dev-model"].confirm(h.cx);
+  render();
+  h.clicks["s-dev-f-high"]({}, h.cx);
+  h.controls["s-dev-allowed"].on_change(true, h.cx);
+  h.clicks["s-save"]({}, h.cx);
+  await h.drain();
+  const { dev } = JSON.parse(h.files[state]).projects[space.folder];
+  assert.deepEqual(dev.agents["acp:opencode"], { model: "lab/model-299", effort: "high", mode: "yolo" });
+  assert.ok(dev.engines.includes("acp:opencode"));
+
+  const head = h.init({ ...space, part: "head", slot: "feed" });
+  await h.drain();
+  assert.equal(head.engineName("acp:opencode"), "OpenCode");
+  assert.equal(head.accessOf({ engine: "acp:opencode", mode: "safe" }).label, "Ask first");
+  assert.deepEqual([...head.teamEngines(head.roles()).map(row => row.key)], ["codex", "acp:opencode"]);
+  h.engines = h.engines.slice(0, 1);
+  popup.closed = false;
+  await popup.agentsChanged(h.cx);
+  assert.ok(!popup.draft.dev.engines.includes("acp:opencode") && popup.selectedAgent === "codex");
+});
+
 test("Settings migrates legacy permission, selects and saves a basic default and keeps the lead full", async () => {
   const h = host();
   h.files[catalog] = JSON.stringify({ agents: [gemini] });

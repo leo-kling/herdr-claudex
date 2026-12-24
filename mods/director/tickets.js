@@ -12,7 +12,7 @@ import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHan
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, shareWork, type, validDevSlug } from "./director.js";
-import { activitySignal, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, titleLines, toast, transition } from "./components.js";
+import { acpName, isAcp, activitySignal, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, titleLines, toast, transition } from "./components.js";
 import { readTeam, teamOf, teammate } from "./team.js";
 import { openEditor } from "./editor.js";
 
@@ -354,7 +354,7 @@ function ticketDev(t, ticket, live, view) {
   const now = working ? label || "Dev" : lead && !stale ? lead : "unknown";
   const tip = [`Owner: ${owner}`, member && `Teammate: ${[member.name, member.role].filter(Boolean).join(" · ")}`, `Now: ${now}`, stale && `${lead} · set ${minutes} min ago`,
     last && (terminal || !label ? `Last dev: ${last}` : `last: ${last}`),
-    terminal && `Engine: ${agentIdentity(t, terminal.engine).name}`].filter(Boolean).join("\n");
+    terminal && `Engine: ${isAcp(terminal.engine) ? acpName(terminal.engine) : agentIdentity(t, terminal.engine).name}`].filter(Boolean).join("\n");
   const mismatch = working && ticket.assignee !== "dev";
   const held = working && Boolean(ticket.paused_at || ticket.waiting_on?.length || ticket.status === "blocked");
   return { terminal, member, number, label, displayLabel, tip, owner, working, lead, stale, mismatch, held,
