@@ -65,7 +65,6 @@ import base64
 import contextlib
 import hashlib
 import json
-import logging
 import os
 import re
 import shlex
@@ -73,7 +72,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime
 from functools import lru_cache
@@ -85,7 +83,14 @@ try:
 except ImportError:  # Python 3.9 and 3.10
     tomllib = None
 
-log = logging.getLogger("director-status")
+
+def debug(message: str, *args: object, exc_info: bool = False) -> None:
+    """Printed only with DIRECTOR_DEBUG. logging is loaded then: it is slow, and this command starts every few seconds."""
+    if os.environ.get("DIRECTOR_DEBUG"):
+        import logging
+        logging.basicConfig(level=logging.DEBUG, format="director-status: %(message)s", stream=sys.stderr)
+        logging.getLogger("director-status").debug(message, *args, exc_info=exc_info)
+
 
 CACHE_VERSION = 1
 CACHE_MAX = {"claude": 128, "rollout": 128}  # parsed transcripts and rollouts: long to read again
@@ -537,7 +542,7 @@ def _cache_lock():
             except BlockingIOError:
                 time.sleep(0.02)
     except OSError as exc:
-        log.debug("cache not locked: %s", exc)
+        debug("cache not locked: %s", exc)
         held = False
     try:
         yield held
@@ -1711,15 +1716,17 @@ def _write_cache(name: str, data: dict) -> None:
     path = cache_root() / name
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+        # Not tempfile, slow to load. The clock keeps parallel threads and a reused PID apart.
+        tmp = path.with_name(f"tmp{os.getpid()}-{time.time_ns()}-{name}")
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
-            with tmp:
-                json.dump(data, tmp)
-            os.replace(tmp.name, path)
+            with open(fd, "w") as fh:
+                json.dump(data, fh)
+            os.replace(tmp, path)
         finally:
-            Path(tmp.name).unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
     except OSError as exc:
-        log.debug("%s not saved: %s", name, exc)
+        debug("%s not saved: %s", name, exc)
 
 
 def parse_agy_models(text: str) -> list[dict]:
@@ -1859,7 +1866,7 @@ def agy_limits(background: bool = True) -> list[dict] | None:
             subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_agy-usage"], start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:
-            log.debug("agy usage refresh failed: %s", exc)
+            debug("agy usage refresh failed: %s", exc)
     limits = data.get("limits")
     if not isinstance(limits, list):
         return None
@@ -2126,7 +2133,7 @@ def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
                 st["dropped_args"] = launcher
     except Exception as exc:  # noqa: BLE001 - never fail: a header must still render
         report_crash(exc)
-        log.debug("status of %s failed: %s", addr, exc, exc_info=True)
+        debug("status of %s failed: %s", addr, exc, exc_info=True)
         st = empty_status()
         st["engine"] = locals().get("engine")
     st["state"] = state if isinstance(state, str) else None
@@ -2137,7 +2144,7 @@ def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
         st["place"] = place_of(_dict(info.get("foreground")).get("cwd") or info.get("cwd"))
     except Exception as exc:  # noqa: BLE001
         report_crash(exc)
-        log.debug("place of %s failed: %s", addr, exc)
+        debug("place of %s failed: %s", addr, exc)
     st["updated_at"] = _now()
     return st
 
@@ -2329,8 +2336,6 @@ def main(argv: list[str]) -> int:
     if not valid:
         print(usage, file=sys.stderr)
         return 2
-    logging.basicConfig(level=logging.DEBUG if os.environ.get("DIRECTOR_DEBUG") else logging.WARNING,
-                        format="director-status: %(message)s")
     _ps_table.cache_clear()
     _environs.clear()
     _late.clear()
@@ -2349,7 +2354,7 @@ def main(argv: list[str]) -> int:
             out = profile_of(argv[1] if len(argv) > 1 else "", account, cache)
         except Exception as exc:  # noqa: BLE001
             report_crash(exc)
-            log.debug("profile failed: %s", exc)
+            debug("profile failed: %s", exc)
             out = {"engine": None, "account": None, "limits": None}
     else:
         infos = hc_get_all(argv) if cache else {}
@@ -2358,7 +2363,7 @@ def main(argv: list[str]) -> int:
                 out[addr] = status_of(addr, infos.get(addr), cache) if cache else empty_status()
             except Exception as exc:  # noqa: BLE001
                 report_crash(exc)
-                log.debug("status of %s failed: %s", addr, exc)
+                debug("status of %s failed: %s", addr, exc)
                 out[addr] = empty_status()
     try:
         if cache:

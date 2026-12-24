@@ -834,6 +834,20 @@ def test_statusline_never_fails_on_garbage(tmp_path, stdin):
     assert res.returncode == 0 and res.stdout.decode().strip()
 
 
+def test_statusline_starts_without_what_it_does_not_use(tmp_path):
+    """It runs at every refresh of every session: subprocess and tempfile were half of its start-up."""
+    code = ("import runpy, sys\ntry:\n    runpy.run_path(sys.argv.pop(1), run_name='__main__')\nexcept SystemExit: pass\n"
+            "print(sorted({'subprocess', 'tempfile', 'shutil'} & set(sys.modules)))")
+    env = {**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache"), "HC_TERMINAL_ID": "t1",
+           "DIRECTOR_USER_STATUSLINE": ""}
+    res = subprocess.run([sys.executable, "-S", "-c", code, str(BIN / "director-statusline")], env=env,
+                         input=json.dumps(STATUS_JSON).encode(), capture_output=True, timeout=30)
+    assert res.stdout.decode().splitlines()[-1] == "[]", res
+    snap = tmp_path / "cache/director/claude/t1.json"
+    assert json.loads(snap.read_text())["session_id"] == "s-9" and snap.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in snap.parent.iterdir()] == ["t1.json"]
+
+
 def test_compact_line_parts():
     assert sl.compact_line({}) == "Claude"
     assert sl.compact_line({"model": "x", "cost": {"total_cost_usd": 1234.5}}) == "x · $1,234.50"

@@ -20,9 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -45,13 +43,15 @@ def save_snapshot(data: dict) -> None:
     folder.mkdir(mode=0o700, exist_ok=True)
     snap = dict(data)
     snap["saved_at"] = round(time.time(), 3)
-    tmp = tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False)
+    # Not tempfile: its import costs as much as the rest of this command.
+    tmp = folder / f"tmp{os.getpid()}-{time.time_ns()}"
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
-        with tmp:
-            json.dump(snap, tmp)
-        os.replace(tmp.name, folder / f"{term}.json")
+        with open(fd, "w") as fh:
+            json.dump(snap, fh)
+        os.replace(tmp, folder / f"{term}.json")
     finally:
-        Path(tmp.name).unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
 
 
 def _read_json(path: Path) -> dict:
@@ -78,6 +78,7 @@ def user_command(data: dict) -> str | None:
 
 def run_user(cmd: str, raw: bytes) -> str:
     """The user's command's stdout ('' on failure or timeout)."""
+    import subprocess  # slow to load, and most users have no command
     try:
         res = subprocess.run(cmd, shell=True, input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              timeout=USER_TIMEOUT_S, check=False)
