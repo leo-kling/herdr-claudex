@@ -141,7 +141,7 @@ fields into the current project and reports conflicting edits. A final expected-
   the permission rank: **Local** (`merge`) reports unpushed work and never asks about pushing or
   pushes unless the user requests it. **Ask** (`ask`, the default) asks before pushing.
   **Auto push** (`push`) pushes the tested branch. Decisions apply independently at every level.
-  The bar saves immediately through the same guarded write as **Settings → Lead → Integration**.
+  The bar saves immediately through the same guarded write as **Settings → Tech lead → Integration**.
   Its button has one icon per level: Local a merge, Ask a shield, Auto push an upward arrow.
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
@@ -186,7 +186,7 @@ fields into the current project and reports conflicting edits. A final expected-
   role, which `director-dev` reads). This boolean defaults to `true` when absent. Without `dev.engines`,
   it lets the lead start a dev on its own engine. This permission never changes account selection.
 - `dev.multi_account` is off by default. It requires both `enabled: true` and a nonempty `ack_at` timestamp.
-  Settings > Devs records `ack_at` when the user ticks “I have read and understood”. Unticking it clears
+  Settings → Dev team records `ack_at` when the user ticks “I have read and understood”. Unticking it clears
   `ack_at` and turns the option off. Swap keeps both permissions on the dev role.
 - For model, effort and account, permitted flags override the selected agent's fields. Even an empty
   agent object disables legacy fallback for these three fields. Without an agent object, use matching
@@ -198,7 +198,7 @@ fields into the current project and reports conflicting edits. A final expected-
 no `config.json` or global default, only `true` enables and both are off by default. Like `integration`
 they stay with the project's lead through Swap. `merge_requests` has no effect without `branches`: its
 checkbox is disabled, though a saved `true` is kept. Both checkboxes sit under the levels in the bar's
-Integration menu and in **Settings → Lead**, save through the same guarded write and remove the key when
+Integration menu and in **Settings → Tech lead**, save through the same guarded write and remove the key when
 unticked. The bar button and **I'm away** then read e.g. `Integration · Auto push + Branches` or
 `Integration · Ask + PR`, and each level's tip describes what it does with branches.
 
@@ -268,7 +268,7 @@ still apply, including `external_data` for operations on shared databases.
 
 ### Concurrent devs per project
 
-Settings → Devs → **Max concurrent devs** writes `projects[<root>].dev.max_concurrent` in
+Settings → Dev team → **Max concurrent devs** writes `projects[<root>].dev.max_concurrent` in
 `state.json` as a positive safe integer. Clearing the field removes the key. Missing, null or
 `""` means unlimited. There is no config default or launch override. Swap keeps the project limit.
 An unreadable state or invalid limit prevents a new launch (exit 1).
@@ -287,7 +287,7 @@ when a dev exits. Neither the hint nor the comment authorizes work.
 
 ### Spread load across providers
 
-Settings → Devs → **Spread load across providers** writes `projects[<root>].dev.spread_load` in `state.json`.
+Settings → Dev team → **Spread load across providers** writes `projects[<root>].dev.spread_load` in `state.json`.
 It is on by default: only the boolean `false` disables it. It is per project only: there is no global or
 `config.json` default. Unticking the box saves `false`, ticking it removes the key.
 
@@ -1447,7 +1447,7 @@ pending summaries when starting again. Example entry (times are Unix seconds)
 
 ### Private project events and `director-watch`
 
-`state.json` → `projects[<root>].lead.watch` is a boolean, on when absent. **Settings → Lead →
+`state.json` → `projects[<root>].lead.watch` is a boolean, on when absent. **Settings → Tech lead →
 Wake on events** applies on Save and stays with the project through Swap. Off suspends collection
 and delivery except for away return reminders. Pending work survives and is checked again on enable. User notifications are independent.
 
@@ -1507,7 +1507,7 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
 
 ### Follow GitHub CI after review
 
-**Settings → Lead → Follow GitHub CI** saves `projects[<root>].lead.follow_ci` in
+**Settings → Tech lead → Follow GitHub CI** saves `projects[<root>].lead.follow_ci` in
 `state.json`. Only literal true enables it. It stays with the project through Swap and requires
 **Wake on events**. Neither setting grants permission to push, merge or run external instructions.
 

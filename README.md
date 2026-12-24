@@ -579,7 +579,7 @@ The **Plan usage** card at the bottom of the Inspector lists every account in us
   Codex's sandbox checks a symlink's real target and may ask again when a command retries outside the sandbox,
   so a dev that works through symlinked shared folders can get more prompts than you expect.
 - **One account per engine.** Devs on the lead’s engine follow the lead’s account, including a folder set by
-  the launch command. **Settings → Devs** shows **Same as lead**. Changing the lead’s account applies to the
+  the launch command. **Settings → Dev team** shows **Same as lead**. Changing the lead’s account applies to the
   next dev launch. If the lead folder is missing, Director warns and uses the engine default for both roles.
   **Multiple account devs** is off by default. If enabled, a saved or explicit dev account
   takes precedence. An empty choice still follows the lead. Running devs on several accounts can breach

@@ -225,7 +225,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 3. **Dev team** (right half, balanced with the lead in terminal columns). The `Dev team` header
    shows the live count and engine filters. Click an engine to see its live devs and click it again
    to clear the filter. There is one badge per agent allowed for new devs
-   (Settings → Devs), the default first with a ring, then Settings order. A badge counts the devs running
+   (Settings → Dev team), the default first with a ring, then Settings order. A badge counts the devs running
    on it (`Codex 2`); an agent that is not installed is dimmed; a dev still running on an agent removed
    from the list keeps its badge. The count highlights waiting devs first, then working devs. Hover for
    both counts. From 320px wide, account pills appear beside the badges if they all fit. Plan usage appears
@@ -361,11 +361,11 @@ to this project and its worktrees. Turning it off clears only this project's pen
 A paused status keeps its checkmark and explains the remedy. Temporary network failures retry
 automatically. Opening Settings for an enabled project refreshes shared GitHub access in the background.
 
-At 1040px wide or more, **Lead** and **Devs** sit side by side. In narrower dialogs Devs comes first.
+At 1040px wide or more, **Tech lead** and **Dev team** sit side by side. In narrower dialogs Dev team comes first.
 The lead can use Claude Code or Codex (not Antigravity). Opening Settings refreshes `agents.json` from Herdr's local
 `knownAgents()`. Both roles offer **Auto-approve** and **Ask first**. Hover for the engine's own terms.
 
-In **Lead**, **Integration** sits below Account. Its levels, in order of autonomy, all merge reviewed
+In **Tech lead**, **Integration** sits below Account. Its levels, in order of autonomy, all merge reviewed
 work locally when checks pass. **Local** reports what remains unpushed and never prompts for a push. An
 explicit push request still applies. **Ask** (default) asks before pushing. **Auto push** (waiting color)
 also pushes the branch after merging. Hover for each description. Show the selected description
@@ -377,7 +377,7 @@ has the same two checkboxes, and its button adds **+ Branches** or **+ PR**.
 See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
 each integration without restarting. **⇄ Swap** keeps it with the lead.
 
-In **Devs**, click an agent's name for its project settings. The list scrolls independently on the left
+In **Dev team**, click an agent's name for its project settings. The list scrolls independently on the left
 and moves above the detail below 680px. Expand **Not installed** to see unavailable agents. Each row has
 an icon and an **Allowed** checkbox. **Use by default** also allows the agent. The **Default** pill marks
 the current choice. Choose another default before disallowing it. The first save records the explicit list

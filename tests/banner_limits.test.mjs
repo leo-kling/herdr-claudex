@@ -216,7 +216,7 @@ test("dev title, state, slug, mode and progress have distinct space at 320px and
   for (const width of [320, 1000]) {
     const session = { engine: "gemini", engine_name: "Gemini" };
     const card = render("feed", width, true, { state: "blocked", session, progress: { pct: 30 } })("director-dev-t2");
-    for (const text of ["A long task title ".repeat(10), "Needs lead", "task", "Gemini · yolo", "30%"])
+    for (const text of ["A long task title ".repeat(10), "Needs lead", "task", "Gemini · Auto-approve", "30%"])
       assert.ok(labels(card).includes(text), text);
     assert.ok(card.some(el => el.attrs.tooltip?.includes("Configured mode")));
     assert.ok(card.some(el => el.attrs.w === "30%" && el.attrs.bg === theme.attention));
@@ -258,7 +258,7 @@ test("the team header shows every allowed agent, the default first, then the Set
   assert.equal(agy.attrs.opacity, 0.45);
   assert.match(agy.attrs.tooltip, /Not installed/);
   assert.equal(badge(header, "Pi").attrs.opacity, undefined);
-  assert.match(badge(header, "Pi").attrs.tooltip, /Configured mode: yolo/);
+  assert.match(badge(header, "Pi").attrs.tooltip, /Configured mode: Auto-approve/);
 });
 
 test("legacy settings allow the lead engine, and a dev on a removed agent still shows", () => {

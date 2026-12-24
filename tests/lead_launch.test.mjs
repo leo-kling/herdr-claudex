@@ -393,7 +393,7 @@ test("merge only edited fields, preserve unknowns, reject concurrent conflicts a
   assert.deepEqual(project(), { lead: { ...lead, account: "C" }, dev: { ...dev,
     agents: { codex: { model: "new", account: "B", mode: "yolo", effort: "" } } }, custom: 1 });
   edit.lead.account = "D";
-  await assert.rejects(v.saveRoles(edit), /lead.account/);
+  await assert.rejects(v.saveRoles(edit), /Tech lead · Account changed/);
   assert.equal(project().lead.account, "C");
   const main = f.view();
   assert.ok(await main.loadSettings());
@@ -450,7 +450,7 @@ test("stale final write, concurrent engine change and out-of-order loads cannot 
   const edit = v.roles();
   edit.lead.account = f.account;
   f.save({ lead: { engine: "codex" } });
-  await assert.rejects(v.saveRoles(edit), /lead.account/);
+  await assert.rejects(v.saveRoles(edit), /Tech lead · Account changed/);
   f.save({ lead: { engine: "claude" } });
   const read = v.readSettings.bind(v);
   v.readSettings = async () => {

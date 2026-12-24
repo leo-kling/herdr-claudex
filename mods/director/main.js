@@ -626,6 +626,12 @@ const contextTip = (engine, { used, window, percent }) => {
   const limit = Number((100 * used / percent).toPrecision(2));
   return `${tip}\n${Math.round(percent)}% of about ${tok(limit)}, the limit behind Claude Code's own percentage`;
 };
+// The names shown in Settings, for messages about a stored field. state.json keeps its own keys.
+const FIELD_NAMES = { engine: "Engine", model: "Model", account: "Account", integration: "Integration", branches: "Branches",
+  merge_requests: "Open PR/MR", watch: "Wake on events", follow_ci: "Follow GitHub CI", engines: "Allowed agents",
+  multi_account: "Multiple account devs", max_concurrent: "Max concurrent devs", spread_load: "Spread load across providers",
+  command: "Command" };
+const BASIC_MODES = { yolo: "Auto-approve", safe: "Ask first" };
 const settingsDir = () => `${appHome()}/data/director`;
 const commitDate = (iso) => {
   const d = new Date(iso);
@@ -1333,7 +1339,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       const agent = { ...(saved || current) };
       for (const k of changed) {
         if (current[k] !== base[k] && current[k] !== target[k])
-          throw new Error(`dev.agents.${key}.${k} changed elsewhere. Reopen Settings.`);
+          throw new Error(`Dev team · ${this.engineName(key)} · ${this.fieldName(k, key)} changed elsewhere. Reopen Settings.`);
         agent[k] = target[k];
       }
       next.agents = { ...next.agents, [key]: agent };
@@ -1370,7 +1376,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
           for (const [key, value] of Object.entries(edit.decisions)) {
             const enabled = decisionEnabled(now, key);
             if (enabled !== decisionEnabled(before, key) && enabled !== value)
-              throw new Error(`lead.decisions.${key} changed elsewhere. Reopen Decisions.`);
+              throw new Error(`Decisions · ${LEAD_DECISIONS.find(d => d.key === key)?.label ?? key} changed elsewhere. Reopen Decisions.`);
             decisions[key] = value;
           }
           next.decisions = decisions;
@@ -1384,7 +1390,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
         if (!changed && !(paired && edit.engine !== before.engine)) continue;
         if ((paired && now.engine !== before.engine && now.engine !== edit.engine)
             || (!same(now[k], before[k]) && !same(now[k], edit[k])))
-          throw new Error(`${name}.${k} changed elsewhere. Reopen Settings.`);
+          throw new Error(`${this.settingName(name, k, edit.engine)} changed elsewhere. Reopen Settings.`);
         next[k] = edit[k];
       }
       if (name === "dev") this.mergeAgents(next, before, now, edit);
@@ -4036,8 +4042,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // ── Per-engine terms (also used by Settings) ──
   modeChoices(engine) {
     if (!fullEngine(engine)) return [
-      { value: "yolo", label: "yolo", tip: "Adds known auto-approval flags when available" },
-      { value: "safe", label: "safe", tip: "Adds no flags. The command may still allow automatic approval." },
+      { value: "yolo", label: BASIC_MODES.yolo, tip: "Adds known auto-approval flags when available" },
+      { value: "safe", label: BASIC_MODES.safe, tip: "Adds no flags. The command may still allow automatic approval." },
     ];
     if (engine === "agy") return [
       { value: "yolo", label: "Skip permissions", tip: "--dangerously-skip-permissions: Antigravity approves every tool request" },
@@ -4051,6 +4057,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   termsFor(engine) {
     return engine === "codex" ? { effort: "Reasoning", mode: "Approvals" } : { effort: "Effort", mode: "Permissions" };
+  }
+  fieldName(key, engine) {
+    return FIELD_NAMES[key] ?? (key === "mode" && !fullEngine(engine) ? "Mode" : this.termsFor(engine)[key]) ?? key;
+  }
+  settingName(role, key, engine) {
+    if (role === "dev" && key === "engine") return "Dev team · Default agent";
+    return `${role === "lead" ? "Tech lead" : "Dev team"} · ${this.fieldName(key, engine)}`;
   }
   // How the session asks before acting: Claude's permission mode, Codex's access preset; else the mode Director set.
   accessOf(st) {
@@ -4175,8 +4188,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const armed = canSwap && this.swapArmed && Date.now() - this.swapArmed < 4000;
     const roleText = roles ? `${this.engineName(roles.lead.engine)} leads · ${this.engineName(roles.dev.engine)} devs\n` : "";
     const tip = canSwap ? "Swap the lead and dev settings and restart the lead."
-      : review ? "Engine review is for devs only. Change the default dev's permissions in Settings → Devs to swap."
-      : "Only Claude Code or Codex can lead. Choose one as the default in Settings → Devs to swap.";
+      : review ? "Engine review is for devs only. Change the default dev's permissions in Settings → Dev team to swap."
+      : "Only Claude Code or Codex can lead. Choose one as the default in Settings → Dev team to swap.";
     return this.actionButton(t, "director-swap", armed ? "Click again: swap" : "⇄ Swap", roleText + tip,
       canSwap ? cx => this.swapRoles(cx) : null, "ghost")
       .when(armed, el => el.border_color(t.attention).text_color(t.attention));
@@ -4314,7 +4327,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   playbookMenu(t, compact) {
     const state = this.outdated;
     const version = v => v ? "v" + v : "unknown";
-    const last = state.notified_at ? new Date(state.notified_at).toLocaleString() : "never";
+    const last = state.notified_at ? commitDate(state.notified_at) : "never";
     const reason = state.current ? "No acknowledgement for the installed playbook"
       : changedPlaybookCopy(state) || `Lead ${version(state.version)} → installed ${version(state.current_version)}`;
     const label = state.current ? "Lead hasn't read the playbook" : "Lead outdated";
@@ -4798,7 +4811,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       // Basic agents outside roles() read their saved mode, as the dev cards do.
       const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
       const mode = roles.dev.agents?.[a.key]?.mode ?? saved?.agents?.[a.key]?.mode ?? saved?.mode ?? "yolo";
-      const access = fullEngine(a.key) ? this.accessOf({ engine: a.key, mode })?.label : mode;
+      const access = fullEngine(a.key) ? this.accessOf({ engine: a.key, mode })?.label : BASIC_MODES[mode] ?? mode;
       const why = multi ? "Multiple account devs: each dev's header shows its own usage"
         : !fullEngine(a.key) && !prof?.limits ? "Basic agent: no usage data"
         : !a.allowed ? "No usage report: not allowed for new devs"
@@ -4826,7 +4839,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   addMultiAccount(t, row) {
-    const tip = "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings > Devs.";
+    const tip = "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings → Dev team.";
     row.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).text_size(11).font_semibold()
       .bg(t.ansi1).text_color(t.background).tooltip(tip).child("⚠ MULTI"))
       .child(this.pill(t, "multi user", t.ansi1, tip).flex_none());
@@ -4879,7 +4892,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
     if (engine && !fullEngine(engine)) {
       const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-      caption += " · " + (st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo");
+      const mode = st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo";
+      caption += " · " + (BASIC_MODES[mode] ?? mode);
       engineTip += "\n" + (st?.mode ? "Reported mode" : "Configured mode. A launch override may differ.");
     }
     const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption }).when(engineTip, el => el.tooltip(engineTip));
@@ -5037,7 +5051,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const choices = this.accountChoices(role, { engine, account: R.account });
     const blocked = a => role === "dev" && this.devAccountBlocked(engine, a.value, this.draft);
-    const tip = "Turn on Allow multiple account devs in Settings > Devs to choose another account.";
+    const tip = "Turn on Allow multiple account devs in Settings → Dev team to choose another account.";
     const disabled = role === "dev" && !this.draft.dev.multi_account?.enabled && !R.account
       && !choices.some(a => a.value && !blocked(a));
     return this.settingsSelect(t, role, "account", R, choices, value => { R.account = value; }, disabled, blocked, tip);
@@ -5268,7 +5282,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
             installed ? `Allow ${name} and use it by default` : "Not installed", makeDefault)));
     if (key === "agy") return fullSettings(detail, "dev", agent, key);
     if (fullEngine(key)) return fullSettings(detail, "dev", agent, key).child(this.multiAccountSettings(t, dev));
-    const hint = yolo_flags?.length ? `yolo adds ${yolo_flags.join(" ")}` : "no known auto-approve flag: set one in Command";
+    const hint = yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}` : "no known auto-approve flag: set one in Command";
     return detail
       .child(modeLine("dev", agent, key, "Mode"))
       .child(div().text_size(11.5).text_color(t.dim).child(hint))

@@ -2194,8 +2194,8 @@ test("Settings migrates legacy permission, selects and saves a basic default and
   render();
   assert.equal(popup.draft.dev.engine, "codex");
   assert.ok(h.labels.includes("no known auto-approve flag: set one in Command"));
-  assert.match(h.tips["s-dev-o-yolo"], /yolo/);
-  assert.match(h.tips["s-dev-o-safe"], /safe/);
+  assert.match(h.tips["s-dev-o-yolo"], /^Auto-approve · Adds/);
+  assert.match(h.tips["s-dev-o-safe"], /^Ask first · Adds no flags/);
   assert.ok(!h.labels.some(label => label.includes("Multiple account devs")));
   h.clicks["s-dev-default-gemini"]({}, h.cx);
   render();
@@ -2513,7 +2513,7 @@ test("basic command overrides survive selection, clear to the redacted placehold
   assert.match(h.tips["s-dev-account-trigger"], /Allow multiple account devs/);
   click("s-dev-agent-gemini");
   render();
-  assert.ok(h.labels.includes("yolo adds --yolo"));
+  assert.ok(h.labels.includes("Auto-approve adds --yolo"));
   const first = h.input;
   assert.equal(first.placeholder, "gemini --profile 'two words'");
   assert.equal(first.value(), "");
@@ -2938,6 +2938,20 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   }
 });
 
+test("messages use the visible panel, permission and field names, and the usual date format", async () => {
+  // The titles in Settings are Tech lead and Dev team. Stored values stay yolo and safe.
+  assert.doesNotMatch(source, /Settings (>|→) (Devs|Lead)\b/);
+  const h = host(), { view } = await h.main();
+  assert.deepEqual([...view.modeChoices("other")].map(m => [m.value, m.label]), [["yolo", "Auto-approve"], ["safe", "Ask first"]]);
+  view.outdated = { current: false, version: "0.1.1", current_version: "0.1.2", notified_at: "2026-12-08T14:05:00" };
+  view.playbookMenu(ui, false);
+  assert.match(h.tips["director-outdated"], /Last notified: Dec 8, 14:05$/);
+  // Every saved field has a visible name.
+  for (const [role, keys] of [["lead", ["engine", "model", "effort", "account", "mode", "integration", "branches", "merge_requests", "watch", "follow_ci"]],
+    ["dev", ["engine", "engines", "multi_account", "max_concurrent", "spread_load"]]])
+    for (const key of keys) assert.match(view.settingName(role, key, "claude"), /^(Tech lead|Dev team) · [A-Z][^_]+$/, key);
+});
+
 test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
   const h = host();
   const other = { dev: { max_concurrent: 7 } };
@@ -3323,7 +3337,7 @@ test("an unsaved Settings choice retains conflict protection after a bar change"
   assert.equal(settings.draft.lead.integration, "push");
   h.clicks["s-save"]({}, h.cx);
   await h.drain();
-  assert.match(settings.error, /lead.integration changed elsewhere/);
+  assert.match(settings.error, /Tech lead · Integration changed elsewhere/);
   assert.deepEqual(JSON.parse(h.files[state]).projects["/project"], { lead: { integration: "merge" } });
 });
 
@@ -3468,7 +3482,7 @@ test("agent edits merge by field, preserve unknowns and reject competing edits",
   assert.equal(agent.mode, "safe");
   h.clicks["s-dev-f-high"]({}, h.cx);
   save({ effort: "medium" });
-  await assert.rejects(popup.saveRoles(popup.draft), /dev.agents.codex.effort changed elsewhere/);
+  await assert.rejects(popup.saveRoles(popup.draft), /Dev team · Codex · Reasoning changed elsewhere/);
   save({ effort: "low", model: "external", flag: true });
   await popup.saveRoles(popup.draft);
   assert.deepEqual(JSON.parse(h.files[state]).projects[space.folder].dev.agents,
@@ -3494,7 +3508,7 @@ test("the first save records the CLI's inherited default and effective legacy pe
       agents: { gemini: { mode: "yolo", command: "" } } }, extra: 7 });
   h.labels.length = 0;
   popup.devBanner(palette("dark"), { address: "t5", status: "working" }, { engine: "other", engine_name: "Other CLI", mode: "yolo" });
-  assert.ok(h.labels.includes("Other CLI · yolo"));
+  assert.ok(h.labels.includes("Other CLI · Auto-approve"));
   assert.ok(!h.labels.includes("Bypass permissions") && !h.labels.includes("default model"));
 });
 
@@ -3512,7 +3526,7 @@ test("an explicit allow list wins over multi-account, conflicts are rejected and
   assert.equal(h.controls["s-dev-allow-codex"].checked, true);
   h.controls["s-dev-allow-claude"].on_change(true, h.cx);
   save(["pi"]);
-  await assert.rejects(popup.saveRoles(popup.draft), /dev.engines changed elsewhere/);
+  await assert.rejects(popup.saveRoles(popup.draft), /Dev team · Allowed agents changed elsewhere/);
   const { view } = await h.main();
   view.restartLead = () => {};
   view.swapRoles(h.cx);
