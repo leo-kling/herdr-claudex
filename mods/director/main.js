@@ -5408,7 +5408,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.retrying ? null : cx => this.retrySettings(cx)));
     if (this.settingsError) return root.child(v_flex().p(16).gap(12).child(loadError(this.settingsError)).child(retry()));
     const accentRow = this.accentRow(t);
-    const D = this.draft, { dev, lead } = D, wide = this.sw >= 1040, stacked = (this.sw || 0) < 680;
+    // The dialog reports window pixels, like the headers. The columns need logical ones.
+    const width = (this.sw || 0) / (settings().zoom || 1), wide = width >= 1040, stacked = width < 680;
+    const D = this.draft, { dev, lead } = D;
     this.syncModelChoices(cx, D);
     const choice = (id, label, on, click, tip, caution = false) =>
       pressable(t, this, chip(t, label, on).id(id).max_w_full().truncate().px(buttonSize.smallPadding).py(0)

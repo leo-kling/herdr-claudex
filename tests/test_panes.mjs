@@ -76,6 +76,7 @@ function host() {
     const own = {};
     const el = new Proxy({}, { get: (_, method) => (...args) => {
       own[method] = args[0];
+      if (method === "w") h.widths?.push(args[0]);
       if (method === "child") (own.kids ??= []).push(...args.map(child => owns.get(child)).filter(Boolean));
       if (method === "on_click" || method === "on_key_down") (h.interactive ??= new Set()).add(own);
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
@@ -2697,6 +2698,29 @@ test("trying the other lead engine and coming back keeps the saved model, effort
   await h.drain();
   assert.ok(!popup.error, popup.error);
   assert.deepEqual(JSON.parse(h.files[state]).projects["/project"].lead, lead);
+});
+
+test("Settings picks its columns from the width at the current zoom", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const popup = h.init({ ...space, part: "settings" });
+  await h.drain();
+  popup.renderSettings(ui);
+  const layout = (zoom, width) => {
+    h.zoom = zoom;
+    h.controls["director-settings"].on_size_change({ width, height: 800 * zoom }, h.cx);
+    let columns = "one column";
+    const list = popup.agentList.bind(popup);
+    popup.agentList = (t, dev, stacked) => { if (stacked) columns = "stacked"; return list(t, dev, stacked); };
+    h.widths = [];
+    popup.renderSettings(ui);
+    delete popup.agentList;
+    return h.widths.includes(426) ? "two columns" : columns;
+  };
+  // Narrow window, demo and a maximized window at 0.56, then the same logical widths at other zooms.
+  for (const [zoom, width, expected] of [[1, 900, "one column"], [1, 1040, "two columns"], [1, 600, "stacked"],
+    [0.8, 860, "two columns"], [0.8, 700, "one column"], [0.56, 614, "two columns"], [0.56, 360, "stacked"], [1.5, 1100, "one column"]])
+    assert.equal(layout(zoom, width), expected, `${width} px at ${zoom}`);
 });
 
 test("a failed reload keeps the open Settings form and its edits, then retries by itself", async () => {
