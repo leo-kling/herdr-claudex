@@ -637,14 +637,11 @@ const engineIn = (p) => {
   return null;
 };
 const money = (n) => (n == null ? null : `$${Number(n).toFixed(2)}`);
-// Claude Code can measure its percentage against a limit below the window. Name that limit, or the two figures disagree.
+// Claude Code can measure its percentage against a limit below the window. director-status works that limit out:
+// the rounded percentage alone names a wrong one.
 const contextTip = (engine, { used, window, percent, limit }) => {
   const tip = `Context: ${tok(used)} / ${tok(window)} tokens`;
-  if (engine !== "claude" || !(used > 0 && window > 0 && percent > 0)) return tip;
-  if (!(limit > 0)) {
-    if (Math.abs(100 * used / window - percent) <= 1) return tip;
-    limit = Number((100 * used / percent).toPrecision(2));
-  }
+  if (engine !== "claude" || !(percent > 0 && limit > 0)) return tip;
   return `${tip}\n${Math.round(percent)}% of about ${tok(limit)}, the limit behind Claude Code's own percentage`;
 };
 // What a late lookup left unknown keeps its last value for the same engine and session, so a loaded machine never blanks a header.

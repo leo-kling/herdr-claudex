@@ -70,7 +70,7 @@ function host() {
   };
   const controls = h.controls = {};
   const ids = new WeakMap(), owns = new WeakMap(), childIds = h.childIds = {};
-  const labels = h.labels = [], clicks = h.clicks = {}, tips = h.tips = {};
+  const labels = h.labels = [], clicks = h.clicks = {}, tips = h.tips = {}, tooltips = h.tooltips = [];
   function element(id) {
     if (typeof id === "string" && id.endsWith(".svg")) (h.icons ??= []).push(id);
     const own = {};
@@ -97,7 +97,7 @@ function host() {
       if (method === "on_click") clicks[id] = args[0];
       if (["on_mouse_down", "on_window_mouse_up", "on_window_mouse_move"].includes(method))
         (controls[id] ??= {})[method] = args.at(-1);
-      if (method === "tooltip") tips[id] = args[0];
+      if (method === "tooltip") { tips[id] = args[0]; tooltips.push(args[0]); }
       return el;
     } });
     owns.set(el, own);
@@ -5850,6 +5850,24 @@ test("a restart never interrupts the lead before its session is known", async ()
       ? "The lead restarted on a new session. Its previous conversation could not be resumed because its account could not be read." : null, name);
     if (want === "lost") assert.equal(asked, 1, "a final answer is not asked again");
   }
+});
+
+test("the context tooltip names a limit only when director-status gives one", async () => {
+  const h = host(), { view, pane } = await h.main();
+  const head = h.init({ ...space, part: "head", slot: "lead" });
+  await h.drain();
+  head.headW = 900;
+  const tip = (context) => {
+    view.live.batch = { lead: pane.terminal, status: { [pane.terminal]: { engine: "claude", context } } };
+    h.tooltips.length = 0;
+    head.renderHead(ui, h.cx);
+    return h.tooltips.find(text => /^Context:/.test(text));
+  };
+  // 10k of a real 400k reads 3%: the two figures alone would name 330k.
+  assert.equal(tip({ used: 10000, window: 1000000, percent: 3 }), "Context: 10k / 1M tokens");
+  assert.equal(tip({ used: 45000, window: 1000000, percent: 11 }), "Context: 45k / 1M tokens");
+  assert.equal(tip({ used: 45000, window: 1000000, percent: 11, limit: 400000 }),
+    "Context: 45k / 1M tokens\n11% of about 400k, the limit behind Claude Code's own percentage");
 });
 
 test("one or two late status answers change nothing, then the bar says it is slow, not that it cannot run", async () => {
