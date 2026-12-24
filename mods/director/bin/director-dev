@@ -1073,7 +1073,7 @@ def get(term: str, include_dead: bool = False, *, required: bool = False) -> dic
         info = json.loads(res.stdout) if not res.returncode else None
     except ValueError:
         info = None
-    if required and (not isinstance(info, dict) or not info.get("state")):
+    if required and res.returncode != 3 and (not isinstance(info, dict) or not info.get("state")):
         raise RuntimeError(f"cannot check live dev numbers: hc get failed for {term}")
     if not isinstance(info, dict) and res.returncode != 3:
         raise HcFailure(f"hc get failed: exit {res.returncode}" if res.returncode else "hc get gave no usable answer")

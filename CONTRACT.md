@@ -884,6 +884,8 @@ engine, working directory and launch settings.
   from its open tickets. Stopping a dev frees its number. Launches share an exclusive lock on
   `.director/dev-number.lock` in the main checkout through publication of the label. A dry run
   previews `director.number=1` without contacting hc or reserving a number.
+- A terminal removed while the live devs are read (hc's `not_found`) holds no number or slot. Any other unreadable
+  dev terminal prevents the launch.
 - `director-dev ls` lists live devs of this project (`--all` includes other projects). Each row has
   tab-separated terminal name, address, state, engine, task, cwd and number (`Dev #N`, or `-`
   for an older terminal without a number).

@@ -3360,3 +3360,25 @@ def test_run_checks_its_files_before_launching(started, settings, tmp_path, bad)
         extra = ["--expect", str(tmp_path / "other.json")]
     assert cd.main(["run", "x", "--cwd", settings.root, "--task", "T", "--file", str(brief), *extra]) == 1
     assert not hc.calls
+
+
+def test_a_dev_removed_during_the_inventory_does_not_prevent_a_launch(started, settings, monkeypatch):
+    hc = started([None, ("idle", 0)])
+    hc.peers = {"dr-first": peer(settings.root, 1), "dr-left": peer("/other", 1)}
+
+    def hook(argv, _kwargs):
+        if argv[:3] == ["hc", "get", "dr-left"]:
+            return subprocess.CompletedProcess(argv, 3, "", '{"error":{"kind":"not_found"}}')
+    hc_hook(monkeypatch, hook)
+    assert cd.start("next", settings.root).number == 2
+
+
+@pytest.mark.parametrize("code, out", [(1, ""), (0, "not json"), (0, "{}")])
+def test_an_unreadable_dev_still_prevents_a_launch(started, settings, monkeypatch, code, out):
+    hc = started([None, ("idle", 0)])
+    hc.peers = {"dr-first": peer(settings.root, 1)}
+    hc_hook(monkeypatch, lambda argv, _kw: subprocess.CompletedProcess(argv, code, out, "")
+            if argv[:3] == ["hc", "get", "dr-first"] else None)
+    with pytest.raises(RuntimeError, match="cannot check live dev numbers"):
+        cd.start("next", settings.root)
+    assert not hc.sent("run")
