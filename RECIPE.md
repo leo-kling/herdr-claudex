@@ -266,7 +266,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    - **Files** shows one chip per worktree (main branch first, then each linked branch without its
      `director/` prefix). Each dev has an engine mark and a 6px state dot, mint while working. Hover over
      the chip for the checkout path, branch and each dev's number, slug, task and open tickets. Hover over
-     a dot for one dev's details. Below the chips are `Since <branch>` / `Uncommitted` for a dev worktree,
+     a dot for one dev's details. Up to three rows of chips show, then they scroll. Below the chips are `Since <branch>` / `Uncommitted` for a dev worktree,
      `Changed` / `All` and **+** (New file), a total line
      (`12 files · +340 −25`), and the files: name, folder dim, `+n` in `ansi2`, `−n` in `ansi1`, and a status
      letter (M `ansi3`, A `ansi2`, D `ansi1`, R `ansi6`, U conflict in `ansi9`). Outside Git, a plain tree of the folder.

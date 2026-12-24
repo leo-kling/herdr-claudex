@@ -672,11 +672,13 @@ export class FilesPart {
     const many = this.worktrees.length > FEW_WORKTREES;
     const shown = many && !this.allWorktrees ? this.worktrees.filter(mine) : this.worktrees;
     const hidden = this.worktrees.length - shown.length;
-    return h_flex().id("director-files-worktrees").flex_none().flex_wrap().gap(4).px(12).py(8).items_center().content_start().max_h(72).overflow_y_scrollbar()
+    // The padding stays outside the scroller, so its height is exactly three rows of chips.
+    return v_flex().flex_none().py(8).child(h_flex().id("director-files-worktrees").flex_wrap().gap(4).px(12).items_center().content_start()
+      .max_h(3 * buttonSize.small + 2 * 4).overflow_y_scrollbar()
       .children(shown.map((w) => this.wtChip(t, w, byWt.get(w.path) || [])))
       .when(many && (hidden > 0 || this.allWorktrees), (el) => el.child(this.choice(t, "director-files-wt-more", this.allWorktrees ? "Fewer" : `+${hidden}`, false,
         this.allWorktrees ? "Show the main checkout, Director worktrees and worktrees with a dev only" : "Show every worktree of the repository",
-        (cx) => { this.allWorktrees = !this.allWorktrees; cx.notify(); })));
+        (cx) => { this.allWorktrees = !this.allWorktrees; cx.notify(); }))));
   }
 
   fileRow(t, it) {

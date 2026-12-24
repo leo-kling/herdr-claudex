@@ -1028,6 +1028,14 @@ test("the main checkout ignores files inside dev worktrees and Git's object stor
   assert.equal(own.scans.length, 2, "its own files");
 });
 
+test("the worktree chips scroll by whole rows, with no slice of a cut row", () => {
+  const { part, imports, limits } = files();
+  part.worktrees = [{ path: "/r", branch: "main" }];
+  part.selector(imports.directorTheme(), new Map());
+  const row = imports.buttonSize?.small ?? 24, gap = 4, height = limits.get("director-files-worktrees");
+  assert.equal((height + gap) % (row + gap), 0, `${height} px`);
+});
+
 test("submodules and nested repositories are shown as folders and never open in the editor", async t => {
   const { part, root, home, run, runIn, measure, lists, tooltips, clicks, opened, calls } = repository(t, "-b", "main");
   mkdirSync(home + "/lib");
