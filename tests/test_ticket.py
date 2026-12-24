@@ -960,6 +960,25 @@ def test_separate_git_dir_and_submodule_use_their_own_checkout(tmp_path):
     assert ticket(work, "list") == "T-1  todo    lead  Lib  time in doing 0m\n"
 
 
+def test_project_folder_from_every_git_layout_with_one_process(tmp_path, monkeypatch):
+    main, bare, plain = tmp_path / "main checkout", tmp_path / "store/bare.git", tmp_path / "plain"
+    git("init", "-q", main)
+    git("-C", main, "commit", "-qm", "base", "--allow-empty")
+    git("init", "-q", "--bare", bare)
+    git("init", "-q", "--separate-git-dir", tmp_path / "elsewhere", tmp_path / "separate")
+    (main / "sub").mkdir()
+    plain.mkdir()
+    cli = runpy.run_path(str(CLI))
+    calls, run = [], subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append(args) or run(args, **kw))
+    for folder, expected, processes in (
+            (main, main, 1), (main / "sub", main, 1), (main / ".git", main, 1), (tmp_path / "separate", tmp_path / "separate", 1),
+            (bare, bare.parent, 1), (plain, plain, 1)):
+        calls.clear()
+        assert cli["main_checkout"](folder) == expected.resolve()
+        assert len(calls) == processes
+
+
 # ---------------------------------------------------------------- the user's notifications and the private queue
 
 

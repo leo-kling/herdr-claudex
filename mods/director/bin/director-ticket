@@ -21,7 +21,6 @@ from datetime import date, datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 from math import ceil
 from pathlib import Path
-from statistics import median
 
 log = logging.getLogger("director-ticket")
 
@@ -75,12 +74,14 @@ def main_checkout(cwd: Path) -> Path:
         res = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False)
         return res.stdout.splitlines() if res.returncode == 0 and res.stdout.strip() else None
 
-    dirs = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-    if not dirs or len(dirs) != 2:
+    # Without a working tree (a bare repository or inside .git), Git still prints the first two before failing.
+    found = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-dir",
+                            "--git-common-dir", "--show-toplevel"], capture_output=True, text=True, check=False)
+    lines = found.stdout.splitlines()
+    if len(lines) != (2 if found.returncode else 3):
         return cwd
-    git_dir, common = dirs
+    git_dir, common, *top = lines
     if git_dir == common:  # the main working tree itself (or a bare repository)
-        top = git("rev-parse", "--show-toplevel")
         return Path(top[0]) if top else Path(common).parent
     if Path(common).name == ".git":
         return Path(common).parent
@@ -1581,6 +1582,8 @@ def ticket_flow(ticket: dict) -> dict:
 
 
 def flow_summary(rows: list[dict]) -> dict:
+    from statistics import median  # slow to import, and only stats needs it
+
     count = len(rows)
     leads = sorted(row["lead_min"] for row in rows)
     queues = [row["queue_min"] for row in rows if row["queue_min"] is not None]
@@ -1595,6 +1598,8 @@ def flow_summary(rows: list[dict]) -> dict:
 
 
 def stats(tickets: list[dict], as_json: bool) -> None:
+    from statistics import median
+
     rows = []
     stamp = now()
     for ticket in tickets:
