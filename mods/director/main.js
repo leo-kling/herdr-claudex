@@ -5993,7 +5993,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         return panel.when(models, el => el.child(line("Model", [this.modelSelect(t, role, picker, defaults, pinned)])))
           .when(efforts, el => el.child(line(terms.effort, [effortSlider(t, this, role, terms.effort, levels, level, defaultChoice(fallback), chooseEffort, "Use the agent’s own default")])))
           .when(lost.length, el => el.child(note(`Not offered by this agent now: ${lost.join(", ")}. Devs use its default instead.`).text_color(t.attention)))
-          .when(!models && !efforts, el => el.child(note(acpAgents.get(engine)?.options?.checked_at ? "This agent offers no choice of model or effort."
+          .when(!models && !efforts, el => el.child(note(acpAgents.get(engine)?.state === "sign_in" ? "Its models and efforts show here once you sign in and check again."
+            : acpAgents.get(engine)?.options?.checked_at ? "This agent offers no choice of model or effort."
             : "Its models and efforts show here after the first check.")))
           .child(modeLine(role, R, engine, terms.mode, selected));
       }
