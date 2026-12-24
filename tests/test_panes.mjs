@@ -6054,6 +6054,50 @@ test("every pane waits out an installation, says so, then shows its normal view"
   }
 });
 
+// Herdr never settles a command whose task belonged to a view that has closed. Only a task without an owner outlives it.
+function ownedCommands(h, slow) {
+  const spawn = h.cx.spawn, exec = h.exec;
+  let free = false;
+  h.cx.spawn = (fn, options) => spawn((cx) => {
+    const before = free;
+    free = options?.owner === null;
+    try { return fn(cx); } finally { free = before; }
+  });
+  h.exec = (cmd, args) => !slow(args) || free ? exec(cmd, args) : new Promise(() => {});
+}
+const settle = async (h) => { for (let i = 0; i < 50; i++) { await Promise.race([h.drain(), new Promise(setImmediate)]); } };
+
+test("a view closed while it checks the project never leaves the others loading", async () => {
+  for (const first of ["settings", "board", "main"]) {
+    const h = gated(() => verified);
+    ownedCommands(h, (args) => args[1]?.endsWith("migration/runtime.py"));
+    const closed = h.init({ ...space, part: first });
+    await closed.close(h.cx);
+    await settle(h);
+    for (const part of ["head", "board", "settings"]) {
+      const view = h.init({ ...space, part, slot: "feed" });
+      await settle(h);
+      assert.ok(!view.unavailable && !view.waiting, `${part} after ${first}`);
+      if (part !== "board") assert.equal(view.ready, true, `${part} after ${first}`);
+    }
+  }
+});
+
+test("a Dev Team header closed while it reads the tickets never leaves the next one without cards", async () => {
+  const h = host();
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ root: "/project", tickets: [] }) } : undefined;
+  await h.main();
+  ownedCommands(h, (args) => args[1] === "board");
+  for (let i = 0; i < 2; i++) {
+    const feed = h.init({ ...space, part: "head", slot: "feed" });
+    await settle(h);
+    feed.pollDevCards(h.cx);
+    await settle(h);
+    assert.ok(!feed.readingCards);
+    assert.equal(feed.reviewState().cards.root, "/project");
+  }
+});
+
 test("the wait is bounded and leaves the error, and other errors show at once", async () => {
   for (const part of ["main", "files"]) {
     let h = gated(() => ({ code: 1, stderr: installing }));

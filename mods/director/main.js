@@ -213,6 +213,10 @@ const updates = globalThis[Symbol.for("director.updates")] ??= {};
 let nextUpdateCheck = 0;
 let installation;
 const pendingProjects = new Map();
+// Herdr never settles a promise whose view has closed. A result that several views wait for must belong to none.
+const outlive = (cx, work) => new Promise((resolve, reject) => {
+  cx.spawn(async () => { try { resolve(await work()); } catch (error) { reject(error); } }, { owner: null });
+});
 // runtime.py's answer while an installer holds the home lock: install.sh reloads this mod before releasing it.
 // An interrupted upgrade ("... Resume it before opening projects.") does not clear by itself.
 const PROJECT_BUSY = /Director installation or maintenance in progress|Director maintenance in progress$/;
@@ -1190,10 +1194,10 @@ export default class Director extends View {
     try {
       for (;;) {
         // Restored panes in one space can all open the same project in one frame.
-        if (!pendingProjects.has(folder)) pendingProjects.set(folder,
-          exec("python3", ["-B", settingsDir() + "/migration/runtime.py", appHome(), folder],
-            { timeout: 120000 }).finally(() => pendingProjects.delete(folder)));
-        result = await pendingProjects.get(folder);
+        const check = () => exec("python3", ["-B", settingsDir() + "/migration/runtime.py", appHome(), folder], { timeout: 120000 });
+        if (cx && !pendingProjects.has(folder)) pendingProjects.set(folder,
+          outlive(cx, check).finally(() => pendingProjects.delete(folder)));
+        result = await (pendingProjects.get(folder) ?? check());
         const locked = PROJECT_LOCKED.test(result.stderr);
         if (!cx || result.code === 0 || !(locked || PROJECT_BUSY.test(result.stderr?.trim())) || !wanted() || Date.now() >= until) break;
         this.waiting = `Director: waiting for ${locked ? "another command on this project" : "installation or maintenance"} to finish…`;
@@ -2472,7 +2476,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (!files) {
           // Share the Devs poll with the bar when Files is closed. Even --done 0 includes pending closures.
           const done = live.get(this.spaceId)?.brief ? "10" : "0";
-          const { tickets, root } = JSON.parse(await readBoard(folder, { done }));
+          const { tickets, root } = JSON.parse(await outlive(cx, () => readBoard(folder, { done })));
           const open = tickets.filter(t => t.status !== "done" && t.status !== "canceled");
           const worktrees = open.some(t => t.status === "review" && t.dev && t.kind !== "investigation")
             ? await projectWorktrees(folder).catch(() => []) : [];
