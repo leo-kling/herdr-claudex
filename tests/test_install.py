@@ -842,7 +842,7 @@ def test_uninstall_keeps_a_changed_menu_entry(clone):
     assert "left in place" in result.stdout
 
 
-TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
+TOOLS = ("accounts", "acp", "agents", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
          "team", "ticket", "update", "watch")
 
 

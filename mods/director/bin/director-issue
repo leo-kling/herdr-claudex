@@ -36,6 +36,8 @@ COMMANDS = {
     "ticket": "add list show set done comment progress stats learned board next enqueue ack report implement ci decide",
     "github": "list show reply skip",
     "team": "list show add set rm lead move teams import role",
+    "agents": "list add rm set accept retry check resolve report",
+    "acp": "run probe",
     "watch": "scan observe ack release ci",
     "status": "defaults models --profile",
     "update": "check changelog apply",
