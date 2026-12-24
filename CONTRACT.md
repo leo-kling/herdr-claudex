@@ -895,7 +895,9 @@ engine, working directory and launch settings.
   its last screen lines; a reaction counts as delivery, anything else exits 1. Herdr reports state via OSC 7501.
   Without a status the terminal stays starting, startup times out after 90 seconds and
   `wait` exits 2 at `--timeout` (default 3600 seconds). After a send, an idle or done report can finish
-  the wait after 60 seconds even if the turn counter never advances. Silence alone cannot confirm completion.
+  the wait after 60 seconds even if the turn counter never advances, or on the second idle poll in a row (3 s apart)
+  once the dev was seen working. After an answer to a blocked dev, a first poll still blocked on the same turn is
+  taken as the old status. Silence alone cannot confirm completion.
   Basic status includes the engine key, `engine_name` and state. Account and limits stay null.
 - Only hc's `not_found` (exit 3) or an exited terminal means the dev is gone. Startup and waits repeat a timed-out or
   failed `hc get`. After 5 failures in a row they exit 1, send nothing more and leave the dev and its tickets alone.

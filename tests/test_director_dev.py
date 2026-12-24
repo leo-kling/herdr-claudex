@@ -3518,3 +3518,34 @@ def test_usage_lookups_run_together(spread, monkeypatch):
     monkeypatch.setattr(cd, "plan_used", lambda spec: meet.wait() * 0 + seen[spec.engine])
     again = SPREAD_OPTIONS(cd.project_root("."), "", "")
     assert list(again) == list(options) and {k: o.used for k, o in again.items()} == {k: seen[k] for k in options}
+
+
+def test_reply_ignores_the_status_from_before_the_answer(fake):
+    hc = fake([("blocked", 1), ("blocked", 1), ("working", 1), ("idle", 2)])
+    assert cd.main(["reply", "x", "yes"]) == 0
+    assert not hc.states
+
+
+@pytest.mark.parametrize("states, code", [
+    ([("blocked", 1), ("working", 1), ("blocked", 1)], 3),  # work seen: this is a new question
+    ([("blocked", 1), ("blocked", 2)], 3),                  # so is another turn
+    ([("idle", 1), ("blocked", 1)], 3),                     # nothing was blocked before the send
+])
+def test_a_new_question_is_reported_at_once(fake, states, code):
+    hc = fake(states + [("idle", 9)])
+    assert cd.main(["reply", "x", "yes"]) == code
+    assert hc.states == [("idle", 9)]
+
+
+def test_a_resumed_turn_ends_without_the_quiet_minute(fake, caplog):
+    """Some agents resume an answered turn without moving its counter: two idle polls after work are enough."""
+    caplog.set_level(logging.INFO)
+    fake([("blocked", 1), ("working", 1), ("idle", 1)])
+    assert cd.main(["reply", "x", "yes"]) == 0
+    assert "finished in 9s" in caplog.text
+
+
+def test_one_idle_poll_during_a_turn_is_not_its_end(fake):
+    hc = fake([("idle", 1), ("working", 1), ("idle", 1), ("working", 1), ("idle", 2)])
+    assert cd.main(["reply", "x", "yes"]) == 0
+    assert not hc.states

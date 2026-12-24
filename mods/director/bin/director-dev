@@ -93,7 +93,8 @@ Basic engines get known auto-approval flags in yolo mode (see engines --json). S
 Gemini CLI (Herdr key gemini) is superseded by Antigravity: it is not an engine unless config.json's "engines" has a
 "gemini" entry. A saved dev.engine / dev.engines naming it is ignored.
 --account, --model and --effort require a full engine. Without a Herdr status the dev stays
-starting until readiness or wait times out. An idle report can finish a turn after 60s without a counter change.
+starting until readiness or wait times out. Without a counter change, a turn ends when the dev was seen working, then
+idle on two polls in a row, or is idle after 60s.
 
 Full engines run the base command plus Director's flags:
     codex   yolo: --dangerously-bypass-approvals-and-sandbox; always (Herdr needs them): --no-daemon
@@ -2378,19 +2379,27 @@ def observe_turn(dev: DevTerminal, info: dict | None) -> None:
         log.debug("cannot record dev transition: %s", exc)
 
 
-def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: str = "") -> int:
+def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: str = "", before: str = "") -> int:
     """Poll until the dev's turn ends: 0 done, 2 timeout, 3 blocked/error, 4 gone.
 
     turn0=None: any idle state ends the wait (the caller saw the dev busy). Otherwise the turn counter must move
-    past turn0, or the dev must stay idle QUIET_S seconds (some turns do not move the counter).
+    past turn0, or the dev must be idle on two polls in a row after working, or idle once QUIET_S seconds have passed
+    (some turns do not move the counter). before is the state the send found: a blocked dev may still show it once.
     """
     term = dev.address
     began = time.monotonic()
     working = False
+    answered = before in STUCK
+    resting = 0
     while True:
         time.sleep(POLL_S)
         info = dev.poll()
         st = state(info)
+        if answered and st in STUCK and ((info or {}).get("turn") or 0) == turn0:
+            answered = False
+            continue
+        answered = False
+        resting = resting + 1 if working and st in IDLE else 0
         if st in STUCK or st == "gone" or (st == "working" and not working):
             observe_turn(dev, info)
             working = True
@@ -2399,7 +2408,7 @@ def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: st
             return 4
         if st in STUCK:
             return stuck(dev, st, log_path)
-        if st in IDLE and (turn0 is None or ((info or {}).get("turn") or 0) > turn0
+        if st in IDLE and (turn0 is None or ((info or {}).get("turn") or 0) > turn0 or resting > 1
                            or time.monotonic() - began > QUIET_S):
             break
         if time.monotonic() - began > timeout:
@@ -2549,7 +2558,7 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
 
     def finish():
         handoff_tickets(dev, items)
-        code = await_turn(dev, info.get("turn") or 0, timeout, log_path)
+        code = await_turn(dev, info.get("turn") or 0, timeout, log_path, before=state(info))
         return finish_turn(dev, code, expect)
 
     return dispatch_turn(expect, send, finish)
