@@ -638,11 +638,22 @@ const engineIn = (p) => {
 };
 const money = (n) => (n == null ? null : `$${Number(n).toFixed(2)}`);
 // Claude Code can measure its percentage against a limit below the window. Name that limit, or the two figures disagree.
-const contextTip = (engine, { used, window, percent }) => {
+const contextTip = (engine, { used, window, percent, limit }) => {
   const tip = `Context: ${tok(used)} / ${tok(window)} tokens`;
-  if (engine !== "claude" || !(used > 0 && window > 0 && percent > 0) || Math.abs(100 * used / window - percent) <= 1) return tip;
-  const limit = Number((100 * used / percent).toPrecision(2));
+  if (engine !== "claude" || !(used > 0 && window > 0 && percent > 0)) return tip;
+  if (!(limit > 0)) {
+    if (Math.abs(100 * used / window - percent) <= 1) return tip;
+    limit = Number((100 * used / percent).toPrecision(2));
+  }
   return `${tip}\n${Math.round(percent)}% of about ${tok(limit)}, the limit behind Claude Code's own percentage`;
+};
+// What a late lookup left unknown keeps its last value for the same engine and session, so a loaded machine never blanks a header.
+const keepKnown = (now, before) => {
+  if (!now?.late) return now;
+  const { late, ...status } = now;
+  if (before && ["engine", "session_id"].every(k => status[k] == null || status[k] === before[k]))
+    for (const k of Object.keys(before)) status[k] ??= before[k];
+  return status;
 };
 // The names shown in Settings, for messages about a stored field. state.json keeps its own keys.
 const FIELD_NAMES = { engine: "Engine", model: "Model", account: "Account", integration: "Integration", branches: "Branches",
@@ -2623,7 +2634,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           const resets = read.flatMap(([, entry]) => entry.profile?.limits ?? []).map(l => l?.resets_at * 1000);
           this.profiles = { key, rows: read, until: Math.min(asked + PROFILE_MS, ...resets.filter(ms => ms > asked)) };
         }
-        const batch = { lead: lead?.terminal, status: got, profiles: Object.fromEntries(kept ?? read) };
+        const status = Object.fromEntries(Object.entries(got).map(([addr, st]) => [addr, keepKnown(st, this.live.batch?.status?.[addr])]));
+        const batch = { lead: lead?.terminal, status, profiles: Object.fromEntries(kept ?? read) };
         // Each redraw reaches every mod. Without news, only the ages in minutes need one.
         const text = JSON.stringify([batch, this.devs(terminals()).map(d => [d.address, stateOf(d)])],
           (k, v) => k === "updated_at" ? undefined : v); // the time of the call itself
@@ -3154,8 +3166,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   async leadSession(terminal, roles, waiting = () => true) {
     for (let attempt = 0; attempt < 3 && waiting(); attempt++) {
       const st = await this.leadStatus(terminal, 5000);
-      // Under load the answer can also come without its engine or account.
-      if (st === null || (st && (!st.engine || !st.account?.dir))) continue;
+      // Under load the answer can also come without its engine, account or session.
+      if (st === null || (st && (!st.engine || !st.account?.dir || (st.late && !st.session_id)))) continue;
       try { return await this.matchingSession(st, roles.lead.engine); } catch {}
     }
     return false;

@@ -1675,6 +1675,8 @@ rollout is read only from where it stopped. Earlier releases can read the file a
   matches the window, is below 5, or comes from `used` / `window`. Show it beside the percentage.
 - Optional `late: true` marks a status whose terminal or process lookup did not answer in time. Its `null`
   fields can be known at the next refresh. Without it they are unknown. Terminals are looked up eight at a time.
+  Until then the mod shows the last known value of each such field, for the same engine and session, and a
+  restart asks again before it gives up on the session.
 - Optional `dropped_args` names a launcher when a recognizable running engine lacks the argument
   recorded at launch. The check uses the outermost engine CLI in the terminal process tree. A lead
   also needs a live registration for that terminal and launcher. Unreadable or unrecognized processes,

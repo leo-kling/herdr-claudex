@@ -5574,6 +5574,7 @@ test("a restart never interrupts the lead before its session is known", async ()
     ["always failing", [() => ({ code: 1, stdout: "" })], "kept"],
     ["another account", [{ ...known, account: { dir: "/elsewhere" } }], "fresh"],
     ["no session yet", [{ ...known, session_id: null }], "fresh"],
+    ["session unknown because of a late lookup, then known", [{ ...known, session_id: null, late: true }, known], "resume"],
   ]) {
     const h = host(), { view, pane } = await h.main(), exec = h.exec;
     let asked = 0;
@@ -5632,6 +5633,35 @@ test("one or two late status answers change nothing, then the bar says it is slo
   broken = true;
   await wait(1);
   assert.match(bar(), /Cannot run director-status\. Check python3/);
+});
+
+test("a late lookup keeps the last known values instead of blanking the header, until they are known again", async () => {
+  const h = host();
+  const full = { engine: "claude", session_id: "one", model: "opus", context: { used: 10, window: 100, percent: 10 }, limits: [], state: "idle" };
+  const empty = { engine: null, session_id: null, model: null, context: null, limits: null, state: null, late: true };
+  let answer = full;
+  const at = statusHost(h, { lead: () => ({ "t-lead": answer }) });
+  const { view } = await settledTab(h);
+  await elapse(h, 5000);
+  const status = () => JSON.parse(JSON.stringify(view.statusOf("t-lead")));
+  const next = async (now) => { answer = now; const n = at("lead").length; while (at("lead").length === n) await elapse(h, 500); await h.drain(); };
+  assert.deepEqual(status(), full);
+  const drawn = h.published.filter(([key]) => key === "director.rev").length;
+  for (let i = 0; i < 2; i++) { await next(empty); assert.deepEqual(status(), full); }
+  assert.equal(h.published.filter(([key]) => key === "director.rev").length, drawn, "nothing new to draw");
+  await next({ ...empty, engine: "claude", context: { used: 20, window: 100, percent: 20 } });
+  assert.deepEqual(status(), { ...full, context: { used: 20, window: 100, percent: 20 } });
+  // Another session or engine shares nothing with the last one.
+  await next({ ...empty, engine: "claude", session_id: "two" });
+  assert.equal(status().model, null);
+  await next(full);
+  await next({ ...empty, engine: "codex" });
+  assert.equal(status().context, null);
+  // Without the mark, unknown is the answer.
+  await next(full);
+  const { late, ...unknown } = empty;
+  await next(unknown);
+  assert.deepEqual(status(), unknown);
 });
 
 test("an update that installed nothing is not announced as done", async () => {

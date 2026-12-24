@@ -76,6 +76,9 @@ test("the context tooltip names the limit behind the percentage when it is not t
   assert.equal(tip({ used: 227430, window: 1000000, percent: 57 }),
     "Context: 227k / 1M tokens\n57% of about 400k, the limit behind Claude Code's own percentage");
   assert.match(tip({ used: 313395, window: 1000000, percent: 78 }), /of about 400k/);
+  // The limit director-status worked out wins over an estimate from the two figures.
+  assert.equal(tip({ used: 24000, window: 200000, percent: 13, limit: 180000 }),
+    "Context: 24k / 200k tokens\n13% of about 180k, the limit behind Claude Code's own percentage");
   // Rounding alone, a computed percentage and other engines keep the short text.
   for (const context of [{ used: 92000, window: 1000000, percent: 9.2 }, { used: 4000, window: 1000000, percent: 1 },
     { used: 144000, window: 200000, percent: 72.4 }, { used: 0, window: 200000, percent: 0 }, { used: 50000, window: 200000 }])
