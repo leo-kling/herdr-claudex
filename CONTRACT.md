@@ -1442,8 +1442,9 @@ a decision. Its revision starts at 1 and increases on every change.
   event queue, and shares one result between views that ask for the same root and options. It runs the
   command after any write by the app's ticket commands, at each completed minute of a running `doing`
   ticket, at local midnight if a decision is deferred, and at least every 30 s. If a file cannot be read or
-  parsed, or `tickets.json` exceeds the host's 1 MiB read limit, it runs the command at every check. The Dev Team cards read
-  the board the same way when Files is closed. A new input
+  parsed, or `tickets.json` exceeds the host's 1 MiB read limit, it runs the command at every check. A project without
+  `tickets.json` counts as unchanged until the file appears. The Dev Team cards read the board the same way when Files
+  is closed. A new input
   or a new time-dependent field in `board` must be added there too.
   When displayed tickets reference omitted dependencies, `omitted_dependencies` maps those IDs to
   `{title, status}` for the List and Board tooltips. **Hide waiting** filters only the Board.

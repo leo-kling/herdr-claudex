@@ -152,7 +152,8 @@ function boardUntil(board, files, now) {
   try {
     // A file that was cut or half written does not parse.
     const [store] = files.map(text => text === null ? null : JSON.parse(text));
-    if (!store) return 0;
+    // No ticket file yet is as stable as an unchanged one. With tickets on the board, it appeared since.
+    if (!store) return board.tickets.length ? 0 : now + FULL_READ_MS;
     const deferred = board.tickets.some(t => t.decisions?.some(d => d.status === "deferred"));
     return Math.min(now + FULL_READ_MS, deferred ? new Date(now).setHours(24, 0, 0, 0) : Infinity,
       ...store.tickets.filter(t => t.status === "doing" && !t.paused_at).map(t => nextMinute(t, now)));

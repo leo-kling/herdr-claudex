@@ -2562,6 +2562,24 @@ test("a file that cannot be read whole sends every poll back to the CLI", async 
   assert.equal(await h.during(10000), 5);
 });
 
+test("a project without a ticket file stays quiet until the file appears", async () => {
+  const h = await idleBoard([]);
+  delete h.files[boardFile];
+  await h.during(2000);
+  assert.equal(await h.during(28000), 0);
+  h.items = [ticket(1, "todo", { title: "First ticket" })];
+  h.files[boardFile] = JSON.stringify({ tickets: h.items });
+  assert.equal(await h.during(2000), 1);
+  assert.ok(h.labels.includes("First ticket"));
+  // The file can also appear between the look at the files and the command.
+  const late = await idleBoard([]);
+  delete late.files[boardFile];
+  late.items = [ticket(1, "todo")];
+  await late.during(2000);
+  late.files[boardFile] = JSON.stringify({ tickets: late.items });
+  assert.equal(await late.during(2000), 1);
+});
+
 test("time in doing is read again as each minute completes, and only while it runs", async () => {
   const start = new Date(Date.parse(today) + 300000 - 95000).toISOString();
   const history = [{ field: "status", from: "todo", to: "doing", at: start }];
