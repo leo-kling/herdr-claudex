@@ -9,8 +9,8 @@ const source = readFileSync(new URL("../mods/director/main.js", import.meta.url)
 
 // A restored tab. Herdr reports visibility, GPUI measures the entire window,
 // and the root size callback only knows the size of the bar pane.
-function host({ files = true, detail = false } = {}) {
-  const win = { visible: true }, viewport = { width: 1280, height: 820 };
+function host({ files = true, detail = false, zoom, sized } = {}) {
+  const win = { visible: true, zoom }, viewport = { width: 1280, height: 820 };
   const tab = { id: "tab", active: true };
   const mod = (pane, name) => ({ tab: tab.id, pane, name, mod: "director" });
   const panes = [mod("bar"), mod("a", "🧑‍💼 Tech Lead Dev"), mod("b", "🧑‍💻 Dev Team"),
@@ -24,6 +24,7 @@ function host({ files = true, detail = false } = {}) {
     "director.layout": "director-8", "director.files": JSON.stringify({ "/p": files }),
     "director.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id }, feed: { marker: "f", tab: tab.id } }),
   };
+  if (sized !== undefined) storage["director.sized"] = sized;
   let now = 10000, onSize;
   const timers = [], calls = [], tasks = [], measured = [];
   const cx = {
@@ -82,7 +83,7 @@ function host({ files = true, detail = false } = {}) {
     for (let i = 0; i < 100 && view.building; i++) await step();
     assert.ok(!view.building);
   }
-  return { view, viewport, win, tab, panes, calls, measured, bar, sample, step, finish, cx,
+  return { view, viewport, win, tab, panes, calls, storage, measured, bar, sample, step, finish, cx,
     layout() { view.ensure(true, cx); } };
 }
 
@@ -129,6 +130,47 @@ test("zoom alone resizes the two-row bar without rebuilding the terminal panes",
   assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 110]);
   h.sample(1000);
   assert.ok(!h.view.building);
+});
+
+test("a tab reopened at another zoom or window size gets its sizes back by itself, once", async () => {
+  for (const [zoom, sized] of [[0.8, { width: 1280, height: 820, zoom: 0.56 }], [1, { width: 1920, height: 820, zoom: 1 }],
+    [1, { width: 1280, height: 1400, zoom: 1 }]]) {
+    const h = host({ zoom, sized: JSON.stringify(sized) });
+    h.sample(400);
+    assert.ok(!h.view.building, "the window may still be settling");
+    h.sample(600);
+    await h.finish();
+    assert.ok(h.calls.every(([cmd]) => cmd === "pane.resize"));
+    assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 110]);
+    assert.deepEqual(JSON.parse(h.storage["director.sized"]), { width: 1280, height: 820, zoom });
+    h.sample(1000);
+    assert.ok(!h.view.building);
+  }
+});
+
+test("a tab reopened in the same window keeps the panes the user dragged", () => {
+  // Without a usable size, from a first start or an earlier version, the window counts as the same.
+  for (const sized of [JSON.stringify({ width: 1280, height: 820, zoom: 1 }), JSON.stringify({ width: 1300, height: 800, zoom: 1 }),
+    undefined, "", "{", "null", "{}", '{"width":0,"height":0,"zoom":0}', '{"width":"1","height":820,"zoom":1}']) {
+    const h = host({ sized });
+    for (let i = 0; i < 5; i++) { h.bar(700, 400); h.sample(1000); }
+    assert.ok(!h.view.building, String(sized));
+    assert.deepEqual(h.calls, []);
+    assert.ok(JSON.parse(h.storage["director.sized"]).width > 1000, "known at the next opening");
+  }
+});
+
+test("sizing cut by a close starts again at the next opening", async () => {
+  const sized = JSON.stringify({ width: 1280, height: 820, zoom: 0.56 });
+  const h = host({ zoom: 1, sized });
+  h.sample(1000);
+  for (let i = 0; i < 10; i++) await h.step();
+  assert.ok(h.calls.length && h.view.building);
+  assert.equal(h.storage["director.sized"], sized);
+  const again = host({ zoom: 1, sized: h.storage["director.sized"] });
+  again.sample(1000);
+  await again.finish();
+  assert.deepEqual(again.calls[1], ["pane.resize", "bar", "down", 110]);
 });
 
 test("pane and sidebar drags, small changes and a drag back below threshold leave the layout alone", () => {

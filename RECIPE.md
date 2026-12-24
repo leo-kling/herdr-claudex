@@ -597,8 +597,10 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   and the lead's right edge. Setup splits missing panes off a neighbour and swaps them into place as needed.
   It waits for the active tab and a visible window (`window()?.visible` must not be `false`). Automatic sizing
   also waits for a complete, unzoomed layout and any build to finish. It checks GPUI's window viewport against
-  its size when sizing began (the first measurement on a restored tab). A change of at least 120 px on either
-  axis or a change to the host zoom triggers another pass after 600 ms without a change.
+  the size the panes were last set for, kept in `localStorage` as `director.sized`, so a tab reopened at another
+  zoom or window size is sized again. In the same window, or without a saved size, dragged panes stay. A change
+  of at least 120 px on either axis or a change to the host zoom triggers another pass after 600 ms without a
+  change.
   The layout stamp in `localStorage` is `director-8`.
   Changing the stamp in the mod reapplies the layout.
 - **After a core restart** (reboot, `hc server stop`, crash), Herdr relaunches the lead and feed terminals as

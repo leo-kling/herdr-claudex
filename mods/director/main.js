@@ -3602,15 +3602,32 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const zoom = settings().zoom || 1;
     if (size.width === this.viewport?.width && size.height === this.viewport.height && zoom === this.viewport.zoom) return;
     this.viewport = { width: size.width, height: size.height, zoom };
-    this.sizedFor ??= this.viewport;
+    // After a restart of Herdr, compare with the window the panes were last sized for. Unknown: take it as the same.
+    this.sizedFor ??= this.savedSize() ?? this.viewport;
     this.resizedAt = Date.now();
+  }
+  savedSize() {
+    try {
+      const { width, height, zoom } = JSON.parse(localStorage.getItem("director.sized"));
+      if (![width, height, zoom].every((n) => Number.isFinite(n) && n > 0)) return null;
+      this.sizeSaved = true;
+      return { width, height, zoom };
+    } catch { return null; }
+  }
+  saveSize() {
+    if (!this.sizedFor) return;
+    localStorage.setItem("director.sized", JSON.stringify(this.sizedFor));
+    this.sizeSaved = true;
   }
   checkResize(cx) {
     // A height-only change need not resize the bar. Sample on the visible tab's existing timer too.
     this.measureWindow();
     const size = this.viewport, base = this.sizedFor;
     if (!size || Date.now() - this.resizedAt < RESIZE_WAIT) return;
-    if (size.zoom === base.zoom && Math.abs(size.width - base.width) < RESIZE_PX && Math.abs(size.height - base.height) < RESIZE_PX) return;
+    if (size.zoom === base.zoom && Math.abs(size.width - base.width) < RESIZE_PX && Math.abs(size.height - base.height) < RESIZE_PX) {
+      if (!this.sizeSaved) this.saveSize();
+      return;
+    }
     this.ensure(false, cx, true);
   }
   // A header still under its terminal: its build stopped before the swap.
@@ -3731,6 +3748,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       (cx) => this.balance(cx, shown), () => !this.balancing,
       () => {
         localStorage.setItem("director.layout", LAYOUT);
+        this.saveSize(); // only once every pane has its size: a cut pass starts again
         const l = lead(), current = focused()?.pane;
         if (!this.live.brief && firstLayout && l && t().some((p) => p.pane === current && p.mod === MOD)) run("pane.focus", { pane: l.pane });
       }, null);
