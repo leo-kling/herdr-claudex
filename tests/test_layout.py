@@ -362,3 +362,10 @@ def test_edit_during_refresh_keeps_the_whole_previous_copy(studio, monkeypatch):
     assert h.active == previous and custom.read_text() == "work in progress"
     assert all(path.exists() for path in paths.values())
     assert json.loads(h.manifest.read_text())["name"] == previous
+
+
+def test_a_second_layout_change_waits_with_a_plain_message(host):
+    with host.manifest.with_suffix(".lock").open("a") as lock:
+        layout.fcntl.flock(lock, layout.fcntl.LOCK_EX)
+        with pytest.raises(ValueError, match="^Another layout change is running. Try again in a moment.$"):
+            layout.main(host.home, "status")

@@ -465,7 +465,10 @@ def main(home, action, expected=None):
     if action == "uninstall" and not layout.manifest.exists():
         return {}
     with layout.manifest.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another layout change is running. Try again in a moment.") from None
         return layout.run(action, expected)
 
 
