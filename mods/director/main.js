@@ -619,6 +619,13 @@ const engineIn = (p) => {
   return null;
 };
 const money = (n) => (n == null ? null : `$${Number(n).toFixed(2)}`);
+// Claude Code can measure its percentage against a limit below the window. Name that limit, or the two figures disagree.
+const contextTip = (engine, { used, window, percent }) => {
+  const tip = `Context: ${tok(used)} / ${tok(window)} tokens`;
+  if (engine !== "claude" || !(used > 0 && window > 0 && percent > 0) || Math.abs(100 * used / window - percent) <= 1) return tip;
+  const limit = Number((100 * used / percent).toPrecision(2));
+  return `${tip}\n${Math.round(percent)}% of about ${tok(limit)}, the limit behind Claude Code's own percentage`;
+};
 const settingsDir = () => `${appHome()}/data/director`;
 const commitDate = (iso) => {
   const d = new Date(iso);
@@ -4984,7 +4991,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       figures.child(this.pill(t, label, t.secondary, tip.join("\n")));
     }
     figures.when(Boolean(access) && w >= 240, (el) => el.child(this.pill(t, cut(access.label, 34), access.danger ? t.ansi1 : null, access.tip)))
-      .when(pct != null && w >= 150, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(`Context: ${tok(ctx.used)} / ${tok(ctx.window)} tokens`)
+      .when(pct != null && w >= 150, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(contextTip(engine, ctx))
         .child(this.meter(t, pct)).child(div().text_color(t.dim).child(`${Math.round(pct)}%`))))
       .when(engine === "claude" && st.cost_usd != null && budget >= 440, (el) => el.child(div().flex_none().text_color(t.dim)
         .tooltip("Session cost, as Claude Code reports it").child(money(st.cost_usd))))

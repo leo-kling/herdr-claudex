@@ -211,7 +211,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      Hover over the heading for the account and over the repository for its path.
    - The second line shows one model and effort tag (e.g. `Opus 5.5 · high`), the
      access pill (`Bypass permissions`, `Full access`… with an `ansi1` border when nothing is asked), a 46×6px
-     context meter (`ansi2` up to 60%, `ansi3` to 85%, `ansi1` above) with its percent, the session cost
+     context meter (`ansi2` up to 60%, `ansi3` to 85%, `ansi1` above) with its percent (hover for the tokens, and for
+     the limit Claude Code measures against when it is not the full window), the session cost
      (`$1.60`, Claude only), up to two usage bars for reported windows with 38×7px tracks showing what is
      left, then the token total (Codex) or a `skill: <name>` pill (Claude). Narrow banners prioritize usage
      and show percentages used instead of bars. Limits stay dim below 70% usage and turn amber at 70% and red at 90%.

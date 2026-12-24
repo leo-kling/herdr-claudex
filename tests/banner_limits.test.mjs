@@ -70,6 +70,19 @@ test("the launch warning names the command and shows the fix on compact and stac
   }
 });
 
+test("the context tooltip names the limit behind the percentage when it is not the window", () => {
+  const tip = (context, engine = "claude") => render("lead", 900, true, { status: { ...lead, engine, context } })("director-head-lead")
+    .map(el => el.attrs.tooltip).find(text => /^Context:/.test(text));
+  assert.equal(tip({ used: 227430, window: 1000000, percent: 57 }),
+    "Context: 227k / 1M tokens\n57% of about 400k, the limit behind Claude Code's own percentage");
+  assert.match(tip({ used: 313395, window: 1000000, percent: 78 }), /of about 400k/);
+  // Rounding alone, a computed percentage and other engines keep the short text.
+  for (const context of [{ used: 92000, window: 1000000, percent: 9.2 }, { used: 4000, window: 1000000, percent: 1 },
+    { used: 144000, window: 200000, percent: 72.4 }, { used: 0, window: 200000, percent: 0 }, { used: 50000, window: 200000 }])
+    assert.match(tip(context), /^Context: \S+ \/ \S+ tokens$/);
+  assert.match(tip({ used: 100000, window: 400000, percent: 40 }, "codex"), /tokens$/);
+});
+
 test("narrow lead and team headings start with one fixed-size themed role icon", () => {
   for (const theme of [palette("dark"), palette("light", false, "#539BFF")]) {
     for (const [slot, name] of [["lead", "lead"], ["feed", "team"]]) {
