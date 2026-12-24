@@ -1613,6 +1613,9 @@ limits" below). Prefer an explicit `codex resume ID` or a terminal session ID
 verified against rollout metadata. Otherwise require a single plausible rollout updated since launch
 (with 120 seconds of slack). Missing or ambiguous matches leave the session ID and rollout fields unknown.
 Status cache and snapshot writes use private, unique files in the destination directory and atomic replacement.
+Parallel calls merge their changes to the caches under `status-cache.lock`, and skip saving when it stays busy.
+The cache keeps the last 128 transcripts, 128 rollouts and 256 entries of each other kind. A cached transcript or
+rollout is read only from where it stopped. Earlier releases can read the file and ignore what they do not know.
 
 - `context.percent` is Claude Code's own `used_percentage` when the snapshot has one, else `used` / `window`.
   Claude Code can measure it against a smaller limit than the window. Optional `context.limit` then gives

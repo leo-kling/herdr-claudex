@@ -1285,6 +1285,187 @@ def test_private_concurrent_saves(env, monkeypatch):
     assert set(root.rglob("*")) == before
 
 
+@pytest.fixture
+def bytes_read(monkeypatch):
+    """Counts what the status command reads through binary files (transcripts and rollouts)."""
+    total = [0]
+
+    class Counted:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def read(self, *args):
+            data = self.fh.read(*args)
+            total[0] += len(data)
+            return data
+
+        def __getattr__(self, name):
+            return getattr(self.fh, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.fh.close()
+
+    monkeypatch.setattr(cs, "open", lambda path, mode="r", *a, **k: Counted(open(path, mode, *a, **k)) if mode == "rb"
+                        else open(path, mode, *a, **k), raising=False)
+
+    def since_last():
+        count, total[0] = total[0], 0
+        return count
+    return since_last
+
+
+@pytest.mark.parametrize("config", ["", 'model = "gpt-set"\nmodel_reasoning_effort = "low"\n'])
+def test_codex_rollout_is_read_once_then_followed(env, bytes_read, config):
+    """A long turn leaves its turn_context far behind: later refreshes read only what was added."""
+    _codex_term(env)
+    (env["home"] / ".codex").mkdir(exist_ok=True)
+    (env["home"] / ".codex/config.toml").write_text(config)
+    filler = [{"type": "response_item", "payload": {"text": "y" * 1000}}] * 1500
+    path = _rollout(env["home"], "rollout-l-long000001.jsonl", "/work/wt", _iso(NOW_MS / 1000 - 599),
+                    [_turn(model="first", effort="high"), *filler, _token_count(5, 0, 1, 5, primary={"used_percent": 7})])
+
+    def look():
+        st = _run_status("t2")["t2"]
+        return st["model"], st["effort"], st["context"]["used"], st["limits"][0]["percent"]
+    assert look() == ("first", "high", 5, 7)
+    assert bytes_read() > 1_000_000
+    assert look() == ("first", "high", 5, 7)
+    assert bytes_read() < 10_000
+
+    def append(text):
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(text)
+    append(json.dumps(_token_count(9, 0, 1, 9)) + "\n")  # no limits in this one: the last known ones stay
+    assert look() == ("first", "high", 9, 7)
+    turn = json.dumps(_turn(model="second", effort="medium"))
+    append(turn[:40])  # half a line, being written
+    assert look() == ("first", "high", 9, 7)
+    append(turn[40:])  # whole, its line end still missing
+    assert look() == ("second", "medium", 9, 7)
+    append("\n" + json.dumps(_token_count(11, 0, 1, 11, primary={"used_percent": 8})) + "\n")
+    assert look() == ("second", "medium", 11, 8)
+    assert bytes_read() < 20_000
+    # Another file under the same name is read from the start.
+    fresh = path.with_name("fresh")
+    fresh.write_text("".join(path.read_text().splitlines(True)[:1])
+                     + json.dumps(_turn(model="third", effort="low")) + "\n"
+                     + json.dumps(_token_count(3, 0, 1, 3, primary={"used_percent": 1})) + "\n")
+    os.replace(fresh, path)
+    assert look() == ("third", "low", 3, 1)
+
+
+def test_codex_cache_keeps_no_instructions(env):
+    _codex_term(env)
+    turn = _turn()
+    turn["payload"]["user_instructions"] = "private words"
+    _rollout(env["home"], "rollout-i-inst000001.jsonl", "/work/wt", _iso(NOW_MS / 1000 - 599), [turn])
+    assert _run_status("t2")["t2"]["model"]
+    assert "private words" not in (env["cache"] / "director/status-cache.json").read_text()
+
+
+def test_many_rollouts_never_push_an_idle_transcript_out_of_the_cache(env, bytes_read):
+    tr = _jsonl(env["tmp"] / "t.jsonl", [_assistant(f"m{i}", inp=1000) for i in range(300)])
+    folder = env["cache"] / "director/claude"
+    folder.mkdir(parents=True)
+    _claude_term(env, argv=["claude"])
+    (folder / "t1.json").write_text(json.dumps({"saved_at": time.time(), "session_id": "s", "transcript_path": str(tr)}))
+    _codex_term(env)
+    tokens = _run_status("t1", "t2")["t1"]["tokens"]
+    assert tokens["input"] and bytes_read() >= tr.stat().st_size
+    for turn in range(3):
+        for i in range(60):
+            _rollout(env["home"], f"rollout-{turn}-{i}.jsonl", f"/else/{turn}/{i}", _iso(NOW_MS / 1000 - 599), [_turn()])
+        bytes_read()
+        assert _run_status("t1", "t2")["t1"]["tokens"] == tokens
+        assert bytes_read() < tr.stat().st_size
+
+
+def test_cache_is_bounded_by_kind_and_renewed_by_use(env, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(cs.time, "time", lambda: clock[0])
+    for i in range(400):
+        clock[0] += 1
+        cache = cs.Cache() if i % 100 == 0 else cache
+        cache.get("claude:first")
+        cache.put("claude:first" if i == 0 else f"claude:{i}", {"offset": i})
+        cache.put(f"meta:{i}", {"cwd": "/x"})
+        if i % 100 == 99:
+            cache.save()
+    kinds = [key.partition(":")[0] for key in cs.Cache().files]
+    assert kinds.count("claude") == 128 and kinds.count("meta") == 256
+    assert "claude:first" in cs.Cache().files and "claude:399" in cs.Cache().files
+
+
+def test_parallel_status_calls_keep_each_others_cache(env):
+    """The mod runs the batch and the account profiles at the same time."""
+    batch, profile = cs.Cache(), cs.Cache()
+    batch.put("claude:/a", {"inode": 1, "offset": 10})
+    batch.put("claude:/b", {"inode": 2, "offset": 90})
+    profile.put("limits:/r", {"stamp": 1})
+    profile.put("claude:/b", {"inode": 2, "offset": 50})  # behind
+    batch.save()
+    profile.save()
+    files = cs.Cache().files
+    assert set(files) == {"claude:/a", "claude:/b", "limits:/r"}
+    assert files["claude:/b"]["offset"] == 90
+    late = cs.Cache()
+    late.put("claude:/b", {"inode": 3, "offset": 5})  # a new file is right even when shorter
+    late.save()
+    assert cs.Cache().files["claude:/b"] == {**cs.Cache().files["claude:/b"], "inode": 3, "offset": 5}
+
+
+def test_a_shortened_file_replaces_its_cached_state(env, bytes_read):
+    """Rewritten in place, a transcript or rollout is parsed again once, not at every refresh."""
+    tr = _jsonl(env["tmp"] / "t.jsonl", [_assistant(f"m{i}") for i in range(200)])
+    _codex_term(env)
+    rollout = _rollout(env["home"], "rollout-c-cut0000001.jsonl", "/work/wt", _iso(NOW_MS / 1000 - 599),
+                       [_turn(model="long")] * 200)
+
+    def refresh():
+        cache = cs.Cache()
+        ids = cs.parse_transcript(str(tr), cache)["last_id"], cs.read_rollout_tail(str(rollout), cache)["turn_context"]["model"]
+        cache.save()
+        return ids
+    assert refresh() == ("m199", "long")
+    _jsonl(tr, [_assistant(f"n{i}") for i in range(100)])
+    rollout.write_text("".join(rollout.read_text().splitlines(True)[:1]) + (json.dumps(_turn(model="short")) + "\n") * 90)
+    assert refresh() == ("n99", "short")
+    bytes_read()
+    assert refresh() == ("n99", "short") and bytes_read() == 0
+
+
+def test_a_busy_cache_is_skipped_not_waited_for(env):
+    import fcntl
+    first = cs.Cache()
+    first.put("claude:/a", {"offset": 1})
+    first.save()
+    with open(cs.cache_root() / "status-cache.lock", "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        busy = cs.Cache()
+        busy.put("claude:/b", {"offset": 1})
+        start = time.monotonic()
+        busy.save()
+        assert time.monotonic() - start < 3
+    assert set(cs.Cache().files) == {"claude:/a"}
+
+
+def test_cache_of_another_version_is_read_and_stays_readable(env):
+    """The previous release reads version 1 with a `files` object and ignores the rest."""
+    path = env["cache"] / "director/status-cache.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"v": 1, "files": {"claude:/old": {"offset": 3, "used": 1}, "broken": 4}}))
+    cache = cs.Cache()
+    assert cache.get("claude:/old")["offset"] == 3 and cache.get("broken") == {}
+    cache.put("rollout:/r", {"offset": 1})
+    cache.save()
+    data = json.loads(path.read_text())
+    assert data["v"] == 1 and data["files"]["claude:/old"]["offset"] == 3
+    assert all(isinstance(entry.get("used"), (int, float)) for entry in data["files"].values())
+
+
 # ---------------------------------------------------------------- account defaults
 
 

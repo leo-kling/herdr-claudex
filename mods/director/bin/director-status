@@ -62,6 +62,7 @@ cached = the cached part (Claude: cache read + cache write), output, total = inp
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -87,7 +88,8 @@ except ImportError:  # Python 3.9 and 3.10
 log = logging.getLogger("director-status")
 
 CACHE_VERSION = 1
-CACHE_MAX_FILES = 64
+CACHE_MAX = {"claude": 128, "rollout": 128}  # parsed transcripts and rollouts: long to read again
+CACHE_MAX_OTHER = 256  # each other kind of entry: small and quick to rebuild
 TAIL_CHUNK = 256 * 1024
 SNAPSHOT_SLACK_S = 10  # a snapshot older than the terminal (minus this) belongs to an earlier terminal
 PROC_SLACK_S = 2  # a snapshot older than the running Claude process (minus this) belongs to an earlier session
@@ -314,7 +316,7 @@ def _ps_table() -> dict[int, tuple[int, float, str]]:
 
 ENV_KEYS = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_MODEL", "HOME")  # never keep another variable
 _environs: dict[int, dict] = {}  # this invocation's answers, including the missing ones
-_env_cache: Cache | None = None  # the batch's cache: a process keeps the environment it was launched with
+_batch_cache: Cache | None = None  # the cache of a status batch or profile, None for `defaults` and `models`
 
 
 def _ps_env(pid: int, key: str) -> str | None:
@@ -324,13 +326,12 @@ def _ps_env(pid: int, key: str) -> str | None:
     if pid not in _environs:
         # exec keeps the PID and start time but changes the command, which can hold a prompt: keep its hash only.
         stamp = [row[1], hashlib.sha256(row[2].encode("utf-8", "replace")).hexdigest()[:16]]
-        kept = _dict(_env_cache.env.get(str(pid))) if _env_cache else {}
+        kept = _dict(_batch_cache.env.get(str(pid))) if _batch_cache else {}
         values = _dict(kept.get("values")) if kept.get("stamp") == stamp else {}
         if not values:
             values = _ps_environ(pid, row[2])
-            if values and _env_cache:
-                _env_cache.env[str(pid)] = {"stamp": stamp, "values": values}
-                _env_cache.dirty = True
+            if values and _batch_cache:
+                _batch_cache.put_env(str(pid), {"stamp": stamp, "values": values})
         _environs[pid] = values
     value = _environs[pid].get(key)
     return value if isinstance(value, str) else None
@@ -517,43 +518,101 @@ def detect_engine(info: dict, procs: list[tuple[int, list[str]]]) -> str | None:
 # ---------------------------------------------------------------- cache
 
 
+@contextlib.contextmanager
+def _cache_lock():
+    """One writer at a time for our caches (the mod runs the batch and the profiles together). Yields False after
+    0.2 s: a cache is not worth a late header, the next refresh saves again."""
+    import fcntl
+    fd = None
+    try:
+        root = cache_root()
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(root / "status-cache.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        held = False
+        for attempt in range(10):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+                break
+            except BlockingIOError:
+                time.sleep(0.02)
+    except OSError as exc:
+        log.debug("cache not locked: %s", exc)
+        held = False
+    try:
+        yield held
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 class Cache:
-    """Parsed state of transcripts / rollouts, keyed by path, invalidated by inode and size."""
+    """Parsed state of transcripts / rollouts, keyed by "<kind>:<path>", invalidated by inode and size.
+
+    The file stays version 1: earlier releases read `files` and ignore the entries and keys they do not know."""
 
     def __init__(self) -> None:
         self.path = cache_root() / "status-cache.json"
+        self.files, self.env = self._load()  # env: {pid: {stamp, values}} (macOS), dropped with the process
+        self.start = {key: self._position(entry) for key, entry in self.files.items()}
+        self.changed: set[str] = set()
+        self.used: dict[str, float] = {}
+        self.new_env: dict[str, dict] = {}
+
+    def _load(self) -> tuple[dict, dict]:
         data = _read_json(self.path)
         data = data if data.get("v") == CACHE_VERSION else {}
-        self.files: dict = _dict(data.get("files"))
-        self.env: dict = _dict(data.get("env"))  # {pid: {stamp, values}} (macOS), dropped with the process
-        self.dirty = False
+        return _dict(data.get("files")), _dict(data.get("env"))
+
+    @staticmethod
+    def _position(entry: object) -> tuple:
+        return _dict(entry).get("inode"), _int(_dict(entry).get("offset")) or 0
 
     def get(self, key: str) -> dict:
         entry = self.files.get(key)
-        return entry if isinstance(entry, dict) else {}
+        if not isinstance(entry, dict):
+            return {}
+        self.used[key] = time.time()  # saved with the next change
+        return entry
 
     def put(self, key: str, entry: dict) -> None:
         entry["used"] = time.time()
         self.files[key] = entry
-        self.dirty = True
+        self.changed.add(key)
+
+    def put_env(self, pid: str, entry: dict) -> None:
+        self.env[pid] = self.new_env[pid] = entry
 
     def save(self) -> None:
-        if not self.dirty:
+        if not self.changed and not self.new_env:
             return
-        if self.env and _ps_table.cache_info().currsize and _ps_table():
-            self.env = {pid: entry for pid, entry in self.env.items() if pid.isdigit() and int(pid) in _ps_table()}
-        files = dict(sorted(self.files.items(), key=lambda kv: _dict(kv[1]).get("used") or 0)[-CACHE_MAX_FILES:])
-        try:
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            tmp = tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent, delete=False)
-            try:
-                with tmp:
-                    json.dump({"v": CACHE_VERSION, "files": files, "env": self.env}, tmp)
-                os.replace(tmp.name, self.path)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
-        except OSError as exc:
-            log.debug("cache not saved: %s", exc)
+        with _cache_lock() as held:
+            if held:
+                self._merge()
+
+    def _merge(self) -> None:
+        """Add this call's changes to what other calls saved since it started."""
+        files, env = self._load()
+        for key in self.changed:
+            mine, theirs = self._position(self.files[key]), self._position(files.get(key))
+            # Another call read the same file further meanwhile. What was there at our start is only older.
+            if not (theirs != self.start.get(key) and theirs[0] == mine[0] and theirs[1] > mine[1]):
+                files[key] = self.files[key]
+        for key, used in self.used.items():
+            if isinstance(files.get(key), dict):
+                files[key]["used"] = max(used, _num(files[key].get("used")) or 0)
+        env.update(self.new_env)
+        if env and _ps_table.cache_info().currsize and _ps_table():
+            env = {pid: entry for pid, entry in env.items() if pid.isdigit() and int(pid) in _ps_table()}
+        kept: dict = {}
+        count: dict[str, int] = {}
+        entries = [(key, entry) for key, entry in files.items() if isinstance(entry, dict)]
+        for key, entry in sorted(entries, key=lambda kv: _num(kv[1].get("used")) or 0, reverse=True):
+            kind = key.partition(":")[0]
+            count[kind] = count.get(kind, 0) + 1
+            if count[kind] <= CACHE_MAX.get(kind, CACHE_MAX_OTHER):
+                kept[key] = entry
+        _write_cache(self.path.name, {"v": CACHE_VERSION, "files": kept, "env": env})
 
 
 # ---------------------------------------------------------------- Claude Code
@@ -1281,11 +1340,11 @@ def _codex_session(info: dict, argvs: list) -> str | None:
     return None
 
 
-def _tail_lines(path: str | Path):
-    """Newest JSONL entries first. Stop reading as soon as the caller has enough."""
+def _tail_lines(path: str | Path, end: int | None = None):
+    """Newest JSONL entries first, from `end` (default: the end). Stop reading as soon as the caller has enough."""
     try:
         with open(path, "rb") as fh:
-            pos = fh.seek(0, os.SEEK_END)
+            pos = fh.seek(0, os.SEEK_END) if end is None else end
             carry = b""
             while pos > 0:
                 step = min(TAIL_CHUNK, pos)
@@ -1298,14 +1357,49 @@ def _tail_lines(path: str | Path):
         return
 
 
-def read_rollout_tail(path: str) -> dict:
-    """Last turn_context, last token_count info and last rate_limits of a rollout, read backwards."""
+# What the status uses of a turn_context, which can also hold the user's instructions.
+TURN_KEYS = ("model", "effort", "approval_policy", "sandbox_policy", "approvals_reviewer")
+ROLLOUT_PARTS = ("turn_context", "info", "rate_limits")
+
+
+def _scan_rollout(lines) -> dict:
+    """The last of each ROLLOUT_PARTS in lines given newest first."""
     found: dict = {}
-    for line in _tail_lines(path):
+    for line in lines:
         _scan_rollout_line(line, found)
-        if "turn_context" in found and "info" in found and "rate_limits" in found:
+        if all(part in found for part in ROLLOUT_PARTS):
             break
     return found
+
+
+def read_rollout_tail(path: str, cache: Cache | None = None) -> dict:
+    """Last turn_context, last token_count info and last rate_limits of a rollout: read backwards the first time (a
+    long turn starts tens of MB before the end), then only what was added."""
+    key = f"rollout:{path}"
+    state = cache.get(key) if cache else {}
+    offset, found = _int(state.get("offset")) or 0, _dict(state.get("found"))
+    try:
+        with open(path, "rb") as fh:
+            info = os.fstat(fh.fileno())
+            follow = state.get("inode") == info.st_ino and 0 < offset <= info.st_size
+            if follow:
+                fh.seek(offset)
+                added = fh.read(info.st_size - offset)
+    except OSError:
+        return {}
+    if follow:
+        whole, _, last = added.rpartition(b"\n")
+        end = offset + len(added) - len(last)
+        found = {**found, **_scan_rollout(reversed(whole.split(b"\n")))}
+    else:
+        lines = _tail_lines(path, info.st_size)
+        last = next(lines, b"")
+        end = info.st_size - len(last)
+        found = _scan_rollout(lines)
+    if cache and (not follow or end != offset):
+        cache.put(key, {"inode": info.st_ino, "offset": end, "found": found})
+    # The last line may still be written: use it when it is whole, read it again next time.
+    return {**found, **_scan_rollout([last])}
 
 
 def _scan_rollout_line(line: bytes, found: dict) -> None:
@@ -1319,7 +1413,7 @@ def _scan_rollout_line(line: bytes, found: dict) -> None:
         return
     payload = _dict(entry.get("payload"))
     if entry.get("type") == "turn_context" and "turn_context" not in found:
-        found["turn_context"] = payload
+        found["turn_context"] = {k: payload[k] for k in TURN_KEYS if k in payload}
     elif entry.get("type") == "event_msg" and payload.get("type") == "token_count":
         if "info" not in found and isinstance(payload.get("info"), dict):
             found["info"] = payload["info"]
@@ -1396,7 +1490,7 @@ def codex_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cach
     home = _account_dir(pid, "codex", procs)
     started = max(_num(info.get("created_ms")) or 0, (_proc_start(pid) or 0) * 1000)
     hit = find_rollout(home, cwd, started, cache, _codex_session(info, argvs)) if home and cwd else None
-    tail = read_rollout_tail(hit[0]) if hit else {}
+    tail = read_rollout_tail(hit[0], cache) if hit else {}
     if hit:
         st["session_id"] = hit[1].get("id")
     tc = _dict(tail.get("turn_context"))
@@ -1840,6 +1934,10 @@ def _last_claude_turn(path: Path) -> tuple[str | None, str | None]:
 
 
 def _last_codex_turn(path: Path) -> tuple[str | None, str | None]:
+    if _batch_cache:
+        tc = _dict(read_rollout_tail(str(path), _batch_cache).get("turn_context"))
+        if _model(tc.get("model")) or _effort(tc.get("effort")):
+            return _model(tc.get("model")), _effort(tc.get("effort"))
     for line in _tail_lines(path):
         if b"turn_context" not in line:
             continue
@@ -2053,7 +2151,7 @@ def _newest_codex_limits(home: Path, cache: Cache | None = None) -> list[dict] |
         if entry.get("stamp") == stamp:
             limits = entry.get("limits")
         else:
-            limits = _codex_limits(_dict(read_rollout_tail(str(path)).get("rate_limits")))
+            limits = _codex_limits(_dict(read_rollout_tail(str(path), cache).get("rate_limits")))
             if cache:
                 cache.put(key, {"stamp": stamp, "limits": limits})
         if limits:
@@ -2156,7 +2254,10 @@ def account_limits(config: Path, cache: Cache | None = None, own: dict | None = 
     if state != {k: record[k] for k in ("id", "since", "stale") if record.get(k)} or keep.keys() != known.keys() or any(
             (v["percent"], v["resets_at"]) != (_dict(known[k]).get("percent"), _dict(known[k]).get("resets_at"))
             or v["seen"] - (_num(_dict(known[k]).get("seen")) or 0) >= LIMITS_SEEN_STEP_S for k, v in keep.items()):
-        _write_cache("claude-limits.json", {**memory, account: {**state, "windows": keep}})
+        with _cache_lock() as held:
+            if held:  # else the next refresh notices the same change
+                memory = _read_json(cache_root() / "claude-limits.json")
+                _write_cache("claude-limits.json", {**memory, account: {**state, "windows": keep}})
     order = {"5h": 0, "week": 1}
     return [best[k][1] for k in sorted(best, key=lambda k: (order.get(k, 2), k))] or None
 
@@ -2176,7 +2277,8 @@ def profile_of(engine: str, account: str, cache: Cache | None) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    global _env_cache
+    global _batch_cache
+    _batch_cache = None
     usage = ("usage: director-status TERMINAL... | --profile ENGINE [--account DIR|default]\n"
              "       director-status defaults --engine claude|codex|agy [--account DIR|default] [--no-identity] [--json]\n"
              "       director-status models --engine claude|codex|agy [--account DIR|default] [--refresh] [--details] [--json]")
@@ -2230,7 +2332,7 @@ def main(argv: list[str]) -> int:
     except Exception as exc:  # noqa: BLE001
         report_crash(exc)
         cache = None
-    _env_cache = cache
+    _batch_cache = cache
     if argv[:1] == ["--profile"]:
         # director-status --profile <engine> [--account DIR]: {"engine", "account", "limits"} (see CONTRACT.md)
         account = argv[argv.index("--account") + 1] if "--account" in argv[:-1] else ""
