@@ -54,6 +54,7 @@ function render(slot, width, stacked, { theme: t = theme, zoom = 1, opened = fal
   return Object.assign(id => tree(nodes.find(el => el.attrs.id === id)), { view });
 }
 
+const turning = el => el.path?.endsWith("/spinner.svg") && el.attrs.spin;
 const labels = nodes => nodes.flatMap(el => el.kids.filter(child => typeof child === "string"));
 
 test("the launch warning names the command and shows the fix on compact and stacked banners", () => {
@@ -226,7 +227,7 @@ test("dev title, state, slug, mode and progress have distinct space at 320px and
     assert.equal(card.find(el => el.kids.includes("30%")).attrs.text_color, theme.attention);
     const full = render("feed", width, true, { state: "working" })("director-dev-t2");
     assert.ok(labels(full).includes("Working"));
-    assert.equal(full.filter(el => el.attrs.loop).length, 6);
+    assert.equal(full.filter(turning).length, 1);
   }
 });
 
@@ -491,7 +492,7 @@ test("only active work animates, including on the lead, and a quota warning alon
     assert.ok(labels(nodes).includes(text), text);
     assert.ok(nodes.some(el => el.attrs.w === "42%" && el.attrs.bg === color));
     for (const panel of [nodes, render("lead", 850, true, { status: { ...lead, state, limits } })("director-head-lead")])
-      assert.equal(panel.filter(el => el.attrs.loop).length, state === "working" ? 6 : 0);
+      assert.equal(panel.filter(turning).length, state === "working" ? 1 : 0);
   }
 });
 

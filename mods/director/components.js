@@ -171,17 +171,11 @@ export function toggle(t, id, text, checked, change, disabled = false) {
       .child(div().min_w(0).whitespace_normal().child(text)));
 }
 
+// A ring that turns only during work. Herdr turns it without redrawing the window.
 export function activitySignal(t, state) {
   const active = state === "working" || state === "doing";
-  const color = active ? statusPillColor(t, state) : t.muted;
-  const signal = h_flex().items_center().flex_none().gap(2).h(14);
-  for (const height of [5, 10, 6, 14, 9, 4]) {
-    const bar = div().w(2).h(height).rounded(1).bg(color);
-    if (active && !t.reducedMotion && bar.loop)
-      bar.loop("height", { from: height / 2, to: height, period: motionMs.activityCycle, easing: "ease-in-out" });
-    signal.child(bar);
-  }
-  return signal;
+  const ring = svg("mods/director/brand/spinner.svg").size(14).flex_none().text_color(active ? statusPillColor(t, state) : t.muted);
+  return active && !t.reducedMotion && ring.spin ? ring.spin(motionMs.activityCycle) : ring;
 }
 
 const statuses = {

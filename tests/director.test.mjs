@@ -256,10 +256,9 @@ test("activity and hover use native timing only while enabled, focus stays immed
       calls.length = 0;
       activitySignal(t, state);
       const active = state === "working" || state === "doing";
-      assert.deepEqual(calls.filter(([m]) => m === "bg").map(([, color]) => color), Array(6).fill(active ? t[state] : t.muted));
-      const loops = calls.filter(([m]) => m === "loop");
-      assert.equal(loops.length, active && !reduced ? 6 : 0);
-      assert.ok(loops.every(([, property, policy]) => property === "height" && policy.period === 1650));
+      assert.deepEqual(calls.filter(([m]) => m === "text_color"), [["text_color", active ? t[state] : t.muted]]);
+      assert.deepEqual(calls.filter(([m]) => m === "spin"), active && !reduced ? [["spin", 1100]] : []);
+      assert.ok(!calls.some(([m]) => m === "loop"));
     }
     const view = {};
     let clicks = 0, releases = 0;

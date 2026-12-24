@@ -251,7 +251,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    lines the badges sit on the second line. Multiple accounts add a red `⚠ MULTI` badge and a `multi user`
    pill after the count and hide account usage.
    - **List** — Live devs appear newest first. Each card pairs the dev symbol and number with its engine.
-     A terminal number takes precedence over a saved ticket number. The status shows an animated signal
+     A terminal number takes precedence over a saved ticket number. The status shows a turning ring
      only during work. **Needs lead** marks a blocked session and **Waiting external** a dependency.
      The ticket ID and title, worktree slug, reported progress and session figures follow.
      Hover over the identity for the account. Basic agents show their reported or configured mode.

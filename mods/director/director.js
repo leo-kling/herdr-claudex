@@ -10,7 +10,7 @@ export const buttonSize = Object.freeze({ height: 28, small: 24, padding: 8, sma
 export const paneHeader = Object.freeze({ height: 52, title: buttonSize.small, metrics: 20, gap: 2, inset: 8 });
 export const spacing = Object.freeze([4, 8, 12, 16, 24, 32]);
 export const radius = Object.freeze({ action: 8, card: 12, panel: 15, dialog: 20 });
-export const motionMs = Object.freeze({ hover: 120, view: 160, drawer: 220, move: 260, confirm: 320, activityCycle: 1650 });
+export const motionMs = Object.freeze({ hover: 120, view: 160, drawer: 220, move: 260, confirm: 320, activityCycle: 1100 });
 export const easing = Object.freeze([0.2, 0.8, 0.2, 1]);
 
 function tokens(c, reducedMotion, swatch = defaultAccent) {
