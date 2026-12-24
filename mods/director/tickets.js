@@ -410,6 +410,8 @@ function editorFields(ticket) {
 }
 
 const fieldName = { estimate: "estimate_min", dependsOn: "depends_on", revision: "ci.revision", pr: "ci.pr" };
+const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
+  "ci.revision": "CI revision", "ci.pr": "CI pull request" })[field] || field;
 const draftValue = (form, key) => typeof form[key] === "string" ? form[key] : form[key].value();
 // A new ticket has no CI fields or comment.
 const formDirty = form => Boolean(form.action || form.comment?.value())
@@ -770,6 +772,11 @@ export class TicketsPart {
           for (const id of this.heights.keys()) if (!this.byId.has(id)) this.heights.delete(id);
           this.open = this.items.filter((item) => !closed(item.status));
           this.text = text; this.error = null;
+          const created = this.byId.get(this.created);
+          if (created) {
+            this.created = null;
+            if (!this.shows(created)) this.closeNotice = `${created.id} created. The current filters hide it.`;
+          }
           const form = this.form;
           if (form?.ticket) {
             const current = this.byId.get(form.ticket.id);
@@ -792,6 +799,11 @@ export class TicketsPart {
         this.reading = false;
       }
     });
+  }
+
+  shows(ticket) {
+    return this.layout === "board" ? Boolean(ticketColumns([ticket], this.view).get(ticket.status)?.length)
+      : listTickets([ticket], this.view.showDone).length > 0;
   }
 
   async readTicket(id) {
@@ -948,6 +960,7 @@ export class TicketsPart {
           if (id && changes.status && this.layout === "board" && this.view.boardView === "board")
             this.savedMove = { id, status: changes.status };
           this.closeForm();
+          if (!id) this.created = out.id;
           this.closeNotice = out.unresolved_decisions?.length
             ? `${id} closed. Still unresolved in To decide: ${out.unresolved_decisions.join(", ")}` : null;
         } });
@@ -1063,7 +1076,7 @@ export class TicketsPart {
         const value = v => typeof v === "string" ? v : JSON.stringify(v ?? "—");
         const actor = OWNERS.find(([key]) => key === entry.by)?.[1] || entry.by;
         return v_flex().flex_none().gap(4)
-          .child(div().text_color(t.muted).tooltip(entry.at).child(`${actor} · ${entry.field} · ${age(entry.at)}`))
+          .child(div().text_color(t.muted).tooltip(entry.at).child(`${actor} · ${fieldLabel(entry.field)} · ${age(entry.at)}`))
           .child(decisionText().child(`${value(entry.from)} → ${value(entry.to)}`));
       })));
   }
@@ -1469,7 +1482,7 @@ export class TicketsPart {
         }))))
       .when(form.discard === formState(form), el => el.child(div().flex_none().text_color(t.attention).child(discardHint)))
       .children(conflicts.map(key => div().flex_none().text_size(11.5).text_color(t.ansi3)
-        .child(`Changed by ${form.conflicts.get(key) || "someone else"} meanwhile: ${fieldName[key] || key}`)))
+        .child(`Changed by ${form.conflicts.get(key) || "someone else"} meanwhile: ${fieldLabel(fieldName[key] || key)}`)))
       .when(Boolean(conflicts.length && form.overwrite), el => el.child(div().flex_none().text_size(11.5)
         .text_color(t.ansi3).child("Save again to overwrite these changes.")))
       .when(Boolean(form.actionNotice), el => el.child(div().flex_none().text_size(11.5)

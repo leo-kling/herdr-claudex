@@ -214,7 +214,7 @@ function host() {
         root: "/repo", report: "/repo/.director/runs/fix/audit.md", token: "snapshot"
       }) };
       return { code: 0, stdout: JSON.stringify(args[1] === "board"
-        ? { tickets: h.items, omitted_dependencies: h.omitted } : {}) };
+        ? { tickets: h.items, omitted_dependencies: h.omitted } : args[1] === "add" ? { id: h.added } : {}) };
     },
   };
   const TicketsPart = load("tickets", "TicketsPart", imports);
@@ -2371,4 +2371,38 @@ test("clearing a CI target explains that it can only be replaced and keeps the o
   h.part.form.revision.set_value("b".repeat(40));
   await h.click("save");
   assert.ok(h.commands.some(c => c[2] === "set" && c.includes("--ci-revision=" + "b".repeat(40))));
+});
+
+test("conflicts and history name fields as the editor does", async () => {
+  const h = host();
+  const history = [{ at: today, by: "lead", field: "estimate_min", from: 5, to: 7 },
+    { at: today, by: "lead", field: "depends_on", from: [], to: ["T-2"] }];
+  h.items = [ticket(1, "todo", { estimate_min: 5 })];
+  await h.open();
+  await h.click("T-1-edit");
+  h.part.form.estimate.set_value("9");
+  h.part.form.dependsOn.set_value("T-3");
+  h.items = [ticket(1, "todo", { estimate_min: 7, depends_on: ["T-2"], history })];
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.ok(h.labels.includes("Changed by Lead meanwhile: estimate"));
+  assert.ok(h.labels.includes("Changed by Lead meanwhile: dependencies"));
+  await h.click("history");
+  assert.ok(h.labels.some(s => s.startsWith("Lead · estimate · ")) && h.labels.some(s => s.startsWith("Lead · dependencies · ")));
+  assert.ok(!h.labels.some(s => /estimate_min|depends_on/.test(s)));
+});
+
+test("a new ticket hidden by the filters says so, a visible one does not", async () => {
+  for (const layout of ["board", "panel"]) for (const hidden of [true, false]) {
+    const h = host();
+    h.items = [ticket(1, "todo")];
+    await h.open(layout);
+    if (hidden && layout === "board") { await h.click("filters"); await h.click("owners-dev"); }
+    await h.click("new");
+    h.part.form.title.set_value("Mine");
+    h.added = "T-2";
+    h.items = [...h.items, ticket(2, hidden && layout === "panel" ? "done" : "backlog", { title: "Mine", assignee: "dev" })];
+    await h.click("save");
+    assert.equal(h.labels.includes("T-2 created. The current filters hide it."), hidden, layout);
+  }
 });
