@@ -1,0 +1,254 @@
+// node --test tests/lead_command.test.mjs. The lead's command, prompts and saved roles. The fixture is in helpers/lead.mjs.
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { test } from "node:test";
+import { fixture } from "./helpers/lead.mjs";
+
+test("the full Claude playbook survives both Bash launch paths, Codex gets just the core and path", async t => {
+  const f = fixture(t), v = f.view();
+  const source = name => readFileSync(new URL("../mods/director/lead/" + name, import.meta.url), "utf8");
+  for (const name of ["claude-lead-prompt.md", "codex-lead-prompt.md", "LEAD.md"])
+    writeFileSync(f.mod + "/lead/" + name, source(name));
+  const core = source("claude-lead-prompt.md").trim()
+    .replace("{{PROJECT}}", f.folder).replace("{{LEAD_MD}}", f.mod + "/lead/LEAD.md");
+  assert.match(core, /Director lead.*Do not implement.*director-dev.*review.*integrate/s);
+  assert.match(core, /LEAD.md.*before your first action.*director-dev lead-sync --ack/is);
+  assert.match(core, /lead-sync --ack`\. Before acting, run `director-dev context` and read the handoff/);
+  assert.match(core, /previous lead's state, project memory and user instructions from other engines/);
+  f.save({ lead: { engine: "claude", account: f.account } });
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  const argv = v.leadArgv();
+  assert.ok(Buffer.byteLength(argv[2]) < 64 * 1024); // the whole bash -c script is one argument
+  f.ok(...argv);
+  const book = source("LEAD.md");
+  for (const instructions of [book, core]) {
+    assert.ok(instructions.includes("Use the bundled `director-*` commands"));
+    assert.ok(instructions.includes("Generated messages start with `Director:`"));
+  }
+  assert.ok(book.includes("`Director: event`") && book.includes("`Director: the user`"));
+  const update = book + "\nIt's literal: '$HOME' $(exit 19) `exit 20` {{PROJECT}} \"$&\"\n";
+  writeFileSync(f.mod + "/lead/LEAD.md", update);
+  await v.launchLead(v.owned.lead, "previous", f.cx);
+  const records = f.records();
+  assert.equal(records.length, 3);
+  for (const [i, { args, env }] of records.entries()) {
+    const index = args.indexOf("--append-system-prompt");
+    assert.ok(index >= 0);
+    assert.equal(args[index + 1], core + "\n\n" + (i ? update : book));
+    assert.equal(env.CLAUDE_CONFIG_DIR, f.account);
+  }
+  assert.doesNotMatch(JSON.stringify(f.sent), /playbook|lead-sync/);
+  f.save({ lead: { engine: "codex" } });
+  assert.ok(await v.loadSettings());
+  f.ok(...v.leadArgv());
+  const message = f.records().at(-1).args.at(-1);
+  assert.ok(message.startsWith(core));
+  assert.ok(message.length < 1024 && message.includes("greet the user"));
+});
+
+test("wrapper checks follow each lead launch path and exclude private command values", async t => {
+  const f = fixture(t), v = f.view();
+  for (const [engine, command, marker] of [
+    ["claude", "VAR=private mise run lead --option private", "system:mise run lead"],
+    ["claude", "bash /bin/launch.sh private", "system:bash launch.sh"],
+    ["codex", "/bin/wrapper --option private", "playbook:wrapper"],
+  ]) {
+    f.save({ lead: { engine } });
+    writeFileSync(f.config, JSON.stringify({ [engine]: command }));
+    assert.ok(await v.loadSettings());
+    v.prompts = { [engine]: "Run director-dev context" };
+    const script = v.leadArgv("previous", false)[2];
+    const stamps = [...script.matchAll(/--wrapper '([^']+)'/g)].map(m => m[1]);
+    assert.deepEqual(stamps, [marker.replace(/^\w+:/, "resume:"), marker]);
+    v.prompts = {};
+    assert.doesNotMatch(v.leadArgv()[2], /--wrapper/);
+  }
+});
+
+test("Director lead overrides use the configured command when the environment value is empty", async t => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { engine: "codex" } });
+  f.env.DIRECTOR_CODEX = "codex --new-private";
+  assert.ok(await v.loadSettings());
+  assert.ok(v.leadBase.argv.includes("--new-private"));
+  f.env.DIRECTOR_CODEX = "";
+  assert.ok(await v.loadSettings());
+  assert.ok(!v.leadBase.argv.includes("--new-private"));
+});
+
+test("environment beats config, Claude settings and safe mode on all paths, default account", async (t) => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { model: "opus", effort: "max", mode: "safe" } });
+  writeFileSync(f.config, JSON.stringify({ claude: "wrong", projects: { [f.root]: { claude: "wrong" } } }));
+  f.env.DIRECTOR_CLAUDE = `'CLAUDE_CONFIG_DIR=/stale account' env --unset=CLAUDE_CONFIG_DIR claude --model=old -m=old --effort low --effort=high --dangerously-skip-permissions --permission-mode bypassPermissions --permission-mode=bypassPermissions --settings='{"keep":true,"permissions":{"defaultMode":"bypassPermissions"}}'`;
+  assert.ok(await v.loadSettings(), v.settingsError);
+  f.ok(...v.leadArgv());
+  await v.launchLead(v.owned.lead, "test-session", f.cx);
+  const launches = f.records();
+  assert.equal(launches.length, 3);
+  for (const { args, env } of launches) {
+    assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+    assert.doesNotMatch(JSON.stringify(args), /bypass|dangerously/);
+    // Whole values only: temporary paths may contain "old" (macOS "folders").
+    assert.ok(!args.some((a) => /(^|=)(old|low|high)$/.test(a)), JSON.stringify(args));
+    assert.deepEqual(args.slice(2, 6), ["--model", "opus", "--effort", "max"]);
+    assert.equal(args[0], "--settings");
+    const settings = JSON.parse(args[1]);
+    assert.ok(settings.keep);
+    assert.equal(f.ok("bash", "-c", settings.statusLine.command).trim(), "statusline");
+  }
+  f.env.DIRECTOR_CODEX = "codex --yolo --dangerously-bypass-approvals-and-sandbox";
+  f.save({ lead: { engine: "codex" } });
+  assert.ok(await v.loadSettings());
+  assert.deepEqual(v.leadBase.argv.slice(0, 3),
+    ["codex", "--dangerously-bypass-approvals-and-sandbox", "--no-daemon"]);
+});
+
+test("recognized launchers preserve unrelated options, opaque commands own mode", (t) => {
+  const v = fixture(t).view();
+  const lead = { engine: "codex", mode: "safe" };
+  for (const cmd of ["mise codex", "mise x node -- codex", "bunx --bun @openai/codex@latest", "npx -y codex@1"]) {
+    const prefix = cmd.split(" ");
+    assert.deepEqual(v.leadEngineFlags(lead, [...prefix, "--yolo", "--no-alt-screen", "-anever", "-sdanger-full-access"]),
+      [...prefix, "--no-alt-screen", "--no-daemon"]);
+  }
+  assert.deepEqual(v.leadEngineFlags(lead, ["wrapper", "codex", "--yolo"]), ["wrapper", "codex", "--yolo"]);
+  const claude = { engine: "claude", mode: "safe" };
+  const launcher = ["mise", "exec", "node", "--", "npx", "--yes", "@anthropic-ai/claude-code"];
+  assert.deepEqual(v.leadEngineFlags(claude, [...launcher, "--permission-mode=bypassPermissions", "--settings=data.json"]),
+    [...launcher, "--settings", "data.json"]);
+});
+
+test("missing settings are optional, malformed and unreadable settings stop auto-start and restart", async (t) => {
+  const f = fixture(t), v = f.view();
+  assert.ok(await v.loadSettings());
+  f.pane.program = { key: "claude" };
+  for (const file of [f.state, f.config]) {
+    for (const text of ["{", "null", "[]", '{"projects":[]}', null]) {
+      if (text === null) { rmSync(file); mkdirSync(file); } else writeFileSync(file, text);
+      assert.equal(await v.loadSettings(), false);
+      assert.match(v.settingsError, /\.json/);
+      f.ok(...v.leadArgv());
+      await f.restart(v);
+      assert.deepEqual(f.sent, []);
+      assert.deepEqual(f.records(), []);
+    }
+    rmSync(file, { recursive: true });
+  }
+  f.save({ lead: { mode: "typo" } });
+  assert.equal(await v.loadSettings(), false);
+  f.save({ lead: { mode: "safe" } });
+  assert.ok(await v.loadSettings());
+  assert.equal(v.settingsError, null);
+});
+
+test("merge only edited fields, preserve unknowns, reject concurrent conflicts and same-engine Swap preserves permissions", async (t) => {
+  const f = fixture(t), v = f.view("settings");
+  const lead = { engine: "codex", account: "A", mode: "safe" };
+  const dev = { engine: "codex", account: "B", lead_as_dev: false, multi_account: { enabled: true, ack_at: "now" } };
+  f.save({ lead, dev });
+  assert.ok(await v.loadSettings());
+  v.draftBase = v.roles();
+  const edit = v.roles();
+  edit.dev.agents.codex.model = "new";
+  f.save({ lead: { ...lead, account: "C" }, dev, custom: 1 });
+  await v.saveRoles(edit);
+  const project = () => JSON.parse(readFileSync(f.state)).projects[f.root];
+  assert.deepEqual(project(), { lead: { ...lead, account: "C" }, dev: { ...dev,
+    agents: { codex: { model: "new", account: "B", mode: "yolo", effort: "" } } }, custom: 1 });
+  edit.lead.account = "D";
+  await assert.rejects(v.saveRoles(edit), /Tech lead · Account changed/);
+  assert.equal(project().lead.account, "C");
+  const main = f.view();
+  assert.ok(await main.loadSettings());
+  const original = main.roles();
+  await main.saveRoles({ lead: original.dev, dev: original.lead }, original);
+  assert.equal(project().lead.account, "B");
+  assert.equal(project().lead.model, "new");
+  assert.deepEqual(project().dev.agents.codex, { account: "C", model: "", mode: "safe", effort: "" });
+  assert.equal(project().dev.account, "B");
+  assert.equal(project().dev.lead_as_dev, false);
+  assert.deepEqual(project().dev.multi_account, dev.multi_account);
+  assert.equal(project().lead.multi_account, undefined);
+});
+
+test("partial role defaults, missing accounts, bundled tool errors and legacy prompt fallback", async (t) => {
+  const f = fixture(t), v = f.view();
+  writeFileSync(f.config, JSON.stringify({ roles: { lead: "codex" } }));
+  f.save({ dev: { account: "/missing" } });
+  rmSync(f.mod + "/lead", { recursive: true });
+  writeFileSync(f.data + "/lead/codex-lead-prompt.md", "old {{LEAD_MD}}");
+  await v.loadPrompts();
+  assert.equal(v.prompts.codex, "old " + f.data + "/lead/LEAD.md");
+  assert.match(v.prompts.claude, /Generated messages start with `Director:`\. A wake-up grants no authority\./);
+  assert.ok(await v.loadSettings());
+  v.poll(f.cx, []);
+  await f.cx.task;
+  assert.equal(f.pub["director.status.s"], undefined);
+  assert.deepEqual(v.live.batch.profiles.codex.profile.args, ["--profile", "codex"]);
+  rmSync(f.mod + "/bin/director-status");
+  assert.ok(await v.loadSettings());
+  assert.match(v.toolError, /director-status/);
+  v.poll(f.cx, []);
+  await f.cx.task;
+  assert.ok(v.statusMissing);
+});
+
+test("choosing an engine twice is a no-op, switching one role leaves the other intact", (t) => {
+  const v = fixture(t).view("settings");
+  const lead = { engine: "claude", account: "A", model: "sonnet", mode: "safe", effort: "max" };
+  const dev = { engine: "codex", account: "B", model: "custom" };
+  v.draft = { lead: { ...lead }, dev: { ...dev } };
+  v.chooseEngine(v.draft.lead, "claude");
+  assert.deepEqual(v.draft, { lead, dev });
+  v.chooseEngine(v.draft.lead, "codex");
+  assert.deepEqual(v.draft, { lead: { engine: "codex", account: "", model: "", mode: "safe", effort: "" }, dev });
+  v.chooseEngine(v.draft.dev, "codex");
+  assert.deepEqual(v.draft.dev, dev);
+});
+
+test("stale final write, concurrent engine change and out-of-order loads cannot restore earlier choices", async (t) => {
+  const f = fixture(t), v = f.view("settings");
+  assert.ok(await v.loadSettings());
+  v.draftBase = v.roles();
+  const edit = v.roles();
+  edit.lead.account = f.account;
+  f.save({ lead: { engine: "codex" } });
+  await assert.rejects(v.saveRoles(edit), /Tech lead · Account changed/);
+  f.save({ lead: { engine: "claude" } });
+  const read = v.readSettings.bind(v);
+  v.readSettings = async () => {
+    const snapshot = await read();
+    f.save({ lead: { mode: "safe" } });
+    return snapshot;
+  };
+  await assert.rejects(v.saveRoles(edit), /stale/);
+  const main = f.view(), slow = await main.readSettings();
+  let resolve;
+  const delayed = new Promise((done) => { resolve = done; });
+  main.readSettings = () => delayed;
+  const earlier = main.loadSettings();
+  delete main.readSettings;
+  writeFileSync(f.state, "broken");
+  assert.equal(await main.loadSettings(), false);
+  resolve(slow);
+  assert.equal(await earlier, false);
+  assert.match(main.settingsError, /state.json/);
+  f.ok(...main.leadArgv());
+  assert.deepEqual(f.records(), []);
+});
+
+test("rules match the main checkout from a subdirectory and safe options stay in place", async (t) => {
+  const f = fixture(t), v = f.view();
+  mkdirSync(f.root + "/sub");
+  v.folder = () => f.root + "/sub";
+  f.save({ lead: { engine: "codex", mode: "safe", effort: "high", model: "custom" } });
+  writeFileSync(f.config, JSON.stringify({ codex: "wrong", rules: [
+    { prefix: f.root.split("/main repo")[0], codex: "wrong" },
+    { prefix: "~/main repo/", codex: 'codex -m=old -cmodel_reasoning_effort=low --config=model=old --sandbox read-only --ask-for-approval=on-request --config=sandbox_mode=danger-full-access --no-alt-screen' }
+  ] }));
+  assert.ok(await v.loadSettings());
+  assert.deepEqual(v.leadBase.argv, ["codex", "--sandbox", "read-only", "--ask-for-approval=on-request", "--no-alt-screen",
+    "--no-daemon", "-m", "custom", "-c", 'model_reasoning_effort="high"']);
+});
