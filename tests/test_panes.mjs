@@ -1742,7 +1742,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
     view.renderBar(ui);
     return h.labels;
   };
-  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "v1.2.3", "Check for updates", "⋯",
+  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "Team", "v1.2.3", "Check for updates", "⋯",
     "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
@@ -1759,7 +1759,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
   assert.equal(h.controls["director-more"].border_color, "#00000000");
   assert.equal(h.controls["director-files"].bg, "filled");
   const open = value => h.controls["director-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 9), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(9)];
+  const actions = [...bar.slice(0, 10), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(10)];
   open(true);
   assert.deepEqual(render(), actions);
   assert.equal(h.tips["director-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");

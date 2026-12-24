@@ -153,6 +153,24 @@ export function navTab(t, view, id, text, active, click, count, { icon, compact,
     .when(active, el => el.relative().child(div().absolute().bottom(0).left(8).right(8).h(2).rounded(1).bg(t.action)));
 }
 
+// GPUI only ellipsizes single lines. Estimate the first break in ems, then let
+// native text layout ellipsize the remainder. The tooltip keeps the exact title.
+export function titleLines(title, width, size) {
+  const text = title.trim().replace(/\s+/g, " ");
+  let used = 0, index = 0, space = 0;
+  for (const ch of text) {
+    if (ch === " ") space = index;
+    used += /[ ilI.,'!:|]/.test(ch) ? 0.3 : /[MWmw@]/.test(ch) ? 0.9 : /[A-Z]/.test(ch) ? 0.73
+      : ch.codePointAt(0) >= 0x2e80 ? 1 : 0.57;
+    if (used * size > width && index) {
+      const split = space || index;
+      return [text.slice(0, split), text.slice(split).trimStart()];
+    }
+    index += ch.length;
+  }
+  return [text];
+}
+
 export const badge = (t, text, color = t.secondary) => label(t, text, 12).flex_none().rounded(6).px(8).py(4)
   .bg(t.tile).text_color(color).font_semibold();
 export const chip = (t, text, selected = false) => badge(t, text, selected ? t.action : t.secondary)
@@ -203,16 +221,53 @@ export function engineIcon(t, engine, size = 16) {
   return directorIcon(t, symbol, color, size);
 }
 
-export function agentTile(t, number, size = 36, { engine, caption, history } = {}) {
+// Pictures drawn for Director in brand/avatars, one cream and one ink on the color the person picks.
+export const avatarIds = ["owl", "fox", "cat", "bear", "rabbit", "panda", "koala", "dog", "penguin", "frog", "ghost", "robot"];
+export const avatarColors = [["Blue", "#5B8DEF"], ["Coral", "#E4694B"], ["Green", "#2FA084"], ["Violet", "#8E6BE0"],
+  ["Amber", "#D9942B"], ["Pink", "#D4568C"], ["Teal", "#3C9DB8"], ["Slate", "#6B7686"]];
+// Without a picture the color comes from the id (or the name), so a teammate keeps it across views.
+export function avatarColor({ id, name, avatar } = {}) {
+  if (/^#[\da-f]{6}$/i.test(avatar?.color)) return avatar.color;
+  let sum = 0;
+  for (const ch of String(id || name || "").toLowerCase()) sum = (sum * 31 + ch.codePointAt(0)) % 9973;
+  return avatarColors[sum % avatarColors.length][1];
+}
+export function initials(name) {
+  const words = String(name || "").trim().split(/[\s_-]+/).filter(Boolean);
+  const letters = words.length > 1 ? [words[0], words.at(-1)].map(word => [...word][0]) : [...(words[0] || "?")].slice(0, 1);
+  return letters.join("").toUpperCase();
+}
+// A round picture: people are round, engines are square. who: { id, name, avatar } from the team file.
+// A copied picture has a fixed name. Anything else in the file is ignored, never opened.
+export const avatarFile = pic => pic?.kind === "image" && /^[\da-f]{64}\.(png|jpg|webp)$/.test(pic.file) ? "data/director/team/images/" + pic.file : "";
+export function avatar(t, who, size = 36) {
+  const pic = who?.avatar, box = row().relative().flex_none().size(size).gap(0).justify_center().rounded_full().overflow_hidden();
+  const file = pic?.kind === "image" && !pic.lost && (pic.preview || avatarFile(pic));
+  const drawn = file || (pic?.kind === "preset" && avatarIds.includes(pic.id) && "mods/director/brand/avatars/" + pic.id + ".svg");
+  const color = avatarColor(who), [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  // Herdr loads a picture after the first frame. One letter waits under a shipped character, which covers it. A photo can
+  // be see-through, so readTeam marks the ones that are gone instead.
+  const letters = file || (drawn && !who?.name) ? "" : initials(who?.name);
+  return box.bg(color).when(letters, el => el.child(div().font_family(t.type.ui).font_bold().text_size(Math.max(8, Math.round(size * 0.38)))
+    .text_color(0.299 * r + 0.587 * g + 0.114 * b > 105 ? "#14171C" : "#FFFFFF").child(drawn ? [...letters][0] : letters)))
+    .when(drawn, el => el.child(image(drawn).absolute().top(0).left(0).size(size).when(file, img => img.rounded_full())));
+}
+
+// member: the teammate this dev runs as. Their picture replaces the engine tile and carries the engine mark.
+export function agentTile(t, number, size = 36, { engine, caption, history, member } = {}) {
   const { symbol, color } = agentIdentity(t, engine);
-  const tile = row().flex_none().size(size).justify_center().rounded(Math.round(size * 0.3))
-    .bg(color + "22").child(directorIcon(t, symbol, color, size));
+  const tile = member ? div().relative().flex_none().size(size).child(avatar(t, member, size))
+    .when(size >= 28 && engine, el => el.child(row().absolute().right(-3).bottom(-3).size(16).justify_center().rounded(5)
+      .bg(t.panel).child(directorIcon(t, symbol, color, 12))))
+    : row().flex_none().size(size).justify_center().rounded(Math.round(size * 0.3))
+      .bg(color + "22").child(directorIcon(t, symbol, color, size));
   const numbered = /^[1-9]\d*$/.test(String(number)) && Number.isSafeInteger(Number(number));
-  if (!numbered && !caption) return tile;
-  const name = (history ? "Last " : "") + "Dev " + String(number).padStart(2, "0");
+  if (!numbered && !caption && !member) return tile;
+  const dev = numbered && (history ? "Last " : "") + "Dev " + String(number).padStart(2, "0");
+  const name = [member?.name, dev].filter(Boolean).join(" · ");
   if (!caption) return row().flex_none().child(tile).child(data(t, name).text_color(t.text));
   return row().child(tile).child(v_flex().min_w(0)
-    .when(numbered, el => el.child(label(t, name).truncate().font_semibold().text_color(history ? t.muted : t.text)))
+    .when(name, el => el.child(label(t, name).truncate().font_semibold().text_color(history ? t.muted : t.text)))
     .child(label(t, caption, 12).truncate().text_color(t.secondary)));
 }
 
@@ -240,10 +295,11 @@ export function panelHeader(t, title, { icon, subtitle, actions = [], compact = 
 }
 // Each full-height hit area owns half of the track on either side of its tick.
 // This keeps the pointer, fill and thumb aligned at any width or zoom.
-export function effortSlider(t, view, role, name, levels, value, fallback, change, defaultTip) {
+export function effortSlider(t, view, role, name, levels, value, fallback, change, defaultTip, apart = false) {
   const id = `s-${role}-effort`, focus = view.directorFocus.get(id);
-  const steps = ["", ...levels], index = steps.indexOf(value);
-  const current = index < 0 ? `Saved: ${value}` : value || fallback;
+  // apart: the default is a chip before the scale, so it never reads as the lowest level.
+  const steps = apart ? levels : ["", ...levels], index = steps.indexOf(value), last = steps.length - 1;
+  const unknown = index < 0 && Boolean(value), current = unknown ? `Saved: ${value}` : value || fallback;
   const choose = (i, cx) => {
     focus.focus();
     change(steps[i]);
@@ -255,10 +311,10 @@ export function effortSlider(t, view, role, name, levels, value, fallback, chang
     .accessibility_label(`${role} ${name}, ${current}`).h(buttonSize.height).items_center().min_w(0)
     .rounded(radius.action).border_1().border_color("#00000000").focus(s => s.border_color(t.action))
     .on_key_down((e, cx) => {
-      const next = { left: index - 1, down: index - 1, right: index + 1, up: index + 1, home: 0, end: levels.length }[e.key];
+      const next = { left: index - 1, down: index - 1, right: index + 1, up: index + 1, home: 0, end: last }[e.key];
       if (!Number.isInteger(next)) return;
       cx.stop_propagation();
-      choose(Math.max(0, Math.min(levels.length, next)), cx);
+      choose(Math.max(0, Math.min(last, next)), cx);
     });
   if (slider) track.flex_1()
     .on_mouse_down("left", () => { view.dragEffort = id; })
@@ -275,13 +331,18 @@ export function effortSlider(t, view, role, name, levels, value, fallback, chang
         if (view.dragEffort === id && e.pressed_button === "left" && !active) choose(i, cx);
       }).child(half(i > 0, i <= index))
         .child(div().size(active ? 14 : 8).flex_none().rounded_full().bg(i <= index ? t.action : t.muted))
-        .child(half(i < levels.length, i < index));
+        .child(half(i < last, i < index));
     } else step.role("button").aria_selected(active).child(chip(t, label, active));
     track.child(step);
   });
-  return row().w_full().max_w(360).child(track)
-    .when(slider || index < 0, el => el.child(div().w(106).min_w(0).truncate().tooltip(current)
-      .font_semibold().text_color(index < 0 ? t.attention : t.action).child(current)));
+  const said = div().w(apart ? 64 : 106).min_w(0).truncate().tooltip(current).font_semibold().text_color(unknown ? t.attention : t.action)
+    .child(apart && !value ? "" : current);
+  const scale = row().w_full().max_w(360).child(track).when(slider || unknown, el => el.child(said));
+  if (!apart) return scale;
+  const chosen = !value;
+  return row().w_full().flex_wrap().child(pressable(t, view, chip(t, fallback, chosen).id(id + "-default").flex_none().hover(s => s.bg(t.hover)),
+    id + "-default", (_e, cx) => { change(""); cx.notify(); }, chosen ? `${fallback}, selected` : fallback).tooltip(defaultTip))
+    .child(scale.flex_1().min_w(180));
 }
 
 export function progressBar(t, percent, color = t.working) {

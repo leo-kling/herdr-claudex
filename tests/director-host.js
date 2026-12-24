@@ -1,5 +1,6 @@
 // Feed GPUI recorders through the same component and theme code as the native views.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as accent from "../mods/director/accent.js";
 import * as tokens from "../mods/director/director.js";
@@ -44,12 +45,18 @@ export function viewScope() {
   };
 }
 
-export function directorHost(element, shared = () => null, viewport = { height: 800, zoom: 1 }) {
+// host: what team.js takes from Herdr and gpui-base beyond the plain elements. Without it, no project has a team.
+export function directorHost(element, shared = () => null, viewport = { height: 800, zoom: 1 }, host = {}) {
   const directorTheme = load("theme", "directorTheme", {
     ...tokens, ...accent, shared, fonts: () => ["Helvetica Neue", "Menlo"], settings: () => ({}), theme: () => ({}),
   });
-  const components = load("components", "({ initControls, releaseControls, syncControls, pressable, hover, focusRing, transition, menuList, button, smallButton, navTab, paneBanner, paneIcon, panelHeader, data, badge, iconButton, activitySignal, statusPill, engineIcon, agentTile, effortSlider, progressBar, statusPillColor, countPill, card, emptyState, chip, directorIcon, directorMark, directorMarkPath, popoverTrigger, sectionLabel, toggle, toast })",
+  const components = load("components", "({ initControls, releaseControls, syncControls, pressable, hover, focusRing, transition, menuList, button, smallButton, navTab, paneBanner, paneIcon, panelHeader, data, badge, iconButton, activitySignal, statusPill, engineIcon, agentTile, effortSlider, progressBar, statusPillColor, countPill, card, emptyState, chip, directorIcon, directorMark, directorMarkPath, popoverTrigger, sectionLabel, toggle, toast, avatar, avatarColor, avatarColors, avatarFile, avatarIds, initials, titleLines })",
     { ...tokens, window: { viewport_size: () => viewport }, settings: () => ({ zoom: viewport.zoom }),
       Switch: { new: element }, div: element, h_flex: element, v_flex: element, image: element, svg: element });
-  return { ...tokens, ...accent, ...components, directorTheme, svg: element };
+  const team = load("team", "({ TeamPart, readTeam, teamOf, teammate, teamPath, parseTeam, memberArgs, memberFields, memberError, avatarArg, freeName, doing, ROLES, READY_TEAMS })", {
+    ...tokens, ...components, div: element, h_flex: element, v_flex: element, createHash, settings: () => ({ zoom: viewport.zoom }),
+    ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),
+    InputState: {}, TextareaState: {}, pickFiles: async () => null, exec: async () => ({ code: 1 }), readTextFile: async () => null,
+    appHome: () => "/app", ...host });
+  return { ...tokens, ...accent, ...components, ...team, directorTheme, svg: element };
 }

@@ -65,7 +65,7 @@ function host() {
     },
   };
   const imports = {
-    ...directorHost(element),
+    ...directorHost(element, undefined, undefined, { readTextFile: async path => h.teams?.[path] ?? null }),
     openOverlay: overlay => { h.overlay = overlay; },
     readTextFile: async path => h.files?.[path] ?? null,
     Textarea: { new: element }, Popup: { new: element }, ScrollHandle: { new: element },
@@ -93,6 +93,7 @@ function host() {
   const { Director, live, devCounts, ticketMessage } = load("main", "({ Director, live, devCounts, ticketMessage })",
     { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees, FilesPart });
   const newView = () => Object.assign(new Director(), { spaceId: "s", project: "/repo", settingsError: true });
+  h.teamPath = imports.teamPath;
   h.ticketMessage = ticketMessage;
   h.cx = cx;
   h.dialog = (input) => {
@@ -578,4 +579,21 @@ test("disconnection is scoped to the local launch and never offers to attach a s
   lost.labels["director.instance"] = "old";
   lost.machine = "remote";
   assert.ok(h.render().includes("Stopped"));
+});
+
+test("a dev running as a teammate shows their name and picture on its card", async () => {
+  const h = host(), dev = liveDev(ticket.dev);
+  dev.labels["director.number"] = "2";
+  dev.labels["director.member"] = "mia";
+  h.terms = [dev];
+  h.teams = { [h.teamPath("/repo")]: JSON.stringify({ members: [{ id: "mia", name: "Mia", role: "Frontend",
+    avatar: { kind: "preset", id: "owl", color: "#5B8DEF" } }] }) };
+  await h.tick(2000);
+  h.images.length = 0;
+  assert.ok(h.render().includes("Mia · Dev 02"), h.labels.join("|"));
+  assert.ok(h.images.some(path => path.endsWith("avatars/owl.svg")));
+  delete dev.labels["director.member"];
+  h.images.length = 0;
+  assert.ok(h.render().includes("Dev 02"));
+  assert.ok(!h.images.some(path => path.includes("avatars/")));
 });

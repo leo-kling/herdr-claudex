@@ -25,7 +25,7 @@ export default class UiTest extends Director {
         const base = { space: next.space, folder: next.folder, uitest: next };
         if (next.view === "gallery") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: 900, height: 0.88, props: { ...base, part: "gallery" } });
-        } else if (next.view === "board") {
+        } else if (next.view === "board" || next.view === "team") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
         } else if (next.view === "files") {
@@ -88,6 +88,20 @@ export default class UiTest extends Director {
       // Director polls a Board only while its tab is visible: in a dialog, keep it mounted and polled here.
       this.syncBoard(cx, true);
       const tickets = this.board;
+      if (u.view === "team" && this.board) {
+        this.setTeamOpen(true, cx);
+        const team = this.team;
+        if (!team?.team || this.teamSet || (u.import && !team.others?.length)) return;
+        this.teamSet = true;
+        if (u.teammate === "new") team.startForm({}, cx);
+        else if (u.teammate === "lead") team.startForm({ lead: true }, cx);
+        else if (u.teammate) team.startForm({ member: team.members.find(m => m.id === u.teammate) }, cx);
+        if (u.import) team.startImport(cx);
+        if (u.picture) team.useImage([u.picture], cx);
+        if (u.menu) { team.menu = "team-menu-" + u.menu; cx.notify(); }
+        if (u.scroll) cx.timer.after(600, cx => { team.form?.scroll.scroll_to_bottom?.(); cx.notify(); });
+        return;
+      }
       if (!tickets?.items) return;
       if (u.decision && !this.decisionSet) {
         const d = tickets.decisions?.find(d => d.linked_tickets.includes(u.decision) && d.status === "open");

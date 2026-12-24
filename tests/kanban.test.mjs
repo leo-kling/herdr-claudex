@@ -189,7 +189,7 @@ function host() {
     };
   } };
   const imports = {
-    ...directorHost(element),
+    ...directorHost(element, undefined, undefined, { readTextFile: async path => h.teams?.[path] ?? null }),
     h_flex: () => element(null, "row"), v_flex: () => element(null, "column"), div: element,
     InputState: input, TextareaState: input,
     props: () => ({ space: "s" }), openEditor: (path, ctx) => { h.editor = { path, ctx }; },
@@ -236,7 +236,7 @@ function host() {
   const newPart = () => new TicketsPart("/repo", { layout: "board" });
   const live = new Map([["fix", { engine: "codex", state: "idle", tint: "#4E8DEB" }]]);
   const h = {
-    newPart, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, items: tickets,
+    newPart, teamPath: imports.teamPath, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, items: tickets,
     elements, live, cx, pulses, keys, timers, reads: [], revision: "opaque-1", now: Date.parse(today) + 300000,
     async open(layout, root = "/repo") {
       h.part = new TicketsPart(root, layout && { layout });
@@ -3101,4 +3101,35 @@ test("stacked cards and List rows do not drag, and the card menu moves a ticket 
   await h.click("menu-move");
   await h.click("menu-to-blocked");
   assert.ok(h.labels.includes("Move T-1 to Blocked"));
+});
+
+test("a ticket names its teammate, and only a project with a team offers the choice", async () => {
+  const h = host();
+  h.items = [ticket(1, "doing", { assignee: "dev", dev: "fix", dev_number: 2, member: "mia" }), ticket(2, "todo", { assignee: "dev" })];
+  await h.open("board");
+  await h.click("card-T-2");
+  assert.ok(!h.labels.includes("Teammate"));
+  await h.click("cancel");
+
+  // The terminal says who runs, the ticket who should.
+  h.live.get("fix").member = "mia";
+  const file = (members, retired = []) => ({ [h.teamPath("/repo")]: JSON.stringify({ revision: 1, members, retired }) });
+  const mia = { id: "mia", name: "Mia", role: "Frontend" }, sam = { id: "sam", name: "Sam", role: "Backend", active: false };
+  h.teams = file([mia, sam]);
+  h.now += 40000;
+  h.part.poll(h.cx);
+  await h.render();
+  assert.ok(h.labels.some(text => text.startsWith("Mia · ")), h.labels.join("|"));
+  await h.click("card-T-2");
+  assert.ok(h.labels.includes("Teammate") && h.labels.includes("Lead decides"));
+  assert.ok(!h.clicks.has("director-tickets-member-sam"));
+  await h.click("member-mia");
+  await h.click("save");
+  assert.ok(h.commands.some(c => c[2] === "set" && c.includes("--member=mia")));
+
+  h.teams = file([sam], [{ id: "mia", name: "Mia" }]);
+  h.now += 40000;
+  h.part.poll(h.cx);
+  await h.render();
+  assert.ok(h.labels.some(text => text.startsWith("Mia · ")));
 });

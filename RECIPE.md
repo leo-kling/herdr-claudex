@@ -129,7 +129,10 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   for its heading. Set `compact: true` for a single row in a terminal header.
   Use `emptyState(t, title, hint, action)` to offer a next step and
   `toast(t, message, failed)` for transient feedback. The caller owns placement and dismissal.
-- `agentTile(t, devNumber, size, { engine, caption, history })` pairs the number with the engine mark.
+- `agentTile(t, devNumber, size, { engine, caption, history, member })` pairs the number with the engine mark.
+  With a teammate in `member`, it shows their picture and **Mia · Dev 02** instead.
+- `avatar(t, { id, name, avatar }, size)` draws a teammate's picture, a shipped character or their initials.
+  `image()` cannot crop, so the Team page cuts a photo to a square in `data/director/team-drafts/` before saving it.
   Use `engineIcon(t, engine, size)` in compact rows. Claude Code uses the coral asterisk, Codex the
   blue slashes, Antigravity the amber sparkle and other or unknown engines the purple grid.
   Resolve the engine from session status, then the terminal label. Never infer it from the dev
@@ -165,8 +168,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board and **Decisions** shows the questions and the lead's choices. Both show **!** when
-   the tickets cannot be read and underline the current destination.
+   the project Board, **Decisions** shows the questions and the lead's choices and **Team** shows the named
+   teammates. The current destination is underlined. Board and Decisions show **!** when the tickets cannot be read.
    Board counts open tickets. Decisions has no count: with open questions it takes the accent color, a soft
    accent background and a dot, and its tooltip and accessibility label say **2 decisions need you**. Otherwise it
    stays plain, even with unreviewed lead choices.
@@ -561,7 +564,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
-  `{…, part: "board"}` the Board tab (`tickets.js`);
+  `{…, part: "board"}` the Board tab (`tickets.js`) and its Team page (`team.js`);
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds each engine's words and the plan usage wording.
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
@@ -646,6 +649,9 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   working signal; clicking it shows the dev's terminal; **← Devs** returns to the list.
 - **Integration** changes the level in the bar, Settings and **I'm away** without restarting the lead.
 - **Decisions** saves individual choices and all three presets for this project and updates the bar without restarting the lead.
+- **Team** creates a ready team in one click. Saving a teammate, moving one and dropping a picture on theirs all show
+  at once. Empty choices read **Same as Settings** with today's value, and agents not allowed in Settings cannot be chosen.
+  Without a team, dev cards, headers and tickets look as before.
 - **⋯ → ⇄ Swap** clicked twice within 4 s swaps the roles in the headers and restarts the lead.
 - Files lists a changed file with `+`/`−` counts; clicking it opens the editor; Ctrl+S saves it.
 - **+ New** in Tickets delivers `Director: the user added T-n: "…"` to the idle lead.

@@ -38,7 +38,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
-import { agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
+import { agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, lostJob, paneHeader, radius, shareWork, validDevSlug } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
@@ -47,6 +47,7 @@ import { layoutAction, registerBar } from "./layout.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
 import { TicketsPart, readBoard, ticketCommand } from "./tickets.js";
+import { TeamPart, readTeam, teamOf, teammate } from "./team.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 import { EditorPart } from "./editor.js";
 
@@ -750,7 +751,7 @@ export default class Director extends View {
     const P = props() || {};
     this.part = P.part || (!P.space && !P.folder ? "launcher" : "main");
     if (cx.focus_handle && !checking()) {
-      const tabs = ["overview", "board", "decisions", "preferences"].map(key => "director-" + key);
+      const tabs = ["overview", "board", "decisions", "team", "preferences"].map(key => "director-" + key);
       const ids = {
         main: [...tabs, ...["check", "update", "update-restart", "start", "outdated", "reread", "lead-restart",
           "integration", "lead-decisions", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
@@ -1107,6 +1108,7 @@ export default class Director extends View {
     }
     if (this.launcherPane) launchers.delete(this.launcherPane);
     this.board?.close();
+    this.closeTeam();
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
@@ -1636,30 +1638,32 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     this.activeModels = active;
     for (const [key, [engine, account]] of requested) {
-      const agy = engine === "agy";
-      if (agy && this.catalogs.get(key)?.loading) continue;
-      const entry = { loading: true, models: [], efforts: [] };
-      this.catalogs.set(key, entry);
+      if (engine === "agy" && this.catalogs.get(key)?.loading) continue;
+      this.fetchCatalog(cx, key, engine, account);
       if ([...active.values()].includes(key)) accountDefaults(this, cx, engine, account, true);
-      cx.spawn(async cx => {
-        try {
-          const args = ["models", "--engine", engine, "--account", tilde(account) || "default", "--json", "--details", "--refresh"];
-          const r = await tool("director-status", args, agy ? 45000 : 5000);
-          const data = r.code === 0 && JSON.parse(r.stdout);
-          if (!Array.isArray(data?.models)) throw new Error();
-          entry.models = data.models.filter(m => validText(m?.id));
-          for (const m of entry.models) if (Array.isArray(m.efforts)) m.efforts = [...new Set(m.efforts.filter(validText))];
-          entry.source = data.source;
-          entry.effortFallback = data.effort_fallback === true;
-          entry.efforts = Array.isArray(data.efforts) ? [...new Set(data.efforts.filter(validText))] : [];
-        } catch { entry.failed = true; }
-        entry.loading = false;
-        cx.notify();
-      });
     }
   }
-  modelSelect(t, role, picker, defaults, pinned) {
-    const choices = [{ value: "", label: defaultChoice(defaults.model), tip: "Use the engine default" }];
+  fetchCatalog(cx, key, engine, account) {
+    const entry = { loading: true, models: [], efforts: [] };
+    this.catalogs.set(key, entry);
+    cx.spawn(async cx => {
+      try {
+        const args = ["models", "--engine", engine, "--account", tilde(account) || "default", "--json", "--details", "--refresh"];
+        const r = await tool("director-status", args, engine === "agy" ? 45000 : 5000);
+        const data = r.code === 0 && JSON.parse(r.stdout);
+        if (!Array.isArray(data?.models)) throw new Error();
+        entry.models = data.models.filter(m => validText(m?.id));
+        for (const m of entry.models) if (Array.isArray(m.efforts)) m.efforts = [...new Set(m.efforts.filter(validText))];
+        entry.source = data.source;
+        entry.effortFallback = data.effort_fallback === true;
+        entry.efforts = Array.isArray(data.efforts) ? [...new Set(data.efforts.filter(validText))] : [];
+      } catch { entry.failed = true; }
+      entry.loading = false;
+      cx.notify();
+    });
+  }
+  modelSelect(t, role, picker, defaults, pinned, first = { value: "", label: defaultChoice(defaults.model), tip: "Use the engine default" }) {
+    const choices = [first];
     for (const value of picker.ids) {
       const m = picker.rows.get(value);
       const name = validText(m?.label) ? m.label : value;
@@ -2513,7 +2517,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!state) return;
     this.readingCards = true;
     cx.spawn(async (cx) => {
-      let cards = null, count = "!", decisions = "!";
+      let cards = null, count = "!", decisions = "!", team = null;
       try {
         const folder = this.folder();
         let files = state.files;
@@ -2552,12 +2556,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           board = state.teamTickets;
           await board.readBindings(open);
         }
+        team = await readTeam(cards.root);
         cards.selectedBranch = files.worktrees?.find(w => w.path === files.sel)?.branch;
         const limit = this.ready && !this.settingsError && awayLimit(this.roles().dev.max_concurrent, live.get(this.spaceId)?.away);
         const full = limit && this.devs(terminals()).length >= limit;
         cards.tasks = [];
         for (const ticket of open) {
-          const { id, title, dev, dev_number, dev_instance, status, progress, progress_at } = ticket;
+          const { id, title, dev, dev_number, dev_instance, status, progress, progress_at, member } = ticket;
           const queued = ticket.notify_queued && ["new", "now", "reopen", "implement"].includes(ticket.notify_lead);
           const slotWait = full && status === "todo" && !ticket.waiting_on?.length
             && !(ticket.notify_lead && ticket.notify_queued === false);
@@ -2569,7 +2574,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
             : status === "blocked" ? "stopped" : null;
           if (!pending && !["doing", "blocked", "review"].includes(status)) continue;
           const at = Date.parse(progress_at);
-          cards.tasks.push({ id, title, dev, dev_number, dev_instance, status, progress, at: Number.isFinite(at) ? at : null, waiting, queueTip, pending });
+          cards.tasks.push({ id, title, dev, dev_number, dev_instance, status, progress, at: Number.isFinite(at) ? at : null, waiting, queueTip, pending, member });
         }
         cards.numbers = Object.create(null);
         // Older terminals have no number label. Reuse the board that already supplies progress.
@@ -2580,6 +2585,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       } catch { cards = null; } // Clear stale ticket data and retry on the next poll.
       finally { this.readingCards = false; }
       if (this.reviewState() !== state) return;
+      if (cards && team !== state.team) { state.team = team; redraw(); } // the lead's header shows a name too
       if (count === state.count && decisions === state.decisions && JSON.stringify(cards) === JSON.stringify(state.cards)) return;
       state.count = count;
       state.decisions = decisions;
@@ -4032,12 +4038,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   // ── Board is its own tab. Only the cockpit owns the layout and the lead. ──
-  openBoard(decisions = false, newTicket = false) {
+  openBoard(decisions = false, newTicket = false, team = false) {
     const space = this.space();
     if (!space || this.closed) return;
     const data = live.get(this.spaceId);
     if (!data) return;
     data.showDecisions = decisions;
+    data.showTeam = team;
     data.newTicketFolder = newTicket ? this.folder() : null;
     const pane = boardIn(space);
     if (pane) {
@@ -4057,7 +4064,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return tab && panes().find(p => p.tab === tab.id && isBoard(p, tab) && (!tab.zoomed || p.zoomed));
   }
   boardNeedsProject() {
-    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.decisionDraft && !this.board.saving);
+    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.decisionDraft && !this.board.saving
+      && !this.team?.busy);
   }
   // Only the full Board shows project capacity. A dev exit changes the hint without a ticket write.
   createBoard(root) {
@@ -4095,6 +4103,106 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       cx.notify();
     });
   }
+
+  // ── Team: a page of the Board tab. Settings keeps the rules, so the page only reads them. ──
+  setTeamOpen(open, cx) {
+    if (open === Boolean(this.teamOpen)) return;
+    this.teamOpen = open;
+    localStorage.setItem(`director.team.open.${this.board.root}`, open ? "1" : "");
+    if (this.teamRules?.error) this.teamRulesRev = null; // try again
+    if (open) this.pollTeam(cx);
+    cx.notify();
+  }
+  closeTeam() {
+    this.team?.close();
+    for (const menu of Object.values(this.teamRules?.view?.menus || {})) for (const handle of Object.values(menu)) handle.release();
+    this.team = this.teamRules = this.teamRulesRev = null;
+  }
+  pollTeam(cx) {
+    this.team ??= new TeamPart(this.board.root, this);
+    this.team.poll(cx);
+    const rev = shared("director.settings.rev") || 0;
+    if (this.teamRulesRev === rev || this.loadingRules) return;
+    this.teamRulesRev = rev;
+    this.loadingRules = true;
+    cx.spawn(async cx => {
+      const root = this.board.root;
+      let rules;
+      try {
+        const saved = await this.readSettings(root);
+        const result = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", toolPath("director-dev"), "engines", "--json"],
+          { cwd: root, timeout: 20000 });
+        const rows = result.code === 0 && JSON.parse(result.stdout);
+        if (!Array.isArray(rows)) throw new Error("Cannot list the agents. Check director-dev engines --json.");
+        // The Settings pickers read their own view. Give them one with this project's rules and leave the Board's alone.
+        const view = Object.assign(Object.create(this), saved, { project: root, engines: rows, openSelect: null,
+          catalogs: this.teamRules?.view?.catalogs || new Map(), menus: this.teamRules?.view?.menus
+            || { "s-teammate-model": { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new() } } });
+        rules = { view, roles: view.roles(), engines: rows };
+      } catch (e) { rules = { error: String(e?.message ?? e) }; }
+      this.loadingRules = false;
+      if (this.closed || root !== this.board?.root) { this.teamRulesRev = null; return; }
+      // A failed read keeps the last rules on screen.
+      if (!rules.error || !this.teamRules?.engines) this.teamRules = rules;
+      cx.notify();
+    });
+  }
+  closeTeamPicker() { if (this.teamRules?.view) this.teamRules.view.openSelect = null; }
+  // The values the page shows for each empty choice, and Settings' own model and effort pickers.
+  teamPageRules(cx) {
+    const { view, roles, engines, error } = this.teamRules || {};
+    if (!engines) return error ? { error } : null;
+    const { lead, dev } = roles, name = key => engines.find(e => e.key === key)?.name || view.engineName(key);
+    const own = lead.model && lead.effort ? {} : accountDefaults(view, cx, lead.engine, view.leadAccountDir(lead));
+    const devDefault = engines.find(e => e.default)?.key || dev.engine;
+    const agent = key => view.agentSettings(key, dev, engines.find(e => e.key === key)?.settings);
+    const approvals = key => ({ yolo: "auto-approve", safe: "asks before acting", auto: "engine review" })[agent(key).mode] ?? agent(key).mode;
+    const rows = key => {
+      const account = view.teamAccount(key, roles), id = catalogKey(key, account);
+      if (!view.catalogs.has(id)) view.fetchCatalog(cx, id, key, account);
+      return view.catalogs.get(id);
+    };
+    return { engines, any: `${name(devDefault)} by default${dev.spread_load !== false ? ", spread by plan use" : ""}`,
+      lead: { engine: lead.engine, label: [name(lead.engine), concrete(lead.model) || own.model, concrete(lead.effort) || own.effort].filter(Boolean).join(" · ") },
+      // The name the lead's card and the headers use. The saved id until the list has loaded.
+      model: (key, model) => rows(key).models.find(m => m.id === model)?.label || model,
+      facts: key => {
+        const limit = dev.max_concurrent ? `up to ${dev.max_concurrent} devs at once` : "no limit on devs";
+        if (!key) return `From Settings: ${approvals(devDefault)} · ${limit}.`;
+        const account = view.teamAccount(key, roles);
+        const label = accountDefaults(view, cx, key, account).accountLabel || (account && account !== "default" ? base(account) : "default");
+        return `From Settings: ${approvals(key)} · account ${label} · ${limit}.`;
+      },
+      pickers: (t, cx, run, width, can) => {
+        const key = run.engine, account = view.teamAccount(key, roles), rule = agent(key), catalog = rows(key);
+        const found = accountDefaults(view, cx, key, account);
+        // Empty means the Settings value, and only then the account's own default.
+        const row = catalog.models.find(m => m.id === rule.model);
+        const defaults = { ...found, ...(rule.model ? { modelId: rule.model, model: row?.label || rule.model } : {}),
+          ...(rule.effort ? { effort: rule.effort, effortSource: "config" } : {}) };
+        const picker = modelPicker(key, run, catalog, defaults, (view.config.models?.[key] || []).filter(validText), run.model);
+        const same = value => value ? `Same as Settings (${value})` : "Same as Settings";
+        const terms = this.termsFor(key), { selected, levels } = picker;
+        view.sw = width * (settings().zoom || 1);
+        const line = (label, el) => v_flex().gap(4).child(div().text_size(12).text_color(t.secondary).child(label)).child(el);
+        return v_flex().gap(8)
+          .child(!can.model ? div().text_size(12).text_color(t.muted).child("Uses its own model.") : line("Model", view.modelSelect(t, "teammate", picker, defaults, [], { value: "", label: same(defaults.model), tip: "Follows Settings → Dev team" })))
+          .when(catalog.loading || catalog.failed, el => el.child(div().text_size(12).text_color(t.muted).child(modelNote(key, catalog, selected))))
+          .when(can.effort, el => el.child(line(terms.effort, effortSlider(t, this.team, "teammate", terms.effort, levels, picker.level,
+            selected && !levels.length ? "Not adjustable" : same(picker.fallback), picker.chooseEffort, "Follows Settings → Dev team", true))));
+      } };
+  }
+  // The live dev that runs as each teammate, with its ticket.
+  teamWork(devs, running) {
+    const found = new Map();
+    for (const dev of devs) {
+      const id = dev.labels?.["director.member"];
+      if (!id) continue;
+      const ticket = this.board.items?.find(item => TicketsPart.matchDev(item, running)?.address === dev.address && item.status !== "review");
+      found.set(id, { state: paneStatus(stateOf(dev), null, ticket, dev.state), ticket: ticket?.id, slug: devSlug(dev) });
+    }
+    return found;
+  }
   syncBoard(cx, mount = false) {
     if (this.closed) return;
     const space = this.space();
@@ -4125,6 +4233,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const folder = this.panelFolder();
       this.loadingBoard = true;
       this.board?.close();
+      this.closeTeam();
       this.board = this.boardError = null;
       cx.notify();
       cx.spawn(async cx => {
@@ -4134,6 +4243,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (this.closed || folder !== this.panelFolder()) return;
           this.boardFolder = folder;
           this.board = this.createBoard(root);
+          this.teamOpen = localStorage.getItem(`director.team.open.${root}`) === "1";
           this.pollBoard(cx);
         } catch (e) {
           modFault(root, "board", e);
@@ -4148,6 +4258,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const board = this.board, waiting = this.boardRequest;
     // Asking for a ticket clears the two others, so New ticket and Decisions are newer than a ticket not opened yet.
+    if (data?.showTeam != null) {
+      this.setTeamOpen(data.showTeam, cx);
+      data.showTeam = null;
+    }
     if (data?.newTicketFolder || data?.showDecisions) data.awayTarget = null;
     if (data?.awayTarget || data?.newTicketFolder || data?.showDecisions) release();
     else if (waiting && data && !board.error) {
@@ -4203,10 +4317,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
     }
     this.pollBoard(cx);
+    if (this.teamOpen) this.pollTeam(cx);
     const sig = TicketsPart.devSig(this.devs(terminals()));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
-  renderBoard(t) {
+  renderBoard(t, cx) {
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
     if (this.boardNeedsProject()) return div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim)
       .child(this.boardError || "Loading tickets…");
@@ -4214,7 +4329,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.board.limit = awayLimit(this.board.projectLimit, live.get(this.spaceId)?.away);
     this.board.used = devs.length;
     const liveDevs = TicketsPart.liveDevs(this.board.root, devs, d => this.statusOf(d.address));
-    const content = this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs);
+    const work = this.teamOpen && this.team && this.teamWork(devs, liveDevs);
+    const content = work ? this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) })
+      : this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs);
     return v_flex().size_full().min_h(0).on_size_change((size, cx) => this.measureBar(size, cx))
       .child(this.navigation(t)).child(div().flex_1().min_h(0).child(content));
   }
@@ -4230,10 +4347,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   boardButton(t, compact) {
     const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
     const count = tickets ? openCount(tickets) : state?.count ?? "…";
-    const active = Boolean(this.board && this.board.view.boardView !== "decisions");
+    const active = Boolean(this.board && !this.teamOpen && this.board.view.boardView !== "decisions");
     const open = (_event, cx) => {
-      if (!this.board) this.openBoard();
-      else if (!active) this.board.showTickets(cx);
+      if (!this.board) return this.openBoard();
+      this.setTeamOpen(false, cx);
+      if (this.board.view.boardView === "decisions") this.board.showTickets(cx);
     };
     // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
     const deciding = Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving));
@@ -4244,12 +4362,24 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   decisionButton(t, compact) {
     const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
     const count = tickets ? decisionCount(tickets) : state?.decisions;
-    const active = this.board?.view.boardView === "decisions";
+    const active = !this.teamOpen && this.board?.view.boardView === "decisions";
     const click = (_event, cx) => {
-      if (!this.board) this.openBoard(true);
-      else if (!active) this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
+      if (!this.board) return this.openBoard(true);
+      this.setTeamOpen(false, cx);
+      if (!active) this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
     };
     return TicketsPart.decisionTab(t, this, "director-decisions", count, { active, click, compact });
+  }
+
+  teamButton(t, compact) {
+    const active = Boolean(this.board && this.teamOpen);
+    // Like the Board's own tabs: finish the question on screen first.
+    const deciding = Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving));
+    return navTab(t, this, "director-team", "Team", active, deciding ? null : (_event, cx) => {
+      if (this.board) this.setTeamOpen(true, cx);
+      else this.openBoard(false, false, true);
+    }, null, { icon: directorIcon(t, "team", active ? t.text : t.secondary), compact })
+      .tooltip(deciding ? "Send or cancel the open decision first" : "Team · Who your lead can hand work to");
   }
 
   navigation(t, roles) {
@@ -4276,7 +4406,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(navTab(t, this, "director-overview", "Overview", !this.board,
         overview ? () => run("tab.select", { id: overview.tab }) : null, null,
         { icon: directorIcon(t, "overview", this.board ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-      .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact));
+      .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact)).child(this.teamButton(t, compact));
     const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
     if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
       .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
@@ -4426,7 +4556,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.part === "inbox") return this.renderInbox(t);
     if (this.part === "exit") return this.renderExit(t);
     if (this.part === "away") return this.renderAway(t);
-    if (this.part === "board") return this.renderBoard(t);
+    if (this.part === "board") return this.renderBoard(t, cx);
     if (this.filesFolder && this.filesFolder !== this.panelFolder() && this.sub.tickets?.form) {
       return v_flex().size_full().child(div().p(8).text_size(12).text_color(t.ansi3)
         .child(`Save or cancel the ticket in ${this.filesFolder} to switch projects.`))
@@ -4983,7 +5113,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .tooltip([`${id} · ${title}`, last, `Show ${branch} in Files`].filter(Boolean).join("\n"));
     const engine = terminal?.engine || task?.engine;
     const caption = engine ? this.paneEngine(engine) : branch || dev || "Dev";
-    root.child(bannerLine().child(agentTile(t, number, 32, { engine, caption, history }).when(last, el => el.tooltip(last)))
+    const member = teammate(this.reviewState()?.cards?.root, terminal ? terminal.member : task?.member);
+    root.child(bannerLine().child(agentTile(t, number, 32, { engine, caption, history, member }).when(last, el => el.tooltip(last)))
       .child(div().flex_1()).child(statusPill(t, state).bg(t.panel).when(task?.waiting || task?.queueTip, el => el.tooltip(task.waiting || task.queueTip))))
       .child(this.taskLine(t, id, title, this.project, dev, id, (history ? "Last " : "") + numberedTitle(number, id)));
     const progress = ["doing", "blocked", "review"].includes(task?.status) && ticketProgress(task);
@@ -5168,6 +5299,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const engine = devEngine(dev, st);
     const cards = this.reviewState()?.cards, number = devNumber(dev, cards);
     const title = devLabel(dev, cards), slug = devSlug(dev);
+    const member = teammate(cards?.root || dev.labels?.[PROJECT], dev.labels?.["director.member"]);
     const state = paneStatus(stateOf(dev) || st?.state, st, ticket, dev.state);
     const key = `director-dev-${dev.address}`;
     const selected = opened || (slug && cards?.selectedBranch === "director/" + slug);
@@ -5177,7 +5309,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const age = devAge(dev);
     const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
     if (!opened && !taken) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickDev(dev.address),
-      `${numberedTitle(number, title)}. Show terminal`, radius.card);
+      `${member ? member.name + ". " : ""}${numberedTitle(number, title)}. Show terminal`, radius.card);
     if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
     let caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
     let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
@@ -5187,7 +5319,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       caption += " · " + (BASIC_MODES[mode] ?? mode);
       engineTip += "\n" + (st?.mode ? "Reported mode" : "Configured mode. A launch override may differ.");
     }
-    const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption }).when(engineTip, el => el.tooltip(engineTip));
+    const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption, member }).when(engineTip, el => el.tooltip(engineTip));
     root.child(bannerLine().child(identity).child(div().flex_1())
       .child(statusPill(t, state).bg(t.panel).when(ticket?.waiting, el => el.tooltip(ticket.waiting))));
     root.child(this.taskLine(t, ticket?.id, ticket?.title || dev.labels?.[TASK] || dev.name || dev.address,
@@ -5234,7 +5366,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const text = this.placeText(place);
       tip.push(text.label + (place.worktree ? " · worktree" : ""), text.tip);
     }
-    const row = panelHeader(t, HEAD.lead, { compact: true, icon: paneIcon(t, "lead"),
+    const face = teamOf(live.get(this.spaceId)?.review?.cards?.root)?.lead;
+    const row = panelHeader(t, face?.name && !narrow ? `${face.name} · ${HEAD.lead}` : HEAD.lead, { compact: true,
+      icon: face?.avatar ? avatar(t, { id: "lead", ...face }, 18) : paneIcon(t, "lead"),
       subtitle: name && !narrow && "· " + name }).w_full()
       .when(tip.some(Boolean), el => el.tooltip(tip.filter(Boolean).join("\n")));
     if (st) {
@@ -5261,7 +5395,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const teamStates = teamDevs.map(dev => {
       const { ticket } = this.devWork(dev, cards, running), status = pub.status?.[dev.address];
       const number = devNumber(dev, cards), engine = devEngine(dev, status);
-      const label = number ? `Dev ${String(number).padStart(2, "0")}` : devShort(dev, cards);
+      const member = teammate(cards?.root, dev.labels?.["director.member"]);
+      const label = [member?.name, number ? `Dev ${String(number).padStart(2, "0")}` : devShort(dev, cards)].filter(Boolean).join(" · ");
       return { label, engine, name: engine && this.paneEngine(engine, status?.engine_name),
         state: paneStatus(stateOf(dev) || status?.state, status, ticket, dev.state) };
     });

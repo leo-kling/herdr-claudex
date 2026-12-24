@@ -122,6 +122,7 @@ magnifying glass for **Inspector**.
 
 - **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
   **Board** counts open tickets. **Decisions** lights up when a question waits for you.
+  **Team** opens your [named teammates](#team).
   Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
   Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
   Open **⋯** for **Settings**, **⇄ Swap** (click twice within four seconds to exchange roles and restart the lead),
@@ -380,6 +381,27 @@ Tool permissions stay the same.
 The lead still reviews the diff and runs the checks on the combined changes. A failed check
 always stops integration.
 
+#### Team
+
+Click **Team** in the top row to give your devs a name, a role, a picture and a way of working. The lead picks from
+this team when it hands out work. The team is optional: without one, devs work as before.
+
+- **Start** with one click: **Product trio**, **Quality squad** or **Solo helper**. Or select **Add teammate**.
+  **Import from a project…** appears when another project on this computer has a team.
+- **Role** fills **What to give them** (your lead reads it to pick someone) and **How they work** (the teammate reads it
+  before each task). Your own text is never replaced.
+- **Runs on** is **Any agent**, or one agent with its own model and effort. **Same as Settings** follows the value set there.
+  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team**.
+- **Picture**: choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
+  Drop it on the picture or select **Choose a picture…**. A picture that is gone shows the initials.
+- Turn off **Gets work** to keep a teammate without handing them tasks. **⋯** on a card also moves, duplicates and removes.
+  Tickets keep the name of a teammate you remove.
+
+The lead’s card holds only a name and a picture. A dev running as a teammate shows both, as in **Mia · Dev 02**, on its
+card, in its header and on its ticket. In a ticket assigned to a dev, **Teammate** asks for someone in particular.
+Teams stay on your computer, outside the repository. From a terminal, use `director-team`, for example
+`director-team add Mia --role Frontend --focus "Screens and forms" --engine claude` (see `director-team --help`).
+
 #### Investigations
 
 Choose **Kind → Investigation** in **+ New ticket** on the Board or **+ New** in **Tickets** for a diagnosis, audit or plan.
@@ -487,10 +509,7 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   until it exits, even while idle or paused. Lowering the limit keeps current devs running.
 - **Auto-approve** lets an agent act without asking. **Ask first** keeps the tool's own approval prompts.
   The lead answers the devs' prompts within the scope of their task.
-- **Named teammates.** Give devs a name, a role and, if you like, their own agent, with
-  `director-team add Mia --role Frontend --focus "Screens and forms" --engine claude`. The lead hands each ticket to
-  whoever fits and starts the dev as that teammate. Settings still decide what every dev may do. Teams stay in your
-  private Herdr data, never in the repository. See `director-team --help`.
+- **Named teammates** live in the [**Team**](#team) tab. Settings still decide what every dev may do.
 - **Engine review** is a third choice under **Dev team**. Select Claude Code or Codex, choose **Engine review**
   and click **Save**. Claude Code reviews tool requests in auto mode. Codex reviews approval requests
   for the initial conversation in its workspace-write sandbox. Paths outside the project, including

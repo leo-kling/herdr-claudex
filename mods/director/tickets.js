@@ -12,7 +12,8 @@ import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHan
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, shareWork, type, validDevSlug } from "./director.js";
-import { activitySignal, agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
+import { activitySignal, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, titleLines, toast, transition } from "./components.js";
+import { readTeam, teamOf, teammate } from "./team.js";
 import { openEditor } from "./editor.js";
 
 const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
@@ -211,6 +212,7 @@ export function saveArgs(root, id, changes, queue) {
   if (changes.estimate_min !== undefined) by.push("--estimate", String(changes.estimate_min ?? "none"));
   if (changes.depends_on !== undefined) by.push(`--depends-on=${changes.depends_on || "none"}`);
   if (changes.comment) by.push(`--comment=${changes.comment}`);
+  if (changes.member !== undefined) by.push(`--member=${changes.member || "none"}`);
   if (!id) {
     // The form always supplies its selection. Callers omitting status inherit the CLI default.
     if (changes.status != null) by.push(`--status=${changes.status}`);
@@ -335,6 +337,7 @@ function ticketDev(t, ticket, live, view) {
   const working = state === "working", task = terminal?.task;
   const last = slug ? `${label || "Dev"} · ${slug} · ${state}` + (task && task !== slug ? `\n${task}` : "")
     : ticket?.status === "review" && ticket.assignee === "dev" ? `${label || "Dev"} · stopped` : label;
+  const member = teammate(view.teamRoot, terminal ? terminal.member : ticket?.assignee === "dev" && ticket.member);
   const activity = ticket?.activity;
   let lead, stale, minutes;
   if (!working && activity?.by === "lead" && ["preparing", "reviewing", "integrating", "fixing"].includes(activity.phase)) {
@@ -349,12 +352,12 @@ function ticketDev(t, ticket, live, view) {
   }
   const owner = OWNERS.find(([key]) => key === ticket?.assignee)?.[1];
   const now = working ? label || "Dev" : lead && !stale ? lead : "unknown";
-  const tip = [`Owner: ${owner}`, `Now: ${now}`, stale && `${lead} · set ${minutes} min ago`,
+  const tip = [`Owner: ${owner}`, member && `Teammate: ${[member.name, member.role].filter(Boolean).join(" · ")}`, `Now: ${now}`, stale && `${lead} · set ${minutes} min ago`,
     last && (terminal || !label ? `Last dev: ${last}` : `last: ${last}`),
     terminal && `Engine: ${agentIdentity(t, terminal.engine).name}`].filter(Boolean).join("\n");
   const mismatch = working && ticket.assignee !== "dev";
   const held = working && Boolean(ticket.paused_at || ticket.waiting_on?.length || ticket.status === "blocked");
-  return { terminal, number, label, displayLabel, tip, owner, working, lead, stale, mismatch, held,
+  return { terminal, member, number, label, displayLabel, tip, owner, working, lead, stale, mismatch, held,
     dim: terminal ? state === "unknown" : Boolean(slug || label || ticket?.status === "review") };
 }
 
@@ -383,24 +386,6 @@ const unreviewed = d => d.status === "decided_by_lead" && !d.acknowledged_at;
 function flaggedBadge(t, ticket) {
   const flags = ticket.comments?.filter(c => c?.by === "lead" && typeof c.text === "string" && c.text.startsWith("Flagged:"));
   return flags?.length ? pill("Flagged", t.ansi3).tooltip(flags.map(c => c.text).join("\n")) : null;
-}
-
-// GPUI only ellipsizes single lines. Estimate the first break in ems, then let
-// native text layout ellipsize the remainder. The tooltip keeps the exact title.
-function titleLines(title, width, size) {
-  const text = title.trim().replace(/\s+/g, " ");
-  let used = 0, index = 0, space = 0;
-  for (const ch of text) {
-    if (ch === " ") space = index;
-    used += /[ ilI.,'!:|]/.test(ch) ? 0.3 : /[MWmw@]/.test(ch) ? 0.9 : /[A-Z]/.test(ch) ? 0.73
-      : ch.codePointAt(0) >= 0x2e80 ? 1 : 0.57;
-    if (used * size > width && index) {
-      const split = space || index;
-      return [text.slice(0, split), text.slice(split).trimStart()];
-    }
-    index += ch.length;
-  }
-  return [text];
 }
 
 function estimateLabel(t, estimate) {
@@ -437,9 +422,12 @@ function ownerLabel(t, assignee, label) {
 }
 
 function ticketIdentity(t, dev) {
-  const engine = dev.terminal?.engine;
+  const engine = dev.terminal?.engine, { member } = dev;
+  if (member && !(dev.number && dev.terminal && !dev.dim)) return h_flex().min_w(0).items_center().gap(4).child(avatar(t, member, 20))
+    .child(div().min_w(0).truncate().text_color(dev.dim && dev.displayLabel ? t.dim : t.text)
+      .child([member.name, dev.displayLabel].filter(Boolean).join(" · ")));
   if (!dev.number && !engine) return ownerLabel(t, "dev", "Dev");
-  if (dev.number && dev.terminal && !dev.dim) return agentTile(t, dev.number, 20, { engine }).gap(4);
+  if (dev.number && dev.terminal && !dev.dim) return agentTile(t, dev.number, 20, { engine, member }).gap(4);
   return h_flex().items_center().gap(4).child(engineIcon(t, engine))
     .child(div().text_color(dev.dim ? t.dim : t.text).child(dev.displayLabel || "Dev"));
 }
@@ -448,7 +436,7 @@ function ticketOwner(t, assignee, dev, showName = false, editor = false) {
   const { terminal, label, tip, owner, working, lead, stale } = dev;
   const row = h_flex().min_w(0).items_center().flex_wrap().gap(4).text_size(12).text_color(t.secondary).tooltip(tip);
   if (!editor && !(working && assignee === "dev")) {
-    if (assignee === "dev" && (label || terminal)) row.child(ticketIdentity(t, dev));
+    if (assignee === "dev" && (label || terminal || dev.member)) row.child(ticketIdentity(t, dev));
     else row.child(ownerLabel(t, assignee, showName || dev.mismatch ? owner : null));
   }
   if (working) row.child(div().size(8).rounded_full().flex_none().bg(t.working)
@@ -488,14 +476,14 @@ function editorFields(ticket) {
   return {
     title: ticket.title, detail: ticket.detail ?? "", estimate: String(ticket.estimate_min ?? ""),
     dependsOn: ticket.depends_on?.join(", ") ?? "", kind: ticket.kind ?? "change",
-    status: ticket.status, assignee: ticket.assignee,
+    status: ticket.status, assignee: ticket.assignee, member: ticket.member ?? "",
     revision: ticket.ci?.revision ?? "", pr: ticket.ci?.pr ?? "",
   };
 }
 
 const fieldName = { estimate: "estimate_min", dependsOn: "depends_on", revision: "ci.revision", pr: "ci.pr" };
 const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
-  "ci.revision": "CI revision", "ci.pr": "CI pull request" })[field] || field;
+  "ci.revision": "CI revision", "ci.pr": "CI pull request", member: "teammate" })[field] || field;
 const draftValue = (form, key) => typeof form[key] === "string" ? form[key] : form[key].value();
 // A new ticket has no CI fields or comment.
 const formDirty = form => Boolean(form.action || form.comment?.value())
@@ -683,7 +671,7 @@ export class TicketsPart {
       live.set(slug, live.has(slug) ? null : {
         slug, address: d.address, name: d.name, created: d.created_ms, instance: d.labels["director.instance"],
         state, engine, task: d.labels["director.task"],
-        number: TicketsPart.devNumber(d.labels["director.number"]),
+        number: TicketsPart.devNumber(d.labels["director.number"]), member: d.labels["director.member"],
       });
     }
     return live;
@@ -698,7 +686,7 @@ export class TicketsPart {
   static devSig(devs) {
     return JSON.stringify(devs.map(d => [d.address, d.name, d.created_ms, termState(d),
       d.cwd || d.foreground?.cwd, d.labels?.["director.project"], d.labels?.["director.slug"],
-      d.labels?.["director.instance"], d.labels?.["director.engine"], d.labels?.["director.number"], d.labels?.["director.task"]]));
+      d.labels?.["director.instance"], d.labels?.["director.engine"], d.labels?.["director.number"], d.labels?.["director.task"], d.labels?.["director.member"]]));
   }
 
   // Terminal labels are strings, ticket numbers are integers.
@@ -709,7 +697,7 @@ export class TicketsPart {
 
   // owner: the Herdr view this part is drawn in.
   constructor(root, { layout = "panel", owner } = {}) {
-    this.root = root;
+    this.root = this.teamRoot = root;
     this.owner = owner;
     this.layout = layout;
     this.path = `${root}/.director/tickets.json`;
@@ -866,6 +854,7 @@ export class TicketsPart {
           await this.readBindings(items);
           if (this.lastAt == null || this.saving) return;
           if (board.path) this.path = board.path;
+          if (board.root) this.teamRoot = board.root;
           this.watch = board.watch;
           this.omitted = board.omitted_done || 0;
           const sorted = sortTickets(items);
@@ -911,6 +900,9 @@ export class TicketsPart {
           cx.notify();
         }
         this.land(cx);
+        // Names and pictures on cards. One small file, no process.
+        const team = await readTeam(this.teamRoot);
+        if (team !== this.team) { this.team = team; cx.notify(); }
         const at = new Date(Date.now());
         this.synced = `${day(at)}, ${at.toTimeString().slice(0, 5)}`;
       } catch (e) {
@@ -942,7 +934,7 @@ export class TicketsPart {
     this.saveError = null;
     const form = this.form = {
       blank: editorFields({ title: "", assignee: "dev", status }),
-      kind: ticket?.kind ?? "change", ticket, assignee: ticket?.assignee ?? "dev", conflicts: new Map(),
+      kind: ticket?.kind ?? "change", ticket, assignee: ticket?.assignee ?? "dev", member: ticket?.member ?? "", conflicts: new Map(),
       status: ticket?.status ?? status, focus: cx.focus_handle(),
       trigger: cx.focus_handle(), menu: cx.focus_handle(), statusScroll: ScrollHandle.new(), thread: ticket ? ScrollHandle.new() : null,
       title: InputState.new({ placeholder: "Title (required)", value: ticket?.title ?? "" }),
@@ -1023,6 +1015,8 @@ export class TicketsPart {
     const dependsOn = this.form.dependsOn.value().trim();
     if (dependsOn !== (ticket?.depends_on?.join(", ") ?? "")) changes.depends_on = dependsOn;
     if (comment) changes.comment = comment;
+    // Another owner clears the teammate in the CLI.
+    if (assignee === "dev" && this.form.member !== (ticket?.member ?? "")) changes.member = this.form.member;
     if (!ticket) return { ...changes, title, detail, assignee, status };
     const revision = this.form.revision.value().trim(), pr = this.form.pr.value().trim();
     if (ticket.ci && !revision) {
@@ -1791,6 +1785,7 @@ export class TicketsPart {
         .when(Boolean(dev.dim && dev.label), row => row.child(ticketIdentity(t, dev).text_size(11).tooltip(dev.tip)))
         .when(Boolean(dev.working || dev.lead), row => row.child(ticketOwner(t, ticket.assignee, dev, false, true)))
         .children(workWarnings(t, dev)))
+      .when(form.assignee === "dev" && Boolean(teamOf(this.teamRoot)?.members.length), el => el.child(this.teammateChoice(t, form)))
       .when((canPause || canForce) && form.status === ticket.status, (el) =>
         el.child(h_flex().flex_none().gap(4).items_center()
           .child(div().text_size(11).text_color(t.dim).child("On save"))
@@ -1805,6 +1800,24 @@ export class TicketsPart {
         .when(!required, (row) => row.child(!comment || error || this.error
           ? disabledButton(t, "director-tickets-post", "Comment", error || (this.error ? this.locked : "Type a comment first"))
           : seg(t, "director-tickets-post", "Comment", false, "Post just this comment", (cx) => this.postComment(cx))))));
+  }
+
+  // Optional. Without a choice the lead picks who does it.
+  teammateChoice(t, form) {
+    const { members } = teamOf(this.teamRoot), current = teammate(this.teamRoot, form.member);
+    // A teammate removed since, or one that came with a clone, stays visible until another is chosen.
+    const shown = current && !members.includes(current) ? [...members, current] : members;
+    const option = (id, name, icon, off) => {
+      const key = "director-tickets-member-" + (id || "any"), on = form.member === id;
+      return smallButton(t, form, key, name, off && !on ? null : (_, cx) => { form.member = id; cx.notify(); }, "ghost", icon)
+        .font_normal().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
+        .tooltip(off ? `${name} is off. Turn on “Gets work” on the Team page.` : id ? [name, current?.id === id ? current.role : teammate(this.teamRoot, id).role].filter(Boolean).join(" · ") : "The lead picks who does it");
+    };
+    return h_flex().flex_none().gap(4).items_start()
+      .child(div().flex_none().h(buttonSize.small).flex().items_center().text_size(11).text_color(t.dim).child("Teammate"))
+      .child(h_flex().id("director-tickets-members").flex_1().min_w(0).max_h(112).overflow_y_scroll().flex_wrap().gap(4)
+        .child(option("", "Lead decides"))
+        .children(shown.map(m => option(m.id, m.name, avatar(t, m, 16), m.active === false))));
   }
 
   activityBadge(t, ticket, live, compact = false) {

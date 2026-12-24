@@ -295,7 +295,8 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
   engine. Empty means the Settings value. `active: false` keeps a teammate without giving work.
 - `avatar` is null (initials), a preset (`id` from the shipped set and a `#RRGGBB` color) or an image. An image is copied to
   `team/images/<sha256>.<png|jpg|webp>`: PNG, JPEG or WebP recognised by content, at most 5 MB, never SVG, never a link.
-  Remove a copy once no team uses it.
+  Remove a copy once no team uses it. The Team page cuts a chosen photo to a square in `data/director/team-drafts/` (0700) first,
+  and each new choice there removes files older than an hour.
 - `lead` holds only a name and an avatar. Its engine and options stay in Settings → Tech lead.
 - The engine key is the only link between a teammate and what runs it, so a new kind of agent needs no team change.
   What an engine takes comes from one place: `supports` (`{"model", "effort", "account"}`, booleans) on each row of
