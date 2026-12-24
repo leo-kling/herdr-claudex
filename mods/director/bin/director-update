@@ -99,8 +99,11 @@ def git(source: str, *args: str) -> str:
                DIRECTOR_NO_AUTO_UPDATE="1", SSH_ASKPASS="false", SSH_ASKPASS_REQUIRE="force")
     if args[0] in ("ls-remote", "fetch"):
         env["GIT_SSH_COMMAND"] = ssh_command(source)
-    result = subprocess.run(["git", "-C", source, *args], env=env, stdin=subprocess.DEVNULL,
-                            capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+    try:
+        result = subprocess.run(["git", "-C", source, *args], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"git {args[0]} timed out") from None  # its own message holds the clone's path
     if result.returncode:
         # Remote diagnostics can include credentials from the configured URL.
         raise ValueError(f"git {args[0]} failed")
@@ -225,17 +228,28 @@ def changelog(path: Path, source: str, current: str, base: list | None = None) -
     return {"current": current, "latest": latest, "releases": ordered}
 
 
-def diverged_hint(source: str) -> str:
+def diverged(source: str) -> str:
     # Name the usual cause: local commits not on origin while origin moved on (a merge, a release commit).
     try:
         ahead, behind = (int(n) for n in git(source, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split())
     except (*ERRORS, TypeError):
-        return "Check the upstream and branch history."
-    if ahead and behind:
-        commits = "commit" if ahead == 1 else "commits"
-        return (f"This clone has {ahead} local {commits} not on origin, which has {behind} new. "
-                "Run git pull --rebase (or push yours first), then update.")
-    return "Check the upstream and branch history."
+        ahead = behind = 0
+    commits = "commit" if ahead == 1 else "commits"
+    if ahead and not behind:
+        return f"Nothing to update: origin has nothing new, and this clone has {ahead} local {commits} to push."
+    if ahead:
+        return (f"Cannot fast-forward from upstream. This clone has {ahead} local {commits} not on origin, which has "
+                f"{behind} new. Run git pull --rebase (or push yours first), then update.")
+    return "Cannot fast-forward from upstream. Check the upstream and branch history."
+
+
+def in_the_way(source: str, target: str) -> str | None:
+    """The first untracked or ignored file the update would overwrite. Git's own message is never shown."""
+    try:
+        added = git(source, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", "HEAD", target).split("\0")
+    except ERRORS:
+        return None
+    return next((name for name in added if name and os.path.lexists(os.path.join(source, name))), None)
 
 
 def require_idle(data: Path, *, no_sessions=False) -> None:
@@ -357,11 +371,17 @@ def target_commit(source: str) -> str:
     branch = git(source, "branch", "--show-current")
     try:
         remote = git(source, "config", "--get", f"branch.{branch}.remote")
+    except ValueError:
+        raise ValueError(diverged(source)) from None
+    try:
         git(source, "fetch", "--", remote)
+    except ValueError:
+        raise ValueError("Could not fetch updates. Check the remote and connection.") from None
+    try:
         target = git(source, "rev-parse", "--verify", "@{upstream}^{commit}")
         git(source, "merge-base", "--is-ancestor", "HEAD", target)
     except ValueError:
-        raise ValueError(f"Cannot fast-forward from upstream. {diverged_hint(source)}") from None
+        raise ValueError(diverged(source)) from None
     return target
 
 
@@ -417,7 +437,12 @@ def apply(path: Path, source: str, current: str, manifest: dict, gate_fd: int, l
     require_newer(source, target, branch, current, cached(path, source, current, install_base(manifest)).get("latest"))
     if "--link" in flags:
         require_idle(path.parent)
-    git(source, "merge", "--ff-only", "--no-overwrite-ignore", target)
+    try:
+        git(source, "merge", "--ff-only", "--no-overwrite-ignore", target)
+    except ValueError:
+        blocker = in_the_way(source, target)
+        raise ValueError(f"The untracked file {blocker} is in the way. Move it, then update." if blocker else
+                         "Could not apply the update to this clone. Run git pull there to see why.") from None
     changed = bool(git(source, "diff", "--name-only", previous, "HEAD", "--", "install.sh", "hooks", "migration"))
     version = (Path(source) / "VERSION").read_text(encoding="utf-8").strip()
     if not re.fullmatch(VERSION, version):

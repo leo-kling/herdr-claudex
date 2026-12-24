@@ -492,3 +492,42 @@ def test_a_failed_check_is_retried_after_ten_minutes(clone):
     old = {**fresh, "checked_at": int(time.time()) - 80000}  # a real answer still lasts a day
     clone.cache.write_text(json.dumps(old))
     assert update("check") == old
+
+
+def test_apply_says_what_blocks_it(clone):
+    c = clone
+    git(c.repo, "commit", "--allow-empty", "-m", "local")
+    message = update("apply", exit_code=1)
+    assert "Nothing to update" in message and "1 local commit" in message
+    git(c.repo, "reset", "-q", "--hard", "HEAD~1")
+    for name in ("new.txt", "other.txt"):
+        (c.seed / name).write_text("theirs")
+        git(c.seed, "add", name)
+    release(c)
+    (c.repo / "new.txt").write_text("mine")
+    message = update("apply", exit_code=1)
+    assert "new.txt" in message and "other.txt" not in message and "untracked" in message
+    assert (c.repo / "new.txt").read_text() == "mine" and not c.calls.exists()
+    (c.repo / "new.txt").unlink()
+    away = c.origin.with_name("offline")
+    c.origin.rename(away)
+    message = update("apply", exit_code=1)
+    assert "Could not fetch" in message and str(c.repo) not in message and str(c.origin) not in message
+
+
+def test_a_git_timeout_never_shows_the_command(clone, monkeypatch):
+    import runpy
+    tool = runpy.run_path(str(CLI))
+    scope = tool["check"].__globals__
+    real = subprocess.run
+
+    def run(args, **kw):
+        if "ls-remote" in args or "fetch" in args:
+            raise subprocess.TimeoutExpired(args, 15)
+        return real(args, **kw)
+    monkeypatch.setitem(scope, "subprocess", SimpleNamespace(run=run, DEVNULL=subprocess.DEVNULL,
+                                                             TimeoutExpired=subprocess.TimeoutExpired))
+    error = tool["check"](clone.cache, str(clone.repo), "1.0.9", 0)["error"]
+    assert error == "Could not read release tags from origin. Check the remote and connection."
+    with pytest.raises(ValueError, match="Could not fetch"):
+        tool["target_commit"](str(clone.repo))
