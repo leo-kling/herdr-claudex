@@ -162,6 +162,9 @@ async function python(script, ...args) {
   return r.stdout;
 }
 
+// As JSON, "" when there are none, null when they cannot be read.
+const readAttributes = (file) => python(ATTRIBUTES, file).then(out => out.trim(), () => null);
+
 async function loadDraft(file) {
   const folder = `${appHome()}/data/director/drafts`;
   const raw = await python(DRAFT, folder, file, "load", "0");
@@ -187,18 +190,6 @@ async function checkpoint(draft, base, text) {
   await writeTextFile(`${folder}/${prefix}${revision}`, JSON.stringify(saved), null);
   await python(DRAFT, folder, file, "trim", String(revision));
   draft.saved = saved;
-}
-
-// Saves still being written, by file. Herdr never answers a task whose view has closed, so a save belongs to no view:
-// it ends even if the window closes at once. Opening the file waits for it.
-const saves = new Map();
-function detached(cx, file, work) {
-  const save = new Promise((resolve, reject) => {
-    cx.spawn(async () => { try { resolve(await work()); } catch (error) { reject(error); } }, { owner: null });
-  });
-  const ended = save.then(() => {}, () => {}).then(() => { if (saves.get(file) === ended) saves.delete(file); });
-  saves.set(file, ended);
-  return save;
 }
 
 export class EditorPart {
@@ -283,17 +274,30 @@ export class EditorPart {
   async close() {
     this.closed = true;
     if (this.directorFocus) releaseControls(this);
-    const text = this.content();
-    this.last = { draft: this.draft, text }; // for a save that is still running
     // Herdr gives close a short, separate cleanup window. Start a fresh write here.
-    const final = this.draft && (this.dirty || this.draft.saved) && !this.recovery && !this.discarding
-      ? checkpoint(this.draft, this.base, text) : null;
+    const draft = this.draft, text = this.content(), save = this.unfinished;
+    const final = draft && (this.dirty || draft.saved) && !this.recovery && !this.discarding
+      ? checkpoint(draft, this.base, text) : null;
     if (this.reg && globalThis[REG] === this.reg) delete globalThis[REG];
     this.gen = (this.gen ?? 0) + 1;
     this.watch?.cancel(); this.watch = null;
     this.code?.release(); this.code = null;
     this.findInput?.release(); this.gotoInput?.release(); this.findInput = this.gotoInput = null;
+    if (save) await this.finish(save, draft, text, final).catch(() => {});
     await final;
+  }
+
+  // Herdr answers nothing once the cleanup window ends (about 0.2 s), not even a task without owner. The write asked
+  // by Save still lands. This does the rest at once: the file's attributes, then the draft, which keeps only what was
+  // typed after Save.
+  async finish(save, draft, text, final) {
+    // Needed by an overwrite that was still reading the disk. Any other is refused here, as the first has landed.
+    const expected = "expected" in save ? save.expected : await readTextFile(save.file);
+    await writeTextFile(save.file, save.text, expected).catch(() => {});
+    if (await readTextFile(save.file) !== save.text) return;
+    if (save.attributes) await python(ATTRIBUTES, save.file, save.attributes).catch(() => {});
+    await final?.catch(() => {});
+    if (draft) await checkpoint(draft, save.text, text);
   }
 
   // A file asked for by the Files column (through the timer's queue, which redraws afterwards).
@@ -313,16 +317,16 @@ export class EditorPart {
     Object.assign(this, { file, real: null, linked: false, readonly: false, crlf: false, base: null,
       dirty: false, conflict: false, missing: false, error: null, msg: null, pending: null, armed: 0, lang: null,
       draft: null, draftError: null, recovery: false, saving: false, discarding: false, saveError: null,
+      unfinished: null, attributes: null, // a save not finished yet; the file's attributes when last read
       text: "", starts: [0], sel: null, matches: [], idx: -1, findOpen: false, gotoOpen: false });
     this.where(cx);
     if (!file) { this.error = "No file"; return; }
     const gen = this.gen;
     cx.spawn(async (cx) => {
       try {
-        if (saves.has(file)) await saves.get(file);
+        const [size, attributes] = await Promise.all([this.size(file), readAttributes(file)]);
         if (this.gen !== gen) return;
-        const size = await this.size(file);
-        if (this.gen !== gen) return;
+        this.attributes = attributes;
         if (size === "folder") { this.error = "This is a folder, not a file"; return; }
         if (size > MAX_BYTES) { this.error = "Too large to edit here (over 1 MB)"; return; }
         const disk = size === null ? null : await readTextFile(file);
@@ -486,13 +490,13 @@ except FileNotFoundError:
         if (this.gen !== gen || !this.code) return;
         if (paths && !this.touches(paths, file)) continue;
         const { linked, readonly } = this;
-        let size, disk, base;
+        let size, disk, base, attributes;
         try {
           // A read that overlaps Save can return the text from before it: read again after the save.
           do {
             while (this.saving && this.gen === gen) await cx.sleep(50);
             base = this.base;
-            size = await this.size(file);
+            [size, attributes] = await Promise.all([this.size(file), readAttributes(file)]);
             if (this.gen !== gen || !this.code) return;
             disk = size !== null && size <= MAX_BYTES ? await readTextFile(file) : null;
           } while (this.gen === gen && (this.saving || this.base !== base));
@@ -501,6 +505,7 @@ except FileNotFoundError:
           continue;
         }
         if (this.gen !== gen || !this.code) return;
+        this.attributes = attributes;
         if (size === null) {
           if (!this.missing && !this.recovery) { this.missing = true; this.conflict = false; cx.notify(); }
           continue;
@@ -533,28 +538,21 @@ except FileNotFoundError:
     }
     let expected = this.missing ? null : this.base; // null creates the file, and never replaces one that came back
     this.saving = true; cx.notify();
-    // A mod reload can still cut the save, so the draft gets this exact text at once.
-    const kept = draft && text !== this.base ? checkpoint(draft, this.base, text).catch(() => {}) : null;
-    const written = detached(cx, file, async () => {
-      if (force) expected = await readTextFile(file);
-      const attributes = expected === null ? "" : await python(ATTRIBUTES, file).then(out => out.trim(), () => null);
-      await writeTextFile(file, text, expected); // keeps the file's mode, and writes through a symlink
-      const lost = attributes === null
-        || (attributes !== "" && await python(ATTRIBUTES, file, attributes).then(() => false, () => true));
-      // The closed window cannot do it: clear the draft, or keep what was typed after the save on top of it.
-      if (draft && this.last?.draft === draft) await checkpoint(draft, text, this.last.text).catch(() => {});
-      return lost;
-    });
+    const attributes = expected === null ? "" : this.attributes;
+    const save = this.unfinished = { file, text, attributes, ...(force ? {} : { expected }) };
     cx.spawn(async (cx) => {
       try {
-        const lost = await written;
+        if (force) save.expected = expected = await readTextFile(file);
+        // Nothing may come before the write: the window can close right after Save, and Herdr then answers no more.
+        await writeTextFile(file, text, expected); // keeps the file's mode, and writes through a symlink
+        const lost = attributes === null
+          || (attributes !== "" && await python(ATTRIBUTES, file, attributes).then(() => false, () => true));
         if (this.gen !== gen) return;
         this.base = text; this.dirty = this.content(this.code.value()) !== text; this.conflict = this.missing = this.linked = false;
         this.saveError = null;
         this.msg = `Saved at ${new Date().toTimeString().slice(0, 5)}${lost ? ", without its extended attributes" : ""}`;
         if (draft) {
           await draft.writing?.catch(() => {});
-          await kept;
           if (this.gen !== gen) return;
           try {
             await checkpoint(draft, text, this.content(this.code.value()));
@@ -568,7 +566,7 @@ except FileNotFoundError:
         if (disk !== undefined && disk !== expected) { this.missing = disk === null; this.conflict = !this.missing; }
         this.saveError = `Failed: ${String(e).slice(0, 160)}`;
       } finally {
-        if (this.gen === gen) this.saving = false;
+        if (this.gen === gen) { this.saving = false; this.unfinished = null; }
         cx.notify();
       }
     });
