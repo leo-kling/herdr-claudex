@@ -75,10 +75,13 @@ export function directorHost(element, shared = () => null, viewport = { height: 
     ...Object.fromEntries(["div", "h_flex", "v_flex", "image", "svg"].map(name => [name, element])), ...host.ui };
   const components = {};
   for (const name of ["icons", "controls", "menu", "rows", "keys", "components"]) Object.assign(components, load(name, null, { ...base, ...components }));
+  // The frame of a page of the Board tab: the one of the running view (host.page), or alone when the owner is only a stand-in.
+  const alone = load("shell", "({ viewHeader, pageFrame })", { ...base, ...components, localStorage: { getItem: () => null } });
+  const page = Object.fromEntries(Object.keys(alone).map(name => [name, (...args) => (host.page?.() ?? alone)[name](...args)]));
   const team = load("team", "({ TeamPart, readTeam, teamOf, teammate, teamPath, parseTeam, memberArgs, memberFields, memberError, avatarArg, freeName, doing, ROLES, READY_TEAMS })", {
-    ...tokens, ...components, div: element, h_flex: element, v_flex: element, createHash, settings: () => ({ zoom: viewport.zoom }),
+    ...tokens, ...components, ...page, div: element, h_flex: element, v_flex: element, createHash, settings: () => ({ zoom: viewport.zoom }),
     ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),
-    InputState: {}, TextareaState: {}, pickFiles: async () => null, exec: async () => ({ code: 1 }), readTextFile: async () => null,
+    pickFiles: async () => null, exec: async () => ({ code: 1 }), readTextFile: async () => null,
     appHome: () => "/app", ...host });
   const agents = load("agents", "({ AgentsPart, acpCatalog, acpDefaults, addRows, agentsCommand, splitCommand })", {
     ...tokens, ...components, ago, div: element, h_flex: element, v_flex: element, v_virtual_list: (id, count, sizes, key, render) =>

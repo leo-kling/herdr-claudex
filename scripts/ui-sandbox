@@ -13,7 +13,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-d
        scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT] [--add]   the Add agent page
        scripts/ui-sandbox open settings --connections [list|add|PROVIDER|NAME] [--bottom]   the Connections page
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
-       scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--runs-on ENGINE] [--bottom] | --menu ID | --import]
+       scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--popover ID] [--bottom] | --menu ID | --import]
        scripts/ui-sandbox open chat [--chat C-n] [--mode new|invite|close] [--type TEXT [--send]]
        scripts/ui-sandbox open workflows [--n8n none|no-docker|starting|stopped|failed|ready] [--examples]
                               [--flow ID [--step ID] [--runs] [--run] [--edit JSON [--clash]] [--leave] [--drag]] [--real]
@@ -464,7 +464,7 @@ while rest:
     elif flag == "--connections": spec["connections"] = rest.pop(0) if rest and not rest[0].startswith("--") else "list"
     elif flag == "--search": spec["search"] = rest.pop(0)
     elif flag == "--add": spec["add"] = True
-    elif flag == "--runs-on": spec["runsOn"] = rest.pop(0)
+    elif flag == "--popover": spec["popover"] = rest.pop(0)
     elif flag == "--accent": spec["accent"] = rest.pop(0)
     elif flag == "--models": spec["models"] = rest.pop(0)
     elif flag == "--changelog": spec["changelog"] = True

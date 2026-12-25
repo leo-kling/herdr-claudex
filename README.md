@@ -403,28 +403,28 @@ always stops integration.
 
 #### Team
 
-Click **Team** in the top row to give your devs a name, a role, a picture and a way of working. The lead picks from
+Open **Team** in the sidebar to give your devs a name, a role, a picture and a way of working. The lead picks from
 this team when it hands out work. The team is optional: without one, devs work as before.
 
-- **Start** with one click: **Product trio**, **Quality squad** or **Solo helper**. Or select **Add teammate**.
-  **Import from a project…** appears when another project on this computer has a team.
-- **Role** fills **What to give them** (your lead reads it to pick someone) and **How they work** (the teammate reads it
+- **Start** with one click: **Product trio**, **Quality squad** or **Solo helper**. Or choose **New teammate**.
+  **Import** appears when another project on this computer has a team.
+- **Roles** fills the role, **What to give them** (your lead reads it to pick someone) and **How they work** (the teammate reads it
   before each task). Your own text is never replaced.
-- **Who takes the tickets**, above the cards, applies to the whole project:
+- **How the lead assigns work**, in the header, applies to the whole project:
   - **Team only**: every new dev is one of your teammates. The page warns you when none of them can work.
   - **Team and lead** (the default): a teammate who fits, else a dev without a name.
   - **Lead decides**: the lead picks the agents itself, and your teammates get no new ticket.
 - **Runs on** is **Any agent**, or up to six agents, best first, each with its own model and effort. A new task goes to one that
-  can run and has plan left. Use the arrows to change the order. **Same as Settings** follows the value set there.
+  can run and has plan left. **⋯** beside an agent changes the order. **Same as Settings** follows the value set there.
   Allowed agents, approvals, accounts and limits stay in **Settings → Dev team** and **Agents**, where you can also [add agents](#add-agents).
-- **Tickets at once**: a **Unique** teammate takes one ticket at a time. A **Reusable** one takes several, with one dev for each,
-  within **Max concurrent devs**. Their card then lists every dev with its ticket. Changing this never stops a dev.
-- **Picture**: choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
-  Drop it on the picture or select **Choose a picture…**. A picture that is gone shows the initials.
-- Turn off **Gets work** to keep a teammate without handing them tasks. **⋯** on a card also moves, duplicates and removes.
+- **Several tickets at once** gives a teammate more than one ticket, with one dev for each, within **Max concurrent devs**.
+  Their page lists every dev with its ticket. Changing this never stops a dev.
+- **Picture**: click it to choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
+  Drop it on the picture or select **Choose a file**. A picture that is gone shows the initials.
+- Turn off **Gets work** to keep a teammate without handing them tasks. **⋯** on their row also moves, duplicates and removes.
   Tickets keep the name of a teammate you remove.
 
-The lead’s card holds only a name and a picture. A dev running as a teammate shows both, as in **Mia · Dev 02**, on its
+A row says what someone does now: click it to open the ticket. The lead’s page holds only a name and a picture. A dev running as a teammate shows both, as in **Mia · Dev 02**, on its
 card, in its header and on its ticket. In a ticket assigned to a dev, **Teammate** asks for someone in particular.
 Teams stay on your computer, outside the repository. From a terminal, use `director-team`, for example
 `director-team add Mia --role Frontend --focus "Screens and forms" --agents '[{"engine": "claude"}]'` or

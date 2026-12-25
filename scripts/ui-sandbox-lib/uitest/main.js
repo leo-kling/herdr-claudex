@@ -187,9 +187,9 @@ export default class UiTest extends Director {
         else if (u.teammate === "lead") team.startForm({ lead: true }, cx);
         else if (u.teammate) team.startForm({ member: team.members.find(m => m.id === u.teammate) }, cx);
         if (u.import) team.startImport(cx);
-        if (u.runsOn) team.form.openAgent = u.runsOn;
         if (u.picture) team.useImage([u.picture], cx);
-        if (u.menu) { team.menu = "team-menu-" + u.menu; cx.notify(); }
+        if (u.menu) openMenu(team, u.menu.startsWith("team-") ? u.menu : "team-menu-" + u.menu, cx);
+        if (u.popover) openPopover(team, u.popover, cx);
         if (u.scroll) cx.timer.after(600, cx => { team.form?.scroll.scroll_to_bottom?.(); cx.notify(); });
         return;
       }

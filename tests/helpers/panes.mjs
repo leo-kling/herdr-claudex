@@ -129,7 +129,7 @@ export function host() {
     openOverlay(options) { h.overlay = options; },
     View: class {}, checking: () => h.checking ?? false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => h.terms, panes: () => h.panes, focused: () => h.focus,
-    ...directorHost(element, k => shared[k], undefined, { ui: { InputState: Field, TextareaState: Field } }), settings: () => ({ zoom: h.zoom }), window: () => ({ visible: h.visible ?? true }), Date: class extends Date { static now() { return h.now; } },
+    ...directorHost(element, k => shared[k], undefined, { page: () => h.page, ui: { InputState: Field, TextareaState: Field } }), settings: () => ({ zoom: h.zoom }), window: () => ({ visible: h.visible ?? true }), Date: class extends Date { static now() { return h.now; } },
     home: () => "/home/test", appHome: () => "/app",
     shared: (k) => shared[k], setShared(k, v) { published.push([k, v]); shared[k] = v; },
     localStorage: { getItem: (k) => storage[k] ?? null, setItem(k, v) { storage[k] = v; } },
@@ -191,9 +191,10 @@ export function host() {
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
-  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, barNotices, leadRoles })",
+  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, barNotices, leadRoles, viewHeader, pageFrame })",
     { ...imports, ...tickets, ...workflows, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
+  h.page = { viewHeader: app.viewHeader, pageFrame: app.pageFrame };
   // What the project menu and the command menu do. A command with a second step runs that one.
   h.command = (view, id) => {
     const item = app.commands(view).find(item => item.id === id);

@@ -434,16 +434,16 @@ The narrow stacked layout does not change.
   - While the page shows, it compares the text of `index.json` every 2 s and runs `director-chat` only after a change, for the list and
     the messages it does not have. Hidden, it does nothing. New messages follow a reader who is at the end. Else the page stays
     where it is and shows **3 new messages ↓**.
-- **Team** opens from the sidebar, up to 1360 px wide.
-  Without a teammate it offers three ready teams and **Start from scratch**. With one, **Who takes the tickets** comes
-  first (**Team only**, **Team and lead**, **Lead decides**), then the lead's card, then the teammates in as many
-  280 px columns as fit. **Team only** warns when no teammate can take a ticket.
-  A card shows the picture, name, role, what to give them, their agents and what they are doing now, with a **Reusable**
-  badge when they take several tickets at once. With several live devs, each has its own line (**Dev 02 · Working on T-12**). **⋯** edits, pauses,
-  moves, duplicates or removes. A problem with their agents names it and offers **Open Settings**.
-  Editing opens a drawer of up to 480 px on the right, or the whole page below 760 px. **Runs on** lists up to six agents,
-  best first, with arrows to reorder and one model and effort open at a time. **Tickets at once** is **Unique** or **Reusable**. A change made elsewhere meanwhile
-  is named and needs a second **Save**. **Esc** works as in the ticket editor.
+- **Team** is a list of people (`team.js`): rows of 52 px in a column of at most 960 px, the lead first. A row shows the picture, the name
+  over the role, the agents they run on, and what they do now. That last part opens the ticket. An agent that cannot run replaces the role,
+  in the attention color. Someone who gets no work is muted. **⋯** or the right button edits, stops giving work, moves, duplicates or
+  removes. The header has **How the lead assigns work** (**Team only**, **Team and lead**, **Lead decides**), a search (`/`), **Import** when
+  another project has a team, and **New teammate**. A line above the list warns when nobody can take a ticket. Without a teammate, three ready
+  teams follow the lead as rows. Under 720 px the agents leave the row.
+  A teammate's page works like a ticket: the picture, name, role, **What to give them** and **How they work** on the left, and at the right
+  (264 px, below on a narrow page) what they do now, **Runs on** with up to six agents, best first, and **Assignment**. It keeps **Save**
+  (`mod-enter`), because `director-team` takes the whole card. A change made elsewhere meanwhile is named and needs a second **Save**.
+  **Esc** goes back, and asks once before it drops edits.
 - **Workflows** opens from the sidebar and reads everything through `director-workflow`.
   Without n8n it offers **Start n8n on this computer** and **Use an n8n I already have**, then shows the setup step by step.
   The list has one line per workflow: the state of its last run, its name, its trigger in words, when it last ran, its switch and **▷** to run it.

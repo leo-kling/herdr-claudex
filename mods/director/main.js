@@ -3535,7 +3535,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         const defaults = { ...found, ...(rule.model ? { modelId: rule.model, model: row?.label || rule.model } : {}),
           ...(rule.effort ? { effort: rule.effort, effortSource: "config" } : {}) };
         const { effort: name } = this.termsFor(key);
-        const { picker, model, effort } = modelControls(t, this.team, id, { engine: key, value: run, catalog, defaults, name, width: 200, change,
+        const { picker, model, effort } = modelControls(t, this.team, id, { engine: key, value: run, catalog, defaults, name, width: 168, change,
           pinned: (view.config.models?.[key] || []).filter(validText), savedId: run.model, first: value => value ? `Settings (${value})` : "Same as Settings" });
         return { rows: [can.model && { label: "Model", control: model }, can.effort && { label: name, control: effort }].filter(Boolean),
           note: !can.model ? "Uses its own model." : catalog.loading || catalog.failed ? modelNote(key, catalog, picker.selected) : "" };
@@ -3548,7 +3548,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const id = dev.labels?.["director.member"];
       if (!id) continue;
       const ticket = this.board.items?.find(item => TicketsPart.matchDev(item, running)?.address === dev.address && item.status !== "review");
-      const work = { state: paneStatus(stateOf(dev), null, ticket, dev.state), ticket: ticket?.id, slug: devSlug(dev),
+      const work = { state: paneStatus(stateOf(dev), null, ticket, dev.state), ticket: ticket?.id, title: ticket?.title, slug: devSlug(dev),
         number: TicketsPart.devNumber(dev.labels["director.number"]) };
       found.set(id, [...(found.get(id) || []), work].sort((a, b) => (a.number || Infinity) - (b.number || Infinity)));
     }
@@ -3597,16 +3597,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (this.closed || folder !== this.panelFolder()) return;
           this.boardFolder = folder;
           this.board = this.createBoard(root);
-          this.team = new TeamPart(root, this);
           this.chat = new ChatPart(root, this);
           this.decisions = new DecisionsPart(this.board, this);
           const open = (id, cx) => { live.get(this.spaceId).awayTarget = { folder: this.boardFolder, id }; this.syncBoard(cx); };
+          this.team = new TeamPart(root, this, { openTicket: open });
           this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings("connections"),
             openDecision: (id, cx) => this.showDecision(id, cx), pages: t => pagesButton(t, this) });
           this.workflows.init(cx); // it reads nothing before its page is shown
           this.takePage(cx);
           this.pollBoard(cx);
-          this.team.poll(cx); // read once ahead, so that Team opens on its cards
+          this.team.poll(cx); // read once ahead, so that Team opens on its people
         } catch (e) {
           modFault(root, "board", e);
           this.boardError = String(e.message || e);
