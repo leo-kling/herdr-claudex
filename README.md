@@ -630,6 +630,7 @@ a session does not trigger this warning.
 After a reboot or a Herdr core restart, reopen the Director tab. Director reuses the lead and feed panes and
 tries to resume the lead's last conversation with the same engine and account. If the engine or account changed,
 the session ID is unavailable, or the resume command fails, the lead starts a new conversation in the same pane.
+If something cuts the restart short, such as an update, the next start still resumes it.
 Outside Git, click **Start anyway** to allow recovery.
 
 #### Use another agent

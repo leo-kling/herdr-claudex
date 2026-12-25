@@ -108,7 +108,7 @@ Only `work` and `personal` show a label in the Overview and Board bars. Missing 
 values show no label. Selecting **None** clears the tag. It has no effect on project behavior.
 
 The mod accepts missing settings files. An unreadable file, invalid JSON or invalid role settings pause lead
-launches and restarts and show an error. Start lead retries the read after a repair. Settings saves each change at
+launches and restarts and show an error. The bar reads them again every 10 s, and Start lead at once. Settings saves each change at
 once and alone: it merges that field into the current project, keeps unknown keys and reports a conflicting edit of the same field. A final expected-text check protects the write.
 
 ```json

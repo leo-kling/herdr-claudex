@@ -211,8 +211,9 @@ export function host() {
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
+  h.delivered = new Map(); // what the lead has already been told, kept the same way
   const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, barStep, leadRoles, viewHeader, pageFrame })",
-    { ...imports, ...tickets, ...workflows, ...git, ...notes, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
+    { ...imports, ...tickets, ...workflows, ...git, ...notes, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore, [Symbol.for("director.delivered")]: h.delivered, [Symbol.for("director.bars")]: h.bars = new Map() });
   h.feedArgv = FEED_ARGV;
   h.page = { viewHeader: app.viewHeader, pageFrame: app.pageFrame };
   // What the project menu and the command menu do. A command with a second step runs that one.

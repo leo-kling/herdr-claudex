@@ -71,7 +71,8 @@ const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead De
 const launchers = new Set();
 // Requests typed into a lead: Infinity once sent, or the time until which a send may still be running.
 // Two spaces can show one project, and an acknowledgement can fail after the send.
-const delivered = new Map();
+// On globalThis: the mod can be loaded again between the two, and the lead must not read the same request twice.
+const delivered = globalThis[Symbol.for("director.delivered")] ??= new Map();
 // Spaces where a launcher has just asked for the Director tab, until its bar is found or this time passes.
 const opening = new Map();
 const localOnly = "Director needs a local space. Remote spaces are not supported.";
@@ -93,6 +94,7 @@ const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, the
 const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000, REDRAW_CUT_MS = 700, UPDATE_WATCH_MS = 900, GONE_MS = 3000;
 const RESTART_WAIT = 60000;
 const TURN_MS = 200, TURN_MAX = 1000; // a zoom Herdr has published counts after the first, one it never makes ends at the second
+const noMandates = "Cannot read away mandates.";
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
 // lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
@@ -268,6 +270,8 @@ function applyUpdate(view, cx, space, version, discard) {
       // Queued composer text lives only in this module. The CLI cannot see it before a reload.
       if ([...live.values()].some(s => s.message?.pending || s.sending?.()))
         throw new Error("Update deferred, retry when idle. A message is pending.");
+      if ([...live.values()].some(({ view: v }) => v && (v.launching || v.restarting || v.exiting)))
+        throw new Error("Update deferred. The lead is starting or stopping: try again in a moment.");
       const { from, to } = await updateTool("apply", [], APPLY_MS);
       if (!to) throw new Error("Missing version from director-update apply");
       if (from === to && to !== version)
@@ -507,6 +511,7 @@ export default class Director extends View {
     this.cuts = 0;
     this.seen = Date.now();
     if (!checking() && this.part !== "launcher") cx.timer.every(REDRAW_CUT_MS, (cx) => {
+      if (Date.now() < this.seen) this.clockBack();
       this.seen = Date.now();
       if (!this.drawing) return;
       this.drawing = false;
@@ -840,6 +845,13 @@ export default class Director extends View {
     });
   }
 
+  // The computer's clock was set back: what is due at a time of the old clock would wait for it.
+  clockBack() {
+    this.nextAway = this.nextWatch = this.nextLeadSync = this.retryProjectAt = nextAgentCheck = nextUpdateCheck = 0;
+    this.profiles = this.eventIdle = this.ticketIdleSince = null;
+    if (this.live) this.live.inboxes = null;
+    for (const part of [this.board, this.chat, this.team, this.sub, this.sub?.tickets]) if (part) part.lastAt = null;
+  }
   // True once Herdr has dropped this copy. A reload replaces it without calling close(): only its timers stop.
   gone() { return Boolean(this.closed) || Date.now() - this.seen > GONE_MS; }
   // Herdr calls close() when a pane or overlay closes: bounded cleanup per part.
@@ -856,6 +868,7 @@ export default class Director extends View {
     }
     if (this.live && live.get(this.spaceId) === this.live) {
       live.delete(this.spaceId);
+      globalThis[Symbol.for("director.bars")]?.delete(this.spaceId);
       redraw();
     }
     if (this.launcherPane) launchers.delete(this.launcherPane);
@@ -1050,9 +1063,10 @@ export default class Director extends View {
   }
   // A failed check must not outlive its cause. Nothing else runs on the project until it passes.
   retryProject(cx) {
-    if (!this.projectBlocked || this.closed || this.loadingSettings || Date.now() < this.retryProjectAt) return;
+    const unread = this.part === "main" && this.settingsError;
+    if (!(this.projectBlocked || unread) || this.closed || this.loadingSettings || Date.now() < this.retryProjectAt) return;
     this.retryProjectAt = Date.now() + PROJECT_RECHECK_MS;
-    cx.spawn(this.openProject);
+    cx.spawn(this.projectBlocked ? this.openProject : async cx => { if (await this.loadSettings(cx)) cx.notify(); });
   }
   async readSettings(root, cx) {
     if (root == null) {
@@ -1806,7 +1820,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const matches = panes().filter((p) => p.mod === MOD && p.tab !== except && tabs.has(p.tab) && !launchers.has(p.pane)
       && !isHead(p) && !Object.values(OLD_HEAD).flat().includes(p.name) && !isFiles(p) && !isBoard(p, tabs.get(p.tab)));
     if (bar) return matches.find((p) => p.pane === bar.pane && p.tab === bar.tab);
-    return matches.length === 1 ? matches[0] : null;
+    // Another pane of Director can have lost its name, or never got it: the bar is then the one of last time.
+    return matches.length === 1 ? matches[0] : (s.id === this.spaceId && matches.find((p) => p.pane === localStorage.getItem("director.bar"))) || null;
   }
   mine() {
     const s = !this.closed && this.space();
@@ -1819,6 +1834,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (bar && this.live && !this.live.bar) {
       this.live.bar = { tab: bar.tab, pane: bar.pane };
       opening.delete(s.id);
+      if (localStorage.getItem("director.bar") !== bar.pane) localStorage.setItem("director.bar", bar.pane);
     }
     return bar;
   }
@@ -1951,24 +1967,32 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       });
     }
   }
-  // Resume once per relaunched shell. The original launcher's shell (marker still in argv) waits for Start lead.
+  // Resume once per relaunched shell. The original launcher's shell (marker still in argv) waits for Start lead, unless
+  // this mod was loaded again after it had stopped the lead to restart it.
   recoverLead(cx) {
     if (this.needsConsent() || this.recovering || this.launching || this.restarting || this.restartPending || this.building || !this.onScreen()) return;
     const id = this.owned.lead, pane = this.currentLead(id);
     const term = pane && id.marker && terminals().find((t) => t.address === pane.terminal);
-    if (!term || !Array.isArray(term.argv) || term.argv.includes(id.marker) || !this.paneShell(pane)) return;
+    const cut = id?.stopped < this.bornAt;
+    if (cut && engineIn(pane) && Date.now() - id.stopped > RESTART_WAIT) this.markStopped(id, null); // it never left, or runs again
+    if (!term || !Array.isArray(term.argv) || (term.argv.includes(id.marker) && !cut) || !this.paneShell(pane)) return;
     this.recovering = true;
     cx.spawn(async (cx) => {
       try {
         const r = await exec("hc", ["get", id.terminal, "--json"], { timeout: 500 });
         const pid = r.code === 0 ? JSON.parse(r.stdout)?.pid : null;
-        if (!Number.isSafeInteger(pid) || id.recovered === pid || id !== this.owned.lead || this.launching || this.restarting) return;
+        if (!Number.isSafeInteger(pid) || (id.recovered === pid && !cut) || id !== this.owned.lead || this.launching || this.restarting) return;
         // Recorded before trying: a failed start leaves its notice and Start lead, and is never retried on its own.
         id.recovered = pid;
-        localStorage.setItem("director.panes", JSON.stringify(this.owned));
+        this.markStopped(id, id.stopped && Date.now());
         this.startInShell(id, true, cx);
       } catch {} finally { this.recovering = false; }
     });
+  }
+  // Since when the lead is stopped for a restart, until one runs again: whatever happens in between, its conversation is resumed.
+  markStopped(id, at) {
+    id.stopped = at || undefined;
+    localStorage.setItem("director.panes", JSON.stringify(this.owned));
   }
   // The feed's own terminal must stay alive even when it has nothing to show.
   recoverFeed(cx) {
@@ -2477,7 +2501,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   recheckDecisions(cx, idle) {
     const pending = this.live?.recheck;
-    if (!pending || pending.checking || Date.now() < pending.due || this.barEdits?.length) return;
+    if (!pending || pending.checking || Date.now() < pending.due || this.leadEdits?.length) return;
     pending.checking = true;
     cx.spawn(async () => {
       try {
@@ -2717,8 +2741,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const target = this.owned.lead;
       // Start anyway (or a click before the repair timer) can be the first launch after a reboot.
       const term = terminals().find(t => t.address === l.terminal);
-      const recover = target.marker && term?.labels?.[MARKER] === target.marker && this.shellArgv(term.argv)
-        && (!target.recovered || target.recovered !== term.pid);
+      const recover = target.stopped || (target.marker && term?.labels?.[MARKER] === target.marker && this.shellArgv(term.argv)
+        && (!target.recovered || target.recovered !== term.pid));
       this.startInShell(target, recover, cx);
     } else if (!engineIn(l) && !shell) {
       this.notice = "Return to the lead shell before using Start lead.";
@@ -2766,7 +2790,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           failure = "The lead did not start. Use Start lead.";
           const deadline = Date.now() + 5000;
           while (true) {
-            if ((await exec("test", ["!", "-e", dir], { timeout: 500 })).code === 0) return;
+            if ((await exec("test", ["!", "-e", dir], { timeout: 500 })).code === 0) return this.markStopped(target, null);
             if (Date.now() >= deadline) break;
             await cx.sleep(200);
           }
@@ -2823,7 +2847,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       // A late answer can lack its account or session for now. Without the mark, what it lacks is final.
       if (st === null || (st && (!st.engine || (st.late && !(st.account?.dir && st.session_id))))) continue;
       if (st?.engine === roles.lead.engine && !st.account?.dir) return;
-      try { return await this.matchingSession(st, roles.lead.engine); } catch {}
+      try {
+        const session = await this.matchingSession(st, roles.lead.engine);
+        if (session) await this.saveLeadSession(this.owned.lead, st);
+        return session;
+      } catch {}
     }
     return false;
   }
@@ -2884,7 +2912,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       return;
     }
     const req = this.restartPending;
-    if (!req || this.launching) return;
+    if (!req || this.launching || updates.busy) return; // an update loads this mod again
     const attached = () => {
       const id = req.target;
       if (id !== this.owned.lead || !this.inTab().some((p) => p.pane === id.pane && p.terminal === id.terminal)) return false;
@@ -2930,6 +2958,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         // The settings moved on during the lookup: start over with the new ones.
         if (this.settingsError || this.loadingSettings || !prepared || prepared !== this.leadBase) { requeue(); return; }
         req.stopping = true;
+        this.markStopped(target, Date.now());
         this.notice = `${req.why}. Restarting the lead…`;
         cx.notify();
         // One interrupt only. Never retry against a process that may have replaced the idle CLI.
@@ -2963,17 +2992,20 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!leadEngine(dev.engine) || dev.mode === "auto") return;
     if (this.building) return this.afterLayout("swap", cx, cx => this.swapRoles(cx));
     if (this.settingsError) return; // the bar says it
+    if (this.swapping) return;
     if (this.restarting || this.loadingSettings) {
       this.notice = "Not swapped: the lead or its settings are busy. Try again in a moment.";
       return cx.notify();
     }
     const original = this.roles();
+    this.swapping = true;
     cx.spawn(async (cx) => {
       const { lead, dev } = original;
       const shared = lead.engine === dev.engine && !dev.multi_account?.enabled;
       try { await this.saveRoles({ lead: shared ? { ...dev, account: lead.account } : dev,
         dev: shared ? { ...lead, account: dev.account } : lead }, original); }
       catch (e) { this.notice = e.message; cx.notify(); return; }
+      finally { this.swapping = false; }
       if (!this.restartLead(cx, "Roles swapped")) this.notice = "Roles swapped. The lead is not running: it uses its new engine when it starts.";
       cx.notify();
     });
@@ -3005,6 +3037,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
         const records = queue.away?.[root] || [], m = records[records.length - 1];
         const stamp = JSON.stringify([root, m, awayActive(m)]);
+        if (this.notice === noMandates) { this.notice = null; cx.notify(); }
         this.awayPending = queue.events?.some(e => e.root === root && ["away", "back"].includes(e.kind));
         // What the user does reaches the lead even with Wake on events off.
         this.returnPending = records.some(entry => !awayActive(entry) && !entry.summary)
@@ -3015,7 +3048,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (m || queue.away) redraw();
           cx.notify();
         }
-      } catch { this.notice = "Cannot read away mandates."; cx.notify(); }
+      } catch { if (!this.notice) { this.notice = noMandates; cx.notify(); } }
       finally { this.readingAway = false; }
     });
   }
@@ -3066,6 +3099,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   ensure(force, cx, resizeOnly = false) {
     const me = this.mine();
+    if (force && me && !this.building && (this.restarting || this.launching)) this.notice = "The lead is starting. Try again in a moment.";
     if (!me || this.paged || this.building || this.restarting || this.launching) return;
     const t = () => this.inTab();
     const lead = () => this.leadOf(t()), feed = () => this.feedOf(t()), head = (slot) => this.headOf(t(), slot);
@@ -3094,6 +3128,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const steps = [];
     const P = props() || {};
     if (!resizeOnly) this.filesBirth = this.filesSeen = null; // a build's own pane changes are not a manual close
+    // A pane that lost its name, or was split off just before this mod was loaded again: nothing would ever use it.
+    const stray = () => t().find((p) => p.mod === MOD && p.pane !== me.pane && !p.name);
+    if (stray()) steps.push(() => { const p = stray(); if (p) run("pane.close", { pane: p.pane }); }, () => !stray());
     if (!want && files()) steps.push(() => { const f = files(); if (f) run("pane.close", { pane: f.pane }); }, () => !files());
     const split = (slot, anchor, direction) => {
       steps.push(() => {
