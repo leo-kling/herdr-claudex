@@ -592,7 +592,8 @@ export class WorkflowsPart {
       settingRow(t, { label: "Workflows of other projects", hint: "Show everything this n8n has.", control: toggle(t, "flows-all", "Show workflows of other projects", this.all, (value, cx) => { this.all = value; this.due.list = 0; this.poll(cx); }, false, true) }),
       settingRow(t, { label: "Commands in this project", hint: "Workflows may run commands in its folder.",
         control: toggle(t, "flows-commands", "Let workflows run commands in this project", Boolean(status.bridge?.commands), (value, cx) => this.allowCommands(value, cx), busy, true) })]) }));
-    root.child(head).on_drop((e, cx) => { if (this.ready) this.upload(e.paths, cx); });
+    // Before n8n answers there is nothing to do here, and the bar already names the page.
+    root.when(ready, el => el.child(head)).on_drop((e, cx) => { if (this.ready) this.upload(e.paths, cx); });
 
     const notes = [];
     if (this.failed) notes.push(this.failure(t, "flows-failed"));

@@ -132,6 +132,7 @@ test("without n8n the page offers both ways in, and names what is missing", asyn
   assert.ok(texts(drawn).includes("Start n8n on this computer") && texts(drawn).includes("Use an n8n I already have"));
   assert.ok(texts(drawn).some(text => /needs Docker, which is not running/.test(text)));
   assert.equal(byId(drawn, "flows-setup").calls.on_click, undefined);
+  assert.ok(!byId(drawn, "flows-header"), "no empty line under the bar");
   await p.click("flows-connections");
   await p.click("flows-license");
   assert.deepEqual(p.went, ["connections", "https://docs.n8n.io/sustainable-use-license/"]);
@@ -159,6 +160,7 @@ test("the list shows each workflow and turns it on, off or runs it", async t => 
   const p = open(t);
   await p.read("status", "list");
   const drawn = p.draw();
+  assert.ok(byId(drawn, "flows-header"));
   for (const text of ["Nightly tests, then fix", "Every day at 02:00", "Never run", "10 h ago"]) assert.ok(texts(drawn).includes(text), text);
   // The switch and Run are drawn in the row, which reports where it was clicked.
   await p.row("wTriage", 60);
