@@ -725,6 +725,7 @@ json_done = False
 json_written = []  # (path, raw bytes or None before, bytes written)
 created_skills = set()
 transaction = None
+prepared = False
 backups = None
 can_rollback = (action == "install" and not link and old and old.get("mode") == "copy"
                 and (observed.get(herdr / "mods/director") or {}).get("kind") == "dir")
@@ -905,6 +906,7 @@ for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, interrupted)
 try:
     prepare()
+    prepared = True
     if action == "uninstall" and (data / "layout.json").exists():
         layout = runpy.run_path(str(here / "mods/director/layout.py"))
         result = layout["main"](herdr, "uninstall")
@@ -966,7 +968,9 @@ except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired, KeyboardIn
         save()
     else:
         recover()
-    if transaction:
+    if transaction and not prepared:  # nothing was moved: these are copies, maybe half of one on a full disk
+        shutil.rmtree(transaction, ignore_errors=True)
+    elif transaction:
         print(f"Staging retained at {transaction}", file=sys.stderr)
     fail(f"Install stopped: {e}")
 finally:

@@ -18,8 +18,42 @@ def script(path, body):
     path.chmod(0o755)
 
 
+GIT_ENV = dict(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="Test",
+               GIT_AUTHOR_EMAIL="test@example.org", GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.org")
+
+
+@pytest.fixture(scope="session")
+def repositories(tmp_path_factory):
+    """The seed and its clone, made once: each test gets a copy of both."""
+    base = tmp_path_factory.mktemp("repositories")
+    seed, repo = base / "seed", base / "my clone"
+
+    def git(*args, cwd=repo):
+        subprocess.run(["git", *args], cwd=cwd, env={**os.environ, **GIT_ENV}, capture_output=True, check=True)
+
+    git("init", "-q", "-b", "main", seed, cwd=base)
+    for folder in ("mods", "skill", "hooks", "migration"):
+        shutil.copytree(ROOT / folder, seed / folder, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(ROOT / "install.sh", seed)
+    shutil.copy2(ROOT / "VERSION", seed)
+    git("add", ".", cwd=seed)
+    git("commit", "-qm", "base", cwd=seed)
+    git("clone", "--no-local", "-q", seed, repo, cwd=base)
+    git("checkout", "-qb", "next")
+    (repo / "mods/director/main.js").write_text("// updated")
+    (repo / "mods/director/lead/LEAD.md").write_text("new lead")
+    (repo / "skill/director/SKILL.md").write_text("new skill")
+    script(repo / "mods/director/bin/director-new", "echo updated")
+    git("add", ".")
+    git("commit", "-qm", "update")
+    git("checkout", "-q", "main")
+    for folder in (seed, repo):
+        git("repack", "-adq", cwd=folder)  # few files to copy, and nothing for Git to maintain meanwhile
+    return base
+
+
 @pytest.fixture
-def clone(tmp_path):
+def clone(tmp_path, repositories):
     home = tmp_path / "home"
     home.mkdir()
     app, tools, skills = (home / name for name in ("herdr app", "my bin", "skills"))
@@ -35,9 +69,7 @@ def clone(tmp_path):
     """)
     script(home / "hc", "exit 0")
     script(home / "touch", f'echo "$@" >> "$HOME/touches"\nexec "{shutil.which("touch")}" "$@"')
-    env = dict(HOME=str(home), PATH=f"{home}:{os.environ['PATH']}", GIT_CONFIG_NOSYSTEM="1",
-               GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.org",
-               GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.org")
+    env = dict(HOME=str(home), PATH=f"{home}:{os.environ['PATH']}", **GIT_ENV)
     repo = tmp_path / "my clone"
 
     def run(*args, cwd=repo, check=True, **extra):
@@ -52,23 +84,10 @@ def clone(tmp_path):
         return run("git", *args, **kwargs)
 
     seed = tmp_path / "seed"
-    git("init", "-q", "-b", "main", seed, cwd=tmp_path)
-    for folder in ("mods", "skill", "hooks", "migration"):
-        shutil.copytree(ROOT / folder, seed / folder, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy2(ROOT / "install.sh", seed)
-    shutil.copy2(ROOT / "VERSION", seed)
-    git("add", ".", cwd=seed)
-    git("commit", "-qm", "base", cwd=seed)
-    # Do not hardlink loose objects while Git's background maintenance packs the seed.
-    git("clone", "--no-local", "-q", seed, repo, cwd=tmp_path)
-    git("checkout", "-qb", "next")
-    (repo / "mods/director/main.js").write_text("// updated")
-    (repo / "mods/director/lead/LEAD.md").write_text("new lead")
-    (repo / "skill/director/SKILL.md").write_text("new skill")
-    script(repo / "mods/director/bin/director-new", "echo updated")
-    git("add", ".")
-    git("commit", "-qm", "update")
-    git("checkout", "-q", "main")
+    for folder in (seed, repo):
+        shutil.copytree(repositories / folder.name, folder, symlinks=True)
+    git("remote", "set-url", "origin", seed)
+    git("update-index", "-q", "--refresh")
     return SimpleNamespace(app=app, tools=tools, skills=skills, data=data, home=home, seed=seed,
                            repo=repo, install=install, git=git, run=run)
 
@@ -1300,6 +1319,19 @@ def test_signal_during_an_update_restores_the_previous_install(clone, name):
     assert not list(c.home.rglob(".stage-*"))
     assert "skipped" not in c.install().stderr
     assert (c.app / "mods/director/main.js").read_text() == "// updated" and not leftovers(c)
+
+
+def test_a_full_disk_leaves_no_half_copy(clone):
+    c = clone
+    c.install()
+    original, old = payload(c), manifest(c)
+    change_every_tool(c)
+    kept = set(c.data.glob(".publish-*"))
+    point = "            verify(new, want)\n"
+    patch_installer(c, point, "            (new / 'main.js').write_text('half')\n            raise OSError(28, 'No space left on device')\n")
+    result = c.install(check=False)
+    assert result.returncode and "No space left" in result.stderr and "Staging retained" not in result.stderr
+    assert payload(c) == original and manifest(c) == old and set(c.data.glob(".publish-*")) == kept
 
 
 @pytest.mark.parametrize("action", ["--uninstall", "--rollback"])
