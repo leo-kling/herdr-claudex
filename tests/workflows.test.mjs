@@ -271,6 +271,27 @@ test("what is typed while something is saved is kept", async t => {
   assert.deepEqual(p.part.open.history.ops, [{ op: "set", node: "n2", path: "run", value: "npm run all" }]);
 });
 
+test("what is typed while something is saved is kept when another step is opened meanwhile", async t => {
+  const p = open(t);
+  await p.view("wNightly");
+  p.part.select({ node: "n2" }, p.cx);
+  p.part.write(p.cx, "active", async () => {
+    p.part.step.input["field run"].type("npm run ci");
+    p.part.select({ node: "n1" }, p.cx);
+  });
+  await p.settle();
+  assert.deepEqual(p.part.open.history.ops, [{ op: "set", node: "n2", path: "run", value: "npm run ci" }]);
+  p.part.write(p.cx, "active", async () => {
+    p.part.select({ node: "n2" }, p.cx);
+    p.part.step.input["field run"].type("npm run all");
+    p.part.select({ node: "n1" }, p.cx);
+    p.part.select({ node: "n2" }, p.cx);
+  });
+  await p.settle();
+  assert.equal(p.part.step.input["field run"].value(), "npm run all");
+  assert.equal(p.part.open.history.ops[0].value, "npm run all");
+});
+
 test("a run that waits for someone is read less often than one that works", async t => {
   const p = open(t);
   await p.view("wNightly");

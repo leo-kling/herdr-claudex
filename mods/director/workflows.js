@@ -98,7 +98,7 @@ let nextKey = 0;
 export class WorkflowsPart {
   constructor(root, owner) {
     Object.assign(this, { root, owner, status: null, list: null, error: null, failed: null, notice: null, open: null, examples: null, all: false,
-      saving: false, due: {}, key: "flow-" + ++nextKey, jobs: [] });
+      saving: false, late: new Map(), due: {}, key: "flow-" + ++nextKey, jobs: [] });
   }
   took(ms) { return took(ms); }
 
@@ -262,9 +262,10 @@ export class WorkflowsPart {
         if (e.code === 5) this.due.status = 0;
       }
       this.saving = false;
-      const { step } = this, late = step?.late || {};
-      if (step) step.late = null;
-      for (const [key, change] of Object.entries(late)) change(step.input[key].value(), cx);
+      for (const [key, [open, type]] of this.late) {
+        this.late.delete(key);
+        if (open === this.open && open.history) type(cx);
+      }
       this.due.list = 0;
       this.redraw(cx);
     });
@@ -387,8 +388,8 @@ export class WorkflowsPart {
       step.input[key] = createInput(this, inputId(key), { ...options, onChange: (value, cx) => {
         if (this.step !== step) return;
         // The graph does not move while something is saved: write() brings what was typed meanwhile.
-        if (this.saving) (step.late ||= {})[key] = change;
-        else change(value, cx);
+        if (!this.saving) return change(value, cx);
+        this.late.set(id + " " + key, [this.open, cx => { change(value, cx); if (this.step !== step) this.settle(); }]);
       }, onBlur: () => this.open?.history?.seal() });
     };
     listen("name", { placeholder: "Name", value: node.name }, (text, cx) => {
@@ -419,7 +420,7 @@ export class WorkflowsPart {
     const { step } = this, node = step && nodeById(graph, step.id);
     if (!node) return this.dropStep();
     step.wrong = {};
-    const put = (key, value) => { const state = step.input[key]; if (state && !step.late?.[key] && state.value() !== value) state.set_value(value); };
+    const put = (key, value) => { const state = step.input[key]; if (state && !this.late.has(step.id + " " + key) && state.value() !== value) state.set_value(value); };
     put("name", node.name);
     for (const f of node.fields || []) put("field " + f.path, shown(f.value));
   }

@@ -638,13 +638,18 @@ def test_an_n8n_that_never_gets_ready_is_said(bare):
     bare.n8n.stuck = True
     (bare.home / "container.json").write_text(json.dumps({**box, "started": now}))
     assert bare.run("status")["state"] == "starting"
+
+    def restarts():
+        return ["restart", "director-n8n-test-1"] in [json.loads(x) for x in (bare.home / "docker.log").read_text().splitlines()]
+
+    threading.Timer(0.5, setattr, (bare.n8n, "stuck", False)).start()
+    assert bare.run("start")["state"] == "ready" and not restarts()  # it is on its way: leave it
+    bare.n8n.stuck = True
     (bare.home / "container.json").write_text(json.dumps(box))
     status = bare.run("status")
     assert status["state"] == "failed" and "does not answer" in status["problem"]
-    timer = threading.Timer(0.5, setattr, (bare.n8n, "stuck", False))
-    timer.start()
-    assert bare.run("start")["state"] == "ready"
-    assert ["restart", "director-n8n-test-1"] in [json.loads(x) for x in (bare.home / "docker.log").read_text().splitlines()]
+    threading.Timer(0.5, setattr, (bare.n8n, "stuck", False)).start()
+    assert bare.run("start")["state"] == "ready" and restarts()
 
 
 def test_setup_in_the_background_reports_its_failure(bare):

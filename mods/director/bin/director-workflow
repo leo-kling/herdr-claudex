@@ -195,7 +195,8 @@ class Flows:
         state = n8n.container_state(local["container"])
         if state is None:
             raise graph.Refused("The n8n container is gone. Run setup --local again: your workflows are kept.")
-        stuck = verb == "start" and state == "running" and not n8n.healthy(f"http://127.0.0.1:{local['port']}")
+        stuck = (verb == "start" and state == "running" and n8n.up_for(local["container"]) > n8n.STARTS
+                 and not n8n.healthy(f"http://127.0.0.1:{local['port']}"))
         n8n.Local.check(n8n.docker("restart" if stuck else verb, local["container"], timeout=90))
         if verb == "start":
             n8n.Local(self.data, local["container"], lambda _: None).wait(local["port"])
