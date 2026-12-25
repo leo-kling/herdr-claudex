@@ -80,8 +80,8 @@ $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
     spread_load     state dev.spread_load (per project only), only false disables it.
     engine  state dev.engine > config roles.dev > codex. The default is always allowed. dev.engines lists
-            other permitted keys. Without it, "Lead can also be dev" (dev.lead_as_dev,
-            on by default) also permits the lead engine (state lead.engine > config roles.lead
+            other permitted keys (Settings > Agents). Without it, dev.lead_as_dev
+            (on by default) also permits the lead engine (state lead.engine > config roles.lead
             > claude). Each engine has its own settings in dev.agents[<key>].
     model   --model  > agent.model  > the engine's default
     effort  --effort > agent.effort > the engine's default
@@ -683,15 +683,10 @@ class DevSettings:
             self.allowed.add(self.lead_engine)
 
     def check_engine(self, picked: str) -> None:
-        if picked in self.allowed:
-            return
-        if "engines" in self.dev or self.multi:
+        if picked not in self.allowed:
             keys = ", ".join(sorted(self.allowed))
             raise EngineMismatch(f"director-dev: --engine {picked} is not allowed. "
                                  f"Allowed engines: {keys}. See Settings > Agents or director-dev engines.")
-        extra = f" or {self.lead_engine} (Lead can also be dev)" if len(self.allowed) > 1 else ""
-        raise EngineMismatch(f"director-dev: --engine {picked} is not allowed: devs run on {self.default}{extra}. "
-                             "See Settings (Tech lead: Lead can also be dev; Dev team).")
 
     def unusable(self, key: str, cwd: str) -> str:
         """Why a teammate on this engine cannot start now, in one sentence, or ''."""

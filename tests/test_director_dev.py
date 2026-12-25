@@ -2018,7 +2018,7 @@ def test_lead_engine_from_config(settings):
     ("start", "claude", False, "claude", ""),
     ("run", "claude", False, "claude", ""),
     ("run", "codex", True, "claude", ""),
-    ("start", "claude", True, "other", " or claude (Lead can also be dev)"),
+    ("start", "claude", True, "other", "claude, "),
 ])
 def test_engine_override_refused(started, settings, caplog, cmd, lead_engine, permission, requested, extra):
     hc = started([])
@@ -2029,8 +2029,8 @@ def test_engine_override_refused(started, settings, caplog, cmd, lead_engine, pe
         assert cd.resolve_spec(settings.root, engine=engine).account == (lead["account"] if lead_engine == "codex" else "")
     flags = ["--dry-run"] if cmd == "start" else ["--file", _brief(settings.tmp)]
     assert cd.main([cmd, "fix", "--cwd", settings.root, "--engine", requested, *flags]) == 2
-    assert caplog.messages == [f"director-dev: --engine {requested} is not allowed: devs run on codex{extra}. "
-                               "See Settings (Tech lead: Lead can also be dev; Dev team)."]
+    assert caplog.messages == [f"director-dev: --engine {requested} is not allowed. Allowed engines: {extra}codex. "
+                               "See Settings > Agents or director-dev engines."]
     assert not hc.calls
 
 

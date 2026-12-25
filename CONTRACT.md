@@ -182,7 +182,7 @@ once and alone: it merges that field into the current project, keeps unknown key
   its account to `""` except during Swap. Choosing an earlier lead engine again while Settings is open restores its model, effort
   and account. Changing the dev engine selects that engine's settings.
   A path that is not a folder is ignored (default used, `director-dev` warns).
-- `dev.lead_as_dev` (**Lead can also be dev** in messages) has no control in Settings, where the allowed agents replace it.
+- `dev.lead_as_dev` has no control in Settings, where the allowed agents replace it.
   This boolean defaults to `true` when absent. Without `dev.engines`,
   it lets the lead start a dev on its own engine. This permission never changes account selection.
 - `dev.multi_account` is off by default. It requires both `enabled: true` and a nonempty `ack_at` timestamp.
@@ -1287,9 +1287,7 @@ keeps the pick (`account`), the mod and `director-dev` apply it.
   default or `dev.account` on the default dev engine. Warn and ignore other saved accounts.
   Without `dev.engines` and with multiple accounts off, `--engine` can select a different engine only when
   `dev.lead_as_dev` is on and the engine matches the lead (`lead.engine` > `config.roles.lead` > `claude`).
-  In this case a disallowed engine exits 2 with
-  `director-dev: --engine <X> is not allowed: devs run on <dev engine>[ or <lead engine> (Lead can also be dev)]. See Settings (Tech lead: Lead can also be dev; Dev team).`
-  Include the bracketed part only when the lead engine is distinct and allowed. A refused `--account`
+  A disallowed engine exits 2, names the allowed ones and points to **Settings > Agents**. A refused `--account`
   identifies the lead or dev account and points to **Settings > Dev team**.
   With multiple account devs on, a saved agent account or `--account DIR|default` can select any
   account of a permitted full engine regardless of `lead_as_dev`.
