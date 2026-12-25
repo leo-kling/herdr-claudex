@@ -33,7 +33,7 @@ export function pageState(view, { id, tip }) {
   const found = id === "board" ? (tickets ? openCount(tickets) : known?.count) : tickets ? decisionCount(tickets) : known?.decisions;
   if (found === "!") return { count: "!", failed: true, tip: "Cannot read tickets" };
   const count = Number.isFinite(found) ? found : null;
-  if (id === "board") return { count, tip: count == null ? tip : `${count} open ticket${count === 1 ? "" : "s"}` };
+  if (id === "board") return { count: count || null, tip: count == null ? tip : `${count} open ticket${count === 1 ? "" : "s"}` };
   return count > 0 ? { count, waiting: true, tip: count === 1 ? "1 decision needs you" : `${count} decisions need you` } : { tip: count === 0 ? tip : null };
 }
 

@@ -179,7 +179,8 @@ test("the Board count shares the Devs and Files polls and counts only open ticke
   assert.equal(h.commands.length, 1);
   h.tickets = [];
   await h.tick(2000);
-  assert.equal(count(), 0);
+  assert.equal(count(), null, "zero is not written");
+  assert.equal(h.pageState("board").tip, "0 open tickets");
   h.error = true;
   await h.tick(2000);
   assert.equal(count(), "!");
@@ -189,7 +190,7 @@ test("the Board count shares the Devs and Files polls and counts only open ticke
   assert.equal(count(), 1);
   h.commands.length = 0;
   files.tickets.open = [];
-  assert.equal(count(), 0);
+  assert.equal(count(), null);
   await h.tick(2000);
   assert.deepEqual(h.commands, []);
 });

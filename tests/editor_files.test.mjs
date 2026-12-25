@@ -884,7 +884,7 @@ test("Files + preserves a concurrent writer, offers Open for a file and rejects 
 
 test("the side panel's tabs give the open tickets, or the reason they cannot be read", () => {
   const { part, labels, tooltips, clicks } = files(), saved = [];
-  for (const [tickets, name] of [[{}, "Tickets"], [{ open: [] }, "Tickets 0"], [{ open: Array(19) }, "Tickets 19"],
+  for (const [tickets, name] of [[{}, "Tickets"], [{ open: [] }, "Tickets"], [{ open: Array(19) }, "Tickets 19"],
     [{ error: "Board unavailable", open: [] }, "Tickets"]]) {
     labels.length = 0;
     part.tickets = tickets;

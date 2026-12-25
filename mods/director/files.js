@@ -762,7 +762,7 @@ export class FilesPart {
     const count = this.tickets?.error ? null : this.tickets?.open?.length;
     return line(8).id("director-files-header").w_full().h(size.paneHeader).flex_none().overflow_hidden().px(8).border_b_1().border_color(t.divider)
       .child(segmented(t, this, "director-files-tab", { label: "Side panel", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
-        options: [{ value: "files", label: "Files" }, { value: "tickets", label: count == null ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] }))
+        options: [{ value: "files", label: "Files" }, { value: "tickets", label: !count ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] }))
       .child(div().flex_1())
       .when(!props()?.overlay && !editing && !this.newFile, el => el.child(iconButton(t, this, "director-files-collapse", uiIcon(t, "close"),
         "Hide the side panel. The top bar shows it again", () => this.collapse(), { quiet: true })));
@@ -836,7 +836,8 @@ export class FilesPart {
 
   // ── Notes ──
   renderNotes(body, t, w) {
-    if (!w) return body.child(text(t, this.error || (this.local ? "Notes need a Git project with a dev." : "Loading…"), "control", this.error ? t.danger : t.muted).px(12).py(8).whitespace_normal());
+    if (!w && !this.error && this.local) return body.child(emptyState(t, { icon: "note", title: "No notes here", text: "Notes need a Git project with a dev." }));
+    if (!w) return body.child(text(t, this.error || "Loading…", "control", this.error ? t.danger : t.muted).px(12).py(8).whitespace_normal());
     const tags = this.worktreeTags(), agent = this.inspectorAgent(w, tags.get(w.path));
     body.child(this.worktreeLine(t, w, tags));
     if (agent) body.child(this.devLine(t, w, agent));

@@ -553,7 +553,7 @@ export class ChatPart {
   }
   // On top of the list, or of the page while there is no list.
   head(t) {
-    return viewHeader(t, this, { title: "Chat", right: [this.chats?.length > 0 && iconButton(t, this, "chat-new", uiIcon(t, "plus"), "New conversation", (_, cx) => this.setMode("new", cx))] });
+    return viewHeader(t, this, { title: "Chat", right: [this.chats && iconButton(t, this, "chat-new", uiIcon(t, "plus"), "New conversation", (_, cx) => this.setMode("new", cx))] });
   }
   framed(t, body) { return v_flex().size_full().min_h(0).min_w(0).child(this.head(t)).child(div().flex_1().min_h(0).min_w(0).child(body)); }
 
