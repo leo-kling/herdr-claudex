@@ -93,14 +93,6 @@ export function autonomyFields(t, view, { lead, change }) {
       .when(open, el => el.child(list)));
 }
 
-export function gear(view, t, slot) {
-  const id = `director-gear-${slot}`;
-  return pressable(t, view, h_flex().id(id).flex_none().size(buttonSize.small).items_center().justify_center().rounded(5)
-    .text_color(t.dim), id, () => view.openSettings(), "Settings", 5)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Settings")
-    .child("⚙");
-}
-
 export function devAccountBlocked(view, engine, account, { lead, dev }) {
   if (dev.multi_account?.enabled) return false;
   if (engine === lead.engine) return true;
