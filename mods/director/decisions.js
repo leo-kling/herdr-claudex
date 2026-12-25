@@ -5,6 +5,7 @@ import { h_flex, v_flex, Input, InputState, Radio, ScrollHandle } from "gpui-bas
 import { buttonSize, radius, type } from "./director.js";
 import { badge, button, card, chip, data, directorIcon, emptyState, focusRing, iconButton, initControls, navTab, releaseControls, sectionLabel, smallButton } from "./components.js";
 import { STATUS_LABEL, age, decisionText, discardHint, leadDecision, ticketCommand, ticketQueue } from "./ticket-model.js";
+import { write } from "./ticket-page.js";
 
 function decisionDate(iso) {
   const [year, month, day] = iso.split("-").map(Number);
@@ -116,7 +117,7 @@ function changeDecision(view, d, action, args, cx) {
   const options = ["--root", view.root, "--json"];
   if (d) options.push(d.id, "--revision", String(d.revision), "--queue", ticketQueue());
   if (draft?.text?.value().trim()) options.push(`--text=${draft.text.value()}`);
-  view.write(d?.id || "decision", cx, async () => {
+  write(view, d?.id || "decision", cx, async () => {
     await ticketCommand(["decide", action, ...options, ...args]);
     view.closeDecision();
     if (draft?.mode === "answer") {
@@ -365,7 +366,7 @@ function leadChoice(view, t, d, cancel) {
 // One command per choice, each with the revision on screen: one that changed meanwhile is refused and stays listed.
 function acknowledgeAll(view, choices, cx) {
   if (view.saving || view.error || view.decisionDraft) return;
-  view.write("decision", cx, async () => {
+  write(view, "decision", cx, async () => {
     const refused = [];
     for (const d of choices) {
       try {
