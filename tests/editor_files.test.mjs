@@ -723,6 +723,34 @@ test("Tab inserts a tab character in Makefiles, Go and files already indented wi
   }
 });
 
+test("Ctrl+S with a file waiting saves, then opens it", async t => {
+  const { file, dir, cx, read, until, start, draw } = following(t), other = dir + "/other.txt";
+  writeFileSync(other, "other");
+  const editor = await start();
+  editor.code.type("mine");
+  editor.request(other, null, cx);
+  assert.ok(draw().some(label => label.startsWith("Unsaved changes: other.txt")));
+  editor.command("save", null, cx);
+  await until(() => editor.file === other && editor.code?.value() === "other", "the waiting file opens");
+  assert.equal(read(file), "mine");
+  assert.ok(!draw().some(label => label.startsWith("Unsaved changes")));
+});
+
+test("a conflict ends when the disk is back to what the edits started from", async t => {
+  const { file, cx, read, until, fire, start } = following(t), editor = await start();
+  editor.code.type("mine");
+  writeFileSync(file, "theirs");
+  fire(file);
+  await until(() => editor.conflict, "conflict");
+  writeFileSync(file, "disk");
+  fire(file);
+  await until(() => !editor.conflict, "no conflict left");
+  assert.equal(editor.code.value(), "mine");
+  editor.save(cx);
+  await until(() => !editor.saving, "saved");
+  assert.equal(read(file), "mine");
+});
+
 // The notes of a dev, as notes.js gives them to the panel.
 class Notes {
   constructor(owner, target) { Object.assign(this, target, { made: true }); Notes.all.push(this); }
@@ -1092,7 +1120,10 @@ function repository(t, ...init) {
     return { code: r.status, stdout: r.stdout, stderr: r.stderr };
   });
   return { ...view, root, home, calls, run: (...args) => run(root, ...args), runIn: run,
-    measure: () => view.part.measure(root, { path: root, branch: "main" }) };
+    measure: () => {
+      view.part.worktrees = git.parseWorktrees(run(root, "worktree", "list", "--porcelain")).map((w, i) => i ? w : { ...w, path: root });
+      return view.part.measure(root, view.part.worktrees[0]);
+    } };
 }
 
 test("new binary files count as binary, new symlinks as one line and new text as its lines", async t => {
@@ -1259,6 +1290,36 @@ test("a new repository shows its files with either Git object format", async t =
     assert.equal(error, undefined, format);
     assert.deepEqual(items, [{ rel: "a", code: "A", a: 2, d: 0 }], format);
   }
+});
+
+test("a scan asks Git for the fork of a dev only when a commit moved it, and nothing twice", async t => {
+  const { part, root, home, calls, run, runIn } = repository(t, "-b", "main"), dev = home + "/fix";
+  writeFileSync(root + "/a", "1\n");
+  run("add", "."); run("commit", "-qm", "a");
+  run("worktree", "add", "-q", "-b", "director/fix", dev);
+  writeFileSync(dev + "/b", "2\n");
+  runIn(dev, "add", "."); runIn(dev, "commit", "-qm", "b");
+  const jobs = [], cx = { notify() {}, spawn(fn) { jobs.push(fn(cx)); } }, main = realpathSync(root);
+  Object.assign(part.view, { folder: () => root, onScreen: () => true });
+  Object.assign(part, { watch() {}, sel: realpathSync(dev), tab: "files", tickets: { root: main, poll() {} } });
+  const scan = async () => {
+    calls.length = 0;
+    part.refresh(cx);
+    while (jobs.length) await jobs.shift();
+    assert.equal(part.error, null);
+    return calls.map(call => ["merge-base", "rev-parse", "worktree", "diff", "status"].find(word => call.includes(word))).join(" ");
+  };
+  const shown = () => [part.stats.label, ...part.stats.items.map(item => item.rel)].join("|"), since = "Since main: its commits and uncommitted work";
+  assert.equal(await scan(), "worktree merge-base diff diff status");
+  assert.equal(shown(), since + "|b");
+  assert.equal(await scan(), "worktree diff diff status", "nothing moved");
+  // main takes the work of the dev: the fork moves, and nothing is left to show.
+  run("merge", "-q", "--ff-only", "director/fix");
+  assert.equal(await scan(), "worktree merge-base diff diff status");
+  assert.equal(shown(), since);
+  runIn(dev, "checkout", "-q", "--orphan", "director/new");
+  assert.match(await scan(), /^worktree diff/);
+  assert.match(shown(), /^No commits yet: every file is new\|a\|b$/);
 });
 
 test("Changed draws only visible rows, ignores deleted and stale clicks", () => {

@@ -391,21 +391,21 @@ export class FilesPart {
 
   async measure(root, main) {
     const git = (args) => exec("git", [...READ, ...args], { cwd: root, timeout: 20000 });
-    const isMain = root === main?.path;
-    const head = await git(["rev-parse", "--verify", "-q", "HEAD"]);
-    const sha = head.code === 0 ? head.stdout.trim() : null;
-    let against = sha || EMPTY_TREE, label;
-    if (!sha) {
+    const isMain = root === main?.path, head = this.worktrees.find(w => w.path === root)?.head || "";
+    let against = head, label;
+    if (/^0*$/.test(head)) { // all zeros before the first commit, as long as the names of this repository
       label = "No commits yet: every file is new";
-      const format = await git(["rev-parse", "--show-object-format"]);
-      if (format.stdout?.trim() === "sha256") against = EMPTY_TREE_SHA256;
+      against = head.length === 64 ? EMPTY_TREE_SHA256 : EMPTY_TREE;
     }
     else if (isMain || this.baseMode === "head") label = "Uncommitted changes (vs HEAD)";
     else {
-      const ref = main?.branch || main?.head;
-      const mb = ref ? await git(["merge-base", "HEAD", ref]) : null;
-      const name = main?.branch || (ref ? ref.slice(0, 7) : "main");
-      if (mb?.code === 0 && mb.stdout.trim()) { against = mb.stdout.trim(); label = `Since ${name}: its commits and uncommitted work`; }
+      const name = main?.branch || main?.head?.slice(0, 7) || "main", key = `${head} ${main?.head}`;
+      // Two commits always have the same fork: ask again only when one of them moved.
+      if (this.fork?.key !== key) {
+        const mb = await git(["merge-base", head, main?.head]);
+        this.fork = mb.code === 0 && mb.stdout.trim() ? { key, at: mb.stdout.trim() } : null;
+      }
+      if (this.fork) { against = this.fork.at; label = `Since ${name}: its commits and uncommitted work`; }
       else label = `No common history with ${name}: uncommitted changes only`;
     }
     const [ns, st, us] = await Promise.all([
@@ -422,7 +422,7 @@ export class FilesPart {
     }
     const lines = parseNumstatZ(ns.stdout);
     const codes = st.code === 0 ? parseNameStatusZ(st.stdout) : Object.create(null);
-    const status = us.code === 0 ? parseStatusZ(us.stdout) : { untracked: [], conflicts: [], changed: [] };
+    const status = us.code === 0 ? parseStatusZ(us.stdout) : { untracked: [], conflicts: [] };
     const items = new Map();
     // numstat compares contents: a name-status entry it leaves out only had its stat info change, and is dropped.
     for (const [rel, v] of Object.entries(lines)) items.set(rel, { rel, code: codes[rel] || (v.from ? "R" : "M"), ...v });

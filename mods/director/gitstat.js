@@ -85,23 +85,20 @@ export function parseSubmodulesZ(out) {
   return res;
 }
 
-// `git status --porcelain=v1 -z --untracked-files=all` → { untracked: [rel], conflicts: [rel], changed: [rel] }.
-// changed = every path git status reports (staged or not, untracked included). With -z a rename or copy ("R ",
-// " R", "C ") carries its original path in the next field, which is skipped.
+// `git status --porcelain=v1 -z --untracked-files=all` → { untracked: [rel], conflicts: [rel] }.
+// With -z a rename or copy ("R ", " R", "C ") carries its original path in the next field, which is skipped.
 export function parseStatusZ(out) {
-  const untracked = [], conflicts = [], changed = [];
+  const untracked = [], conflicts = [];
   const f = String(out ?? "").split("\0");
   for (let i = 0; i < f.length; i++) {
     const entry = f[i];
     if (entry.length < 4) continue;
     const xy = entry.slice(0, 2), rel = entry.slice(3);
     if (/[RC]/.test(xy)) i++;
-    if (xy === "!!") continue;
-    changed.push(rel);
     if (xy === "??") untracked.push(rel);
     else if (CONFLICTS.has(xy)) conflicts.push(rel);
   }
-  return { untracked, conflicts, changed };
+  return { untracked, conflicts };
 }
 
 // `grep -c -H '' -- files…` (lines per file, a last line without a newline included, as git counts them)

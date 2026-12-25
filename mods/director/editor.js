@@ -512,7 +512,11 @@ except FileNotFoundError:
         }
         if (this.missing || this.linked !== linked || this.readonly !== readonly) { this.missing = false; cx.notify(); }
         if (size > MAX_BYTES) { this.msg = "The file on disk is now over 1 MB: not reloaded"; cx.notify(); continue; }
-        if (disk == null || disk.includes("\0") || disk === this.base) continue;
+        if (disk == null || disk.includes("\0")) continue;
+        if (disk === this.base) { // back to what the edits started from
+          if (this.conflict) { this.conflict = false; cx.notify(); }
+          continue;
+        }
         if (!this.dirty) {
           const r = this.code.selected_range();
           this.base = disk; this.crlf = onlyCRLF(disk); this.code.set_value(disk); this.setText(disk);
@@ -526,14 +530,14 @@ except FileNotFoundError:
   }
 
   // Runs in its own task: a click's cx goes stale at the first await, so the buttons would never redraw.
-  // then = { file, root } to open once the save succeeded (pending banner).
-  save(cx, force, then) {
+  // The file that waits (pending banner) opens once the save succeeded, however it was asked.
+  save(cx, force) {
     if (!this.code || this.saving || this.recovery || this.discarding) return;
     if (this.conflict && !force) { cx.notify(); return; }
     const text = this.content(this.code.value()), file = this.file, gen = this.gen, draft = this.draft;
     if (!force && !this.missing && text === this.base) { // nothing to write
       this.saveError = null;
-      if (then) this.discard(cx, then); else cx.notify();
+      if (this.pending) this.discard(cx, this.pending); else cx.notify();
       return;
     }
     let expected = this.missing ? null : this.base; // null creates the file, and never replaces one that came back
@@ -559,6 +563,7 @@ except FileNotFoundError:
             this.draftError = null;
           } catch (e) { this.draftError = `Draft failed: ${String(e).slice(0, 120)}`; }
         }
+        const then = this.pending;
         if (then && this.gen === gen && !this.dirty && !this.conflict && !(draft && this.draftError)) this.open(then.file, cx, then.root);
       } catch (e) {
         const disk = await readTextFile(file).catch(() => undefined);
@@ -832,7 +837,7 @@ except FileNotFoundError:
         this.btn(t, "director-editor-reload", "Reload (discard my changes)", (cx) => this.discard(cx, { file: this.file })),
         this.btn(t, "director-editor-force", "Overwrite with my version", (cx) => this.save(cx, true), true, true))))
       .when(Boolean(this.pending), (el) => el.child(banner(`Unsaved changes: ${this.pending?.file?.split("/").pop()} is waiting.`,
-        this.btn(t, "director-editor-pend-save", "Save, then open", (cx) => this.save(cx, false, this.pending), true),
+        this.btn(t, "director-editor-pend-save", "Save, then open", (cx) => this.save(cx), true),
         this.btn(t, "director-editor-pend-drop", "Discard my changes", (cx) => this.discard(cx, this.pending)),
         this.btn(t, "director-editor-pend-keep", "Stay here", (cx) => { this.pending = null; cx.notify(); }))))
       .when(Boolean(this.code && this.findOpen && this.findInput), (el) => el.child(this.findBar(t)))
