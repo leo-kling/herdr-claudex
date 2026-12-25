@@ -280,6 +280,8 @@ def test_the_text_says_how_the_answer_arrives(world):
     world.ok("t1", "read", "C-1")
     code, _, err = world.run("t1", "wait", "C-1", "--timeout", 0)
     assert code == 75 and "director-dev reply auth" in err
+    assert "director-dev reply auth" in world.text("t1", "read", "C-1") and "director-dev reply auth" in world.text("t1", "show", "C-1")
+    assert "looked at" not in world.text("t3", "read", "C-1")
 
     (world.data / "state.json").write_text(json.dumps({"projects": {str(world.root): {"lead": {"watch": False}}}}))
     assert "wakes you" not in world.text("t1", "send", "C-1", "@mia more")

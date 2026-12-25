@@ -685,6 +685,12 @@ class App:
             text += f"\nTo reach them now: director-dev reply {dev[4:]} \"Run director-chat read {id_} and answer there.\""
         return text
 
+    def silent(self, chat: dict, states: dict) -> list[str]:
+        """Why a mention got no answer yet."""
+        labels = labels_of(view(chat, self.names))
+        return [self.unseen(chat["id"], dev, labels[dev]) for dev, person in chat["people"].items()
+                if dev != self.me["id"] and states.get(dev) == "done" and any(a["why"] != "reply" for a in person["asked"])]
+
     def next_step(self, id_: str) -> str:
         """How the answer arrives, or an agent sleeps and polls."""
         wait = f"director-chat wait {id_}"
@@ -753,6 +759,9 @@ class App:
             print_messages(messages, shape)
         else:
             print("No new message.")
+        if me == LEAD and chat["state"] == "open":
+            for line in self.silent(chat, {p["id"]: p["state"] for p in self.live()}):
+                print(line)
         return 0
 
     def show(self) -> int:
@@ -797,10 +806,8 @@ class App:
         others = [f"{p['label']} ({states.get(p['id'], 'stopped')})" for p in view(chat, self.names)["people"]
                   if p["id"].startswith("dev:") and p["id"] != me and not p["left"]]
         print(f"No new message in {chat['id']}." + (f" {', '.join(others)}." if others else ""), file=sys.stderr)
-        labels = labels_of(view(chat, self.names))
-        for dev, person in chat["people"].items():
-            if dev != me and states.get(dev) == "done" and any(a["why"] != "reply" for a in person["asked"]):
-                print(self.unseen(chat["id"], dev, labels[dev]), file=sys.stderr)
+        for line in self.silent(chat, states):
+            print(line, file=sys.stderr)
         return 75
 
     def inbox(self) -> int:
