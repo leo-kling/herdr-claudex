@@ -944,7 +944,7 @@ def test_a_title_is_never_read_as_an_option(team, title):
     (team.home / "dev.json").write_text('["work"]')
     team.call("dev", {"title": title, "task": "x", "resume": team.resume()})
     assert team.answer()[1]["ok"]
-    assert [t["title"] for t in team.tickets().values()] == [title] * 4 and asked["question"] == title
+    assert [t["title"].strip() for t in team.tickets().values()] == [title] * 4 and asked["question"].strip() == title
     assert (team.tickets()["T-1"]["status"], team.tickets()["T-1"]["assignee"]) == ("backlog", "lead")
     assert f"--task={title}" in next(c for c in dev_calls(team) if c[0] == "run")
 

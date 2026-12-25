@@ -551,6 +551,7 @@ class Bridge:
 
     def ticket(self, root: str, *args: str, words: tuple = ()) -> dict:
         """words: what others wrote. It goes last, where a dash at its start is only text."""
+        words = [" --" if word == "--" else word for word in words]  # Python 3.9 drops a bare one
         done = n8n.tool("director-ticket", "--root", root, *args, "--json", *(["--", *words] if words else []))
         if done.returncode:
             raise {3: graph.Unknown, 4: graph.Refused}.get(done.returncode, graph.Failure)(n8n.reason(done))
