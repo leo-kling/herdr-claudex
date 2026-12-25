@@ -194,6 +194,9 @@ export function segmented(t, view, id, { label, value, options, onChange, disabl
 // Any modifier that makes a plain key mean something else.
 export const otherMods = e => Boolean(e.modifiers?.control || e.modifiers?.alt || e.modifiers?.platform || e.modifiers?.shift);
 
+// The switch alone, for a row whose list reports the click.
+export const switchMark = (t, on) => h_flex().flex_none().w(32).h(18).p(2).rounded_full().bg(on ? t.text : t.control)
+  .when(on, el => el.justify_end()).child(div().size(14).rounded_full().bg(t.panel));
 // A native switch. bare hides the words, for a settingRow that already shows them.
 export function toggle(t, id, words, checked, change, disabled = false, bare = false) {
   return Switch.new(id).accessibility_label(words).checked(checked).disabled(disabled)
@@ -203,8 +206,7 @@ export function toggle(t, id, words, checked, change, disabled = false, bare = f
       cx.notify();
     })
     .child(line().when(disabled, el => el.opacity(0.6)).when(!disabled, el => el.cursor_pointer())
-      .child(h_flex().flex_none().w(32).h(18).p(2).rounded_full().bg(checked ? t.text : t.control)
-        .when(checked, el => el.justify_end()).child(div().size(14).rounded_full().bg(t.panel)))
+      .child(switchMark(t, checked))
       .when(!bare, el => el.child(div().min_w(0).whitespace_normal().text_size(type.control).line_height(lineHeight.control).child(words))));
 }
 

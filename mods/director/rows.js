@@ -165,7 +165,7 @@ class ListState {
       this.folding = group;
     });
     if (cursor == null) return false;
-    if (e.key === "enter" && plain && on.open) return run(() => { if (!e.is_held) on.open(cursor, cx); });
+    if (e.key === "enter" && plain && on.open) return run(() => { if (!e.is_held) on.open(cursor, cx, null); });
     if (e.key === "space" && plain && on.peek) return run(() => { if (!e.is_held) on.peek(cursor, cx); });
     if (letter === "x" && this.checks) return run(() => this.toggle(cursor, cx));
     return false;
@@ -179,7 +179,8 @@ export function createList(view, id) {
 
 /* items: rows { id, ... } and group headers { group, label, icon, count, open }, in order, with the rows of open groups only.
  * row(item, { active, checked, hovered }) returns the cells of one row. It runs for the visible rows only.
- * onOpen(id, cx), onPeek(id, cx), onMenu(id, cx) for the right button, onToggle(group, cx), onAdd(group, cx).
+ * onOpen(id, cx, click): click is null from the keyboard, else { x, right }, how far it was from each edge of the row, so that a
+ * switch drawn there can act by itself. onPeek(id, cx), onMenu(id, cx) for the right button, onToggle(group, cx), onAdd(group, cx).
  * selected: the ID of the row shown beside the list. onMove(id, cx): the cursor got there, by a key or a click.
  * checks: a first cell to check rows. menus: menus without a trigger, drawn at the cursor. fit: as tall as its rows, in a page
  * that scrolls. surface: the color behind the list. */
@@ -240,7 +241,7 @@ export function rowList(t, view, id, { items, row: cells, height = size.row, lab
     if (checks && mods.shift) return list.extend(item.id, cx, false);
     if (checks && (press.x < CHECK_WIDTH || mods.platform || mods.control)) { list.focus(item.id, cx, { ring: false }); return list.toggle(item.id, cx); }
     list.focus(item.id, cx, { ring: false });
-    onOpen?.(item.id, cx);
+    onOpen?.(item.id, cx, { x: press.x, right: inner ? inner - press.x : Infinity });
   };
   const secondary = (name, _, cx) => {
     const item = name[0] === "r" && items.find(item => item.group == null && String(item.id) === name.slice(1));
