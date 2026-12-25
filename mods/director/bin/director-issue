@@ -38,6 +38,7 @@ COMMANDS = {
     "team": "list show add set rm lead assign move teams import role",
     "agents": "list add rm set accept retry check resolve report",
     "acp": "run probe",
+    "connect": "providers list show add set rm on off check found call",
     "watch": "scan observe ack release ci",
     "status": "defaults models --profile",
     "update": "check changelog apply",
@@ -411,12 +412,14 @@ def private_words(root):
     # Registry agents are public. A custom command can name a private one.
     agents = {word for agent in read(DATA / "acp/agents.json", {}).get("agents", []) if agent["source"] == "custom"
               for word in (agent["id"], agent["name"])}
+    connections = {word for row in read(DATA / "connections.json", {}).get("connections", []) for word in (row["id"], row["name"])}
     return {
         "project name": {p for p in projects if p.casefold() not in ("director", "herdr-director")},
         "ticket title": titles,
         "dev name": slugs,
         "teammate name": specific(people),
         "private agent name": specific(agents),
+        "connection name": {name for name in specific(connections) if name.casefold() not in ("n8n", "postgres", "linear", "mcp")},
         "personal, organization or repository name": identities(),
         "branch": {b for b in branches if b.casefold() not in ("main", "master", "trunk", "develop", "dev")},
     }

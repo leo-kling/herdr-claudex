@@ -192,9 +192,10 @@ def test_refusal_explains_only_the_rule(app, text, reason):
 @pytest.mark.parametrize(("text", "reason"), [
     ("Zelda stops", "teammate name"), ("Lead Odette stops", "teammate name"),
     ("Umbrella Coder stops", "private agent name"), ("The umbrella-bot stops", "private agent name"),
+    ("Umbrella warehouse stops", "connection name"), ("Linear stops", None),
     ("OpenCode as tester stops", None),
 ])
-def test_refuse_names_of_teammates_and_private_agents(app, text, reason):
+def test_refuse_names_of_teammates_private_agents_and_connections(app, text, reason):
     app.opt_in()
     data = app.config.parent
     for folder in ("team", "acp"):
@@ -205,6 +206,7 @@ def test_refuse_names_of_teammates_and_private_agents(app, text, reason):
     (data / "acp/agents.json").write_text(json.dumps({"agents": [
         {"id": "umbrella-bot", "name": "Umbrella Coder", "source": "custom"},
         {"id": "opencode", "name": "OpenCode", "source": "registry"}]}))
+    (data / "connections.json").write_text(json.dumps({"connections": [{"id": "umbrella-warehouse", "name": "Umbrella warehouse"}, {"id": "linear", "name": "Linear"}]}))
     result = app.report(text, code=2 if reason else 0)
     assert (reason or "") in result.stderr and text not in result.stderr
 

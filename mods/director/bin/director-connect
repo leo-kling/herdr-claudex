@@ -1,0 +1,1190 @@
+#!/usr/bin/env python3
+"""director-connect: the outside tools Director can use (see CONTRACT.md, "Connections").
+
+It alone stores and calls them. Secrets live in the macOS Keychain, or in private files elsewhere, and are never printed.
+
+  director-connect add postgres --name "Shop database" --config '{"host": "127.0.0.1", ...}' --secrets-file -
+  director-connect check shop-database
+  director-connect call shop-database --file request.json
+
+Exit codes: 0 done, 1 error or refused by the service, 2 usage or invalid value, 3 unknown id, 4 off, or changed since
+--if-revision, 5 not set up or not reachable.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import errno
+import fcntl
+import hashlib
+import http.client
+import ipaddress
+import json
+import logging
+import os
+import re
+import runpy
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
+
+try:
+    import tomllib
+except ImportError:  # before Python 3.11
+    tomllib = None
+
+log = logging.getLogger("director-connect")
+
+ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+SECURITY = "/usr/bin/security"
+LINEAR = "https://api.linear.app"
+MAX_SECRET = 2000  # `security -i` reads lines of 4096 bytes
+MAX_BYTES = 10 * 1024 * 1024
+CHECK_WAIT = 20
+START_WAIT = 60  # an MCP server started for the first time may download itself
+ROWS, MAX_ROWS = 200, 5000
+SECRET_KINDS = ("secret", "env")
+WHO_AM_I = "{ viewer { name } organization { name } teams(first: 100) { nodes { id key name } } }"
+NEW_ISSUE = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier title url } } }"
+
+
+def field(key: str, label: str, kind: str = "text", **more) -> dict:
+    return {"key": key, "label": label, "kind": kind, "required": False, "default": None, "options": [], "help": "", "placeholder": "",
+            "when": None, **more}
+
+
+HTTP, STDIO = {"transport": "http"}, {"transport": "stdio"}
+PROVIDERS = [
+    {"provider": "n8n", "label": "n8n", "hint": "Runs your workflows.", "icon": "n8n", "url": "https://docs.n8n.io/api/authentication/", "fields": [
+        field("url", "Address", required=True, placeholder="https://n8n.example.com", help="The address you open in the browser."),
+        field("api_key", "API key", "secret", required=True, help="In n8n: Settings, then n8n API."),
+        field("mcp_token", "MCP access token", "secret", help="Only to start workflows through n8n's own MCP server.")]},
+    {"provider": "postgres", "label": "Postgres", "hint": "Reads a database, and writes to it only if you allow it.", "icon": "postgres",
+     "url": "https://www.postgresql.org/docs/current/libpq-ssl.html", "fields": [
+         field("host", "Host", required=True, placeholder="db.example.com"),
+         field("port", "Port", "number", required=True, default=5432),
+         field("database", "Database", required=True, placeholder="shop"),
+         field("user", "User", required=True, placeholder="reader", help="Best is a user that can only read."),
+         field("password", "Password", "secret"),
+         field("ssl", "Encryption", "select", required=True, default="require", options=[
+             {"value": "require", "label": "Encrypted"}, {"value": "verify", "label": "Encrypted, server verified"},
+             {"value": "off", "label": "Off"}],
+               help="Encrypted alone does not prove which server answers. Off works only on this machine or a private network."),
+         field("writes", "Allow changes", "toggle", default=False, help="Off, every query runs in a read-only transaction.")]},
+    {"provider": "mcp", "label": "MCP server", "hint": "Any tool that speaks the Model Context Protocol.", "icon": "mcp",
+     "url": "https://modelcontextprotocol.io", "fields": [
+         field("transport", "Type", "select", required=True, default="http", options=[
+             {"value": "http", "label": "Address"}, {"value": "stdio", "label": "Command on this machine"}]),
+         field("url", "Address", required=True, placeholder="https://mcp.example.com/mcp", when=HTTP),
+         field("header", "Header", required=True, default="Authorization", when=HTTP, help="Where the token goes."),
+         field("token", "Token", "secret", when=HTTP),
+         field("command", "Command", "argv", required=True, placeholder="npx -y @acme/mcp-server", when=STDIO,
+               help="It runs with your rights on this machine at each check or call."),
+         field("folder", "Folder", placeholder="/path/to/project", when=STDIO, help="Where it starts. Your home folder when empty."),
+         field("env", "Variables", "env", when=STDIO, help="Kept as secrets.")]},
+    {"provider": "linear", "label": "Linear", "hint": "Reads and creates issues.", "icon": "linear",
+     "url": "https://linear.app/settings/account/security", "fields": [
+         field("api_key", "API key", "secret", required=True, help="In Linear: Settings, then Security & access.")]},
+    {"provider": "http", "label": "HTTP API", "hint": "Any other service with an address and a key.", "icon": "http", "url": "", "fields": [
+        field("url", "Address", required=True, placeholder="https://api.example.com/v1", help="The check reads this address."),
+        field("header", "Header", required=True, default="Authorization", help="Where the value goes."),
+        field("value", "Value", "secret", help="The whole header, for example Bearer followed by the key.")]},
+]
+FIELDS = {p["provider"]: p["fields"] for p in PROVIDERS}
+
+
+class Invalid(ValueError):
+    """A refused value (exit 2)."""
+
+
+class Unknown(ValueError):
+    """No connection has this id (exit 3)."""
+
+
+class Refused(ValueError):
+    """The connection is off, or changed (exit 4)."""
+
+
+class Unreachable(ValueError):
+    """Nothing answered, or a secret is missing (exit 5)."""
+
+
+@lru_cache(maxsize=None)
+def load(path: str) -> SimpleNamespace:
+    """Another part of Director, by its path from this folder."""
+    return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().parent / path)))
+
+
+def clean(value: object, limit: int = 300) -> str:
+    """One line of text safe to show: no control, direction or invisible characters."""
+    text = "".join(" " if c.isspace() else c for c in str(value) if c.isspace() or unicodedata.category(c)[0] != "C")
+    return " ".join(text.split())[:limit]
+
+
+SPOKEN: set[str] = set()  # the secrets this process has read
+
+
+def scrub(value):
+    """The same value without any secret, whatever a service sent back."""
+    if isinstance(value, str):
+        for secret in sorted(SPOKEN, key=len, reverse=True):
+            value = value.replace(secret, "•••")
+        return value
+    if isinstance(value, dict):
+        return {scrub(k): scrub(v) for k, v in value.items()}
+    return [scrub(v) for v in value] if isinstance(value, list) else value
+
+
+# ---------------------------------------------------------------- what looks like a secret
+
+
+SECRET_NAME = r"(?:api[-_]?key|access[-_]?key|key|token|secret|password|passwd|pwd|pass|credentials?|auth|authorization|signature|sig)"
+SECRET_FLAG = re.compile(rf"--?(?:[\w-]*[-_])?{SECRET_NAME}", re.I)
+SECRET_PAIR = re.compile(rf"((?:^|[\s_-]){SECRET_NAME}\s*[:=]\s*)\S(?!.*\$\{{).*", re.I | re.S)
+NOT_SECRET = re.compile(r"[-~/]|\./|\$\{|\d+$|.{0,3}$|(?:none|basic|bearer|oauth2?|auto|true|false|env|stdin)$", re.I)
+SECRET_SHAPE = re.compile(r"\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|glpat|xox[a-z]|lin_api|lin_oauth|ntn|secret|AKIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}")
+
+
+def hide_in_url(url: str) -> str:
+    parts = urlsplit(url)
+    host = parts.netloc.rpartition("@")
+    query = "&".join(f"{name}=•••" if re.search(rf"(?:^|[-_]){SECRET_NAME}$", unquote(name), re.I) or re.search(r"(?:key|token)$", name, re.I) else pair
+                     for pair in parts.query.split("&") for name in [pair.partition("=")[0]]) if parts.query else ""
+    return SECRET_SHAPE.sub("•••", urlunsplit((parts.scheme, ("•••@" if host[1] else "") + host[2], parts.path, query, parts.fragment)))
+
+
+def hide(argv: list[str]) -> list[str]:
+    """The command with what looks like a secret replaced."""
+    out: list[str] = []
+    for word in argv:
+        if out and SECRET_FLAG.fullmatch(argv[len(out) - 1]) and not NOT_SECRET.match(word):
+            word = "•••"
+        elif "://" in word and re.match(r"[\w+.-]+://", word):
+            word = hide_in_url(word)
+        else:
+            word = SECRET_SHAPE.sub("•••", SECRET_PAIR.sub(r"\1•••", word))
+        out.append(word)
+    return out
+
+
+# ---------------------------------------------------------------- values
+
+
+def private_host(host: str) -> bool:
+    """This machine or a private network. A name counts only when it cannot be public."""
+    try:
+        address = ipaddress.ip_address(host)
+        return address.is_private and not address.is_link_local and not address.is_unspecified
+    except ValueError:
+        return host.lower() == "localhost" or host.lower().endswith((".localhost", ".local", ".internal", ".home.arpa"))
+
+
+def web_url(url: str) -> str:
+    parts = None
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        pass
+    if (not parts or not re.fullmatch(r"https?://[!-~]+", url, re.I) or not parts.hostname or re.search(r"[\\{}<>\"]", url) or parts.fragment
+            or ".." in unquote(parts.path).split("/")):
+        raise Invalid("The address must be a full web address, such as https://example.com.")
+    if "@" in parts.netloc or hide_in_url(url) != url:
+        raise Invalid("The address holds a secret. Put it in its own field, so that it stays private.")
+    if parts.scheme.lower() != "https" and not private_host(parts.hostname):
+        raise Invalid("The address must start with https:// unless it is on this machine or a private network.")
+    return url.rstrip("/") if not parts.query else url
+
+
+def checked(spec: dict, value: object) -> object:
+    """A field's value, or the reason to refuse it."""
+    label, kind = spec["label"], spec["kind"]
+    if kind == "toggle":
+        if type(value) is not bool:
+            raise Invalid(f"{label} must be true or false.")
+        return value
+    if kind == "number":
+        if type(value) is not int or not 1 <= value <= 65535:
+            raise Invalid(f"{label} must be a number from 1 to 65535.")
+        return value
+    if kind == "argv":
+        try:
+            value = shlex.split(value) if isinstance(value, str) else value
+        except ValueError as exc:
+            raise Invalid(f"{label}: a quote is not closed.") from exc
+        if (not isinstance(value, list) or not 1 <= len(value) <= 100 or not value[0]
+                or not all(isinstance(v, str) and "\0" not in v and len(v) <= 4000 for v in value)):
+            raise Invalid(f"{label} must be a program and its arguments.")
+        if hide(value) != value:
+            raise Invalid(f"{label} holds what looks like a secret, which other programs can see. Pass it as a variable instead.")
+        return value
+    if not isinstance(value, str) or clean(value, 2001) != value.strip() or len(value) > 2000:
+        raise Invalid(f"{label} must be one line of text.")
+    value = value.strip()
+    if kind == "select" and value not in [o["value"] for o in spec["options"]]:
+        raise Invalid(f"{label} must be one of {', '.join(o['value'] for o in spec['options'])}.")
+    if spec["key"] == "url":
+        return web_url(value)
+    if spec["key"] == "host" and not re.fullmatch(r"[A-Za-z0-9._:-]{1,253}", value):
+        raise Invalid(f"{label} must be a name or an address, without a port or a path.")
+    if spec["key"] == "header" and (not re.fullmatch(r"[A-Za-z0-9-]{1,100}", value) or value.lower() in NOT_OURS):
+        raise Invalid(f"{label} must be the name of an HTTP header.")
+    if spec["key"] == "folder" and not os.path.isabs(value):
+        raise Invalid(f"{label} must be a full path.")
+    return value
+
+
+NOT_OURS = ("host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "expect")
+
+
+def applies(spec: dict, config: dict) -> bool:
+    return all(config.get(k) == v for k, v in (spec["when"] or {}).items())
+
+
+def read_config(provider: str, given: object, before: dict) -> dict:
+    """The whole configuration after a change. Fields that no longer apply are dropped, null gives back the default."""
+    if not isinstance(given, dict):
+        raise Invalid("--config must be a JSON object.")
+    specs = [s for s in FIELDS[provider] if s["kind"] not in SECRET_KINDS]
+    for key in given:
+        if key not in [s["key"] for s in specs]:
+            secret = any(s["key"] == key for s in FIELDS[provider])
+            raise Invalid(f"{clean(key, 40)} is a secret: pass it with --secrets-file." if secret else f"{provider} has no field called {clean(key, 40)}.")
+    merged, config = {**before, **given}, {}
+    for spec in specs:
+        if not applies(spec, config):
+            if given.get(spec["key"]) not in (None, ""):
+                raise Invalid(f"{spec['label']} does not go with this type.")
+            continue
+        value = merged.get(spec["key"])
+        value = spec["default"] if value in (None, "", []) else value
+        if value is not None:
+            config[spec["key"]] = checked(spec, value)
+        elif spec["required"]:
+            raise Invalid(f"{spec['label']} is missing.")
+    if provider == "postgres" and config["ssl"] == "off" and not private_host(config["host"]):
+        raise Invalid("Encryption can be off only on this machine or a private network.")
+    return config
+
+
+def read_secrets(provider: str, given: object, config: dict) -> dict[str, str | None]:
+    """{name: value}, None to forget one. A variable's name is env.NAME."""
+    if not isinstance(given, dict):
+        raise Invalid("The secrets must be a JSON object.")
+    specs = {s["key"]: s for s in FIELDS[provider] if s["kind"] in SECRET_KINDS and applies(s, config)}
+    out: dict[str, str | None] = {}
+    for key, value in given.items():
+        if key not in specs:
+            raise Invalid(f"{provider} has no secret called {clean(key, 40)} here.")
+        if specs[key]["kind"] == "env":
+            if not isinstance(value, dict) or not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", name) for name in value):
+                raise Invalid("Variables must be names and values.")
+            out.update({f"env.{name}": v for name, v in value.items()})
+        else:
+            out[key] = value
+    for name, value in out.items():
+        if value is None or value == "":
+            out[name] = None
+            continue
+        header = not name.startswith("env.") and name != "password"
+        value = value.strip() if header and isinstance(value, str) else value
+        if not isinstance(value, str) or "\0" in value or len(value.encode()) > MAX_SECRET or (header and not re.fullmatch(r"[ -~]+", value)):
+            raise Invalid(f"The value of {name} cannot be used: it must be text of at most {MAX_SECRET} bytes{' on one line' if header else ''}.")
+        out[name] = value
+    return out
+
+
+# ---------------------------------------------------------------- where secrets live
+
+
+class Keychain:
+    """The login Keychain. Values go through standard input, never through arguments that other programs can read."""
+
+    @staticmethod
+    def account(entry: dict, name: str) -> str:
+        return f"{entry['id']}.{name}.{entry['key']}"  # key: another Director folder can have the same id
+
+    @staticmethod
+    def run(*args: str, **more) -> subprocess.CompletedProcess:
+        return subprocess.run([SECURITY, *args], capture_output=True, text=True, timeout=60, **more)
+
+    def write(self, entry: dict, changes: dict[str, str | None]) -> None:
+        for name, value in changes.items():
+            account = self.account(entry, name)
+            if value is None:
+                done = self.run("delete-generic-password", "-s", "director", "-a", account)
+                if done.returncode not in (0, 44):  # 44: there is none
+                    raise ValueError(f"The Keychain did not remove {name}.")
+                continue
+            # base64: `security` prints a value that is not plain ASCII in another form.
+            line = f'add-generic-password -U -s director -a {account} -l "Director {entry["id"]} {name}" -w {base64.b64encode(value.encode()).decode()}\n'
+            self.run("-i", input=line)  # its exit code says nothing about the line
+            if self.read(entry, name) != value:
+                raise ValueError("The Keychain did not keep the secret. Unlock it, then try again.")
+
+    def read(self, entry: dict, name: str) -> str | None:
+        done = self.run("find-generic-password", "-s", "director", "-a", self.account(entry, name), "-w")
+        if done.returncode == 44:
+            return None
+        try:
+            if done.returncode:
+                raise ValueError
+            return base64.b64decode(done.stdout.strip(), validate=True).decode()
+        except ValueError:
+            raise ValueError("The Keychain did not give the secret. Unlock it, then try again.") from None
+
+
+class Files:
+    """A private file per connection."""
+
+    def __init__(self, data: Path):
+        self.path = data / "secrets"
+
+    @contextmanager
+    def folder(self):
+        self.path.mkdir(mode=0o700, exist_ok=True)
+        folder = load("director-ticket").Folder(os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+        try:
+            os.fchmod(folder.fd, 0o700)
+            yield folder
+        finally:
+            folder.close()
+
+    def kept(self, folder, entry: dict) -> dict:
+        saved = json.loads(folder.read(f"{entry['id']}.json", limit=1 << 20) or "{}")
+        return saved["values"] if isinstance(saved, dict) and saved.get("key") == entry["key"] and isinstance(saved.get("values"), dict) else {}
+
+    def write(self, entry: dict, changes: dict[str, str | None]) -> None:
+        with self.folder() as folder:
+            name = f"{entry['id']}.json"
+            folder.sweep(name)
+            values = {k: v for k, v in {**self.kept(folder, entry), **changes}.items() if v is not None}
+            if values:
+                folder.write(name, json.dumps({"key": entry["key"], "values": values}), durable=True)
+            else:
+                try:
+                    os.unlink(name, dir_fd=folder.fd)
+                except FileNotFoundError:
+                    pass
+
+    def read(self, entry: dict, name: str) -> str | None:
+        with self.folder() as folder:
+            return self.kept(folder, entry).get(name)
+
+
+# ---------------------------------------------------------------- the list
+
+
+class Store:
+    def __init__(self, data: Path):
+        self.data, self.path = data, data / "connections.json"
+        self.secrets = Keychain() if sys.platform == "darwin" and os.environ.get("DIRECTOR_SECRETS") != "file" else Files(data)
+
+    def read(self) -> dict:
+        """Anything unexpected is an error, never a guess, so a write cannot lose a connection."""
+        try:
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return {"version": 1, "revision": 0, "connections": []}
+        except OSError as exc:
+            raise ValueError(f"{self.path} is a link: refusing to read it" if exc.errno == errno.ELOOP else str(exc)) from exc
+        with open(fd, encoding="utf-8") as file:
+            saved = load("director-ticket").load(file.read(4 << 20), self.path)
+        if (not isinstance(saved, dict) or saved.get("version") != 1 or type(saved.get("revision")) is not int
+                or not isinstance(saved.get("connections"), list) or not all(
+                    isinstance(c, dict) and isinstance(c.get("id"), str) and ID.fullmatch(c["id"]) and c.get("provider") in FIELDS
+                    and isinstance(c.get("config"), dict) and isinstance(c.get("secrets"), list) and isinstance(c.get("key"), str)
+                    and isinstance(c.get("name"), str) for c in saved["connections"])):
+            raise ValueError(f"cannot use {self.path}: unexpected content")
+        return saved
+
+    @contextmanager
+    def edit(self, expected: int | None = None, *, quiet: bool = False) -> Iterator[dict]:
+        """Lock, read, change, replace. quiet keeps the revision: a check is not a user's change."""
+        self.data.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = os.open(self.data / "connections.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        folder = load("director-ticket").Folder(os.open(self.data, os.O_RDONLY | os.O_DIRECTORY))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            folder.sweep("connections.json")
+            saved = self.read()
+            if expected is not None and expected != saved["revision"]:
+                raise Refused(f"The connections changed (now revision {saved['revision']}). Read them again before saving.")
+            before = json.dumps(saved)
+            yield saved
+            if json.dumps(saved) != before:
+                saved["revision"] += not quiet
+                folder.write("connections.json", json.dumps(saved, indent=2) + "\n", durable=True)
+        finally:
+            folder.close()
+            os.close(lock)
+
+    def values(self, entry: dict) -> dict[str, str]:
+        """Its secrets, read only to be used now."""
+        found = {}
+        for name in entry["secrets"]:
+            value = self.secrets.read(entry, name)
+            if value is None:
+                raise Unreachable(f"{entry['name']}: {label_of(entry, name)} is no longer saved. Enter it again.")
+            found[name] = value
+            if entry["provider"] != "postgres":  # a password can be an everyday word, and the server never sends it back
+                SPOKEN.update(part for part in (value, value.rpartition(" ")[2]) if len(part) >= 6)
+        if absent := missing(entry):
+            raise Unreachable(f"{entry['name']}: {', '.join(label_of(entry, name) for name in absent)} missing. Enter it in Settings → Connections.")
+        return found
+
+
+def find(saved: dict, ident: str) -> dict:
+    for entry in saved["connections"]:
+        if entry["id"] == ident:
+            return entry
+    raise Unknown(f"No connection is called {clean(ident, 40)}.")
+
+
+def label_of(entry: dict, name: str) -> str:
+    return name[4:] if name.startswith("env.") else next(s["label"] for s in FIELDS[entry["provider"]] if s["key"] == name)
+
+
+def missing(entry: dict) -> list[str]:
+    """Secrets it needs and does not have."""
+    needed = [s["key"] for s in FIELDS[entry["provider"]] if s["kind"] == "secret" and s["required"]] + (entry.get("expects") or [])
+    return [name for name in needed if name not in entry["secrets"]]
+
+
+def address(entry: dict) -> str:
+    """Where it goes, on one line."""
+    config = entry["config"]
+    if entry["provider"] == "postgres":
+        return f"{config['host']}:{config['port']}/{config['database']}"
+    if entry["provider"] == "linear":
+        return "linear.app"
+    return shlex.join(config["command"]) if config.get("command") else config["url"]
+
+
+def shown(entry: dict) -> dict:
+    keep = ("id", "provider", "name", "enabled", "config", "secrets", "state", "checked_at", "detail", "error")
+    return {**{key: entry[key] for key in keep}, "missing": missing(entry), "address": address(entry)}
+
+
+def changed(entry: dict) -> None:
+    entry.update(state="unchecked", checked_at=None, detail=None, error=None, edit=secrets.token_hex(6))
+
+
+# ---------------------------------------------------------------- network
+
+
+class SameServer(urllib.request.HTTPRedirectHandler):
+    """A secret never follows a redirect to another server."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # pylint: disable=too-many-arguments
+        if origin(newurl) != origin(req.full_url):
+            parts = urlsplit(newurl)
+            raise ValueError(f"it redirects to {clean(f'{parts.scheme}://{parts.hostname}', 200)}. Use that address if you trust it")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def origin(url: str) -> tuple:
+    parts = urlsplit(url)
+    return parts.scheme.lower(), parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower())
+
+
+def send(url: str, method: str = "GET", headers: dict | None = None, data: bytes | None = None, seconds: float = 30):
+    """Any HTTP answer, refusals included. The caller closes it."""
+    handlers = [SameServer(), load("../net.py").HTTPS(), *([urllib.request.ProxyHandler({})] if private_host(urlsplit(url).hostname) else [])]
+    request = urllib.request.Request(url, data, {"User-Agent": "Director", **(headers or {})}, method=method)
+    try:
+        return urllib.request.build_opener(*handlers).open(request, timeout=seconds)
+    except urllib.error.HTTPError as answer:
+        return answer
+
+
+def why(exc: BaseException) -> str:
+    """A network error in plain words, without a final period."""
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) and not isinstance(exc.reason, str) else exc
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return f"its certificate could not be verified: {clean(reason.verify_message or reason.reason)}"
+    if isinstance(reason, ssl.SSLError):
+        return "the encrypted connection failed"
+    if isinstance(reason, socket.gaierror):
+        return "this name cannot be found"
+    if isinstance(reason, ConnectionRefusedError):
+        return "nothing answers there"
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "no answer in time"
+    if isinstance(reason, http.client.HTTPException):
+        return "the answer was cut short"
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, str):
+        return clean(exc.reason)
+    return clean(getattr(reason, "strerror", None) or reason).rstrip(".")
+
+
+def within(seconds: float, work: Callable[[], object], late: str = "no answer in time"):
+    """The result of work, or an error once the time is up. A thread, because a name lookup has no timeout."""
+    box: list = []
+
+    def target():
+        try:
+            box.append((work(), None))
+        except Exception as exc:  # pylint: disable=broad-except  # raised again below
+            box.append((None, exc))
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if not box:
+        raise TimeoutError(late)
+    value, error = box[0]
+    if error:
+        raise error
+    return value
+
+
+@contextmanager
+def mcp(entry: dict, values: dict):
+    """A session with an MCP server. A child process never outlives it."""
+    config, api = entry["config"], load("../connect/mcp.py")
+    if config["transport"] == "http":
+        token, auth = values.get("token"), {}
+        if token:
+            bearer = config["header"].lower() == "authorization" and " " not in token
+            auth = {config["header"]: f"Bearer {token}" if bearer else token}
+        session = api.Http(lambda method, headers, data: send(config["url"], method, {**headers, **auth}, data))
+    else:
+        program = shutil.which(config["command"][0], path=os.environ.get("PATH", os.defpath))
+        folder = config.get("folder") or str(Path.home())
+        if not program and "/" in config["command"][0] and os.access(Path(folder) / config["command"][0], os.X_OK):
+            program = str(Path(folder) / config["command"][0])
+        if not program:
+            raise ValueError(f"{clean(config['command'][0], 100)} is not on this machine")
+        env = {**os.environ, **{name[4:]: value for name, value in values.items()}}
+        session = api.Stdio([program, *config["command"][1:]], env, folder)
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def postgres(entry: dict, values: dict, sql: str, params: list, limit: int, seconds: int) -> dict:
+    config, tls = entry["config"], None
+    if config["ssl"] == "verify":
+        tls = load("../net.py").context()
+    elif config["ssl"] == "require":
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE
+    return load("../connect/postgres.py").query(config, values.get("password"), tls, sql, params, limit, seconds)
+
+
+def linear(values: dict, query: str, variables: dict | None = None) -> dict:
+    result = web(linear_url() + "/graphql", "POST", {"Authorization": values["api_key"]}, {"query": query, "variables": variables or {}}, graphql=True)
+    if not result["ok"]:
+        raise ValueError(result["error"])
+    return result["json"]["data"]
+
+
+def linear_url() -> str:
+    """Tests answer for Linear on this machine. No other address is accepted."""
+    url = os.environ.get("DIRECTOR_LINEAR_URL", "")
+    return url if re.fullmatch(r"http://127\.0\.0\.1:\d+", url) else LINEAR
+
+
+def web(url: str, method: str, headers: dict, body: object, seconds: float = 30, graphql: bool = False) -> dict:
+    """One HTTP exchange as {ok, status, headers, text, json, error}."""
+    data = None
+    if body is not None:
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
+        if "content-type" not in map(str.lower, headers):
+            headers = {**headers, "Content-Type": "text/plain; charset=utf-8" if isinstance(body, str) else "application/json"}
+    with send(url, method, headers, data, seconds) as answer:
+        kind = answer.headers.get("Content-Type") or ""
+        parsed = None
+        if "text/event-stream" in kind:  # an MCP endpoint: the first message that answers
+            api, raw = load("../connect/mcp.py"), b""
+            for raw in api.events(answer):
+                parsed = next((m for m in api.messages(raw) if "result" in m or "error" in m), None)
+                if parsed:
+                    break
+        else:
+            raw = answer.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise ValueError("the answer is larger than 10 MB")
+            try:
+                parsed = json.loads(raw)
+            except (ValueError, RecursionError):
+                pass
+        error, said = f"HTTP {answer.status}" if answer.status >= 400 else None, None
+        if isinstance(parsed, dict):
+            first = parsed["errors"][0] if isinstance(parsed.get("errors"), list) and parsed["errors"] else parsed.get("error")
+            said = first.get("message") if isinstance(first, dict) else first
+            if first and not error and ("jsonrpc" in parsed or graphql):  # these refuse with a 200
+                error = "it was refused"
+            said = said or parsed.get("message")
+        if error and isinstance(said, str) and clean(said):
+            error = clean(said) + (f" ({error})" if answer.status >= 400 else "")
+        return {"ok": not error, "status": answer.status, "headers": {name.lower(): value for name, value in answer.headers.items()
+                                                                      if name.lower() in ("content-type", "location", "mcp-session-id", "retry-after")},
+                "text": raw.decode(errors="replace"), "json": parsed, "error": error}
+
+
+# ---------------------------------------------------------------- check and call
+
+
+def check(entry: dict, values: dict) -> str:
+    """Use it once without changing anything. Returns what to show, or raises why it failed."""
+    provider, config, start = entry["provider"], entry["config"], time.monotonic()
+
+    def took() -> str:
+        return f"{max(1, round((time.monotonic() - start) * 1000))} ms"
+
+    if provider == "postgres":
+        found = postgres(entry, values, "select version()", [], 1, 10)["rows"][0][0]
+        note = " · encrypted, server not verified" if config["ssl"] == "require" else ""
+        return f"{' '.join(found.split()[:2])} · {took()}{note}"
+    if provider == "mcp":
+        with mcp(entry, values) as session:
+            info, count = session.start(), len(session.tools())
+        server = info.get("serverInfo") if isinstance(info.get("serverInfo"), dict) else {}
+        name = clean(f"{server.get('title') or server.get('name') or 'MCP server'} {server.get('version') or ''}", 80)
+        return f"{name} · {count} tool{'' if count == 1 else 's'} · {took()}"
+    if provider == "linear":
+        data = linear(values, WHO_AM_I)
+        teams = ", ".join(t["name"] for t in data["teams"]["nodes"]) or "no team"
+        return clean(f"{data['viewer']['name']} at {data['organization']['name']} · {teams}")
+    result = request(entry, values, {"path": "/api/v1/workflows?limit=1"} if provider == "n8n" else {})
+    if not result["ok"]:
+        if provider == "n8n" and result["status"] == 401:
+            raise ValueError("the API key was refused")
+        raise ValueError(result["error"])
+    if provider == "n8n" and not (isinstance(result["json"], dict) and isinstance(result["json"].get("data"), list)):
+        raise ValueError("this address does not answer like n8n")
+    return f"{'n8n answers' if provider == 'n8n' else 'HTTP ' + str(result['status'])} · {took()}"
+
+
+def request(entry: dict, values: dict, asked: dict) -> dict:
+    """{path, method, body, headers, timeout} on the connection's own address."""
+    provider = entry["provider"]
+    path, method, headers = asked.get("path", ""), asked.get("method", "GET"), asked.get("headers") or {}
+    if (not isinstance(path, str) or (path and not re.fullmatch(r"[/?][!-~]*", path)) or path.startswith("//") or re.search(r"[\\#]", path)
+            or ".." in unquote(path.partition("?")[0]).split("/")):
+        raise Invalid('"path" must start with / and stay on this address.')
+    if method not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"):
+        raise Invalid('"method" must be GET, HEAD, POST, PUT, PATCH or DELETE.')
+    if not isinstance(headers, dict) or not all(re.fullmatch(r"[A-Za-z0-9-]{1,100}", k) and k.lower() not in NOT_OURS and isinstance(v, str)
+                                                and re.fullmatch(r"[ -~]*", v) for k, v in headers.items()):
+        raise Invalid('"headers" must be names and values.')
+    base, auth = entry["config"].get("url") or linear_url(), {}
+    if "?" in base and path:
+        raise Invalid("The address of this connection has a query, so it takes no path.")
+    if provider == "linear":
+        auth = {"Authorization": values["api_key"]}
+    elif provider == "http" and values.get("value"):
+        auth = {entry["config"]["header"]: values["value"]}
+    elif provider == "n8n" and path.startswith("/api/"):  # a webhook would keep the key in the history of its workflow
+        auth = {"X-N8N-API-KEY": values["api_key"]}
+    elif provider == "n8n" and path.startswith("/mcp-server/") and values.get("mcp_token"):
+        auth = {"Authorization": f"Bearer {values['mcp_token']}"}
+    if provider == "n8n" and path.startswith(("/mcp-server/", "/mcp/", "/mcp-test/")):
+        headers = {"Accept": "application/json, text/event-stream", **headers}
+    names = {name.lower() for name in auth}
+    return web(base + path, method, {**{k: v for k, v in headers.items() if k.lower() not in names}, **auth}, asked.get("body"),
+               wait_of(asked), graphql=provider == "linear")
+
+
+def wait_of(asked: dict) -> int:
+    seconds = asked.get("timeout", 30)
+    if type(seconds) is not int or not 1 <= seconds <= 600:
+        raise Invalid('"timeout" must be a number of seconds from 1 to 600.')
+    return seconds
+
+
+SHAPES = {  # the keys a request may have, one line per kind
+    "n8n": [{"path", "method", "body", "headers", "timeout"}], "http": [{"path", "method", "body", "headers", "timeout"}],
+    "postgres": [{"query", "params", "limit", "timeout"}], "mcp": [{"tool", "arguments", "timeout"}, {"tools", "timeout"}],
+    "linear": [{"title", "description", "team", "timeout"}, {"path", "method", "body", "headers", "timeout"}]}
+NEEDED = ("path", "query", "tool", "tools", "title")
+
+
+def answer_of(text: str, found: object) -> dict:
+    return {"ok": True, "text": text, "json": found, "error": None}
+
+
+def call(entry: dict, values: dict, asked: dict) -> dict:
+    """One request, as {ok, text, json, error}."""
+    provider = entry["provider"]
+    if provider == "postgres":
+        params, limit = asked.get("params") or [], asked.get("limit", ROWS)
+        if not isinstance(asked["query"], str) or not isinstance(params, list) or type(limit) is not int or not 1 <= limit <= MAX_ROWS:
+            raise Invalid(f'"query" must be text, "params" a list and "limit" a number from 1 to {MAX_ROWS}.')
+        found = postgres(entry, values, asked["query"], params, limit, wait_of(asked))
+        rows = ["\t".join("" if v is None else v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in row) for row in found["rows"]]
+        return answer_of("\n".join(["\t".join(found["columns"]), *rows]) if found["columns"] else found["command"], found)
+    if provider == "mcp":
+        if "tools" not in asked and (not isinstance(asked["tool"], str) or not isinstance(asked.get("arguments", {}), dict)):
+            raise Invalid('"tool" must be a name and "arguments" an object.')
+        with mcp(entry, values) as session:
+            session.start()
+            if "tools" in asked:
+                tools = session.tools()
+                return answer_of("\n".join(f"{t['name']}: {clean(t.get('description') or '')}" for t in tools), tools)
+            result = session.request("tools/call", {"name": asked["tool"], "arguments": asked.get("arguments", {})})
+        parts = result.get("content") if isinstance(result.get("content"), list) else []
+        text = "\n".join(p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
+        return {**answer_of(text, result.get("structuredContent", result)),
+                **({"ok": False, "error": clean(text) or "the tool failed"} if result.get("isError") else {})}
+    if provider == "linear" and "title" in asked:
+        if not all(isinstance(asked.get(k, ""), str) for k in ("title", "description", "team")) or not asked["title"].strip():
+            raise Invalid('"title", "description" and "team" must be text.')
+        teams = linear(values, WHO_AM_I)["teams"]["nodes"]
+        wanted = asked.get("team", "").lower()
+        team = [t for t in teams if wanted in (t["id"].lower(), t["key"].lower(), t["name"].lower())] if wanted else teams
+        if len(team) != 1:
+            raise Invalid(f"Choose a team: {', '.join(t['key'] for t in teams) or 'there is none'}.")
+        issue = linear(values, NEW_ISSUE, {"input": {"teamId": team[0]["id"], "title": asked["title"].strip(),
+                                                     "description": asked.get("description", "")}})["issueCreate"]["issue"]
+        return answer_of(f"{issue['identifier']} {issue['url']}", issue)
+    return request(entry, values, asked)
+
+
+def attempt(entry: dict, seconds: float, work: Callable[[], object]):
+    """Do it within the time, with every failure as one sentence that names the connection."""
+    try:
+        return within(seconds, work)
+    except (Invalid, Unknown, Refused, Unreachable):
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        raise Unreachable(f"{entry['name']}: {why(exc)}.") from exc
+    except (ValueError, LookupError, TypeError, AttributeError) as exc:
+        text = clean(exc) if isinstance(exc, ValueError) else "the answer cannot be read"
+        raise ValueError(f"{entry['name']}: {text.rstrip('.')}.") from exc
+
+
+# ---------------------------------------------------------------- servers already set up elsewhere
+
+
+def claude_servers(root: Path) -> Iterator[tuple[str, str, str, object, str]]:
+    """(source, where, name, entry, folder) of each MCP server of Claude Code."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR")
+    main = read_json(Path(folder) / ".claude.json" if folder else Path.home() / ".claude.json")
+    projects = main.get("projects") if isinstance(main.get("projects"), dict) else {}
+    own = projects.get(str(root)) if isinstance(projects.get(str(root)), dict) else {}
+    for source, where, holder, start in (("claude-user", "Claude Code, all projects", main, ""),
+                                         ("claude-project", "Claude Code, this project", own, str(root)),
+                                         ("project", "This project's .mcp.json", read_json(root / ".mcp.json"), str(root))):
+        servers = holder.get("mcpServers")
+        for name, entry in (servers.items() if isinstance(servers, dict) else ()):
+            yield source, where, name, entry, start
+
+
+def read_json(path: Path) -> dict:
+    try:
+        with open(path, encoding="utf-8") as file:
+            found = json.loads(file.read(64 << 20))
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def codex_servers() -> Iterator[tuple[str, str, str, object, str]]:
+    path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+    try:
+        text = path.read_text(encoding="utf-8")
+        servers = (tomllib.loads(text) if tomllib else toml_servers(text)).get("mcp_servers")
+    except (OSError, ValueError):
+        return
+    for name, entry in (servers.items() if isinstance(servers, dict) else ()):
+        yield "codex", "Codex, all projects", name, entry, ""
+
+
+TOML_KEY = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|[\w-]+)"""
+
+
+def toml_words(text: str) -> list[str]:
+    """Strings and bare words of a TOML value, comments left out."""
+    found = re.findall(r"""("(?:[^"\\]|\\.)*")|'([^']*)'|(\#[^\n]*)|([\w.+-]+)""", text)
+    return [json.loads(a) if a else b or d for a, b, comment, d in found if not comment]
+
+
+def toml_servers(text: str) -> dict:
+    """The [mcp_servers.*] tables of config.toml, for a Python without tomllib: strings, lists of strings and tables of strings."""
+    servers: dict = {}
+    for block in re.split(r"(?m)^(?=[ \t]*\[)", text):
+        head, _, body = block.partition("\n")
+        path = toml_words(head.partition("]")[0]) if re.match(rf"\s*\[\s*mcp_servers\s*\.\s*{TOML_KEY}\s*(?:\.\s*{TOML_KEY}\s*)?\]", head) else []
+        if len(path) == 1 and "." in path[0]:  # bare words joined by dots
+            path = path[0].split(".")
+        path = [part.strip(".") for part in path if part.strip(".")]
+        if len(path) not in (2, 3):
+            continue
+        table = servers.setdefault(path[1], {})
+        if len(path) == 3:
+            table = table.setdefault(path[2], {})
+        for key, raw in re.findall(rf"(?ms)^[ \t]*({TOML_KEY})[ \t]*=[ \t]*(.*?)(?=^[ \t]*{TOML_KEY}[ \t]*=|\Z)", body):
+            words = toml_words(raw)
+            table[toml_words(key)[0]] = (words if raw.startswith("[") else dict(zip(words[::2], words[1::2])) if raw.startswith("{")
+                                         else {"true": True, "false": False}.get(words[0], words[0]) if words else "")
+    return {"mcp_servers": servers}
+
+
+def translate(source: str, entry: object, start: str) -> dict:
+    """{config, secrets, expects, address, problem}: what Director would keep of this server."""
+    out: dict = {"config": {}, "secrets": {}, "expects": [], "address": "", "problem": None}
+    if not isinstance(entry, dict):
+        return {**out, "problem": "Its settings cannot be read."}
+    if isinstance(entry.get("url"), str):
+        out["address"] = clean(hide_in_url(entry["url"]))
+        out["config"] = {"transport": "http", "url": entry["url"]}
+        headers = {str(k): v for name in ("headers", "http_headers") for k, v in (entry.get(name) or {}).items()} if all(
+            isinstance(entry.get(name) or {}, dict) for name in ("headers", "http_headers")) else {}
+        named = entry.get("env_http_headers") if isinstance(entry.get("env_http_headers"), dict) else {}
+        if entry.get("type") == "sse":
+            out["problem"] = "It uses the older SSE transport, which Director does not speak."
+        elif entry.get("headersHelper"):
+            out["problem"] = "A command makes its headers. Add it by hand with a token."
+        elif len(headers) + len(named) > 1:
+            out["problem"] = "It sends several headers, and Director sends one."
+        for name, value in headers.items():
+            out["config"]["header"] = name
+            keep_secret(out, "token", value.partition(" ")[2] if str(value).lower().startswith("bearer ") else value)
+        if named or entry.get("bearer_token_env_var"):
+            out["config"]["header"] = next(iter(named), "Authorization")
+            out["expects"] = ["token"]
+    elif isinstance(entry.get("command"), str):
+        args = entry.get("args") if isinstance(entry.get("args"), list) else []
+        argv = [entry["command"], *map(str, args)]
+        out["address"] = clean(shlex.join(hide(argv)))
+        folder = entry.get("cwd") if isinstance(entry.get("cwd"), str) else start
+        out["config"] = {"transport": "stdio", "command": argv, **({"folder": folder} if folder else {})}
+        for name, value in (entry["env"].items() if isinstance(entry.get("env"), dict) else ()):
+            keep_secret(out, f"env.{name}", value)
+        for name in entry.get("env_vars") or []:
+            if isinstance(name, str):
+                out["expects"].append(f"env.{name}")
+    else:
+        return {**out, "problem": "It has no address and no command."}
+    if not out["problem"] and re.search(r"\$\{?\w", json.dumps(out["config"])):
+        out["problem"] = "Its address or command uses a variable. Add it by hand."
+    if not out["problem"]:
+        try:
+            out["config"] = read_config("mcp", out["config"], {})
+        except Invalid as exc:
+            out["problem"] = str(exc)
+    return out
+
+
+def keep_secret(out: dict, name: str, value: object) -> None:
+    """A value that names a variable is asked again: a checkout could name any variable of this machine."""
+    if isinstance(value, str) and value and not re.search(r"\$\{?\w", value):
+        out["secrets"][name] = value
+    else:
+        out["expects"].append(name)
+
+
+def servers(root: Path) -> list[dict]:
+    """Every server found, with what stays private under "_"."""
+    rows = []
+    for source, where, name, entry, start in (*claude_servers(root), *codex_servers()):
+        kept = translate(source, entry, start)
+        label = clean(name, 60) or "MCP server"
+        # The id changes with what would be copied, so a file edited since it was shown is not copied by surprise.
+        mark = hashlib.sha256(json.dumps([source, name, start, kept["address"], sorted(kept["secrets"]), kept["expects"]]).encode()).hexdigest()[:10]
+        rows.append({"id": f"{source}-{mark}", "name": label, "source": source, "where": where,
+                     "transport": kept["config"].get("transport", ""), "address": kept["address"],
+                     "secrets": sorted(kept["secrets"]), "missing": kept["expects"], "problem": kept["problem"], "_": kept})
+    return rows
+
+
+def found(store: Store, args: argparse.Namespace) -> dict:
+    have = {address(c) for c in store.read()["connections"] if c["provider"] == "mcp"}
+    return {"servers": [{**{k: v for k, v in row.items() if k != "_"}, "added": row["address"] in have} for row in servers(project(args))]}
+
+
+def project(args: argparse.Namespace) -> Path:
+    return load("director-ticket").main_checkout((args.root or Path.cwd()).absolute())
+
+
+# ---------------------------------------------------------------- commands
+
+
+def given_json(text: str, what: str) -> object:
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        raise Invalid(f"{what} is not JSON.") from None  # the parser's own message can quote it
+
+
+def take_secrets(store: Store, name: str | None) -> object:
+    """The content of --secrets-file. The file is gone before anything else can fail."""
+    if name is None:
+        return {}
+    if name == "-":
+        return given_json(sys.stdin.read(1 << 20), "The input")
+    path, drafts = Path(name).absolute(), store.data / "drafts"
+    try:
+        if path.parent.resolve() != drafts.resolve():
+            raise Invalid(f"The secrets file must be in {drafts}.")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with open(fd, encoding="utf-8", errors="replace") as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise Invalid("The secrets file must be a file of yours.")
+            os.unlink(path)
+            text = file.read(1 << 20)
+    except OSError as exc:
+        raise Invalid(f"The secrets file cannot be read: {exc.strerror}.") from exc
+    return given_json(text, "The secrets file")
+
+
+def named(value: str) -> str:
+    name = clean(value, 61)
+    if not name or len(name) > 60:
+        raise Invalid("The name must have 1 to 60 characters.")
+    return name
+
+
+def add(store: Store, args: argparse.Namespace) -> dict:
+    expects: list[str] = []
+    if args.from_found:
+        row = next((r for r in servers(project(args)) if r["id"] == args.from_found), None)
+        if not row:
+            raise Unknown("This server is no longer there, or it changed. Look at the list again.")
+        if row["problem"]:
+            raise Invalid(row["problem"])
+        provider, config, expects = "mcp", row["_"]["config"], row["_"]["expects"]
+        env = {k[4:]: v for k, v in row["_"]["secrets"].items() if k.startswith("env.")}
+        given = {**{k: v for k, v in row["_"]["secrets"].items() if not k.startswith("env.")}, **({"env": env} if env else {})}
+        name = named(args.name or row["name"])
+    else:
+        given = take_secrets(store, args.secrets_file)
+        provider, name = args.provider, named(args.name or "")
+        config = read_config(provider, given_json(args.config or "{}", "--config"), {})
+    changes = {k: v for k, v in read_secrets(provider, given, config).items() if v is not None}
+    with store.edit() as saved:
+        taken = {c["id"] for c in saved["connections"]}
+        ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+        base = re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-")[:36].strip("-") or provider
+        ident = next(i for i in (base, *(f"{base}-{n}" for n in range(2, 1000))) if i not in taken)
+        entry = {"id": ident, "provider": provider, "name": name, "enabled": True, "config": config, "secrets": sorted(changes),
+                 "expects": expects, "key": secrets.token_hex(6)}
+        changed(entry)
+        store.secrets.write(entry, changes)
+        saved["connections"].append(entry)
+    return {**shown(entry), "revision": saved["revision"]}
+
+
+def server_of(entry: dict) -> object:
+    config = entry["config"]
+    return (config["host"], config["port"]) if entry["provider"] == "postgres" else origin(config["url"]) if config.get("url") else None
+
+
+def change(store: Store, args: argparse.Namespace) -> dict:
+    given = take_secrets(store, args.secrets_file)
+    with store.edit(args.if_revision) as saved:
+        entry = find(saved, args.id)
+        before = json.loads(json.dumps(entry))
+        if args.name is not None:
+            entry["name"] = named(args.name)
+        if args.config is not None:
+            entry["config"] = read_config(entry["provider"], given_json(args.config, "--config"), entry["config"])
+        changes = read_secrets(entry["provider"], given, entry["config"])
+        kinds = {s["key"] for s in FIELDS[entry["provider"]] if s["kind"] in SECRET_KINDS and applies(s, entry["config"])}
+        gone = {name: None for name in entry["secrets"] if name.partition(".")[0] not in kinds}
+        kept = [name for name in entry["secrets"] if name not in changes and name not in gone]
+        if kept and server_of(before) and server_of(before) != server_of(entry):
+            raise Invalid(f"The server changed, so enter {', '.join(label_of(entry, name) for name in kept)} again.")
+        changes = {**gone, **{k: v for k, v in changes.items() if v is not None or k in entry["secrets"]}}
+        if changes:
+            store.secrets.write(entry, changes)
+        entry["secrets"] = sorted({*entry["secrets"], *changes} - {k for k, v in changes.items() if v is None})
+        entry["expects"] = [name for name in entry.get("expects") or [] if name.partition(".")[0] in kinds]
+        if changes or entry["config"] != before["config"]:
+            changed(entry)
+    return {**shown(entry), "revision": saved["revision"]}
+
+
+def switch(store: Store, args: argparse.Namespace) -> dict:
+    with store.edit() as saved:
+        entry = find(saved, args.id)
+        entry["enabled"] = args.cmd == "on"
+    return {**shown(entry), "revision": saved["revision"]}
+
+
+def remove(store: Store, args: argparse.Namespace) -> dict:
+    with store.edit(args.if_revision) as saved:
+        entry = find(saved, args.id)
+        store.secrets.write(entry, {name: None for name in entry["secrets"]})
+        saved["connections"].remove(entry)
+    return {"id": entry["id"], "revision": saved["revision"]}
+
+
+def usable(store: Store, ident: str) -> dict:
+    entry = find(store.read(), ident)
+    if not entry["enabled"]:
+        raise Refused(f"{entry['name']} is off. Turn it on in Settings → Connections.")
+    return entry
+
+
+def verify(store: Store, args: argparse.Namespace) -> dict:
+    """Check it and keep the result, unless it changed meanwhile. A failure is a result, not an error."""
+    entry, detail, error = usable(store, args.id), None, None
+    try:
+        values = store.values(entry)
+        slow = entry["config"].get("transport") == "stdio"
+        detail = clean(scrub(attempt(entry, START_WAIT if slow else CHECK_WAIT, lambda: check(entry, values))))
+    except (ValueError, OSError) as exc:
+        text = clean(scrub(str(exc))).removeprefix(f"{entry['name']}: ")
+        error = text[:1].upper() + text[1:]
+    with store.edit(quiet=True) as saved:
+        now = find(saved, args.id)
+        if now["edit"] == entry["edit"]:
+            now.update(state="failed" if error else "ok", checked_at=load("director-ticket").now(), detail=detail, error=error)
+    return {**shown(now), "revision": saved["revision"]}
+
+
+def use(store: Store, args: argparse.Namespace) -> dict:
+    try:
+        text = sys.stdin.read(MAX_BYTES) if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Invalid("The request file cannot be read.") from exc
+    asked, entry = given_json(text, "The request"), usable(store, args.id)
+    shapes = SHAPES[entry["provider"]]
+    if not isinstance(asked, dict) or not any(asked.keys() <= shape and asked.keys() & shape & set(NEEDED) for shape in shapes):
+        raise Invalid(f"A request to {entry['provider']} is {' or '.join('{' + ', '.join(sorted(shape)) + '}' for shape in shapes)}.")
+    wait_of(asked)
+    values = store.values(entry)
+    try:
+        result = attempt(entry, wait_of(asked) + 10, lambda: call(entry, values, asked))
+        code = 0 if result["ok"] else 1
+    except (Invalid, Unknown, Refused):
+        raise
+    except ValueError as exc:
+        result, code = {"ok": False, "text": "", "json": None, "error": str(exc)}, 5 if isinstance(exc, Unreachable) else 1
+    return {**scrub(result), "_": code}
+
+
+def listing(store: Store) -> dict:
+    saved = store.read()
+    return {"connections": [shown(c) for c in saved["connections"]], "revision": saved["revision"]}
+
+
+def describe(row: dict) -> str:
+    state = "off" if not row["enabled"] else row["error"] or row["detail"] or "not checked yet"
+    return f"{row['id']:<24} {row['provider']:<9} {row['name']} · {row['address']} · {state}"
+
+
+def run(store: Store, args: argparse.Namespace) -> int:
+    if args.cmd == "providers":
+        out = PROVIDERS
+        text = [f"{p['provider']:<9} {p['hint']} Fields: {', '.join(f['key'] for f in p['fields'])}" for p in PROVIDERS]
+    elif args.cmd == "list":
+        out = listing(store)
+        text = [describe(row) for row in out["connections"]] or ["No connections yet."]
+    elif args.cmd == "found":
+        out = found(store, args)
+        text = [f"{row['id']:<26} {row['name']} · {row['where']} · {row['address']}{' · ' + row['problem'] if row['problem'] else ''}"
+                for row in out["servers"]] or ["No MCP server is set up for Claude Code or Codex."]
+    elif args.cmd == "call":
+        out = use(store, args)
+        code = out.pop("_")
+        if args.json:
+            print(json.dumps(out, ensure_ascii=False))
+        elif out["ok"]:
+            print(out["text"])
+        if not out["ok"]:
+            log.error("%s", out["error"])
+        return code
+    elif args.cmd == "rm":
+        out = remove(store, args)
+        text = [f"Removed {out['id']}."]
+    else:
+        out = (shown(find(store.read(), args.id)) if args.cmd == "show" else
+               {"add": add, "set": change, "on": switch, "off": switch, "check": verify}[args.cmd](store, args))
+        text = [describe(out)]
+    print(json.dumps(out, ensure_ascii=False) if args.json else "\n".join(text))
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    """Accept the common options both before and after the command."""
+    def common(p, **extra):
+        p.add_argument("--data", type=Path, metavar="DIR", help="Director's private data folder", **extra)
+        p.add_argument("--json", action="store_true", **extra)
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    common(ap)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for cmd, about in (("providers", "what can be connected, with the fields of each"), ("list", "the connections"), ("show", "one connection"),
+                       ("add", "add a connection"), ("set", "change the given fields only"), ("rm", "remove a connection and its secrets"),
+                       ("on", "allow its use"), ("off", "refuse its use everywhere"), ("check", "use it once without changing anything"),
+                       ("found", "the MCP servers of Claude Code and Codex on this machine"), ("call", "send one request")):
+        p = sub.add_parser(cmd, help=about, description=about[0].upper() + about[1:] + ".")
+        common(p, default=argparse.SUPPRESS)
+        if cmd in ("show", "set", "rm", "on", "off", "check", "call"):
+            p.add_argument("id", metavar="ID")
+        if cmd == "add":
+            p.add_argument("provider", nargs="?", choices=list(FIELDS), metavar="PROVIDER", help=", ".join(FIELDS))
+            p.add_argument("--from-found", metavar="ID", help="copy a server that `found` lists")
+        if cmd in ("add", "set"):
+            p.add_argument("--name")
+            p.add_argument("--config", metavar="JSON", help="its fields, without any secret")
+            p.add_argument("--secrets-file", metavar="FILE", help="its secrets as JSON: - for the input, or a file of Director's drafts "
+                                                                  "folder, deleted once read")
+        if cmd in ("set", "rm"):
+            p.add_argument("--if-revision", type=int, metavar="N", help="refuse if the connections changed since")
+        if cmd in ("add", "found"):
+            p.add_argument("--root", type=Path, metavar="DIR", help="the project whose servers to look for (default: this folder)")
+        if cmd == "call":
+            p.add_argument("--file", required=True, metavar="FILE", help="the request as JSON, - for the input")
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    logging.basicConfig(level=logging.DEBUG if os.environ.get("DIRECTOR_DEBUG") else logging.WARNING,
+                        format="director-connect: %(message)s")
+    ap = parser()
+    args = ap.parse_args(argv)
+    if args.cmd == "add" and ((args.provider is None) == (args.from_found is None) or args.from_found and (args.config or args.secrets_file)):
+        ap.error("add takes a PROVIDER with --name and --config, or --from-found ID")
+    for number in (signal.SIGTERM, signal.SIGHUP):  # so that a stopped command still ends the server it started
+        signal.signal(number, lambda n, _: sys.exit(128 + n))
+    try:
+        data = (args.data or load("director-ticket").data_dir()).absolute()
+        if os.path.lexists(data.parent / ".director-migration/active"):
+            raise ValueError("Director maintenance in progress")
+        return run(Store(data), args)
+    except (Invalid, Unknown, Refused, Unreachable) as exc:
+        log.error("%s", scrub(str(exc)))
+        return {Invalid: 2, Unknown: 3, Refused: 4, Unreachable: 5}[type(exc)]
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        log.error("%s", scrub(str(exc)))
+        return 1
+
+
+def report_crash(error):
+    try:
+        load("director-issue").crash(__file__, error)
+    except BaseException:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as exc:
+        report_crash(exc)
+        raise

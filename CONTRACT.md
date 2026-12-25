@@ -608,24 +608,47 @@ In text, every line of a message starts with `  | ` under a notice that it has n
 
 | Provider | `config` | Secrets | Check |
 |---|---|---|---|
-| `n8n` | `url` | `api_key` | lists one workflow |
-| `postgres` | `host`, `port`, `database`, `user`, `ssl` (`require` by default, `verify`, `off`), `writes` (false) | `password` | `select version()` |
-| `mcp` | `transport` `http` with `url`, or `stdio` with `command` (argv) | `token`, or `env` values by name | `initialize`, then `tools/list` |
+| `n8n` | `url` | `api_key`, `mcp_token` (optional) | lists one workflow |
+| `postgres` | `host`, `port`, `database`, `user`, `ssl` (`require` by default, `verify`, `off`), `writes` (false) | `password` (optional) | `select version()` |
+| `mcp` | `transport` `http` with `url` and `header` (default `Authorization`), or `stdio` with `command` (argv) and `folder` (optional) | `token` (optional), or `env` values by name | `initialize`, then `tools/list` |
 | `linear` | none | `api_key` | the signed-in user and teams |
-| `http` | `url`, `header` (default `Authorization`) | `value` | a `GET` answers below 400 |
+| `http` | `url`, `header` (default `Authorization`) | `value` (optional) | a `GET` answers below 400 |
 
-- `director-connect providers --json` gives the same table as fields (`[{provider, label, hint, icon, url, fields: [{key, label, kind, required, default, options, help, placeholder}]}]`, `kind` is `text`, `number`, `toggle`, `select`, `secret` or `argv`): the page builds its forms from it.
-- **Secrets** never appear in `connections.json`, output, logs, errors, arguments or exports: only their names do. On macOS they live in the login Keychain (service `director`),
-  written through `security -i` on stdin. Elsewhere, or with `DIRECTOR_SECRETS=file`, in `<data>/secrets/<id>.json` (0600, folder 0700). The page passes new ones with `--secrets-file F`, a private file under `<data>/drafts/`
-  that the command deletes as soon as it is read.
-- A connection that is off is refused everywhere (exit 4). Nothing calls a connection by itself except `director-workflow` (for `n8n`), the lead when a request needs it, or **Check**.
-- HTTPS is required, except on loopback and private addresses. Certificates are always verified (`postgres` with `ssl: require` encrypts without verifying, like `libpq`, and says so).
-- `found` lists the MCP servers already set up for Claude Code (user, project) and Codex, by name, source and address, without their secrets and without changing those files. `add --from-found ID` copies one into Director.
-  A project's `.mcp.json` comes from the checkout: never start one that was not copied by the user.
+- `providers --json` gives the same table as fields: `[{provider, label, hint, icon, url, fields: [{key, label, kind, required, default, options, help, placeholder, when}]}]`. The page builds its forms from it.
+  `kind` is `text`, `number`, `toggle`, `select` (`options` is `[{value, label}]`), `argv` (a list, or one line that is split like a shell does), `secret` or `env` (names and secret values). `when` is null or
+  `{"transport": "http"}`: the field is shown, and accepted, only with that value. `url` is the page that explains the credentials, or empty. `icon` is the provider's key.
+- **A row**, from `show`, `add`, `set`, `on`, `off` and `check`: `{id, provider, name, enabled, config, secrets, state, checked_at, detail, error, missing, address}`. `secrets` are the names of those saved, a variable as `env.NAME`.
+  `missing` are the names still to enter. `address` is one line to display. `list` gives `{connections: [row], revision}`, `rm` gives `{id, revision}`, and the others add `revision` to the row. A check does not move the revision.
+- `check` prints the row and exits 0 also when the service refuses: `state` is `failed` and `error` one sentence. It takes at most 20 s, or 60 s for a command, which may download itself first. Keep the page's own limit above that.
+- **Saving.** `--config` holds only the fields to change, null for the default. The secrets are JSON: `{"api_key": "…"}` or `{"env": {"NAME": "…"}}`. Those left out stay, null forgets one. When `url` or `host` moves to another
+  server, `set` exits 2 unless the secrets are given again: a saved one never follows an address.
+- **Secrets** never appear in `connections.json`, output, logs, errors, arguments or exports: only their names do. An address or a command that holds one is refused. On macOS they live in the login Keychain (service `director`),
+  written through `security -i` on stdin, at most 2000 bytes each. Elsewhere, or with `DIRECTOR_SECRETS=file`, in `<data>/secrets/<id>.json` (0600, folder 0700). The page passes new ones with `--secrets-file F`, a private file
+  directly under `<data>/drafts/` that the command deletes as soon as it is read. `--secrets-file -` reads them from the input instead, for commands.
+- A connection that is off is refused everywhere, by `check` too (exit 4). Nothing calls a connection by itself except `director-workflow` (for `n8n`), the lead when a request needs it, or **Check**.
+- HTTPS is required, except on loopback and private addresses (also `localhost`, `*.local`, `*.internal`). Certificates are always verified (`postgres` with `ssl: require` encrypts without verifying, like `libpq`, and says so).
+  A redirect to another server is refused.
+- `found` lists the MCP servers already set up for Claude Code (user, project) and Codex, without their secrets and without changing those files: `{servers: [{id, name, source, where, transport, address, secrets, missing, problem, added}]}`.
+  `source` is `claude-user`, `claude-project`, `project` (`.mcp.json`) or `codex`, `where` its text. `secrets` are names. `problem` is null, or why it cannot be copied. `add --from-found ID` copies one into Director, with its secrets.
+  The id changes when the server's entry does, so what was shown is what is copied (else exit 3). A value written as a variable is never expanded: it is `missing`. A project's `.mcp.json` comes from the checkout: never start one that was
+  not copied by the user.
 
-`director-connect [--data DIR] COMMAND` (`--json` everywhere): `providers`, `list`, `show ID`, `add PROVIDER --name N --config JSON [--secrets-file F]`, `set ID [--name] [--config] [--secrets-file F]`, `rm ID`,
-`on ID`, `off ID`, `check ID`, `found [--root DIR]`, `add --from-found ID` and `call ID --file REQUEST.json` (one request: `{"path","method","body"}` with `n8n`, `linear` and `http`, `{"query","params"}`, `{"tool","arguments"}` or
-`{"title","description","team"}`, printing `{ok, text, json, error}`). Exit codes as for `director-workflow`.
+`director-connect [--data DIR] COMMAND` (`--json` everywhere): `providers`, `list`, `show ID`, `add PROVIDER --name N --config JSON [--secrets-file F]`, `set ID [--name] [--config] [--secrets-file F] [--if-revision N]`,
+`rm ID [--if-revision N]`, `on ID`, `off ID`, `check ID`, `found [--root DIR]`, `add --from-found ID [--root DIR] [--name N]` and `call ID --file REQUEST.json` (`-` for the input).
+
+**`call`** sends one request and prints `{ok, text, json, error}`. `timeout` (seconds, 30 by default, 600 at most) goes with any of them.
+
+| Provider | Request | Answer |
+|---|---|---|
+| `n8n`, `http`, `linear` | `{"path", "method", "body", "headers"}`. `path` is added to the address. An object `body` is sent as JSON, a text as it is | also `status` and `headers` (`content-type`, `location`, `mcp-session-id`, `retry-after`). `ok` is false from 400 on |
+| `postgres` | `{"query", "params", "limit"}`: one statement, `$1` for the first of `params`, 200 rows by default and 5000 at most | `json` is `{columns, rows, command, truncated}` |
+| `mcp` | `{"tool", "arguments"}`, or `{"tools": true}` to list them | `json` is the structured content, else the whole result |
+| `linear` | `{"title", "description", "team"}` creates an issue. `team` is a name or key, needed when there are several | `json` is `{id, identifier, title, url}` |
+
+With `n8n`, the API key goes to `/api/` only, and the MCP token to `/mcp-server/` only: a webhook would keep them in the history of its workflow. An event-stream answer gives its first JSON-RPC result.
+Postgres runs in a read-only transaction unless `writes` is on. That does not limit what the database user may read or which functions it may call.
+
+Exit codes: 0 done, 1 error or `ok: false`, 2 usage or invalid value, 3 unknown id, 4 off, or changed since `--if-revision`, 5 a secret is missing or nothing answers. `call` prints its JSON with 1 and 5 too, once the request was tried.
 
 ### HTTPS certificates
 

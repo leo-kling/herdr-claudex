@@ -584,6 +584,30 @@ which model, context and cost it reports and which actions it asks about. From a
 
 [CONTRACT.md](CONTRACT.md) covers account discovery, custom commands, model lists and `config.json` defaults.
 
+#### Connections
+
+**Settings → Connections** lists the outside tools Director can use in every project: **n8n**, **Postgres**, **MCP servers**, **Linear** and any
+**HTTP API**. Each one can be checked, turned off without losing its settings, edited or removed.
+
+- **Check** uses the connection once without changing anything, then shows what answered or why it failed.
+- **Off** refuses its use everywhere.
+- **Secrets** stay on this machine: in the login Keychain on macOS, in private files elsewhere. They are never shown again, and
+  Director asks for them again when you point a connection at another server.
+- **MCP servers already set up** for Claude Code or Codex are listed, and nothing starts them until you copy one. A command runs with
+  your rights on this machine at each check or call.
+- **Postgres** runs every query in a read-only transaction until you allow changes. For a real limit, give Director a database
+  user that can only read. **Encrypted** does not prove which server answers: choose **Encrypted, server verified** when you can.
+
+From a terminal, use `director-connect`:
+
+```sh
+director-connect providers
+echo '{"password": "…"}' | director-connect add postgres --name "Shop database" --secrets-file - \
+  --config '{"host": "127.0.0.1", "database": "shop", "user": "reader"}'
+director-connect check shop-database
+echo '{"query": "select count(*) from orders where day > $1", "params": ["2026-12-01"]}' | director-connect call shop-database --file -
+```
+
 ### Auto issue
 
 **Off by default for each project**, even if you previously enabled it globally. Select
@@ -602,7 +626,7 @@ delivery for projects you haven't enabled or that it can't identify.
   arguments, environment, terminal output, local paths, account labels or project content are copied.
 - The lead can also describe a Director malfunction in three public lines of up to 240 characters
   each (summary, expected and actual behavior). Director refuses paths, mentions, email addresses,
-  external links, likely secrets and recognized project names, branches, ticket titles, and dev, teammate and private agent names.
+  external links, likely secrets and recognized project names, branches, ticket titles, and dev, teammate, connection and private agent names.
   The local error identifies the rule without echoing your text. Names match whole words even
   when case or separators change. Public Director names and common default branches are allowed.
   This filter cannot recognize every private detail. Use generic wording only.
