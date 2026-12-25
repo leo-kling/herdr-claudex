@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 CLI = Path(__file__).resolve().parents[1] / "mods" / "director" / "bin" / "director-ticket"
+# This file starts the command about 1,500 times: keep its compiled code, as Director does for its own calls.
+RUN = ["python3", CLI.parents[1] / "cached.py", CLI]
 FILE = Path(".director/tickets.json")
 STAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
 
@@ -28,6 +30,7 @@ def isolate_terminal(monkeypatch, tmp_path_factory):
     tools = tmp_path_factory.mktemp("fake-hc")
     # Keep migration records and global Auto issue consent outside the real Herdr home.
     monkeypatch.setenv("HERDR_APP_HOME", str(tools / "app"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / "cache"))
     hc = tools / "hc"
     hc.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$LOG"\n'
                   'if [ "$1" = get ]; then echo "$HC_INFO"; exit 0; fi\necho noise\nexit 1\n')
@@ -39,7 +42,7 @@ def isolate_terminal(monkeypatch, tmp_path_factory):
 
 
 def ticket(cwd, *args, exit_code=0):
-    result = subprocess.run([CLI, *args], cwd=cwd, capture_output=True, text=True)
+    result = subprocess.run([*RUN, *args], cwd=cwd, capture_output=True, text=True)
     assert result.returncode == exit_code, result.stderr
     if exit_code:
         assert result.stderr and not result.stdout
