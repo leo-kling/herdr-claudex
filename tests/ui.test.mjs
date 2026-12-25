@@ -582,3 +582,13 @@ test("Tab closes a menu and gives the keyboard back", async () => {
   assert.equal(w.menuOpen(w.view), null);
   assert.equal(w.focused, page);
 });
+
+test("the initials of a person can be read on every color", () => {
+  const w = world(), light = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  for (const [name, color] of w.avatarColors) {
+    const el = w.avatar(w.t, { name: "Mia", avatar: { color } }), ink = nodes(el).find(({ el }) => el.attrs.text_color).el.attrs.text_color;
+    const [a, b] = [light(color), light(ink)].sort((a, b) => b - a), contrast = (a + 0.05) / (b + 0.05);
+    assert.ok(contrast >= 4.5, `${name}: ${contrast.toFixed(1)}`);
+  }
+});

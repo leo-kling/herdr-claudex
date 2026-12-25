@@ -90,7 +90,7 @@ export function avatar(t, who, size = 36) {
   // be see-through, so readTeam marks the ones that are gone instead.
   const letters = file || (drawn && !who?.name) ? "" : initials(who?.name);
   return box.bg(color).when(letters, el => el.child(div().font_family(t.type.ui).font_bold().text_size(Math.max(8, Math.round(size * 0.38)))
-    .text_color(0.299 * r + 0.587 * g + 0.114 * b > 105 ? "#14171C" : "#FFFFFF").child(drawn ? [...letters][0] : letters)))
+    .text_color(0.299 * r + 0.587 * g + 0.114 * b > 120 ? "#14171C" : "#FFFFFF").child(drawn ? [...letters][0] : letters)))
     .when(drawn, el => el.child(image(drawn).absolute().top(0).left(0).size(size).when(file, img => img.rounded_full())));
 }
 
