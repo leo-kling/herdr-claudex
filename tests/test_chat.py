@@ -277,6 +277,9 @@ def test_the_text_says_how_the_answer_arrives(world):
     assert "Wakes Mia · Dev #3." in said and "Dev #2 finished a turn that nobody has looked at in Herdr" in said
     assert 'director-dev reply auth "Run director-chat read C-1 and answer there."' in said
     assert "director-dev reply" not in world.text("t3", "send", "C-1", "@dev-2 hello")
+    world.ok("t1", "read", "C-1")
+    code, _, err = world.run("t1", "wait", "C-1", "--timeout", 0)
+    assert code == 75 and "director-dev reply auth" in err
 
     (world.data / "state.json").write_text(json.dumps({"projects": {str(world.root): {"lead": {"watch": False}}}}))
     assert "wakes you" not in world.text("t1", "send", "C-1", "@mia more")

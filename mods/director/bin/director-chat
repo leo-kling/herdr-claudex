@@ -671,15 +671,19 @@ class App:
         if waking := [labels[i] for i in turn.woken if i not in held_up]:
             text += "\nWakes " + ", ".join(waking) + "."
         for id_ in held_up:
-            text += f"\n{labels[id_]} finished a turn that nobody has looked at in Herdr, so the reminder waits until someone does."
-            if self.me["id"] == LEAD:
-                text += f"\nTo reach them now: director-dev reply {id_[4:]} \"Run director-chat read {shape['id']} and answer there.\""
+            text += "\n" + self.unseen(shape["id"], id_, labels[id_])
         if turn.woken and self.me["id"] != USER:
             text += "\n" + self.next_step(shape["id"])
         behind = shape["unread"]
         if behind and self.me["id"] != USER:
             text += f"\nYou have {behind} unread: director-chat read {shape['id']}"
         return self.emit({"chat": shape, "message": message, "woken": turn.woken, "asleep": turn.asleep}, text)
+
+    def unseen(self, id_: str, dev: str, label: str) -> str:
+        text = f"{label} finished a turn that nobody has looked at in Herdr, so the reminder waits until someone does."
+        if self.me["id"] == LEAD:
+            text += f"\nTo reach them now: director-dev reply {dev[4:]} \"Run director-chat read {id_} and answer there.\""
+        return text
 
     def next_step(self, id_: str) -> str:
         """How the answer arrives, or an agent sleeps and polls."""
@@ -793,6 +797,10 @@ class App:
         others = [f"{p['label']} ({states.get(p['id'], 'stopped')})" for p in view(chat, self.names)["people"]
                   if p["id"].startswith("dev:") and p["id"] != me and not p["left"]]
         print(f"No new message in {chat['id']}." + (f" {', '.join(others)}." if others else ""), file=sys.stderr)
+        labels = labels_of(view(chat, self.names))
+        for dev, person in chat["people"].items():
+            if dev != me and states.get(dev) == "done" and any(a["why"] != "reply" for a in person["asked"]):
+                print(self.unseen(chat["id"], dev, labels[dev]), file=sys.stderr)
         return 75
 
     def inbox(self) -> int:
