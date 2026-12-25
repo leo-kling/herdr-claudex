@@ -143,7 +143,7 @@ function barNotices(view, roles, lead) {
   if (view.queued) add("queued", view.paged ? "The lead waits for Overview" : "The lead is next, once the layout is ready", { calm: true,
     actions: view.paged ? [["queued-overview", "Open Overview", cx => view.goTo("overview", cx)]] : [] });
   if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit, { short: "No Git" });
-  else if (view.notice) add("notice", view.notice, { short: view.notice.startsWith("Folder not found") && "No folder", dismiss: () => { view.notice = null; },
+  else if (view.notice) add("notice", view.notice, { short: view.notice.startsWith("Folder not found") ? "No folder" : view.notice === view.watchNotice && "Not watching", dismiss: () => { view.notice = null; },
     actions: view.notice === unverified ? [["layout", "Reset the layout", cx => { view.goTo("overview", cx); view.ensure(true, cx); }]] : [] });
   if (mine && !updates.failed) add("updated", mine, { dismiss: dropUpdate, actions: engineIn(lead) ? [["update-restart", "Restart lead", cx => {
     if (view.restartLead(cx, "Director updated")) dropUpdate();
@@ -163,10 +163,11 @@ function barNotices(view, roles, lead) {
   return found;
 }
 const NOTICES = "director-notice";
-// The notice, its short name, as many whole words as fit, or its icon alone. The tooltip and the menu under it say it in full.
+// The notice, its short name or as many whole words as fit, else its icon alone. The tooltip and the menu under it say it in full.
 function noticeWords({ label, short }, space) {
   const most = Math.min(320, space);
   for (const said of [label, short]) if (said && room(said) <= most) return said;
+  if (short) return null;
   const words = label.split(" ");
   while (words.length && room(words.join(" ")) + 8 > most) words.pop();
   return words.join("").length > 5 ? words.join(" ") + "…" : null;
