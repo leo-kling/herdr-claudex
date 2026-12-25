@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from .n8n import BIN
 
 CALL_ID = re.compile(r"[0-9a-f]{24}")
+SETUP = 2400  # the longest step of a setup, the download, is given up after 30 minutes
 KEEP = 7 * 86400  # finished calls stay this long, so a late repeat is still recognised
 
 
@@ -91,7 +92,8 @@ class Store:
             found = json.loads((self.path / "setup.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if not found.get("error") and not alive(found.get("pid")):
+        # After a restart of the machine, another program can have its number.
+        if not found.get("error") and (not alive(found.get("pid")) or time.time() - found.get("at", 0) > SETUP):
             found["error"] = "The setup stopped before it finished. Start it again."
         return found
 
@@ -101,7 +103,7 @@ class Store:
             if text is None and error is None:
                 (self.path / "setup.json").unlink(missing_ok=True)
             else:
-                folder.write("setup.json", json.dumps({"pid": os.getpid(), "text": text, "error": error}))
+                folder.write("setup.json", json.dumps({"pid": os.getpid(), "at": time.time(), "text": text, "error": error}))
         finally:
             folder.close()
 

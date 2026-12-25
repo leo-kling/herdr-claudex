@@ -307,6 +307,9 @@ class World:
         path = self.root / ".director/tickets.json"
         return {t["id"]: t for t in json.loads(path.read_text())["tickets"]} if path.exists() else {}
 
+    def ticket_file(self):
+        return self.root / ".director/tickets.json"
+
     def file(self, body):
         path = self.home / f"{uuid.uuid4().hex}.json"
         path.write_text(body if isinstance(body, str) else json.dumps(body))
@@ -865,6 +868,151 @@ def test_a_command_cut_by_a_crash_is_not_run_again(team):
     team.bridge()
     _, answer = team.answer()
     assert not answer["ok"] and "Interrupted" in answer["output"] and mark.read_text() == "x"
+
+
+def test_a_step_that_cannot_work_answers_instead_of_waiting_for_ever(team):
+    """An error nobody planned for ends the call in words: the run would wait days for it."""
+    (team.root / ".director").mkdir(exist_ok=True)
+    (team.root / ".director/runs").write_text("not a folder")
+    team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
+    _, answer = team.answer()
+    assert (answer["ok"], answer["status"]) == (False, "failed") and "runs" in answer["summary"]
+
+
+@pytest.mark.parametrize("title", ["-help me with the cart", "--status=done", "--"])
+def test_a_title_is_never_read_as_an_option(team, title):
+    """It can come from a stranger's issue."""
+    assert team.call("ticket", {"title": title, "detail": "--assignee=user"}) == (200, {"ok": True, "ticket": "T-1"})
+    team.call("lead", {"title": title, "task": "x", "resume": team.resume()})
+    team.call("ask", {"question": title, "options": "-5 %, No", "why": "--link=T-1", "resume": team.resume()})
+    assert "cannot start with a dash" in team.call("ask", {"question": "x", "options": "-h, No", "resume": team.resume()})[1]["error"]
+    asked = team.until(lambda: next((t["decisions"][0] for t in team.tickets().values() if t.get("decisions")), None))
+    (team.home / "dev.json").write_text('["work"]')
+    team.call("dev", {"title": title, "task": "x", "resume": team.resume()})
+    assert team.answer()[1]["ok"]
+    assert [t["title"] for t in team.tickets().values()] == [title] * 4 and asked["question"] == title
+    assert (team.tickets()["T-1"]["status"], team.tickets()["T-1"]["assignee"]) == ("backlog", "lead")
+    assert f"--task={title}" in next(c for c in dev_calls(team) if c[0] == "run")
+
+
+def test_a_wait_outlives_a_moment_without_tickets(team):
+    """An update of Director, for one, refuses every command while it lasts."""
+    team.call("lead", {"title": "Look", "task": "Look at it", "resume": team.resume()})
+    team.until(lambda: "T-1" in team.tickets())
+    active = team.data.parent / ".director-migration/active"
+    active.parent.mkdir()
+    active.touch()
+    team.ticket_file().touch()  # so that it is read again
+    time.sleep(1)
+    assert not team.n8n.resumed
+    active.unlink()
+    team.ticket("set", "T-1", "--status", "done")
+    assert team.answer()[1]["status"] == "done"
+
+
+def test_a_loop_asks_again(team):
+    """The same step with the same words, after its first answer reached the run, is a new question."""
+    body = {"question": "Try again?", "options": "Yes, No", "resume": team.resume()}
+    for turn in (1, 2, 3):
+        assert team.call("ask", body)[1]["status"] == "accepted"
+        assert team.call("ask", body)[1]["status"] == "known"
+        asked = team.until(lambda t=f"T-{turn}": (team.tickets().get(t) or {}).get("decisions"))[0]
+        team.ticket("decide", "answer", asked["id"], "--option", "Yes", "--revision", asked["revision"])
+        team.until(lambda n=turn: len(team.n8n.resumed) == n)
+    body = {"run": "echo hi", "resume": team.resume()}
+    team.run("commands", "on")
+    for turn in (4, 5):
+        assert team.call("command", body)[0] == 202
+        team.until(lambda n=turn: len(team.n8n.resumed) == n)
+
+
+STUBBORN = """import os, signal, subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print("up", flush=True); time.sleep(60)'], stdout=subprocess.PIPE)
+child.stdout.readline()
+open(sys.argv[1], 'w').write(str(child.pid))
+time.sleep(60)"""
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
+
+
+@pytest.mark.parametrize("how", ["late", "stopped"])
+def test_a_command_leaves_no_process_behind(team, how):
+    team.run("commands", "on")
+    mark = team.home / "child"
+    team.call("command", {"run": [sys.executable, "-c", STUBBORN, str(mark)], "resume": team.resume(), **({"timeout": 1} if how == "late" else {})})
+    child = int(team.until(lambda: mark.exists() and mark.read_text()))
+    if how == "stopped":
+        os.kill(team.pids[-1], signal.SIGTERM)
+    try:
+        team.until(lambda: gone(child), 12)
+    finally:
+        if not gone(child):
+            os.kill(child, signal.SIGKILL)
+
+
+def test_a_wait_costs_nothing_while_no_ticket_changes(team, monkeypatch):
+    team.call("lead", {"title": "Look", "task": "Look at it", "resume": team.resume()})
+    team.until(lambda: "T-1" in team.tickets())
+    reads = []
+    box = bridge.Bridge(store.Store(team.data))
+    real = n8n.tool
+    monkeypatch.setattr(n8n, "tool", lambda *a, **k: reads.append(a) or real(*a, **k))
+    for _ in range(5):
+        assert [t["id"] for t in box.tickets(str(team.root))] == ["T-1"]
+    assert len(reads) == 1
+    team.ticket("set", "T-1", "--status", "doing")
+    assert box.tickets(str(team.root))[0]["status"] == "doing" and len(reads) == 2
+
+
+def test_a_credential_keeps_its_name_without_an_id(world):
+    """A project without a token of its own must not make every credential without an id look like the team's."""
+    world.run("commands", "off")
+    saved = world.save(flow(node("Ask", "postgres", credentials={"postgres": {"name": "Shop database"}})))
+    assert saved["missing"] == [{"node": "Ask", "type": "postgres", "name": "Shop database"}]
+
+
+def test_removing_the_local_copy_keeps_the_tokens_of_the_n8n_in_use(team):
+    """Set up here first, then replaced by another n8n: that one still calls the team."""
+    (team.home / "container.json").write_text(json.dumps({"status": "running", "label": "1", "image": n8n.IMAGE}))
+    with store.Store(team.data).edit() as s:
+        s["local"] = {"container": "director-n8n-test-2", "port": 1, "connection": "old-one"}
+    team.run("remove", "--data-too")
+    assert team.settings()["connection"] == "n8n" and team.call("tickets", method="GET")[0] == 200
+
+
+def test_a_setup_that_died_is_said_even_when_its_number_lives_on(bare):
+    """After a restart of the machine another program can have the number of the setup."""
+    path = bare.data / "workflows/setup.json"
+    path.write_text(json.dumps({"pid": 1, "at": time.time() - 3000, "text": "Downloading n8n", "error": None}))
+    status = bare.run("status")
+    assert status["state"] == "failed" and "stopped before it finished" in status["problem"]
+    path.write_text(json.dumps({"pid": 1, "at": time.time() - 60, "text": "Downloading n8n", "error": None}))
+    assert bare.run("status")["state"] == "starting"
+
+
+def test_no_token_is_ever_written_to_a_file(world, monkeypatch):
+    seen, real = [], n8n.tool
+
+    def tool(*args, **more):
+        seen.extend(p.read_text() for p in (world.data / "drafts").glob("*")) if (world.data / "drafts").is_dir() else None
+        return real(*args, **more)
+
+    monkeypatch.setattr(n8n, "tool", tool)
+    world.save(EXAMPLES["webhook-ticket"])
+    n8n.save_connection(world.data, None, world.n8n.url, {"api_key": "api-key-1", "mcp_token": "mcp-key-1"})
+    assert world.token() and seen == []
+
+
+@pytest.mark.parametrize("name", [["x"], {"a": 1}, 5])
+def test_a_step_with_an_odd_name_is_refused_in_words(name):
+    with pytest.raises(graph.Invalid, match="Step 1 has no name"):
+        graph.parse_upload(json.dumps({"nodes": [{**node("A", "noOp"), "name": name}], "connections": {}}))
 
 
 def test_one_bridge_serves_every_project(team):

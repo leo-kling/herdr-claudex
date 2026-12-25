@@ -215,11 +215,10 @@ class Flows:
         with self.store.edit() as s:
             if s["connection"] == local.get("connection"):
                 s.update(connection=None, n8n=None)
-            s["local"] = None
-            if data_too:  # the tokens lived in that n8n
-                for project in s["projects"].values():
+                for project in s["projects"].values() if data_too else ():  # the tokens lived in that n8n
                     project.pop("credential", None)
                     project.pop("token_sha256", None)
+            s["local"] = None
         self.store.say(None)
         self.reload()
         return self.status()
@@ -341,7 +340,7 @@ class Flows:
 
     def wire(self, body: dict, held: dict[str, dict]) -> None:
         """Give the steps that call Director its address and this project's token, and point the others at credentials of this n8n."""
-        ours = {str(p.get("credential")) for p in self.settings["projects"].values()} | {"director-bridge"}
+        ours = {str(p["credential"]) for p in self.settings["projects"].values() if p.get("credential")} | {"director-bridge"}
         for node in body["nodes"]:
             call = graph.bridge_call(node, self.bridge_url)
             named = node.get("credentials") if isinstance(node.get("credentials"), dict) else {}

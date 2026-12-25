@@ -546,7 +546,8 @@ def parse_upload(text: str) -> tuple[dict, list[str]]:
         raise Invalid(f"This workflow has more than {MAX_NODES} steps.")
     names, ids, nodes = set(), set(), []
     for i, node in enumerate(data["nodes"]):
-        if not isinstance(node, dict) or not isinstance(node.get("type"), str) or not node["type"] or not str(node.get("name") or "").strip():
+        if not isinstance(node, dict) or not isinstance(node.get("type"), str) or not node["type"] \
+                or not isinstance(node.get("name"), str) or not node["name"].strip():
             raise Invalid(f"Step {i + 1} has no name or no type.")
         node = {k: copy.deepcopy(v) for k, v in node.items() if k in NODE_KEYS and v is not None}
         if node["name"] in names:

@@ -32,11 +32,10 @@ SCOPES = [f"{kind}:{verb}" for kind, verbs in {
 BIN = Path(__file__).resolve().parents[1] / "bin"
 
 
-def tool(name: str, *args: str, timeout: float = 30, cwd: str | None = None) -> subprocess.CompletedProcess:
-    """One of Director's own commands, with this Python."""
+def tool(name: str, *args: str, timeout: float = 30, cwd: str | None = None, given: str = "") -> subprocess.CompletedProcess:
+    """One of Director's own commands, with this Python. given is its input: no secret ever goes through a file or an argument."""
     try:
-        return subprocess.run([sys.executable, str(BIN / name), *args], capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd,
-                              stdin=subprocess.DEVNULL)
+        return subprocess.run([sys.executable, str(BIN / name), *args], capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd, input=given)
     except subprocess.TimeoutExpired as exc:
         raise Failure(f"{name} did not answer in {timeout:g} seconds.") from exc
 
@@ -58,15 +57,8 @@ class N8n:
 
     def send(self, method: str, path: str, body: object = None, timeout: int = 60) -> dict:
         """One request, as {ok, status, text, json, error}."""
-        drafts = self.data / "drafts"
-        drafts.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(prefix="n8n-", suffix=".json", dir=drafts)  # 0600
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"path": path, "method": method, "timeout": timeout, **({} if body is None else {"body": body})}, f)
-            done = tool("director-connect", "--data", str(self.data), "call", self.connection, "--file", name, "--json", timeout=timeout + 15)
-        finally:
-            Path(name).unlink(missing_ok=True)
+        request = json.dumps({"path": path, "method": method, "timeout": timeout, **({} if body is None else {"body": body})})
+        done = tool("director-connect", "--data", str(self.data), "call", self.connection, "--file", "-", "--json", timeout=timeout + 15, given=request)
         try:
             answer = json.loads(done.stdout)
         except ValueError:
@@ -380,23 +372,14 @@ class Local:
 
 
 def save_connection(data: Path, connection: str | None, url: str, keys: dict[str, str]) -> str:
-    """Add or refresh the connection. The keys travel in a private file that director-connect deletes."""
-    drafts = data / "drafts"
-    drafts.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix="n8n-", suffix=".json", dir=drafts)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(keys, f)
-        config = json.dumps({"url": url})
-        base = ("--data", str(data))
-        known = connection and tool("director-connect", *base, "show", connection, "--json").returncode == 0
-        verb = ["set", connection, "--config", config] if known else ["add", "n8n", "--name", "n8n", "--config", config]
-        done = tool("director-connect", *base, *verb, "--secrets-file", name, "--json")
-        if done.returncode:
-            raise Failure(f"The connection could not be saved: {reason(done)}")
-        return json.loads(done.stdout)["id"]
-    finally:
-        Path(name).unlink(missing_ok=True)
+    """Add or refresh the connection."""
+    config, base = json.dumps({"url": url}), ("--data", str(data))
+    known = connection and tool("director-connect", *base, "show", connection, "--json").returncode == 0
+    verb = ["set", connection, "--config", config] if known else ["add", "n8n", "--name", "n8n", "--config", config]
+    done = tool("director-connect", *base, *verb, "--secrets-file", "-", "--json", given=json.dumps(keys))
+    if done.returncode:
+        raise Failure(f"The connection could not be saved: {reason(done)}")
+    return json.loads(done.stdout)["id"]
 
 
 def connection_row(data: Path, connection: str) -> dict | None:

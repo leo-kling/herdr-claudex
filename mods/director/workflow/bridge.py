@@ -38,6 +38,8 @@ DEV_LIMIT = 7 * 86400
 ANSWER_LIMIT = 2 * 86400
 COMMAND_LIMIT = 3600
 SYNC_LIMIT = 240  # n8n gives up on an answer after five minutes
+PATIENCE = 1800  # Director refuses its own commands while it updates
+FRESH = 60  # a wait on a date ends without a change of the tickets
 HOSTS = {"127.0.0.1", "localhost", "host.docker.internal"}
 WAITING = {"dev": "dev", "lead": "lead", "ask": "answer", "command": "command"}
 CLOSED = ("done", "canceled")
@@ -148,6 +150,7 @@ def serve(store: Store) -> int:
             break
     server.shutdown()
     server.server_close()
+    bridge.end_commands()
     return 0
 
 
@@ -253,7 +256,7 @@ class Bridge:
         self.store, self.stop, self.lock = store, threading.Event(), threading.Lock()
         self.last, self.threads, self.carried = time.monotonic(), {}, {}
         self.left = {c["id"]: c for c in store.left_calls()}  # their run is not over yet, as far as we know
-        self.telling = threading.Lock()
+        self.telling, self.listing, self.listed = threading.Lock(), threading.Lock(), {}
         self.poll = float(os.environ.get("DIRECTOR_WORKFLOW_POLL") or 5)
         self.needed, self.looked = True, 0.0
 
@@ -298,12 +301,16 @@ class Bridge:
             seed = [root, kind, values]
         else:
             seed = [secrets.token_hex(16)]
-        call_id = hashlib.sha256(json.dumps(seed, sort_keys=True).encode()).hexdigest()[:24]
         with self.lock:
-            old = self.store.read_call(call_id)
+            call_id, old = self.known(seed, bool(given))
+        thread = self.threads.get(call_id)
+        if old and old.get("result") is not None and thread and not given:  # its answer is on its way: did the run get it?
+            thread.join(10)
+        with self.lock:
+            call_id, old = self.known(seed, bool(given))
             if old:
                 return old, True
-            if len([c for c in self.store.open_calls() if c["root"] == root]) >= MAX_OPEN:
+            if len([c for c in list(self.carried.values()) if c["root"] == root]) >= MAX_OPEN:
                 raise graph.Refused(f"This project already has {MAX_OPEN} unfinished calls.")
             call = {"id": call_id, "root": root, "kind": kind, "at": time.time(), "state": "open", "step": "new", "result": None, **values}
             self.store.save_call(call)
@@ -312,6 +319,17 @@ class Bridge:
                 return call, False
             self.carry(call)
         return call, False
+
+    def known(self, seed: list, named: bool) -> tuple[str, dict | None]:
+        """The id of a call and what is written about it. A run that got its answer went on: the same words are then a new
+        turn of a loop, unless the workflow gave the call an id."""
+        turn = 0
+        while True:
+            call_id = hashlib.sha256(json.dumps([*seed, turn] if turn else seed, sort_keys=True).encode()).hexdigest()[:24]
+            old = self.store.read_call(call_id)
+            if named or not old or not old.get("answered"):
+                return call_id, old
+            turn += 1
 
     def checked(self, root: str, kind: str, body: dict) -> dict:
         out: dict = {}
@@ -322,7 +340,7 @@ class Bridge:
         if kind in ("dev", "lead"):
             out.update(task=text_of(body, "task", 200_000), title=graph.one_line(text_of(body, "title", 200), 120))
         if kind == "dev":
-            for key, pattern in (("member", r"[a-z0-9-]{1,24}"), ("engine", r"[a-z0-9:_-]{1,60}")):
+            for key, pattern in (("member", r"[a-z0-9][a-z0-9-]{0,23}"), ("engine", r"[a-z0-9][a-z0-9:_-]{0,59}")):
                 value = text_of(body, key, 60, need=False)
                 if value and not re.fullmatch(pattern, value):
                     raise graph.Invalid(f"“{key}” is not a valid id.")
@@ -363,6 +381,8 @@ class Bridge:
                 rows.append([label, graph.one_line(cost or "The workflow goes on with this answer", 300)])
         if not 1 <= len(rows) <= 8:
             raise graph.Invalid("“options” needs 1 to 8 different answers.")
+        if any(re.match(r"--?([A-Za-z]|$)", text) for row in rows for text in row):  # director-ticket would read an option of its own
+            raise graph.Invalid("An answer in “options” cannot start with a dash.")
         best = graph.one_line(text_of(body, "recommend", 80, need=False) or rows[0][0], 80)
         if best not in [r[0] for r in rows]:
             raise graph.Invalid("“recommend” must be one of the options.")
@@ -411,8 +431,11 @@ class Bridge:
             if call.get("result") is None:
                 try:
                     result = {"dev": self.dev, "lead": self.lead, "ask": self.ask, "command": self.execute}[call["kind"]](call)
-                except graph.Failure as exc:
-                    result = {"ok": False, "status": "failed", "summary": str(exc), "ticket": call.get("ticket")}
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    if not isinstance(exc, graph.Failure):
+                        log.exception("call %s failed", call["id"])
+                    result = None if self.stop.is_set() else {
+                        "ok": False, "status": "failed", "summary": graph.one_line(exc, 4000), "ticket": call.get("ticket")}
                 if result is None:  # the bridge is stopping: the next one goes on from what is written down
                     return
                 self.note(call, result=result, hold=None)
@@ -457,6 +480,7 @@ class Bridge:
             except graph.Failure as exc:
                 got = {"ok": False, "status": None, "error": str(exc)}
             text = str(got.get("text") or got.get("error") or "")
+            call["answered"] = got["ok"]
             if got["ok"] or (got.get("status") in (401, 404, 409, 410) and "running" not in text.lower()):
                 if not got["ok"]:
                     log.warning("run %s no longer waits: %s", call.get("run"), graph.one_line(graph.hide(text), 200))
@@ -525,17 +549,36 @@ class Bridge:
 
     # ---- tickets
 
-    def ticket(self, root: str, *args: str) -> dict:
-        done = n8n.tool("director-ticket", "--root", root, *args, "--json")
+    def ticket(self, root: str, *args: str, words: tuple = ()) -> dict:
+        """words: what others wrote. It goes last, where a dash at its start is only text."""
+        done = n8n.tool("director-ticket", "--root", root, *args, "--json", *(["--", *words] if words else []))
         if done.returncode:
             raise {3: graph.Unknown, 4: graph.Refused}.get(done.returncode, graph.Failure)(n8n.reason(done))
         return json.loads(done.stdout)
 
     def tickets(self, root: str) -> list[dict]:
-        return self.ticket(root, "list", "--all")
+        """Read again only after a change: every wait looks at them every few seconds, for days."""
+        with self.listing:
+            stamp, (seen, at, rows) = file_stamp(Path(root) / ".director/tickets.json"), self.listed.get(root) or (None, 0.0, [])
+            if not stamp or stamp != seen or time.monotonic() - at > FRESH:
+                rows = self.ticket(root, "list", "--all")
+                self.listed[root] = stamp, time.monotonic(), rows
+            return rows
+
+    def patiently(self, call: dict) -> list[dict]:
+        """The tickets, for a call that can wait. It outlives a moment when Director refuses its commands."""
+        end = time.monotonic() + PATIENCE
+        while True:
+            try:
+                return self.tickets(call["root"])
+            except graph.Failure as exc:
+                if self.stop.is_set() or time.monotonic() > end:
+                    raise
+                log.info("%s: %s", call["id"], exc)
+                self.stop.wait(self.poll)
 
     def find(self, call: dict) -> dict | None:
-        return next((t for t in self.tickets(call["root"]) if t["id"] == call.get("ticket")), None) if call.get("ticket") else None
+        return next((t for t in self.patiently(call) if t["id"] == call.get("ticket")), None) if call.get("ticket") else None
 
     def open_ticket(self, call: dict, title: str, detail: str, *args: str) -> str:
         """The ticket of this call. A crash between the ticket and its record must not add a second one."""
@@ -547,8 +590,9 @@ class Bridge:
         if call["kind"] == "dev":  # a lead that merges as soon as the dev is done takes the branch away from the next steps
             note += (f" The next steps of the run may use its branch: do not merge it, remove it or close this ticket before "
                      f"`director-workflow run-show {call['run']}` says the run is over.")
-        old = next((t for t in self.tickets(call["root"]) if mark in (t.get("detail") or "")), None)
-        found = old or self.ticket(call["root"], "add", title, "--detail", f"{detail}\n\n{note}".strip(), *args)
+        rows = self.patiently(call) if call.get("resume") else self.tickets(call["root"])
+        old = next((t for t in rows if mark in (t.get("detail") or "")), None)
+        found = old or self.ticket(call["root"], "add", f"--detail={detail}\n\n{note}", *args, words=(title,))
         self.note(call, ticket=found["id"])
         return found["id"]
 
@@ -560,7 +604,7 @@ class Bridge:
             log.info("%s: %s", call["ticket"], exc)
 
     def add_ticket(self, call: dict) -> None:
-        args = ["--status", call["status"], *(["--member", call["member"]] if call["member"] else ["--assignee", call["assignee"]])]
+        args = ["--status", call["status"], f"--member={call['member']}" if call["member"] else f"--assignee={call['assignee']}"]
         try:
             self.open_ticket(call, call["title"], call["detail"], *args)
         except graph.Failure:
@@ -596,8 +640,8 @@ class Bridge:
         if not call.get("decision"):
             old = next((d for d in (self.find(call) or {}).get("decisions") or [] if d.get("question") == call["question"]), None)
             # The question comes from the user's own workflow, so the lead cannot answer it in their place.
-            made = old or self.ticket(call["root"], "decide", "add", call["ticket"], call["question"], "--by", "user", "--wait", "--recommend", call["recommend"],
-                                      "--why", call["why"], *(x for label, cost in call["options"] for x in ("--option", label, cost)))
+            made = old or self.ticket(call["root"], "decide", "add", "--by", "user", "--wait", f"--recommend={call['recommend']}", f"--why={call['why']}",
+                                      *(x for label, cost in call["options"] for x in ("--option", label, cost)), words=(call["ticket"], call["question"]))
             self.note(call, decision=made["id"])
         while not self.stop.is_set():
             found = self.find(call)
@@ -658,7 +702,7 @@ class Bridge:
                 if other != slug and re.fullmatch(r"[a-z0-9_-]{1,29}", other):
                     slug, branch, runs, tree = other, f"director/{other}", root / ".director/runs" / other, root / ".director/worktrees" / other
                     self.note(call, slug=slug, branch=branch, asked=None)
-                if report_stamp(runs) in (None, call.get("asked")):
+                if file_stamp(runs / "report.json") in (None, call.get("asked")):
                     self.pause(call)
                     continue
                 self.note(call, step="sent", hold=None)
@@ -679,7 +723,7 @@ class Bridge:
                 self.pause(call)
                 continue
             if code == 0 or (runs / "report.json").is_file():
-                stamp, ended = report_stamp(runs), self.report(runs, result)
+                stamp, ended = file_stamp(runs / "report.json"), self.report(runs, result)
                 if ended["status"] != "blocked":
                     return ended
                 self.note(call, step="asked", asked=stamp, hold=ASKS)
@@ -692,7 +736,7 @@ class Bridge:
             return 5, ""
         self.note(call, step="sent", hold=None)
         self.change(call, "--status", "doing", "--if-status", found["status"], "--if-dev", call["slug"])
-        args = ["run", call["slug"], "--cwd", str(tree), "--file", str(runs / "brief.md"), "--task", call["title"], "--expect", str(runs / "report.json"),
+        args = ["run", call["slug"], "--cwd", str(tree), "--file", str(runs / "brief.md"), f"--task={call['title']}", "--expect", str(runs / "report.json"),
                 "--log", str(runs / "log.txt"), *(["--as", call["member"]] if call["member"] else []), *(["--engine", call["engine"]] if call["engine"] else [])]
         code, said = self.wait_for(call, args, tree, runs)
         if code == 75 or "Dispatch on hold" in said:  # nothing started
@@ -805,16 +849,23 @@ class Bridge:
 
     def busy(self) -> bool:
         """A command cannot be picked up again, so it is never cut for an update."""
-        return any(c["kind"] == "command" for c in self.store.open_calls())
+        return any(c["kind"] == "command" for c in list(self.carried.values()))
+
+    def end_commands(self) -> None:
+        """What a command started ends with the bridge."""
+        for call in list(self.carried.values()):
+            if call["kind"] == "command" and (thread := self.threads.get(call["id"])):
+                thread.join(15)
 
     def sweep(self) -> None:
+        """Old finished calls, and what a killed writer or a late cancellation left beside them."""
         old = time.time() - KEEP
-        for path in self.store.calls.glob("*.json") if self.store.calls.is_dir() else []:
-            if path.stat().st_mtime < old and (self.store.read_call(path.stem) or {}).get("state") == "done":
+        for path in self.store.calls.iterdir() if self.store.calls.is_dir() else []:
+            if path.stat().st_mtime < old and (path.suffix != ".json" or (self.store.read_call(path.stem) or {}).get("state") == "done"):
                 path.unlink(missing_ok=True)
 
     def unused(self) -> bool:
-        if self.store.open_calls() or self.left:
+        if self.carried or self.left:
             return False
         if not self.store.read()["connection"]:  # n8n was removed
             return True
@@ -833,10 +884,10 @@ class Bridge:
         return not self.needed
 
 
-def report_stamp(runs: Path) -> list[int] | None:
-    """Tells a new report from the one already read."""
+def file_stamp(path: Path) -> list[int] | None:
+    """Tells a new version of a file from the one already read."""
     try:
-        info = (runs / "report.json").stat()
+        info = path.stat()
     except OSError:
         return None
     return [info.st_ino, info.st_mtime_ns]
@@ -852,16 +903,18 @@ def last_word(text: str) -> str:
 
 
 def kill_group(process: subprocess.Popen) -> None:
-    """The command and what it started, and nothing else: it leads its own session."""
-    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
-        try:
-            os.killpg(process.pid, sig)
-            process.wait(wait)
-            return
-        except ProcessLookupError:
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    """The command and all it started, and nothing else: it leads its own session."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            try:
+                os.killpg(process.pid, sig)
+            except (ProcessLookupError, PermissionError):  # none is left. macOS says the second while the last one ends
+                process.wait()
+                return
+            sig = 0  # sent once: from here, only look
+            process.poll()
+            time.sleep(0.02)
 
 
 def quoted(text: str) -> str:
