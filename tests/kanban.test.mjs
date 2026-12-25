@@ -1,6 +1,6 @@
 // Exercise Tickets with the Files panel's real segment buttons and a fake Herdr host.
 import test from "node:test";
-import { boardPages, devEngine, devTerminalName, validDevSlug } from "../mods/director/director.js";
+import { boardPages, devEngine, devTerminalName, motionMs, validDevSlug } from "../mods/director/director.js";
 import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -2243,7 +2243,7 @@ test("column add selects its status, Esc returns and history is loaded only on d
     await h.click("add-" + status);
     assert.equal(h.part.form.status, status);
     const drawer = h.elements.get("director-tickets-drawer");
-    assert.equal(drawer.transitions.left, 220);
+    assert.equal(drawer.transitions.left, motionMs.drawer);
     assert.equal(drawer.left, 420);
     h.timers.shift().fn(h.cx);
     h.draw();
@@ -2295,12 +2295,12 @@ test("only a saved move animates between scrolled columns, unless motion is redu
     }
     const start = h.elements.get(key);
     assert.equal(start.top, 52);
-    assert.equal(start.transitions.left, 260);
+    assert.equal(start.transitions.left, motionMs.move);
     h.timers.at(-1).fn(h.cx);
     h.draw();
     assert.ok(h.elements.get(key).left > start.left);
     assert.equal(h.elements.get(key).top, 52 + 190 + 8 - 40);
-    assert.equal(h.timers.at(-1).ms, 260);
+    assert.equal(h.timers.at(-1).ms, motionMs.move);
     h.timers.at(-1).fn(h.cx);
     h.draw();
     assert.ok(!h.elements.has(key) && h.elements.has("director-tickets-card-T-1"));
@@ -2350,7 +2350,7 @@ test("text-only answers omit the recommendation and confirm after success", asyn
   await h.click("answer-send");
   const [cmd] = h.commands.filter(c => c[2] === "decide");
   assert.ok(cmd.includes("--text=Neither") && !cmd.some(s => s.startsWith("--option=")));
-  assert.equal(h.elements.get("director-tickets-sent").transitions.opacity, 320);
+  assert.equal(h.elements.get("director-tickets-sent").transitions.opacity, motionMs.confirm);
   assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("Decision sent"));
 });
 

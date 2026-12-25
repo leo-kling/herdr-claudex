@@ -6,14 +6,17 @@ export const presets = [
   ["Pink", "#F363AA"], ["Teal", "#15B8AB"], ["Lime", "#A1CF42"],
 ];
 
+// Surfaces go from the back to the front. control is the only outline that marks a control (3:1). Dividers decorate.
 export const dark = Object.freeze({
-  backdrop: "#0E1013", panel: "#15181D", tile: "#1C2026", stroke: "#30343C", divider: "#272B32",
-  text: "#F4F4F2", secondary: "#AFB5C0", muted: "#979FAB", action: defaultAccent, attention: "#F4C36D",
+  backdrop: "#0D0E10", panel: "#131416", tile: "#1A1B1E", raised: "#1C1D20", hover: "#1E2023", selected: "#27292D",
+  divider: "#202226", stroke: "#2C2E33", control: "#6E727A",
+  text: "#F2F2F0", secondary: "#B5B7BC", muted: "#9497A0", action: defaultAccent, attention: "#F4C36D",
   working: "#66DBB0", doing: "#89B5FF", review: "#C5A3FF", danger: "#FF8791",
 });
 export const light = Object.freeze({
-  backdrop: "#E9EDF2", panel: "#FFFFFF", tile: "#F4F6F9", stroke: "#C6CDD7", divider: "#DBE0E7",
-  text: "#171C23", secondary: "#394351", muted: "#505B69", action: "#A53414", attention: "#795000",
+  backdrop: "#F3F3F1", panel: "#FFFFFF", tile: "#FAFAF9", raised: "#FFFFFF", hover: "#EFEFED", selected: "#E5E5E2",
+  divider: "#E8E8E5", stroke: "#D9D9D5", control: "#7F8186",
+  text: "#1A1B1D", secondary: "#44464B", muted: "#595C62", action: "#A53414", attention: "#795000",
   working: "#076448", doing: "#2359A1", review: "#6937A4", danger: "#AD203B",
 });
 

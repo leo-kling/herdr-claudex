@@ -1532,7 +1532,7 @@ test("Inspector follows the displayed dev once, switches branch and rows togethe
   assert.ok(!labels.includes("Inspector"), "the native pane already shows the title");
   assert.ok(labels.includes("Dev 02") && labels.includes("auth"));
   assert.equal(lists.length, 0);
-  assert.ok(transitions.some(([id, prop, ms]) => id === "director-files-inspection" && prop === "opacity" && ms === 160));
+  assert.ok(transitions.some(([id, prop, ms]) => id === "director-files-inspection" && prop === "opacity" && ms === imports.motionMs.view));
   transitions.length = 0;
   const items = [{ rel: "src/login.js", a: 12, d: 3, code: "M" }];
   part.stats = { root: path, items, sum: git.totals(items) };

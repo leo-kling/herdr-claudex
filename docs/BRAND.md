@@ -30,8 +30,8 @@ banner, presentations and decision cards. Keep reading surfaces plain.
 
 | Role | Dark | Light |
 | --- | --- | --- |
-| Workspace · panel · card | `#0E1013` · `#15181D` · `#1C2026` | `#E9EDF2` · `#FFFFFF` · `#F4F6F9` |
-| Text · secondary | `#F4F4F2` · `#AFB5C0` | `#171C23` · `#394351` |
+| Workspace · panel · card | `#0D0E10` · `#131416` · `#1C1D20` | `#F3F3F1` · `#FFFFFF` · `#FFFFFF` |
+| Text · secondary · muted | `#F2F2F0` · `#B5B7BC` · `#9497A0` | `#1A1B1D` · `#44464B` · `#595C62` |
 | Direction and decisions | `#FF7952` | `#A53414` |
 | In progress | `#89B5FF` | `#2359A1` |
 | Activity and success | `#66DBB0` | `#076448` |
@@ -39,9 +39,10 @@ banner, presentations and decision cards. Keep reading surfaces plain.
 | Review | `#C5A3FF` | `#6937A4` |
 | Error | `#FF8791` | `#AD203B` |
 
-Use graphite text on coral primary buttons in both themes. Pair status colors with labels and icons.
+Coral means the user's direction: a decision that waits, the one primary button of a view, the focus ring. Selection is
+neutral. Use graphite text on coral primary buttons in both themes. Pair status colors with labels and icons.
 Keep each dev’s symbol and number consistent across views, regardless of engine. Use Helvetica Neue
-for the interface and Menlo for paths, IDs and counters. See the [design system](../RECIPE.md#director-design-system)
+for the interface and Menlo for code, paths, branches and commands. See the [design system](../RECIPE.md#director-design-system)
 for fallbacks, spacing and interaction details.
 
 The n8n, PostgreSQL, Linear and Model Context Protocol marks in `mods/director/brand` come from Simple Icons (CC0).

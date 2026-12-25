@@ -2,32 +2,38 @@
 import { actionColor, dark, defaultAccent, light, mix, parseAccent } from "./accent.js";
 export { dark, light };
 
+// Sizes with their line height: title 28, section 22, body 22, control 18, small 16, micro 14 (see lineHeight).
 export const type = Object.freeze({
   ui: "Helvetica Neue,Helvetica,Arial,sans-serif", data: "Menlo,Consolas,monospace",
-  title: 25, section: 19, body: 16, control: 13, code: 13,
+  title: 20, section: 15, body: 14, control: 13, small: 12, micro: 11, code: 13,
 });
-export const buttonSize = Object.freeze({ height: 28, small: 24, padding: 8, smallPadding: 5, gap: 4, icon: 16 });
+export const lineHeight = Object.freeze({ title: 28, section: 22, body: 22, control: 18, small: 16, micro: 14 });
+export const buttonSize = Object.freeze({ height: 28, small: 24, padding: 10, smallPadding: 6, gap: 6, icon: 16, smallIcon: 14 });
+export const size = Object.freeze({
+  row: 36, compactRow: 32, group: 32, menuItem: 28, property: 28, input: 28,
+  viewHeader: 44, filterBar: 36, paneHeader: 36, sidebar: 208, rail: 48, sidebarItem: 28,
+  pageMax: 1200, readMax: 720, properties: 264, peek: 440,
+});
+// The two-row header of today's panes. size.paneHeader replaces it once they have one row.
 export const paneHeader = Object.freeze({ height: 52, title: buttonSize.small, metrics: 20, gap: 2, inset: 8 });
-export const spacing = Object.freeze([4, 8, 12, 16, 24, 32]);
-export const radius = Object.freeze({ action: 8, card: 12, panel: 15, dialog: 20 });
-export const motionMs = Object.freeze({ hover: 120, view: 160, drawer: 220, move: 260, confirm: 320, activityCycle: 1100 });
+export const spacing = Object.freeze([2, 4, 6, 8, 12, 16, 24, 32]);
+export const radius = Object.freeze({ mark: 4, action: 6, card: 8, panel: 10, dialog: 12 });
+export const motionMs = Object.freeze({ hover: 80, menu: 100, view: 120, drawer: 160, move: 180, confirm: 240, activityCycle: 1100 });
 export const easing = Object.freeze([0.2, 0.8, 0.2, 1]);
 
 function tokens(c, reducedMotion, swatch = defaultAccent) {
   const isLight = c === light, custom = swatch !== defaultAccent;
   const action = custom ? actionColor(swatch, c) : c.action;
   const primary = custom ? action : defaultAccent;
-  const ink = custom && isLight ? light.panel : dark.backdrop;
-  const hover = custom ? mix(c.panel, action, 0.08) : isLight ? "#E3E8EF" : c.divider;
-  const selected = custom ? mix(c.panel, action, 0.14) : isLight ? "#DDE4ED" : c.stroke;
-  // The dense surfaces still use the old role names. Keep the mapping here during their migration.
+  const ink = custom && isLight ? light.panel : "#0E1013";
+  // Hover and selection stay neutral with a custom accent. The older names below map to the same roles.
   return Object.freeze({
     ...c, type, reducedMotion, appearance: isLight ? "light" : "dark",
-    swatch, action, primary, ink, hover, selected, mark: custom ? action : null,
+    swatch, action, primary, ink, mark: custom ? action : null,
     scrim: dark.backdrop + (isLight ? "66" : "B0"), // Herdr greys a light window by about 40%
     primaryHover: custom ? mix(primary, isLight ? "#000000" : "#FFFFFF", 0.24) : "#FF997A",
-    background: c.backdrop, foreground: c.text, chrome: c.panel, popover: c.panel,
-    border: c.stroke, input: c.stroke, dim: c.muted, accent: action, accent_foreground: custom ? ink : c.backdrop,
+    background: c.backdrop, foreground: c.text, chrome: c.panel, popover: c.raised,
+    border: c.stroke, input: c.control, dim: c.muted, accent: action, accent_foreground: custom ? ink : c.backdrop,
     ansi1: c.danger, ansi2: c.working, ansi3: c.attention, ansi4: c.doing, ansi5: c.review,
     ansi6: c.doing, ansi9: c.danger,
   });

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { agentIdentity, buttonSize, dark, light, palette, resolveType, type } from "../mods/director/director.js";
+import { agentIdentity, buttonSize, dark, light, motionMs, palette, radius, resolveType, size, type } from "../mods/director/director.js";
 import { accentHSV, accentHex, mix, presets } from "../mods/director/accent.js";
 import { directorHost } from "./director-host.js";
 
@@ -21,7 +21,7 @@ test("the same mounted view follows GPUI appearance and ignores host accent over
   const cx = { theme: () => theme };
   const night = directorTheme(cx);
   assert.equal(night.action, "#FF7952");
-  assert.equal(night.backdrop, "#0E1013");
+  assert.equal(night.backdrop, "#0D0E10");
   theme.appearance = "light";
   const day = directorTheme(cx);
   assert.equal(day.action, light.action);
@@ -36,19 +36,44 @@ test("the same mounted view follows GPUI appearance and ignores host accent over
   assert.equal(palette().appearance, "dark");
 });
 
-test("AA ink on every reading surface, including hover and selection, with documented light minima", () => {
-  const minimum = { text: "13.36", secondary: "7.82", muted: "5.39", action: "5.29", attention: "5.54",
-    working: "5.60", doing: "5.44", review: "6.11", danger: "5.38" };
-  for (const mode of ["dark", "light"]) {
+const surfaces = ["backdrop", "panel", "tile", "raised", "hover", "selected"];
+test("AA ink on every surface, including hover and selection, with the minima RECIPE.md documents", () => {
+  const minimum = { text: ["13.00", "13.65"], secondary: ["7.26", "7.48"], muted: ["4.99", "5.31"], action: ["5.63", "5.36"],
+    attention: ["8.93", "5.62"], working: ["8.55", "5.69"], doing: ["7.02", "5.52"], review: ["6.98", "6.20"], danger: ["6.33", "5.46"] };
+  for (const [i, mode] of ["dark", "light"].entries()) {
     const t = palette(mode);
     for (const [role, min] of Object.entries(minimum)) {
-      const ratios = ["backdrop", "tile", "panel", "hover", "selected"].map(bg => contrast(t[role], t[bg]));
-      assert.ok(Math.min(...ratios) >= 4.5, mode + " " + role);
-      if (mode === "light") assert.equal(Math.min(...ratios).toFixed(2), min, role);
+      const lowest = Math.min(...surfaces.map(bg => contrast(t[role], t[bg])));
+      assert.ok(lowest >= 4.5, mode + " " + role);
+      assert.equal(lowest.toFixed(2), min[i], mode + " " + role);
     }
+    for (const bg of surfaces) assert.ok(contrast(t.control, t[bg]) >= 3, `${mode} control on ${bg}`);
+    for (const role of Object.keys(minimum).slice(3))
+      assert.ok(contrast(t[role], mix(t.panel, t[role], 0.12)) >= 5.5, `${mode} ${role} on its own tint`);
     assert.equal(contrast(t.ink, t.primary).toFixed(2), "7.36");
-    assert.equal(contrast(t.ink, t.primaryHover).toFixed(2), "9.15");
+    assert.ok(contrast(t.ink, t.primaryHover) >= 9);
   }
+});
+
+test("a custom accent moves direction only: surfaces, hover, selection and control stay neutral", () => {
+  for (const mode of ["dark", "light"]) {
+    const base = palette(mode);
+    for (const [, hex] of presets.slice(1)) {
+      const t = palette(mode, false, hex);
+      for (const role of [...surfaces, "divider", "stroke", "control", "text", "secondary", "muted"]) assert.equal(t[role], base[role], role);
+      const changed = Object.keys(t).filter(key => t[key] !== base[key]).sort();
+      assert.deepEqual(changed.filter(key => !["ink", "accent_foreground"].includes(key)),
+        ["accent", "action", "mark", "primary", "primaryHover", "swatch"]);
+    }
+  }
+});
+
+test("the size scale of the design system", () => {
+  assert.deepEqual([type.title, type.section, type.body, type.control, type.small, type.micro], [20, 15, 14, 13, 12, 11]);
+  assert.deepEqual(radius, { mark: 4, action: 6, card: 8, panel: 10, dialog: 12 });
+  for (const target of [buttonSize.height, buttonSize.small, size.row, size.compactRow, size.group, size.menuItem, size.property, size.sidebarItem])
+    assert.ok(target >= 24, "a pointer target is at least 24 px");
+  assert.ok(motionMs.hover < motionMs.menu && motionMs.menu < motionMs.view && motionMs.view < motionMs.drawer);
 });
 
 test("picker coordinates round-trip RGB and retain hue and saturation at the achromatic edges", () => {
@@ -96,7 +121,7 @@ test("custom accents preserve AA contrast, semantic colors and the original oran
       for (const engine of ["claude", "codex", "agy", "other"])
         assert.equal(agentIdentity(t, engine).color, agentIdentity(base, engine).color);
       for (const fill of [t.primary, t.primaryHover]) assert.ok(contrast(fill, t.ink) >= 4.5);
-      for (const bg of [t.panel, t.tile, t.backdrop, t.hover, t.selected]) {
+      for (const bg of surfaces.map(name => t[name])) {
         for (const role of ["action", "text", "secondary", "muted", ...semantic])
           assert.ok(contrast(bg, t[role]) >= 4.5, [hex, mode, role, bg].join(" "));
         assert.ok(contrast(mix(bg, t.action, 0x22 / 255), t.action) >= 4.5, [hex, mode, bg, t.action].join(" "));
@@ -106,7 +131,6 @@ test("custom accents preserve AA contrast, semantic colors and the original oran
 });
 
 test("font stacks resolve to one installed family in order", () => {
-  assert.equal(type.title, 25);
   assert.equal(resolveType(["Arial", "Helvetica", "Helvetica Neue"]).ui, "Helvetica Neue");
   assert.equal(resolveType(["Arial", "Helvetica"]).ui, "Helvetica");
   assert.equal(resolveType(["Arial"]).ui, "Arial");
@@ -214,7 +238,7 @@ test("a view closed before its handles exist creates none and leaves none behind
 });
 
 test("compact buttons, tabs and popover triggers share desktop sizes and focus rings", () => {
-  assert.deepEqual(buttonSize, { height: 28, small: 24, padding: 8, smallPadding: 5, gap: 4, icon: 16 });
+  assert.deepEqual(buttonSize, { height: 28, small: 24, padding: 10, smallPadding: 6, gap: 6, icon: 16, smallIcon: 14 });
   assert.equal(type.control, 13);
   function element() {
     const el = new Proxy({ attrs: {} }, { get: (node, key) => node[key] ?? ((value, apply) => {
@@ -270,7 +294,7 @@ test("activity and hover use native timing only while enabled, focus stays immed
     const transitions = calls.filter(([m]) => m === "transition");
     assert.equal(transitions.length, reduced ? 0 : 1);
     if (!reduced) {
-      assert.equal(transitions[0][2].duration, 120);
+      assert.equal(transitions[0][2].duration, motionMs.hover);
       calls.find(([m]) => m === "on_hover")[1](true, { notify() {} });
       assert.equal(view.directorHover, "go");
     }

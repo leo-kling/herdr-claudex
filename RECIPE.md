@@ -19,10 +19,22 @@ mask with the current action color for custom accents. Keep the graphite icon in
 Use the wordmark on dark backgrounds at 136 px or wider. The banner, icon, wordmark and presentation-only motion SVG live in
 `assets/brand/`. Reserve the line pattern for the banner and decision card. Keep reading surfaces plain.
 
+### Rules
+
+1. The accent (`action`, `primary`) means the user's direction: a decision that waits for them, the single primary button
+   of a view and the focus ring. **Selection is neutral.** A link is `text`, underlined on hover.
+2. A color is a state. Neutral text is `text`, `secondary` or `muted`. In a list, never color an account, a model, a
+   branch or an engine.
+3. No outline on something that is not a control. No outlined pill in a row.
+4. One change of surface or one line between two zones, never both.
+5. Color never carries a meaning alone: a shape, an icon or a word says it too.
+6. Weight 400 is for reading, 500 for titles, names and buttons, 600 for page and section titles only.
+7. No emoji and no text glyph as an icon. Use `statusIcon`, `priorityIcon` or `uiIcon`.
+
 ### Choosing colors
 
 `mods/director/director.js` exports the two palettes, `palette(appearance, reducedMotion, accent)`,
-`agentIdentity`, `type`, `spacing`, `radius`, `motionMs` and `easing`. In a view, call
+`agentIdentity`, `type`, `lineHeight`, `size`, `buttonSize`, `spacing`, `radius`, `motionMs` and `easing`. In a view, call
 `directorTheme(cx, reducedMotion)` from `theme.js` on every render and pass the result down as
 `t`. Most surfaces already receive it. Use the named roles below. The adapter follows
 `cx.theme().appearance` live and falls back to the terminal background on hosts without this field.
@@ -30,65 +42,74 @@ Herdr draws native terminal contents and system controls. Director owns its pane
 GPUI fixes syntax at editor creation, so a change of appearance rebuilds the code control from
 the current buffer and selection. Its native undo history and scroll position may reset.
 
-The table describes the default orange. For custom swatches `accent.js` adjusts sRGB brightness
-to keep the action readable on tinted surfaces and distinct from engine and status colors.
-Use `t.ink` on primary fills and `t.action` for selected borders, focus rings and action text.
-Herdr persists the swatch and repaints all views when it changes.
+The table describes the default orange. A custom swatch changes `action`, `primary`, `ink`, `mark` and `primaryHover`,
+nothing else. `accent.js` adjusts its brightness to keep the action readable on every surface and distinct from the
+status colors. Herdr persists the swatch and repaints all views when it changes.
 
-Light contrast ratios use WCAG relative luminance. For foregrounds these are the minimums
-across backdrop, panel, tile, hover and selected. For backgrounds the comparison is with
-`text`, except for primary fills, which take `ink`. The two subtle rules are decorative.
+| Surface or line | Dark | Light | Use |
+| --- | --- | --- | --- |
+| backdrop | #0D0E10 | #F3F3F1 | Sidebar, column, page behind a dialog |
+| panel | #131416 | #FFFFFF | Page, headers, pane headers |
+| tile | #1A1B1E | #FAFAF9 | Quiet fill: input, code, group header |
+| raised | #1C1D20 | #FFFFFF | Card, menu, dialog, toast |
+| hover | #1E2023 | #EFEFED | Hovered row or ghost button |
+| selected | #27292D | #E5E5E2 | Active item, checked row, open trigger |
+| divider | #202226 | #E8E8E5 | Line inside a surface, card border |
+| stroke | #2C2E33 | #D9D9D5 | Border of a menu, a dialog or a secondary button |
+| control | #6E727A | #7F8186 | Border of an input, empty checkbox, off switch, empty status ring |
 
-| Token | Dark | Light | Light contrast | Use |
+`divider` and `stroke` are decoration. Never let them alone mark a control: that is what `control` is for (3:1 on
+every surface). `primary` is a fill under `ink`. In light it is too pale for text or a thin icon: use `action`.
+
+Contrast uses WCAG relative luminance. The minimum is the lowest across backdrop, panel, tile, raised, hover and selected.
+
+| Ink | Dark | Light | Lowest contrast, dark · light | Use |
 | --- | --- | --- | --- | --- |
-| backdrop | #0E1013 | #E9EDF2 | 14.56:1 | Workspace |
-| panel | #15181D | #FFFFFF | 17.12:1 | Panel, popover |
-| tile | #1C2026 | #F4F6F9 | 15.81:1 | Card, secondary button |
-| hover | #272B32 | #E3E8EF | 13.90:1 | Pointer feedback |
-| selected | #30343C | #DDE4ED | 13.36:1 | Count, selection |
-| stroke | #30343C | #C6CDD7 | 1.60:1 against panel | 1 px outline |
-| divider | #272B32 | #DBE0E7 | 1.33:1 against panel | 1 px separator |
-| text | #F4F4F2 | #171C23 | 13.36:1 | Reading |
-| secondary | #AFB5C0 | #394351 | 7.82:1 | Context |
-| muted | #979FAB | #505B69 | 5.39:1 | Metadata, idle |
-| action | #FF7952 | #A53414 | 5.29:1 | Direction, decisions, selection, focus |
-| working | #66DBB0 | #076448 | 5.60:1 | Activity and success |
-| doing | #89B5FF | #2359A1 | 5.44:1 | Work in progress |
-| attention | #F4C36D | #795000 | 5.54:1 | Waiting, needs lead, quota warning |
-| review | #C5A3FF | #6937A4 | 6.11:1 | Review |
-| danger | #FF8791 | #AD203B | 5.38:1 | Failure, interruption, destructive action |
-| primary | #FF7952 | #FF7952 | 7.36:1 | Filled primary button |
-| primaryHover | #FF997A | #FF997A | 9.15:1 | Hovered primary button |
-| ink | #0E1013 | #0E1013 | 7.36:1 against primary | Text on bright coral |
+| text | #F2F2F0 | #1A1B1D | 13.00 · 13.65 | Reading, titles |
+| secondary | #B5B7BC | #44464B | 7.26 · 7.48 | Context, interface icons |
+| muted | #9497A0 | #595C62 | 4.99 · 5.31 | Metadata, hints, idle |
+| action | #FF7952 | #A53414 | 5.63 · 5.36 | Waiting decision, focus ring |
+| working | #66DBB0 | #076448 | 8.55 · 5.69 | Success, done |
+| doing | #89B5FF | #2359A1 | 7.02 · 5.52 | Work in progress |
+| attention | #F4C36D | #795000 | 8.93 · 5.62 | Waiting, needs lead, near a limit |
+| review | #C5A3FF | #6937A4 | 6.98 · 6.20 | Review |
+| danger | #FF8791 | #AD203B | 6.33 · 5.46 | Failure, interruption, destructive action |
+| primary / ink | #FF7952 / #0E1013 | same | 7.36 | Primary button and its text |
+| primaryHover / ink | #FF997A / #0E1013 | same | 9.15 | Hovered primary button |
 
-Always pair status color with an icon and a text label. Say who or what is blocking work.
-Keep failures distinct from usage warnings and idle or disconnected sessions. Reserve the accent
-for direction and decisions. Keep permission settings separate from integration and push approval.
-The older dense views use aliases from the same palette. In order, `ansi1…6` map to danger,
-working, attention, doing, review and doing. `ansi9` maps to danger.
+Say who or what is blocking work. Keep failures distinct from usage warnings and idle or disconnected sessions.
+Keep permission settings separate from integration and push approval. The older names (`chrome`, `popover`, `border`,
+`input`, `dim`, `accent`, `ansi1…6`, `ansi9`) are aliases of these roles. Do not use them in new code.
 
 ### Type and geometry
 
 Use Helvetica Neue, Helvetica, Arial, then system sans for UI. Use Menlo, Consolas, then system
-monospace for paths, IDs, counters and code. GPUI accepts one family per `font_family`, so
-`t.type.ui` and `t.type.data` select an installed font once, with Herdr's fonts as fallback.
-Title 25 px, section 19, body 16, controls 13, code 13. Short section labels alone use spaced
-capitals. Use 11–13 px type and 10–11 px micro labels in dense views. Honor editor font size.
-Keep the installed version in muted 11 px data type beside the update action at every width.
+monospace for code, paths, branches and commands only. IDs, counts, times and percentages use the UI font in right-aligned
+boxes of a fixed width. GPUI accepts one family per `font_family`, so `t.type.ui` and `t.type.data` select an installed
+font once, with Herdr's fonts as fallback. Honor the editor font size.
+
+| `type` | Size / line | Weight | Use |
+| --- | --- | --- | --- |
+| title | 20 / 28 | 600 | Ticket title, question |
+| section | 15 / 22 | 600 | Section of a page or of Settings |
+| body | 14 / 22 | 400 | Description, question context, comment |
+| control | 13 / 18 | 400 or 500 | Rows, buttons, inputs, menus, sidebar |
+| small | 12 / 16 | 400 | Metadata, IDs, counts, hints |
+| micro | 11 / 14 | 400 | Key caps and tab badges only |
+| code | 13 | 400 | Code in the editor. 12 in metadata |
+
+`spacing` is 2, 4, 6, 8, 12, 16, 24, 32. `radius` is 4 for a mark, 6 for a control or a row, 8 for a card or a menu,
+10 for a panel, 12 for a dialog. `size` holds the fixed heights and widths: `size.row` 36, `size.compactRow` 32,
+`size.group` 32, `size.menuItem`, `size.property` and `size.input` 28, `size.viewHeader` 44, `size.filterBar` 36,
+`size.paneHeader` 36, `size.sidebar` 208, `size.rail` 48, `size.pageMax` 1200, `size.readMax` 720, `size.properties` 264,
+`size.peek` 440. A button is 28 px tall (`buttonSize`), a small one 24. Every pointer target is at least 24 × 24.
+Only a menu, a dialog, a toast and a dragged card have a shadow: `shadow_lg()` with a 1 px `stroke`.
+Keep the installed version in muted 11 px type beside the update action at every width.
 Truncate it if needed and keep the full installation details in its tooltip.
-Use the 4 px grid (4, 8, 12, 16, 24, 32). Use 8 px corners for controls, 12 for cards, 15 for
-panels and 20 for dialogs.
 
-Use `buttonSize` from `director.js` for controls. Default buttons and tabs are 28 px tall with
-8 px horizontal padding, a 4 px gap and 16 px icons. Small actions are 24 px tall with 5 px
-horizontal padding and 12 px labels. Keep the focus ring and the full hit area even for small glyphs.
-Let groups flow onto another row before splitting an action label.
-
-Tech lead, Dev team and Inspector share `paneBanner`. Start each title row with `paneIcon(t, name)`
-at 18 px in `t.secondary`. Use `lead` for the starred person, `team` for the group and `inspector`
-for the magnifying glass, including in the Inspector overlay. The 52 px lead and team block
-includes a 24 px title row, a 20 px metrics row and one bottom rule. Keep the rule on the
-header in both Brief and Terminal. In Brief, both native terminal titles use the same lift
+Today Tech lead, Dev team and Inspector share `paneBanner`, a block of 52 px (`paneHeader`) with a 24 px title row, a 20 px
+metrics row and one bottom rule. Start its title with `paneIcon(t, name)` at 18 px: `lead`, `team` or `inspector`.
+Keep the rule in both Brief and Terminal. In Brief, both native terminal titles use the same lift
 from minimum height. Resize the existing split in two steps to keep the lead attached.
 
 ### Shared builders
@@ -148,10 +169,10 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
 ### Interaction and verification
 
 `focusRing(t, element)` gives immediate keyboard feedback. `hover(t, element, view, id)`
-cross-fades a background layer over 120 ms. Add the layer before the content. Retain the
-terminal's shortcuts. Use `transition(t, element, property, timing)` with `view` (160 ms)
-for selection, `drawer` (220 ms) for opening, `move` (260 ms) after saving a move and
-`confirm` (320 ms) for confirmation. Preserve the previous context on Escape and keep scroll
+cross-fades a background layer over 80 ms. Add the layer before the content. Retain the
+terminal's shortcuts. Use `transition(t, element, property, timing)` with `view` (120 ms)
+for a change of view, `drawer` (160 ms) for opening, `move` (180 ms) after saving a move and
+`confirm` (240 ms) for confirmation. Keyboard actions, focus and selection are instant, and a page change does not animate. Preserve the previous context on Escape and keep scroll
 position on a move. The design curve is cubic-bezier(0.2, 0.8, 0.2, 1). GPUI supports named
 easings on opacity, width, height, left and top. Use ease-out for transitions and ease-in-out
 for loops. Native spring is available for those same properties.
