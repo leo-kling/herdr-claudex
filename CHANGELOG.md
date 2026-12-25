@@ -2,6 +2,15 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.78] - 2026-12-25
+
+- A short front page, and a guide for each part of Director (09d7c10)
+- Two texts say where things really are: the Inspector's way back and the project tag (510c59d)
+- The notice about project events reads No sync where the bar has little room (134ea42)
+- Team names the lead's agent as soon as the page opens (5ada18b)
+- "Cannot check project events" is no longer cut to "Cannot…" in the bar (7b68545)
+- The button that closes the Inspector stays on screen in a narrow window (6dee3f3)
+
 ## [0.1.77] - 2026-12-25
 
 Director now opens every page under one bar, in the same tab, with a calmer look that follows Herdr's light or dark
