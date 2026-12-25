@@ -226,7 +226,7 @@ test("discard from prompt, pending switch, undo and confirmed Close clear only t
   assert.deepEqual(names(), []);
   b.code.type("temp");
   const later = [];
-  cx.timer.after = (ms, fn) => later.push([ms, fn]);
+  cx.timer = { ...cx.timer, after: (ms, fn) => later.push([ms, fn]) };
   b.closeEditor(cx);
   await flush();
   assert.equal(names().length, 1);
