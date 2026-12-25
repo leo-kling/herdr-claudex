@@ -8,14 +8,17 @@ import { acpDefaults } from "./agents.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 
 export const MOD = "director";
+export const TAB_NAME = "Director";
 export const HEAD = { lead: "Tech lead", feed: "Dev team" };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
 export const live = new Map();
 export const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
+export const unverified = "Unverified panes. Wait for reconnection or use Layout to create new panes.";
 export const redraw = () => setShared("director.rev", (Number(shared("director.rev")) || 0) + 1);
 export const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
 export const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)
 export const isFiles = (p) => p?.mod === MOD && [FILES_NAME, "Director files"].includes(p.name);
+export const BOARD_TITLE = "Director Board";
 export const decisionCount = tickets => tickets?.error ? "!"
   : tickets?.items ? TicketsPart.decisionCount(tickets.items.flatMap(t => t.decisions || [])) : null;
 export const openCount = tickets => tickets?.error ? "!" : tickets?.open?.length ?? "…";
@@ -30,6 +33,7 @@ export async function projectWorktrees(folder) {
 }
 export const ROLE = "director.role", TASK = "director.task", PROJECT = "director.project", ENGINE = "director.engine";
 export const CARD_W = 640, CARD_H = 148;
+export const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 export const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
 // In order of autonomy: the index is the permission rank.
 export const INTEGRATIONS = [
@@ -47,6 +51,29 @@ export const integrationTip = (level, lead) => !lead.branches ? level.tip
   : lead.merge_requests ? `${level.branchTip} ${level.prTip}` : level.branchTip;
 export const integrationName = (level, lead) => level.label + (!lead.branches ? "" : lead.merge_requests ? " + PR" : " + Branches");
 export const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repository changes and sensitive actions.";
+export const DECISION_PRESETS = [
+  { label: "Cautious", tip: "Turn off every decision.", enabled: () => false },
+  { label: "Product", tip: "Delegate product choices only.", enabled: key => key === "product" },
+  { label: "Free", tip: "Enable all decisions, including sensitive actions.", enabled: () => true },
+];
+export const presetId = preset => "lead-decisions-preset-" + preset.label.toLowerCase();
+export const LEAD_DECISIONS = [
+  { key: "product", label: "Product choices", tip: "Choose visible behavior and scope within your request and record the choice on the Board for you to revert." },
+  { key: "conflicts", label: "Merge conflicts", tip: "Ask the dev to rebase on conflict or rebase unpublished dev commits directly." },
+  { key: "missing_checks", label: "Checks that cannot run", tip: "Integrate if all runnable checks pass and record any checks that could not run locally on the ticket." },
+  { key: "investigations", label: "Implement investigations", tip: "Implement the lead’s recommendation without waiting for you to click Implement." },
+  { key: "closures", label: "Canceled or closed work", tip: "If closed or canceled before merge, stop the dev, keep the worktree and unmerged branch and record the outcome." },
+  { key: "dependencies", label: "Canceled dependencies", tip: "Drop the canceled dependency or adjust the scope of the waiting ticket." },
+  { key: "scope", label: "Ambiguous scope", tip: "Choose and record the narrowest interpretation that satisfies your request." },
+  { key: "repo_changes", label: "Files, CI, migrations and dependencies", tip: "Delete repo files or user data, edit migrations, CI, workflows, manifests or lockfiles, or add dependencies. Flag each change on the ticket. Sensitive permissions still apply." },
+  { key: "followups", label: "Run its own follow-ups", tip: "Move tickets the lead creates to todo and complete them, leaving your backlog untouched." },
+  { key: "secrets", sensitive: true, label: "Secrets and credentials", tip: "Create, change or use tokens, keys or accounts." },
+  { key: "money", sensitive: true, label: "Spending", tip: "Use paid APIs, spend on cloud services or run jobs well beyond the requested effort." },
+  { key: "external_data", sensitive: true, label: "Data outside the repo", tip: "Delete data outside the repo or run migrations on shared databases." },
+  { key: "git_history", sensitive: true, label: "Git history", tip: "Force push, rebase pushed commits or delete remote branches." },
+  { key: "public", sensitive: true, label: "Public actions", tip: "Publish, deploy to production, post or open issues and pull requests on other repos." },
+];
+export const decisionEnabled = (lead, key) => object(lead.decisions) && lead.decisions[key] === true;
 
 export const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
 export const validText = (value) => typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");
@@ -55,6 +82,8 @@ export const fullEngine = (key) => FULL_ENGINES.includes(key);
 export const leadEngine = (key) => LEAD_ENGINES.includes(key);
 export const acpEngine = (key) => String(key).startsWith("acp:"); // an agent added with director-agents
 export const hasModel = (key) => fullEngine(key) || acpEngine(key); // Director sets its model, effort and permissions
+export const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
+  ? `this lead read an older copy of the playbook (v${s.version}, changed since)` : "";
 export let programs = new Map();
 export function setPrograms(next) { programs = next; }
 export const modDir = () => `${appHome()}/mods/director`;
@@ -215,7 +244,13 @@ export function paneStatus(reported, st, ticket, terminal) {
 }
 
 export const projectTags = { none: "None", work: "Work", personal: "Personal" };
+export function projectTag(snapshot) {
+  const tag = snapshot?.stateFile?.projects?.[snapshot.stateKey]?.tag;
+  return tag === "work" || tag === "personal" ? tag : "none";
+}
 export const validDevLimit = n => Number.isSafeInteger(n) && n > 0;
+export const slotLabel = (used, limit) => `${used}/${limit} devs`;
+export const freeSlots = (used, limit) => `${Math.max(0, limit - used)} free`;
 export const limitTag = l => `${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`;
 export const launcherWarning = name => `⚠ ${name} drops arguments. Forward "$@".`;
 

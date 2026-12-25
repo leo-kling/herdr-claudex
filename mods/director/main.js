@@ -35,11 +35,11 @@
 // the bar (top), the lead and the feed (their top border = their header) and the lead's right border are resized;
 // missing panes are split off their neighbour and swapped into place; nothing is done to a tab that is not on screen.
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, InputState, Popover, ScrollHandle, TextareaState } from "gpui-base";
+import { h_flex, v_flex, InputState, ScrollHandle, TextareaState } from "gpui-base";
 import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, usageLevel, usageLimits, usagePaceText, usageStatus } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, data, directorIcon, directorMark, effortSlider, hover, iconButton, initControls, menuList, navTab, popoverTrigger, pressable, programIcons, releaseControls, sectionLabel, smallButton, syncControls, toggle } from "./components.js";
-import { buttonSize, devTerminalName, lostJob, paneHeader, radius, shareWork, validDevSlug } from "./director.js";
+import { acpAgents, acpName, badge, button, directorMark, effortSlider, hover, initControls, pressable, programIcons, releaseControls, smallButton, syncControls } from "./components.js";
+import { buttonSize, devTerminalName, lostJob, paneHeader, shareWork, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
@@ -50,11 +50,11 @@ import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
 import { TeamPart, teamPath } from "./team.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, CARD_H, CHANGELOG_LINKS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, clock, commitDate, concrete, cut, decisionCount, defaultChoice, devLabel, devSlug, engineIn, fullEngine, hasModel, integrationName, integrationTip, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, paneStatus, programs, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
-import { awayButton, exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
-import { agentList, applyAccent, chooseEngine, devCheckbox, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
+import { BASIC_MODES, BOARD_TITLE, CARD_H, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { exitCurrent, exitDevs, exitProject, initExit, loadAway, renderAway, renderExit } from "./dialogs.js";
+import { agentList, applyAccent, chooseEngine, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
 import { devBanner, leadAccountDir, pollDevCards, refreshNotes, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-const TAB_NAME = "Director";
+import { barMenu, barSpace, boardButton, branchChoices, decisionButton, integrationMenu, measureBar, navigation, playbookMenu, renderBar } from "./shell.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // The Board copy of each space, so that Overview can turn its page before it selects its tab.
@@ -68,8 +68,6 @@ const delivered = new Map();
 // Spaces where a launcher has just asked for the Director tab, until its bar is found or this time passes.
 const opening = new Map();
 const localOnly = "Director needs a local space. Remote spaces are not supported.";
-const unverified = "Unverified panes. Wait for reconnection or use Layout to create new panes.";
-const BOARD_TITLE = "Director Board";
 const BOARD_EDITING = "Finish editing the current ticket first";
 // tab.new can publish the tab before the Board copy has named its pane. Never take it for a launcher or bar.
 const isBoard = (p, tab) => p?.mod === MOD && (p.name === BOARD_TITLE
@@ -90,33 +88,9 @@ const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, the
 const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000, REDRAW_CUT_MS = 700, UPDATE_WATCH_MS = 900, GONE_MS = 3000;
 const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
-const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
 // lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
 const DELIVERY_KEYS = ["integration", "branches", "merge_requests"];
-const DECISION_PRESETS = [
-  { label: "Cautious", tip: "Turn off every decision.", enabled: () => false },
-  { label: "Product", tip: "Delegate product choices only.", enabled: key => key === "product" },
-  { label: "Free", tip: "Enable all decisions, including sensitive actions.", enabled: () => true },
-];
-const presetId = preset => "lead-decisions-preset-" + preset.label.toLowerCase();
-const LEAD_DECISIONS = [
-  { key: "product", label: "Product choices", tip: "Choose visible behavior and scope within your request and record the choice on the Board for you to revert." },
-  { key: "conflicts", label: "Merge conflicts", tip: "Ask the dev to rebase on conflict or rebase unpublished dev commits directly." },
-  { key: "missing_checks", label: "Checks that cannot run", tip: "Integrate if all runnable checks pass and record any checks that could not run locally on the ticket." },
-  { key: "investigations", label: "Implement investigations", tip: "Implement the lead’s recommendation without waiting for you to click Implement." },
-  { key: "closures", label: "Canceled or closed work", tip: "If closed or canceled before merge, stop the dev, keep the worktree and unmerged branch and record the outcome." },
-  { key: "dependencies", label: "Canceled dependencies", tip: "Drop the canceled dependency or adjust the scope of the waiting ticket." },
-  { key: "scope", label: "Ambiguous scope", tip: "Choose and record the narrowest interpretation that satisfies your request." },
-  { key: "repo_changes", label: "Files, CI, migrations and dependencies", tip: "Delete repo files or user data, edit migrations, CI, workflows, manifests or lockfiles, or add dependencies. Flag each change on the ticket. Sensitive permissions still apply." },
-  { key: "followups", label: "Run its own follow-ups", tip: "Move tickets the lead creates to todo and complete them, leaving your backlog untouched." },
-  { key: "secrets", sensitive: true, label: "Secrets and credentials", tip: "Create, change or use tokens, keys or accounts." },
-  { key: "money", sensitive: true, label: "Spending", tip: "Use paid APIs, spend on cloud services or run jobs well beyond the requested effort." },
-  { key: "external_data", sensitive: true, label: "Data outside the repo", tip: "Delete data outside the repo or run migrations on shared databases." },
-  { key: "git_history", sensitive: true, label: "Git history", tip: "Force push, rebase pushed commits or delete remote branches." },
-  { key: "public", sensitive: true, label: "Public actions", tip: "Publish, deploy to production, post or open issues and pull requests on other repos." },
-];
-const decisionEnabled = (lead, key) => object(lead.decisions) && lead.decisions[key] === true;
 const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
 const SUPERSEDED = { gemini: "agy" };
@@ -132,8 +106,6 @@ function learnAcp(rows) {
     acpAgents.set(key, { ...known.get(key), ...row, name: validText(row.name) ? row.name : row.id });
   }
 }
-const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
-  ? `this lead read an older copy of the playbook (v${s.version}, changed since)` : "";
 let nextAgentCheck = 0;
 const lookups = new Map(); // the agents and the hourly update check, see shareWork
 const leadTools = ["director-dev", "director-ticket", "director-restart-lead", "director-issue"];
@@ -379,12 +351,6 @@ function idleDev(dev, root, previous, now) {
   }
   return { key, target, last: now, since: now };
 }
-function projectTag(snapshot) {
-  const tag = snapshot?.stateFile?.projects?.[snapshot.stateKey]?.tag;
-  return tag === "work" || tag === "personal" ? tag : "none";
-}
-const slotLabel = (used, limit) => `${used}/${limit} devs`;
-const freeSlots = (used, limit) => `${Math.max(0, limit - used)} free`;
 const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 
 // Keep all ticket text, dev labels and report contents out of automatic terminal input.
@@ -3751,8 +3717,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   renderBoard(t, cx) {
     const { page } = this;
-    const frame = content => v_flex().size_full().min_h(0).bg(t.backdrop).on_size_change((size, cx) => this.measureBar(size, cx))
-      .child(this.navigation(t)).child(div().flex_1().min_h(0).child(content));
+    const frame = content => v_flex().size_full().min_h(0).bg(t.backdrop).on_size_change((size, cx) => measureBar(this, size, cx))
+      .child(navigation(this, t)).child(div().flex_1().min_h(0).child(content));
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
     if (this.boardNeedsProject()) return frame(page === "team" && !this.boardError ? TeamPart.loading(t)
       : div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim).child(this.boardError || (page ? "Loading tickets…" : "Loading…")));
@@ -3767,81 +3733,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs)); // Board and Decisions
   }
 
-  measureBar({ width }, cx) {
-    this.measureWindow();
-    if (width !== this.barWidth) { this.barWidth = width; cx.notify(); }
-  }
-  barSpace() {
-    return this.barWidth ? this.barWidth / (settings().zoom || 1) : this.viewport?.width || 1440;
-  }
-
   // The tickets the navigation counts: this Board's own, or those the side panel has read.
   navTickets() { return (this.part === "board" && !this.boardNeedsProject() && this.board) || this.reviewState()?.files?.tickets; }
   // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
   deciding() { return Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving)); }
-  boardButton(t, compact) {
-    const tickets = this.navTickets(), active = this.page === "board", deciding = this.deciding();
-    const count = tickets ? openCount(tickets) : this.reviewState()?.count ?? "…";
-    return navTab(t, this, "director-board", "Board", active, deciding ? null : (_event, cx) => this.goTo("board", cx), count,
-      { icon: directorIcon(t, "board", active ? t.text : t.secondary), compact })
-      .tooltip(deciding ? "Send or cancel the open decision first" : count === "!" ? "Cannot read tickets. Open Director Board" : "Open Director Board");
-  }
-  decisionButton(t, compact) {
-    const tickets = this.navTickets(), count = tickets ? decisionCount(tickets) : this.reviewState()?.decisions;
-    return TicketsPart.decisionTab(t, this, "director-decisions", count,
-      { active: this.page === "decisions", click: (_event, cx) => this.goTo("decisions", cx), compact });
-  }
-
-  teamButton(t, compact) {
-    const active = this.page === "team", deciding = this.deciding();
-    return navTab(t, this, "director-team", "Team", active, deciding ? null : (_event, cx) => this.goTo("team", cx), null, { icon: directorIcon(t, "team", active ? t.text : t.secondary), compact })
-      .tooltip(deciding ? "Send or cancel the open decision first" : "Team · Who your lead can hand work to");
-  }
-
-  navigation(t, roles) {
-    const width = this.barSpace(), compact = width < 960, small = width < 720;
-    // While another project loads, the bar already names it.
-    const inBoard = this.part === "board", loading = inBoard && this.boardNeedsProject();
-    const folder = (!loading && this.boardFolder) || this.folder(), version = this.versionInfo();
-    const tag = inBoard ? !loading && this.board.tag : roles && this.projectFolder === folder && projectTag(this);
-    const label = tag && tag !== "none" && projectTags[tag];
-    const title = h_flex().id("director-title").gap(8).items_center().flex_none()
-      .tooltip((version?.tip || (inBoard ? BOARD_TITLE : TAB_NAME)) + (label && width < 560 ? " · " + label : ""))
-      .child(directorMark(t, { size: small ? 24 : 32 }))
-      .when(!small, el => el.child(div().text_size(24).font_bold().child(inBoard ? BOARD_TITLE : TAB_NAME)));
-    const left = h_flex().flex_1().min_w(0).gap(12).items_center().overflow_hidden().child(title)
-      .when(width >= 560, el => el.child(h_flex().id("director-project").min_w(0).gap(8).items_center()
-        .border_l_1().border_color(t.stroke).pl(12).tooltip(folder)
-        .child(directorIcon(t, "folder")).child(div().min_w(0).truncate().text_size(16).child(base(folder)))));
-    if (label && width >= 560) {
-      const color = tag === "work" ? t.doing : t.review;
-      left.child(div().id("director-project-tag").flex_none().rounded(6).px(6).py(3)
-        .text_size(12).font_semibold().bg(t.tile).text_color(color).border_1().border_color(color)
-        .tooltip("Project tag · " + label).accessibility_label(label).child(compact ? label[0] : label));
-    }
-    const space = this.space(), overview = space && this.barIn(space);
-    const tabs = h_flex().role("tab_list").flex_none().items_center()
-      .child(navTab(t, this, "director-overview", "Overview", !inBoard,
-        overview ? () => run("tab.select", { id: overview.tab }) : null, null,
-        { icon: directorIcon(t, "overview", inBoard ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-      .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact)).child(this.teamButton(t, compact));
-    const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
-    if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
-      .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
-    if (!inBoard) {
-      actions.child(this.updateButton(t))
-        .child(iconButton(t, this, "director-files", directorIcon(t, "panel", this.filesWanted() ? t.action : t.secondary),
-          "Side panel · Show or hide files, tickets and usage", (_event, cx) => this.toggleFiles(cx))
-          .when(this.filesWanted(), el => el.bg(t.selected).border_color(t.action)));
-    }
-    actions.child(iconButton(t, this, "director-preferences", directorIcon(t, "settings", t.text),
-      "Settings", () => this.openSettings()));
-    if (!inBoard) actions.child(this.barMenu(t, roles));
-    return h_flex().id("director-navigation").flex_none().h(52).items_center().px(small ? 8 : 20)
-      .gap(8).bg(t.panel).text_color(t.text).border_b_1().border_color(t.stroke)
-      .child(left).child(tabs).child(actions.when(width < 1100, el => el.flex_none()))
-      .when(width < 560, el => el.overflow_x_scrollbar());
-  }
+  boardButton(t, compact) { return boardButton(this, t, compact); }
+  decisionButton(t, compact) { return decisionButton(this, t, compact); }
 
   // Keep the existing actions that only take cx while using Director controls.
   actionButton(t, id, label, tip, action, variant = "secondary", icon) {
@@ -3994,7 +3891,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   updateButton(t) {
-    const compact = this.part !== "settings" && this.barSpace() < 1200;
+    const compact = this.part !== "settings" && barSpace(this) < 1200;
     if (updates.busy) return badge(t, "Updating…", t.doing);
     const version = updates.latest;
     if (!version) {
@@ -4038,241 +3935,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       canSwap ? cx => this.swapRoles(cx) : null, "ghost")
       .when(armed, el => el.border_color(t.attention).text_color(t.attention));
   }
-
-  barPopover(t, id, makeTrigger, content) {
-    const setOpen = (open, cx) => {
-      if (!open && this.openBarMenu !== id) return;
-      this.openBarMenu = open ? id : null;
-      if (this.openBarMenu !== "director-actions") this.swapArmed = 0;
-      cx.notify();
-    };
-    const open = this.openBarMenu === id;
-    const trigger = makeTrigger((_event, cx) => setOpen(!open, cx)).when(open, el => el.bg(t.selected));
-    const menu = Popover.new(id).anchor(id === "director-actions" ? "top_right" : "top_left")
-      .trigger(trigger).open(open).on_open_change(setOpen);
-    if (!open) return menu;
-    const panel = v_flex().p(8).rounded(radius.panel).shadow_md().bg(t.panel)
-      .font_family(t.type.ui).text_size(14).text_color(t.text).border_1().border_color(t.stroke);
-    const list = menuList(id + "-options").w(192).gap(4);
-    return menu.content(panel.child(content(list, cx => setOpen(false, cx))));
-  }
-
-  saveBarEdit(cx, folder, roles, lead) {
-    // Serialize quick clicks so each change merges into the previous guarded write.
-    const edits = this.barEdits ??= [];
-    edits.push({ folder, roles, lead });
-    if (edits.length > 1) return;
-    cx.spawn(async cx => {
-      while (edits.length) {
-        const edit = edits[0];
-        try {
-          if (edit.folder === this.folder()) {
-            await this.saveRoles({ lead: edit.lead }, edit.roles);
-            if (edits[1]?.folder === this.folder()) edits[1].roles = this.roles();
-          }
-        } catch (e) { this.notice = String(e?.message ?? e); }
-        edits.shift();
-        cx.notify();
-      }
-    });
-  }
-
-  integrationMenu(t, roles, compact) {
-    const current = INTEGRATIONS.find(i => i.value === roles?.lead.integration);
-    const icon = directorIcon(t, current?.icon ?? "shield", t[current?.color ?? "muted"]);
-    if (!current) return this.actionButton(t, "director-integration", compact ? "" : "Integration",
-      this.settingsError || "Loading settings…", null, "ghost", icon);
-    const label = `Integration · ${integrationName(current, roles.lead)} ▾`;
-    const tip = integrationTip(current, roles.lead);
-    const trigger = toggle => popoverTrigger(t, this, "director-integration",
-      compact ? label + "\n" + tip : tip, toggle, icon, compact ? null : label);
-    const folder = this.folder();
-    return this.barPopover(t, "director-integrations", trigger, (panel, close) => {
-      panel.child(sectionLabel(t, "Integration").p(8));
-      for (const level of INTEGRATIONS) {
-        const { value, label } = level, selected = current.value === value;
-        const tip = integrationTip(level, roles.lead);
-        panel.child(this.actionButton(t, `director-integration-${value}`, selected ? `✓ ${label}` : label, tip, cx => {
-          close(cx);
-          if (!selected) this.saveBarEdit(cx, folder, roles, { integration: value });
-        }, "ghost").justify_start().when(selected, el => el.bg(t.tile).text_color(t.action)));
-      }
-      panel.child(this.branchChoices(t, "director", roles.lead,
-        (cx, edit) => this.saveBarEdit(cx, folder, roles, edit)).p(8).border_t_1().border_color(t.stroke));
-      return panel;
-    });
-  }
-
-  // The Branches and PR/MR checkboxes, in the bar's Integration menu and in Settings.
-  branchChoices(t, prefix, lead, change) {
-    const option = (key, id, label, tip, disabled = false) => div().id(`${prefix}-${id}-row`).tooltip(tip)
-      .when(disabled, el => el.opacity(0.6))
-      .child(devCheckbox(this, t, `${prefix}-${id}`, label, !disabled && lead[key] === true,
-        (value, cx) => change(cx, { [key]: value || undefined }), disabled));
-    return v_flex().gap(8)
-      .child(option("branches", "branches", "Branches",
-        "Reviewed work goes to a feature branch per ticket. The lead never commits to, merges into or pushes the base branch."))
-      .child(option("merge_requests", "merge-requests", "Open PR/MR", lead.branches
-        ? "When the branch is pushed, also open its pull or merge request. The lead never merges it on its own."
-        : "Turn on Branches first.", !lead.branches));
-  }
-
-  decisionsMenu(t, roles, compact) {
-    const id = "director-lead-decisions";
-    const width = Math.max(0, Math.min(288, (this.viewport?.width || 800) - 24));
-    // Herdr takes plain strings for tooltips. Estimate a line in the padded panel,
-    // preferring word boundaries but also breaking long paths in settings errors.
-    const columns = Math.max(1, Math.floor((width - 22) / 7));
-    const line = new RegExp(`.{1,${columns}}(?:\\s|$)|.{${columns}}`, "gmu");
-    const tip = text => (text.match(line) || []).map(s => s.trimEnd()).join("\n");
-    const icon = directorIcon(t, "layers");
-    if (!roles) return this.actionButton(t, id, compact ? "" : "Decisions", tip(this.settingsError || "Loading settings…"), null, "ghost", icon);
-    const checked = LEAD_DECISIONS.filter(d => decisionEnabled(roles.lead, d.key));
-    const total = LEAD_DECISIONS.length;
-    const current = DECISION_PRESETS.find(p => LEAD_DECISIONS.every(d => p.enabled(d.key) === checked.includes(d)));
-    const summary = current?.label ?? `${checked.length}/${total}`;
-    const summaryTip = checked.map(d => tip(`${d.label} (${d.key})`)).join("\n") || tip("No decisions delegated to the lead.");
-    const label = `Decisions · ${summary} ▾`;
-    const trigger = toggle => popoverTrigger(t, this, id, compact ? tip(label) + "\n" + summaryTip : summaryTip,
-      toggle, icon, compact ? null : label)
-      .when(checked.some(d => d.sensitive), el => el.text_color(t.attention).border_color(t.attention));
-    const folder = this.folder();
-    return this.barPopover(t, id + "-menu", trigger, panel => {
-      const save = (cx, decisions) => this.saveBarEdit(cx, folder, roles, { decisions });
-      const presets = h_flex().gap(6).flex_none().min_w(0).flex_wrap();
-      for (const preset of DECISION_PRESETS) {
-        const selected = current === preset;
-        const apply = cx => save(cx, Object.fromEntries(LEAD_DECISIONS.map(d => [d.key, preset.enabled(d.key)])));
-        const text = div().min_w(0).whitespace_normal().child((selected ? "✓ " : "") + preset.label);
-        presets.child(this.actionButton(t, "director-" + presetId(preset), text, tip(preset.tip), apply)
-          .px(8).min_w(0).max_w("100%").h_auto().min_h(buttonSize.height).aria_selected(selected)
-          .when(selected, el => el.bg(t.selected).text_color(t.action).border_color(t.action))
-          .when(preset.label === "Free", el => el.text_color(t.attention).border_color(t.attention)));
-      }
-      panel.w(Math.max(0, width - 16)).p(4).gap(8).text_size(13).child(presets);
-      const list = v_flex().id(id + "-list").flex_none().min_w(0).gap(2);
-      for (const sensitive of [false, true]) {
-        list.child(div().flex_none().min_w(0).whitespace_normal().pt(6).pb(2)
-          .font_semibold().text_color(sensitive ? t.attention : t.text)
-          .child(sensitive ? "Sensitive" : "The lead decides alone"));
-        for (const d of LEAD_DECISIONS) {
-          if (Boolean(d.sensitive) !== sensitive) continue;
-          const row = id + "-" + d.key;
-          list.child(div().id(row + "-row").flex_none().min_w(0).whitespace_normal()
-            .py(4).px(4).rounded(radius.action).hover(s => s.bg(t.hover)).tooltip(tip(d.tip))
-            .child(toggle(t, row, d.label, checked.includes(d), (value, cx) => save(cx, { [d.key]: value }))));
-        }
-      }
-      return panel.child(list).child(div().flex_none().min_w(0).whitespace_normal().pt(4).text_size(11).text_color(t.dim)
-        .child("Within your request only. Each choice is recorded."));
-    });
-  }
-
-  playbookMenu(t, compact) {
-    const state = this.outdated;
-    const version = v => v ? "v" + v : "unknown";
-    const last = state.notified_at ? commitDate(state.notified_at) : "never";
-    const reason = state.current ? "No acknowledgement for the installed playbook"
-      : changedPlaybookCopy(state) || `Lead ${version(state.version)} → installed ${version(state.current_version)}`;
-    const label = state.current ? "Lead hasn't read the playbook" : "Lead outdated";
-    const tip = `${reason}\nLast notified: ${last}`;
-    const trigger = toggle => popoverTrigger(t, this, "director-outdated", compact ? label + "\n" + tip : tip,
-      toggle, directorIcon(t, "choice", t.attention), compact ? null : label).text_color(t.attention).border_color(t.attention);
-    return this.barPopover(t, "director-playbook", trigger, (panel, close) => panel
-      .child(this.actionButton(t, "director-reread", "Tell it to re-read", "Remind the lead when idle.", cx => {
-        close(cx);
-        this.remindLead = state;
-        this.nextLeadSync = 0;
-      }))
-      .child(this.actionButton(t, "director-lead-restart", "Restart lead", "Restart when the lead is idle.", cx => {
-        close(cx);
-        if (this.currentLead(state.target)) this.restartLead(cx, "Director updated");
-      })));
-  }
+  integrationMenu(t, roles, compact) { return integrationMenu(this, t, roles, compact); }
+  branchChoices(t, prefix, lead, change) { return branchChoices(this, t, prefix, lead, change); }
+  playbookMenu(t, compact) { return playbookMenu(this, t, compact); }
   exitDevs(root) { return exitDevs(this, root); }
   exitCurrent(req) { return exitCurrent(this, req); }
   renderExit(t) { return renderExit(this, t); }
-
-  barMenu(t, roles) {
-    const trigger = toggle => popoverTrigger(t, this, "director-more", "Settings, Swap, Layout and Exit",
-      toggle, div().text_size(20).child("⋯"));
-    return this.barPopover(t, "director-actions", trigger, (panel, close) => panel
-      .child(this.actionButton(t, "director-settings", "Settings", "Engines, models, effort, mode and changelog.", cx => {
-        close(cx);
-        this.openSettings();
-      }, "ghost"))
-      .child(this.swapButton(t, roles))
-      .child(this.actionButton(t, "director-layout", "Layout", "Recreate missing panes and set the sizes again.", cx => {
-        close(cx);
-        this.ensure(true, cx);
-      }, "ghost"))
-      .child(this.actionButton(t, "director-exit", "Exit",
-        "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.", cx => {
-          close(cx);
-          openExit(this);
-        }, "danger")));
-  }
-
-  renderBar(t, cx) {
-    if (this.exiting) return h_flex().size_full().items_center().px(12).text_color(t.ansi3).child("Exiting Director…");
-    if (this.building ? !this.building.expired : this.barAlone()) return this.renderLoader(t);
-    const tab = this.inTab(), lead = this.leadOf(tab);
-    // The pane list can still be incomplete while the window is hidden.
-    if (!this.building && !this.builtAt && !lead && !this.legacyIssue && window()?.visible === false)
-      return this.renderLoader(t);
-    // No bottom border: Herdr's pane divider is already the line under the bar (two lines 2 px apart otherwise).
-    const root = v_flex().id("director-bar").size_full().bg(t.backdrop).text_color(t.text)
-      .on_size_change((size, cx) => this.measureBar(size, cx));
-    const roles = this.ready && !this.settingsError ? this.roles() : null;
-    root.child(this.navigation(t, roles));
-    const issue = this.settingsError || this.toolError || (this.statusMissing && `Cannot run director-status. Check python3 and ${toolPath("director-status")}`)
-      || (this.statusLate > 2 && "director-status is slow to answer. Showing the last known status.");
-    const guarded = this.needsConsent() && lead?.program?.shell;
-    const updateNotice = updates.space === this.spaceId && updates.notice;
-    const folder = this.folder(), notice = updateNotice || issue || (guarded ? outsideGit : this.notice);
-    const noticeColor = updateNotice ? (updates.failed ? t.danger : t.working) : issue ? t.danger : t.attention;
-    const limit = awayLimit(roles?.dev.max_concurrent, this.live?.away);
-    const used = this.devs(terminals()).length;
-    const connected = `${used} dev${used === 1 ? "" : "s"} connected`;
-    const capacity = limit ? `${slotLabel(used, limit)} · ${freeSlots(used, limit)}` : connected;
-    const label = notice === unverified ? "Panes not verified · ⋯ → Layout" : notice;
-    const width = this.barSpace(), narrow = width < 720;
-    const outdated = this.outdated && this.outdated.target === this.owned.lead && engineIn(lead);
-    const compact = width < 960 || (width < 1280 && Boolean(notice || lead?.program?.shell));
-    const place = this.live?.batch?.status?.[lead?.terminal]?.place;
-    const branch = place?.repo && place.repo === this.project && place.branch;
-    const controls = h_flex().id("director-toolbar").flex_1().min_h(0).items_center().gap(narrow ? 4 : 8)
-      .px(narrow ? 8 : 20).overflow_x_scrollbar();
-    if (branch) controls.child(h_flex().id("director-branch").min_w(0).max_w(width >= 1280 ? 180 : 108)
-      .gap(8).pr(12).items_center().border_r_1().border_color(t.stroke).tooltip(branch)
-      .child(directorIcon(t, "git")).when(!narrow, el => el.child(data(t, branch).min_w(0).truncate().text_color(t.secondary))));
-    controls.child(this.integrationMenu(t, roles, narrow || (compact && Boolean(notice || lead?.program?.shell))))
-      .child(this.decisionsMenu(t, roles, compact))
-      .child(awayButton(this, t, compact))
-      .when(Boolean(outdated), el => el.child(this.playbookMenu(t, width < 1280)))
-      .child(h_flex().flex_1().min_w(notice ? 48 : 0).items_center().justify_end()
-        .when(Boolean(notice), el => el.child(pressable(t, this, div().id("director-notice").min_w(0).max_w(540).truncate()
-          .text_size(13).text_color(noticeColor).tooltip(notice), "director-notice", (_e, cx) => {
-            if (updateNotice) { updates.notice = null; redraw(); }
-            else { this.notice = null; cx.notify(); }
-          }, `Dismiss: ${notice}`, 4).child(label))))
-      .when(Boolean(updateNotice && !updates.failed && !issue && engineIn(lead)), el =>
-        el.child(this.actionButton(t, "director-update-restart", "Restart lead", "Restart when the lead is idle", cx => {
-          if (this.restartLead(cx, "Director updated")) { updates.notice = null; redraw(); }
-        })))
-      .when(Boolean(this.building), el => el.child(badge(t, "Setting up…", t.doing)))
-      .when(Boolean(lead?.program?.shell), el => el.child(this.actionButton(t, "director-start", guarded ? "Start anyway" : "Start lead",
-        guarded ? `Start the lead in ${folder}` : roles ? this.leadSummary(roles.lead, cx) : "Reload settings and try again",
-        cx => { if (guarded) this.notice = null; this.startLead(cx, guarded ? folder : null); })
-        .when(guarded, btn => btn.text_color(t.attention).border_color(t.attention))))
-      .child(this.actionButton(t, "director-dev-slots", narrow ? String(used) : limit ? slotLabel(used, limit) : connected,
-        `${capacity} · Change Max concurrent devs in Settings`, () => this.openSettings(), "ghost",
-        div().size(8).rounded_full().bg(used ? t.working : t.muted)).text_color(t.secondary))
-      .child(this.actionButton(t, "director-new-ticket", narrow ? "" : "New ticket", "New ticket on the Board",
-        () => this.openBoard("board", { newTicket: true }), "primary", directorIcon(t, "plus", t.ink))
-        .accessibility_label("New ticket").when(narrow, btn => btn.w(buttonSize.height).px(0).gap(0)));
-    return root.child(controls);
-  }
+  barMenu(t, roles) { return barMenu(this, t, roles); }
+  renderBar(t, cx) { return renderBar(this, t, cx); }
 
   // ── Dev Team header: every agent the lead may start devs on ──
   teamMulti(roles) { return fullEngine(roles.dev.engine) && roles.dev.multi_account?.enabled === true; } // roles() requires a non-blank ack_at
