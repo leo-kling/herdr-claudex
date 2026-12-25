@@ -183,7 +183,7 @@ export function host() {
   const renderBrief = load("brief", "renderBrief", tickets);
   const FilesPart = load("files", "FilesPart", { ...tickets, ...git });
   const canvas = load("canvas", "{ FlowCanvas, canvasParts, nodeIcon, nodeTint, RUN_COLOR }", { ...flow, View: class {}, PathBuilder: { stroke: element }, window: { paint_path: () => element() } });
-  const workflows = load("workflows", "{ WorkflowsPart }", { ...flow, ...canvas, ...tickets });
+  const workflows = load("workflows", "{ WorkflowsPart, wakeBridge }", { ...flow, ...canvas, ...tickets });
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};

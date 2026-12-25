@@ -472,7 +472,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
   assert.equal(h.controls["director-more"].border_color, "#00000000");
   assert.equal(h.controls["director-files"].bg, "filled");
   const open = value => h.controls["director-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 11), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(11)];
+  const actions = [...bar.slice(0, 12), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(12)];
   open(true);
   assert.deepEqual(render(), actions);
   assert.equal(h.tips["director-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");
@@ -928,4 +928,18 @@ test("one or two late status answers change nothing, then the bar says it is slo
   broken = true;
   await wait(1);
   assert.match(bar(), /Cannot run director-status\. Check python3/);
+});
+
+test("Director starts the workflow bridge once per opened project, only when a workflow engine is set up", async () => {
+  const path = "/app/data/director/workflows/settings.json";
+  for (const [saved, starts, code] of [[undefined, 0, 0], ['{"connection": null}', 0, 0], ["{broken", 0, 0], ['{"connection": "n8n"}', 1, 0], ['{"connection": "n8n"}', 1, 1]]) {
+    const h = host(), calls = [];
+    if (saved) h.files[path] = saved;
+    h.git = args => { if (args.some(a => /director-workflow$/.test(a))) { calls.push(args); return { code, stdout: "{}", stderr: "no" }; } };
+    const { view } = await h.main();
+    await elapse(h, 5000);
+    assert.equal(calls.length, starts, saved);
+    if (starts) assert.deepEqual([...calls[0].slice(-5)], ["--root", view.project, "bridge", "--ensure", "--json"]);
+    assert.equal(view.ready, true);
+  }
 });

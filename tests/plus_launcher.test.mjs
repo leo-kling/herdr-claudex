@@ -60,7 +60,7 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const { Director } = vm.runInNewContext(source + "\n({ Director })", {
-    lostJob, shareWork, View: class {}, checking: () => false, props: () => h.props,
+    lostJob, shareWork, wakeBridge() {}, View: class {}, checking: () => false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => [], panes: () => h.panes, focused: () => h.focus,
     window: () => ({ visible: true }), Date: { now: () => h.now }, redraw() {},
     home: () => "/home/test", appHome: () => "/app",

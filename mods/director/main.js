@@ -53,7 +53,7 @@ import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
 import { ChatPart } from "./chat.js";
 import { TeamPart, teamPath } from "./team.js";
-import { WorkflowsPart } from "./workflows.js";
+import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, CARD_H, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, renderAway, renderExit } from "./dialogs.js";
@@ -603,6 +603,7 @@ export default class Director extends View {
       if (this.part === "main") await this.loadPrompts();
       this.ready = true;
       if (this.part === "main") this.followProject(cx);
+      if (this.part === "main" && this.project) cx.spawn(() => wakeBridge(this.project));
       cx.notify();
     });
     this.settingsRev = shared("director.settings.rev") || 0;

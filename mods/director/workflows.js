@@ -7,7 +7,7 @@
  */
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle, Textarea, TextareaState } from "gpui-base";
-import { appHome, exec, pickFiles, settings } from "herdr";
+import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
 import { buttonSize, radius, type } from "./director.js";
 import { activitySignal, button, card, chip, countPill, data, directorIcon, emptyState, hover, iconButton, initControls, menuList, pressable, releaseControls, smallButton, syncControls, toggle } from "./components.js";
 import { ago } from "./terms.js";
@@ -77,6 +77,14 @@ export async function workflowCommand(root, args, { run = exec, timeout = 30000 
     || `director-workflow stopped with code ${r?.code}.`);
   error.code = r?.code;
   throw error;
+}
+// Scheduled workflows reach the team through the bridge, which a reboot stops. Nothing runs until n8n is set up, and
+// nothing is said here: the Workflows page shows what is wrong.
+export async function wakeBridge(root) {
+  try {
+    const saved = JSON.parse(await readTextFile(`${appHome()}/data/director/workflows/settings.json`));
+    if (saved?.connection) await workflowCommand(root, ["bridge", "--ensure"]);
+  } catch {}
 }
 
 const shown = value => value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
