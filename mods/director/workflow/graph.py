@@ -106,8 +106,9 @@ class Down(Failure):
 
 
 def visible(text: str) -> str:
-    """Without what a terminal obeys, what hides or turns text around, and half an emoji, which no file can hold."""
-    return "".join(c for c in text if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+    """Without what a terminal obeys, what hides or turns text around, and half an emoji, which no file can hold.
+    The two joiners stay: emoji and Persian are written with them."""
+    return "".join(c for c in text if c.isspace() or c in "\u200c\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
 
 
 def one_line(value: object, limit: int = 90) -> str:
