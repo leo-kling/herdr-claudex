@@ -482,6 +482,18 @@ def test_sign_in(tmp):
         assert last["sign_in"] == [] and len(last["models"]) == 2
 
 
+def test_only_signing_in_ends_once_the_agent_is_ready(tmp):
+    with Acp(tmp, (NEW, "sign-in load"), command="sign-in") as acp:
+        acp.state("blocked:kind=auth")
+        acp.type("1\r")
+        acp.see("Fake is signed in and ready. You can close this tab.")
+        acp.until(lambda: acp.code is not None, 5)
+        assert acp.code == 0 and acp.prompts() == []
+        acp.until(lambda: len(acp.reports()) == 2, 5)
+        assert json.loads(acp.reports()[-1][4].split("=", 1)[1])["sign_in"] == []
+        assert not list((tmp / "app/data/director/acp").glob("live/*"))  # not a dev
+
+
 # ---------------------------------------------------------------- screen and processes
 
 

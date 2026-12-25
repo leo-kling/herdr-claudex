@@ -3,6 +3,8 @@
 
 director-acp run ID [--model M] [--effort E] [--mode yolo|safe]
     One session in the current folder: a transcript, one input line at the bottom and the state for Herdr (OSC 7501).
+director-acp sign-in ID
+    The same terminal, only to sign in. It ends once the agent is ready.
 director-acp probe ID --json
     Start the agent once without a prompt and print what it offers.
 
@@ -1057,8 +1059,10 @@ ICONS = {"completed": ("✓", GREEN), "failed": ("✗", RED)}
 class Terminal(Runner):
     """What a person and `hc` see: the transcript, the input line and the state."""
 
-    def __init__(self, agent_id: str, live: Path | None, model: str, effort: str, mode: str):
+    def __init__(self, agent_id: str, live: Path | None = None, model: str = "", effort: str = "", mode: str = "safe",
+                 only_sign_in: bool = False):
         super().__init__(agent_id, live)
+        self.only_sign_in = only_sign_in
         self.wanted = {"model": model, "effort": effort}
         self.yolo = mode == "yolo"
         self.screen = Screen()
@@ -1392,6 +1396,10 @@ class Terminal(Runner):
             self.fallback(what, "it no longer offers it" if rows else f"it offers no choice of {what}")
         self.is_ready = True
         self.report_ok()
+        if self.only_sign_in:
+            self.note(f"{self.name} is signed in and ready. You can close this tab.", GREEN)
+            self.code = 0
+            return
         if not self.header:
             self.header = True
             self.screen.add(" · ".join(filter(None, (f"{self.name} {self.spec['version'] or self.acp.version}".strip(), *self.chosen()))),
@@ -1940,8 +1948,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="director-acp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="one session in this terminal")
+    login = commands.add_parser("sign-in", help="sign in to the agent in this terminal, then end")
     probe = commands.add_parser("probe", help="print what the agent offers, without a prompt")
-    for command in (run, probe):
+    for command in (run, login, probe):
         command.add_argument("id")
     run.add_argument("--model", default="", help="one of the agent's models, else its own choice")
     run.add_argument("--effort", default="", help="one of the efforts it offers for that model")
@@ -1953,7 +1962,9 @@ def main() -> int:
     if args.command == "probe":
         return Probe(args.id).run()
     if not (os.isatty(0) and os.isatty(1)):
-        parser.error("run needs a terminal")
+        parser.error(f"{args.command} needs a terminal")
+    if args.command == "sign-in":
+        return Terminal(args.id, only_sign_in=True).run()
     return Terminal(args.id, live_file(), args.model, args.effort, args.mode).run()
 
 

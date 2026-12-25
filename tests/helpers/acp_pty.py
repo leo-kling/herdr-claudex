@@ -116,7 +116,7 @@ class Vt:
 class Acp:
     """One run. versions: [(version, flags of acp_agent.py)], newest first."""
 
-    def __init__(self, tmp, *versions, args=(), rows=30, cols=100, python=sys.executable, agent_id="fake", patch=(), resolve=""):
+    def __init__(self, tmp, *versions, args=(), rows=30, cols=100, python=sys.executable, agent_id="fake", patch=(), resolve="", command="run"):
         self.tmp, self.bin, self.work = tmp, tmp / "bin", tmp / "work"
         self.log = tmp / "received.jsonl"
         for folder in (self.bin, self.work):
@@ -140,7 +140,7 @@ class Acp:
         # A new session whose controlling terminal is tty, like a terminal of Herdr.
         self.process = subprocess.Popen(
             [python, "-c", "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.argv[1], sys.argv[1:])",
-             *self.argv, "run", agent_id, *args], cwd=self.work, env=self.env, stdin=tty, stdout=tty, stderr=tty, start_new_session=True)
+             *self.argv, command, agent_id, *args], cwd=self.work, env=self.env, stdin=tty, stdout=tty, stderr=tty, start_new_session=True)
         os.close(tty)
         self.code = None
         self.decode = codecs.getincrementaldecoder("utf-8")("strict").decode

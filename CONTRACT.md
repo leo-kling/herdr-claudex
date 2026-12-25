@@ -484,6 +484,8 @@ Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed s
   question that went away is not sent to the agent, and the transcript says so. `yolo` picks the agent's one-time allow choice and prints it, `safe`
   asks each time. Neither is a sandbox: the agent decides what it asks. Forms (`elicitation`) ask one field at a time.
 - **Sign-in.** When the agent asks for it, list its methods and stay `blocked`. Run the chosen one in this terminal. Never store or print a secret.
+  `director-acp sign-in ID` is the same terminal, only for that: it writes no `live/` file and ends with 0 once the agent is ready. **Sign in** in
+  Settings opens it in a tab.
 - **Model and effort** are the agent's session options (`model`, `thought_level`), or its older `models` list. A saved value the agent no longer offers falls back to the
   agent's default with one clear line. It never fails the launch.
 - **Agent stops.** During a turn: say why, restart once, reload the session when the agent can, and report `error`. Waiting messages are held until
