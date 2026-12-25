@@ -172,7 +172,7 @@ function driver(view, state, { rows, search, multi, pick, close }) {
     const last = spots.length - 1, empty = !search || !state.input.value();
     const done = act => { cx.stop_propagation(); act?.(); };
     if (e.key === "escape") return done(() => state.path.length ? up(cx) : close(cx));
-    if (e.key === "tab") return close(cx, false);
+    if (e.key === "tab") return done(() => close(cx));
     if (e.key === "down") return done(() => state.step(1, cx));
     if (e.key === "up") return done(() => state.step(-1, cx));
     if (e.key === "backspace" && empty && state.path.length) return done(() => up(cx));
@@ -284,7 +284,6 @@ export const openCommands = (view, cx, options) => {
   menus(view).wants.set(COMMANDS, () => true);
   openMenu(view, COMMANDS, cx, options);
 };
-export const commandsOpen = view => menuOpen(view) === COMMANDS;
 /* Everything by name. Draw it last in a relative() root and open it with openCommands(view, cx).
  * commands: { id, label, icon, section, keys, when(), run(cx), items, typed, keywords }. items opens a second level in place.
  * typed: only shown once something is typed, 8 at most, such as tickets. */

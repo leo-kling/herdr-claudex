@@ -255,7 +255,7 @@ test("commands rank a prefix first, then a word, then letters in order, and reme
   assert.deepEqual(shown(), ["Done"]);
   field.submit(); await draw();
   assert.deepEqual(ran, ["board", "done"]);
-  assert.ok(!w.commandsOpen(w.view));
+  assert.ok(!w.menuOpen(w.view));
 });
 
 const tickets = (count, groups = 4) => Array.from({ length: groups }, (_, g) => [{ group: "g" + g, label: "Group " + g, count: count / groups, open: true },
@@ -374,7 +374,7 @@ test("the router gives a key to the control, the list, the page and the applicat
   setDialog(null);
   // The command menu takes everything until it closes, then the page has the keyboard again.
   press(w, "k", { platform: true }); await draw();
-  assert.ok(w.commandsOpen(w.view));
+  assert.ok(w.menuOpen(w.view));
   press(w, "c"); assert.deepEqual(said(), []);
   press(w, "escape"); await draw();
   assert.equal(w.focused, keys.handle);
@@ -572,4 +572,13 @@ test("a new range keeps the rows that were checked before it", () => {
 test("a switch is a target of 24 px", () => {
   const w = world(), el = w.toggle(w.t, "wake", "Wake on events", true, () => {}, false, true);
   assert.ok(nodes(el).some(({ el }) => el.attrs.min_h >= 24));
+});
+
+test("Tab closes a menu and gives the keyboard back", async () => {
+  const w = world(), page = w.cx.focus_handle(), draw = () => w.draw(() => w.menu(w.t, w.view, "m", { label: "Status", items: [{ id: "a", label: "A" }], onPick() {} }));
+  await draw();
+  w.openMenu(w.view, "m", w.cx, { back: page }); await draw();
+  press(w, "tab"); await draw();
+  assert.equal(w.menuOpen(w.view), null);
+  assert.equal(w.focused, page);
 });
