@@ -8,7 +8,7 @@ import { ago } from "../mods/director/terms.js";
 
 // A screen's code is spread over several files that import each other. The tests run them as one script.
 const PARTS = {
-  tickets: ["ticket-model", "tickets"],
+  tickets: ["ticket-model", "decisions", "tickets"],
   main: ["main"],
 };
 export const moduleSource = name => (PARTS[name] ?? [name]).map(part =>

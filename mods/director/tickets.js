@@ -8,12 +8,13 @@
  * Notify on dev changes, defer project switches during edits and call close() on Board teardown.
  */
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
+import { h_flex, v_flex, Input, InputState, NumberInput, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { settings, terminals } from "herdr";
 import { buttonSize, motionMs, radius, type } from "./director.js";
-import { activitySignal, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, focusRing, iconButton, initControls, menuList, navTab, pressable, releaseControls, sectionLabel, smallButton, titleLines, toast, transition } from "./components.js";
+import { activitySignal, avatar, badge, button, card, countPill, data, directorIcon, directorMark, iconButton, initControls, menuList, navTab, pressable, releaseControls, smallButton, titleLines, toast, transition } from "./components.js";
 import { readTeam, teamOf, teammate } from "./team.js";
 import { OWNERS, STATUSES, STATUS_LABEL, activeConflicts, age, alreadyLeft, ciBadge, ciLink, closed, commentBadge, commentError, commentPreview, commentRequired, conflictAuthors, day, decisionSegment, decisionText, devNumber, devTerminal, disabledButton, discardHint, editorFields, estimateLabel, expectsDev, fieldLabel, fieldName, filterCount, flaggedBadge, formComment, formDirty, formState, formatMinutes, investigationReview, leadDecision, listTickets, liveDevs, loadView, matchDev, mergeForm, message, needsReason, notSent, nowBadge, overEstimate, overwriteKey, ownerLabel, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, reportControls, saveTicket, segment, sortTickets, statusColor, termState, ticketColumns, ticketCommand, ticketDev, ticketFooter, ticketIdentity, ticketOwner, ticketProgress, ticketQueue, ticketView, watchLabel, workWarnings } from "./ticket-model.js";
+import { closeDecision, decisionCard, decisionCount, decisionDialog, decisionHeader, decisionModal, decisionPage, decisionTab, startDecision } from "./decisions.js";
 const columnWidth = (width, count) => (width - 32 - 8 * (count - 1)) / count;
 const POLL_MS = 2000;
 const REASON_RETRY_MS = 10000;
@@ -21,36 +22,9 @@ const DEV_START_MS = 2 * 60 * 1000;
 // Dragging a card: how far a press moves first, the time between two redraws and between two steps of an edge scroll.
 const DRAG_PX = 5, DRAG_FRAME_MS = 34, DRAG_STEP_MS = 200, DRAG_EDGE = 48;
 
-function decisionDate(iso) {
-  const [year, month, day] = iso.split("-").map(Number);
-  const label = `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month - 1]} ${day}`;
-  return year === new Date().getFullYear() ? label : `${label}, ${year}`;
-}
-const linkedTickets = (d, byId) => d.linked_tickets.map(id => {
-  const linked = byId.get(id);
-  return linked ? `${id} ${linked.title} (${STATUS_LABEL[linked.status]})` : id;
-}).join("  ·  ");
-const unreviewed = d => d.status === "decided_by_lead" && !d.acknowledged_at;
-const decisionState = draft => JSON.stringify([draft.selected, Boolean(draft.external), draft.wait, draft.recommended,
-  draft.fields.map(field => field.value())]);
-
 export class TicketsPart {
-  // What waits for the user. The lead's own choices never count: they can be read any time.
-  static decisionCount(decisions) {
-    return decisions.filter(d => d.status === "open").length;
-  }
-
-  // The same rule wherever this tab shows: highlighted only when a question waits for the user, plain otherwise.
-  // count is null until the first read and "!" when tickets cannot be read.
-  static decisionTab(t, view, id, count, { active = false, click, compact } = {}) {
-    const waiting = count > 0;
-    const tip = count === "!" ? "Cannot read tickets. Open Director Board"
-      : waiting ? count === 1 ? "1 decision needs you" : `${count} decisions need you`
-      : count === 0 ? "Decisions · Nothing needs you" : "Decisions";
-    return navTab(t, view, id, "Decisions", active, click, count === "!" ? "!" : null,
-      { icon: directorIcon(t, "choice", waiting ? t.action : active ? t.text : t.secondary), compact, waiting })
-      .tooltip(tip).accessibility_label(tip.startsWith("Decisions") ? tip : "Decisions · " + tip);
-  }
+  static decisionCount(decisions) { return decisionCount(decisions); }
+  static decisionTab(...args) { return decisionTab(...args); }
   static ciBadge(t, ticket, location) { return ciBadge(t, ticket, location); }
 
   // A report survives worktree cleanup and remains reviewable while its dev waits for another brief.
@@ -624,419 +598,10 @@ export class TicketsPart {
               .child(div().text_color(t.dim).tooltip(at).child(age(at, true))))
             .child(decisionText().child(text))))));
   }
-
-  // A draft always owns the exact revision and option labels that the user saw.
-  closeDecision() {
-    for (const field of this.decisionDraft?.fields || []) { field.blur(); field.release(); }
-    this.decisionDraft?.scroll?.release();
-    if (this.decisionDraft?.directorFocus) releaseControls(this.decisionDraft);
-    this.decisionDraft = null;
-  }
-
-  get decisionModal() {
-    return ["answer", "add"].includes(this.decisionDraft?.mode);
-  }
-
-  startDecision(mode, d, cx) {
-    if (this.decisionModal || this.saving || this.error) return;
-    // Switching questions replaces an inline confirmation, never a typed answer.
-    if (this.decisionDraft) this.closeDecision();
-    this.saveError = null;
-    const fields = [];
-    const input = (placeholder, value = "") => {
-      const field = InputState.new({ placeholder, value });
-      fields.push(field);
-      return field;
-    };
-    const draft = this.decisionDraft = { mode, d, fields };
-    if (["add", "answer", "text"].includes(mode)) {
-      draft.scroll = ScrollHandle.new();
-      // In the smallest panes the header becomes the first scroll item.
-      draft.reveal = index => {
-        if (this.decisionDraft === draft) draft.scroll.scroll_to_item(index + Number(this.tinyDecision));
-      };
-      initControls(draft, cx, ["director-tickets-answer", "director-tickets-decision-cancel", "director-tickets-answer-close",
-        "director-tickets-answer-send", "director-tickets-create-decision", "director-tickets-answer-custom",
-        ...(d?.options || []).map((_, i) => `director-tickets-${d.id}-option-${i}`)]);
-    }
-    if (mode === "add") {
-      draft.tickets = input("Linked tickets, e.g. T-2, T-3", this.form?.ticket?.id || "");
-      draft.question = input("What needs deciding?");
-      draft.why = input("Why recommend this option?");
-      draft.tickets.on("focus", (_, cx) => { draft.reveal(1); cx.notify(); });
-      draft.question.on("focus", (_, cx) => { draft.reveal(2); cx.notify(); });
-      draft.wait = true;
-      draft.recommended = 0;
-      draft.options = [];
-      draft.addOption = () => {
-        const index = draft.options.length + 3; // Kind, tickets, question.
-        const pair = [input("Option"), input("Cost or trade-off")];
-        for (const field of pair) field.on("focus", (_, cx) => { draft.reveal(index); cx.notify(); });
-        draft.options.push(pair);
-      };
-      draft.why.on("focus", (_, cx) => { draft.reveal(draft.options.length + 4); cx.notify(); });
-      draft.addOption();
-      draft.addOption();
-    } else if (mode === "later") {
-      const tomorrow = new Date(Date.now());
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const pad = (n) => String(n).padStart(2, "0");
-      draft.date = input("YYYY-MM-DD", [tomorrow.getFullYear(), pad(tomorrow.getMonth() + 1), pad(tomorrow.getDate())].join("-"));
-    } else if (mode === "answer" || mode === "text") {
-      draft.mode = "answer";
-      draft.selected = mode === "text" ? null : d.recommended;
-      draft.text = input("Optional note or your own answer");
-      draft.text.on("change", (_, cx) => cx.notify());
-      draft.text.on("focus", (_, cx) => { draft.reveal(d.options.length + 1); cx.notify(); });
-    }
-    draft.initial = decisionState(draft);
-    if (mode === "answer") draft.directorFocus.get("director-tickets-answer").focus();
-    else fields[0]?.focus();
-    cx.notify();
-  }
-
-  changeDecision(d, action, args, cx) {
-    if (this.saving) return;
-    const draft = this.decisionDraft;
-    if (draft && (draft.d?.id !== d?.id || draft.d?.revision !== d?.revision)) {
-      this.saveError = "Finish editing the current decision first.";
-      cx.notify(); return;
-    }
-    const options = ["--root", this.root, "--json"];
-    if (d) options.push(d.id, "--revision", String(d.revision), "--queue", ticketQueue());
-    if (draft?.text?.value().trim()) options.push(`--text=${draft.text.value()}`);
-    this.write(d?.id || "decision", cx, async () => {
-      await ticketCommand(["decide", action, ...options, ...args]);
-      this.closeDecision();
-      if (draft?.mode === "answer") {
-        const confirmation = this.confirmation = { visible: false };
-        cx.timer.after(16, cx => {
-          if (this.confirmation === confirmation) { confirmation.visible = true; cx.notify(); }
-        });
-        cx.timer.after(2400, cx => {
-          if (this.confirmation === confirmation) { this.confirmation = null; cx.notify(); }
-        });
-      }
-    });
-  }
-
-  decisionField(t, state) {
-    return div().h(36).min_w(0).flex_1().flex_basis(120).px(8).rounded(radius.action).border_1().border_color(t.input).bg(t.background)
-      .cursor_text().child(Input.new(state).h_full().w_full().text_size(12.5)
-        .text_color(state.value() ? t.foreground : t.dim));
-  }
-
-  newDecision(t, seg, draft, body) {
-    const field = (state) => this.decisionField(t, state);
-    const row = () => h_flex().flex_none().items_center().gap(6).flex_wrap();
-    const save = (_, cx) => {
-      const links = draft.tickets.value().split(",").map(s => s.trim());
-      const options = draft.options.map(pair => pair.map(s => s.value().trim()));
-      const args = ["--by", "user", "--kind", draft.external ? "external_wait" : "user_choice",
-        `--recommend=${options[draft.recommended][0]}`, `--why=${draft.why.value().trim()}`];
-      if (!links.every(id => /^T-\d+$/.test(id)) || !draft.question.value().trim() || !draft.why.value().trim()
-        || options.some(([label, cost]) => !label || !cost)) {
-        this.saveError = "Enter ticket IDs, a question, each option and cost, and a reason for the recommendation.";
-        draft.reveal(draft.options.length + 5);
-        cx.notify(); return;
-      }
-      if (draft.wait) args.push("--wait");
-      if (links.length > 1) args.push(`--link=${links.slice(1).join(",")}`);
-      for (const pair of options) args.push("--option", ...pair);
-      this.changeDecision(null, "add", [...args, "--", links[0], draft.question.value().trim()], cx);
-    };
-    body.child(row().children(["User choice", "External wait"].map((label, i) =>
-      seg(t, `director-tickets-kind-${i}`, label, Boolean(draft.external) === Boolean(i), null,
-        cx => { draft.external = Boolean(i); cx.notify(); }))))
-      .child(row().child(field(draft.tickets))
-        .child(seg(t, "director-tickets-decision-wait", draft.wait ? "✓ Wait for answer" : "Wait for answer", draft.wait,
-          "Mark each linked ticket as waiting", cx => { draft.wait = !draft.wait; cx.notify(); })))
-      .child(row().child(field(draft.question)))
-      .children(draft.options.map(([label, cost], i) => row().child(field(label)).child(field(cost))
-        .child(seg(t, `director-tickets-recommend-${i}`, i === draft.recommended ? "Recommended" : "Recommend",
-          i === draft.recommended, null, cx => { draft.recommended = i; cx.notify(); }))))
-      .child(row().child(seg(t, "director-tickets-add-option", "+ Option", false, null, cx => { draft.addOption(); cx.notify(); }))
-        .when(draft.options.length > 1, el => el.child(seg(t, "director-tickets-remove-option", "Remove last", false, null, cx => {
-          draft.options.pop();
-          draft.fields.splice(-2).forEach(field => field.release());
-          draft.recommended = Math.min(draft.recommended, draft.options.length - 1);
-          cx.notify();
-        }))))
-      .child(row().child(field(draft.why)));
-    return save;
-  }
-
-  answerDialog(t, draft, body, compact) {
-    const { d, selected } = draft;
-    const fresh = this.decisions.some(item => item.id === d.id && item.revision === d.revision
-      && ["open", "deferred"].includes(item.status));
-    const choose = (label, cx) => { draft.selected = label; cx.notify(); };
-    const send = (_, cx) => this.changeDecision(d, "answer", selected == null ? [] : [`--option=${selected}`], cx);
-    const enabled = fresh && (selected != null || draft.text.value().trim());
-    const option = ({ label, cost }, i) => {
-      const key = `director-tickets-${d.id}-option-${i}`, checked = selected === label, recommended = label === d.recommended;
-      const radio = Radio.new(key).track_focus(draft.directorFocus.get(key)).checked(checked)
-        .accessibility_label(label).disabled(!fresh || Boolean(this.saving)).on_change((_, cx) => choose(label, cx))
-        .on_key_up((e, cx) => {
-          if (e.key === "tab") { draft.reveal(i + 1); cx.notify(); }
-        })
-        .on_key_down((e, cx) => {
-          if (!["up", "down"].includes(e.key)) return;
-          cx.stop_propagation();
-          const next = (i + (e.key === "up" ? -1 : 1) + d.options.length) % d.options.length;
-          choose(d.options[next].label, cx);
-          draft.reveal(next + 1);
-          draft.directorFocus.get(`director-tickets-${d.id}-option-${next}`).focus();
-        });
-      return focusRing(t, radio).flex().flex_col().flex_none().min_w(0).max_w("100%").h_auto().gap(4)
-        .border_1().border_color(checked ? t.action : t.stroke).rounded(radius.card).px(compact ? 8 : 16).py(compact ? 8 : 12)
-        .bg(checked ? t.action + "18" : t.tile).cursor_pointer().hover(s => s.border_color(t.action))
-        .child(h_flex().flex_none().min_w(0).items_center().gap(compact ? 8 : 12)
-          .child(div().size(16).flex_none().rounded_full().border_2().border_color(checked ? t.action : t.muted)
-            .when(checked, el => el.bg(t.action).p(2).child(div().size_full().rounded_full().bg(t.panel))))
-          .child(decisionText().flex_1().font_semibold().text_size(type.body).child(label)))
-        .when(recommended, el => el.child(decisionText().flex_none().text_color(t.action).child("Recommended · " + d.why)))
-        .child(decisionText().flex_none().text_color(t.secondary).child(cost));
-    };
-    // ScrollHandle can only reveal direct children. Keep each option after the question.
-    body.role("radio_group")
-      .child(decisionText().flex_none().font_bold().text_size(compact ? type.section : type.title).child(d.question))
-      .children(d.options.map(option))
-      .child(h_flex().flex_none().items_center().flex_wrap().gap(8)
-        .child(this.decisionField(t, draft.text))
-        .child(button(t, draft, "director-tickets-answer-custom", selected == null ? "✓ Text only" : "Text only",
-          this.saving ? null : (_, cx) => { choose(null, cx); draft.text.focus(); }, "ghost")
-          .text_color(selected == null ? t.action : t.secondary)))
-      .child(decisionText().flex_none().text_color(t.secondary).child("This answers the product question only. No merge or push."))
-      .when(!fresh, el => el.child(decisionText().flex_none().text_color(t.danger).child("Decision changed. Cancel and review it again.")));
-    return enabled ? send : null;
-  }
-
-  get tinyDecision() {
-    return this.panelWidth < 144 || this.panelHeight < (this.panelWidth < 220 ? 210 : 140);
-  }
-
-  decisionDialog(t, seg, draft) {
-    const adding = draft.mode === "add", tiny = this.tinyDecision;
-    const compact = this.panelWidth < 480 || this.panelHeight < 420;
-    const action = compact ? smallButton : button;
-    const cancel = (_, cx) => {
-      if (this.saving) return;
-      this.closeDecision();
-      this.saveError = null;
-      // Back to the button that opened it, or to Show all if that decision has gone.
-      (this.directorFocus.get(adding ? "director-tickets-new-decision" : `director-tickets-${draft.d.id}-make`)
-        ?? this.directorFocus.get("director-tickets-all-decisions"))?.focus();
-      cx.notify();
-    };
-    const title = adding ? "New decision" : "Your decision / " + draft.d.linked_tickets[0];
-    const head = h_flex().flex_none().items_center()
-      .child(sectionLabel(t, title).flex_1().min_w(0).flex_wrap().text_color(t.action))
-      .child(iconButton(t, draft, "director-tickets-answer-close", directorIcon(t, "close"), "Close (Esc)", this.saving ? null : cancel));
-    // If even the controls would crowd out the text, scroll the whole form.
-    const body = v_flex().id("director-tickets-answer-body").min_h(0).min_w(0).flex_initial().gap(compact ? 8 : 12)
-      .track_scroll(draft.scroll).overflow_y_scrollbar().when(tiny, el => el.child(head));
-    const submit = adding ? this.newDecision(t, seg, draft, body) : this.answerDialog(t, draft, body, compact);
-    if (this.saveError || this.error) body.child(decisionText().flex_none().text_color(t.danger).child(this.saveError || this.error));
-    const asking = draft.discard === decisionState(draft);
-    const actions = h_flex().flex_none().items_center().flex_wrap().justify_end().gap(8)
-      .when(asking, el => el.child(decisionText().flex_1().text_color(t.attention).child(discardHint)))
-      .child(action(t, draft, "director-tickets-decision-cancel", "Cancel", this.saving ? null : cancel))
-      .child(action(t, draft, adding ? "director-tickets-create-decision" : "director-tickets-answer-send",
-        this.saving ? "Sending…" : adding ? "Add decision" : "Send decision", this.saving || this.error ? null : submit, "primary"));
-    if (tiny) body.child(actions);
-    const dialog = v_flex().id("director-tickets-answer").role("dialog").track_focus(draft.directorFocus.get("director-tickets-answer"))
-      .w(820).max_w("100%").max_h("100%").min_h(0).when(tiny, el => el.min_w(144))
-      .rounded(radius.dialog).shadow_md().p(tiny ? 4 : compact ? 8 : 24).gap(compact ? 8 : 16)
-      .border_1().border_color(t.stroke).bg(t.panel).text_size(type.control)
-      .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        cx.stop_propagation();
-        const state = decisionState(draft);
-        if (this.saving || state === draft.initial || state === draft.discard) return cancel(e, cx);
-        draft.discard = state;
-        cx.notify();
-      })
-      .when(!tiny, el => el.child(head)).child(body).when(!tiny, el => el.child(actions));
-    return v_flex().absolute().inset_0().p(tiny ? 0 : compact ? 4 : 16).items_center().justify_center().bg(t.scrim)
-      .when(this.panelWidth < 144, el => el.id("director-tickets-answer-pan").items_start().overflow_x_scrollbar())
-      .on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => cx.stop_propagation())
-      .on_scroll_wheel((_, cx) => cx.stop_propagation()).child(dialog);
-  }
-
-  // Categories and quoted limits, the same for a question and for a choice of the lead.
-  static decisionLimits(t, d) {
-    const line = (text, color) => decisionText().flex_none().text_color(color).child(text);
-    return [
-      Array.isArray(d.categories) && line(`Categories · ${d.categories.join(", ")}${d.integration ? " (" + d.integration + ")" : ""}`, t.secondary),
-      d.user_limit && line(`User limit · ${d.user_limit}`, t.attention),
-    ].filter(Boolean);
-  }
-
-  decisionCard(t, d, cancel) {
-    const draft = this.decisionDraft, editing = draft?.d?.id === d.id;
-    const open = d.status === "open", resolved = d.status === "answered" || d.status === "dropped";
-    const row = () => h_flex().min_w(0).flex_none().items_center().flex_wrap().gap(8);
-    const actionButton = this.width < 480 ? smallButton : button;
-    const act = (key, label, action, primary = false) => actionButton(t, this, `director-tickets-${d.id}-${key}`, label,
-      this.saving || this.error ? null : (_, cx) => action(cx), primary ? "primary" : "secondary");
-    const ticket = this.byId.get(d.linked_tickets[0]);
-    const pattern = open && this.width >= 680;
-    // The section above says who decides. The card starts with the ticket it is about.
-    const item = card(t, open).id(`director-tickets-decision-${d.id}`).flex_none().w_full().bg(t.panel)
-      .p(this.width < 260 ? 8 : this.width < 480 ? 12 : 20).text_size(type.control)
-      .when(pattern, el => el.relative()
-        .child(directorIcon(t, "decision", t.action, 172).absolute().top(8).right(12).h(45)))
-      .child(row().when(pattern, el => el.min_h(28).pr(180))
-        .child(decisionText().text_color(t.secondary).child(linkedTickets(d, this.byId)))
-        .child(data(t, d.id, 12).flex_none().text_color(t.muted))
-        .when(d.kind === "external_wait", el => el.child(chip(t, "External wait").max_w("100%").whitespace_normal()))
-        .when(d.status === "deferred", el => el.child(badge(t, `Later · ${decisionDate(d.defer_until)}`, t.attention).max_w("100%").whitespace_normal())))
-      .child(decisionText().flex_none().text_size(type.section).font_semibold().child(d.question))
-      .children(TicketsPart.decisionLimits(t, d));
-    if (resolved) return item.child(decisionText().flex_none().text_color(t.muted).child(d.status === "dropped" ? "Dropped"
-      : `Answered ${age(d.answered_at)} · ${d.answer}${d.answer_text ? " · " + d.answer_text : ""}`));
-    item.child(decisionText().flex_none().text_color(t.text).child(`Recommended · ${d.recommended} — ${d.why}`));
-    if (this.decisionModal) return item;
-    const inline = editing && draft.d.revision === d.revision && (draft.mode === "drop" || draft.date);
-    if (!inline) return item.child(row().when(this.width < 480, el => el.gap(buttonSize.gap))
-      .child(act("make", "Make decision", cx => this.startDecision("answer", d, cx), true))
-      .child(actionButton(t, this, `director-tickets-${d.id}-open`, "Open ticket", ticket?.id && !this.locked
-        ? (_, cx) => this.startForm(ticket, cx) : null).tooltip(this.locked || d.linked_tickets[0]))
-      .child(act("text", "Add text", cx => this.startDecision("text", d, cx)))
-      .child(act("later", "Later", cx => this.startDecision("later", d, cx)))
-      .child(div().flex_1())
-      .child(act("drop", "Drop", cx => this.startDecision("drop", d, cx))));
-    if (draft.mode === "drop") return item.child(row().child(decisionText().child("Remove this wait without giving approval?"))
-      .child(act("confirm", "Drop decision", cx => this.changeDecision(d, "drop", [], cx))).child(cancel()));
-    return item.child(row().child(decisionText().child("Show again on (YYYY-MM-DD)"))
-      .child(this.decisionField(t, draft.date).max_w(130))
-      .child(act("defer", "Defer", cx => this.changeDecision(d, "answer", [`--defer-until=${draft.date.value()}`], cx), true))
-      .child(cancel()));
-  }
-
-  // A choice the lead already made: a quiet row, with the options and costs on demand.
-  leadChoice(t, d, cancel) {
-    const draft = this.decisionDraft, stacked = this.width < 560, shown = this.openChoices.has(d.id);
-    const small = (key, label, tip, click, variant) => smallButton(t, this, `director-tickets-${d.id}-${key}`, label, click, variant)
-      .tooltip(tip).accessibility_label(`${label} · ${d.question}`);
-    const act = (key, label, tip, action, variant) => small(key, label, tip,
-      this.saving || this.error || (draft && key !== "confirm") ? null : (_, cx) => action(cx), variant);
-    const reverted = d.status === "reverted";
-    const reverting = draft?.mode === "revert" && draft.d.id === d.id && draft.d.revision === d.revision;
-    const actions = h_flex().flex_none().max_w("100%").items_center().flex_wrap().gap(buttonSize.gap)
-      .when(!reverted && Boolean(d.acknowledged_at), el => el.child(decisionText().text_color(t.muted).child("Acknowledged")))
-      .when(!reverted && !d.acknowledged_at, el => el.child(act("ack", "OK", "Keep this choice", cx => this.changeDecision(d, "ack", [], cx))))
-      .when(!reverted, el => el.child(act("revert", "Revert", "Ask the lead to undo this choice", cx => this.startDecision("revert", d, cx), "ghost")))
-      .child(small("details", shown ? "Hide details" : "Details", "Linked tickets, options and costs", (_, cx) => {
-        if (!this.openChoices.delete(d.id)) this.openChoices.add(d.id);
-        cx.notify();
-      }, "ghost"));
-    const text = v_flex().min_w(0).gap(4).when(!stacked, el => el.flex_1())
-      .child(decisionText().font_semibold().child(d.question))
-      .child(decisionText().text_color(t.secondary).child(`Chosen · ${d.answer} — ${d.why}`))
-      .when(reverted, el => el.child(decisionText().text_color(t.muted).child(`Reverted · Follow-up ${d.revert_ticket}`)));
-    return v_flex().id(`director-tickets-decision-${d.id}`).flex_none().w_full().min_w(0).gap(8).py(8).text_size(type.control)
-      .border_t_1().border_color(t.divider)
-      .child((stacked ? v_flex() : h_flex().items_start()).min_w(0).gap(stacked ? 4 : 16).child(text).child(actions))
-      .when(reverting, el => el.child(h_flex().min_w(0).items_center().flex_wrap().gap(8)
-        .child(decisionText().child(`Create a todo ticket to undo “${d.answer}” and notify the lead? No code changes now.`))
-        .child(act("confirm", "Confirm revert", "Create the ticket", cx => this.changeDecision(d, "revert", [], cx), "primary")).child(cancel())))
-      .when(shown, el => el.child(v_flex().min_w(0).gap(4).p(8).rounded(radius.action).bg(t.tile)
-        .child(decisionText().text_color(t.muted).child(`${d.id} · ${age(d.answered_at)}`))
-        .child(decisionText().text_color(t.secondary).child(linkedTickets(d, this.byId)))
-        .children(TicketsPart.decisionLimits(t, d))
-        .children(d.options.map(option => h_flex().min_w(0).items_center().flex_wrap().gap(8)
-          .child(decisionText().font_semibold().child(option.label))
-          .child(decisionText().text_color(t.secondary).child(option.cost))))));
-  }
-
-  // One command per choice, each with the revision on screen: one that changed meanwhile is refused and stays listed.
-  acknowledgeAll(choices, cx) {
-    if (this.saving || this.error || this.decisionDraft) return;
-    this.write("decision", cx, async () => {
-      const refused = [];
-      for (const d of choices) {
-        try {
-          await ticketCommand(["decide", "ack", "--root", this.root, "--json", d.id, "--revision", String(d.revision), "--queue", ticketQueue()]);
-        } catch (e) {
-          if (e.code !== 4) throw e;
-          refused.push(d.id);
-        }
-      }
-      if (refused.length) throw new Error(`Changed meanwhile, review again: ${refused.join(", ")}`);
-    });
-  }
-
-  // The navigation's own tab opens this page and its Board tab leads back.
-  decisionHeader(t) {
-    const open = TicketsPart.decisionCount(this.decisions), busy = this.decisionDraft || this.saving;
-    const waiting = open === 1 ? "1 question needs you" : open ? `${open} questions need you` : "Nothing needs you";
-    return h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(12).p(16).py(24)
-      .child(v_flex().min_w(0).gap(4)
-        .child(decisionText().text_size(type.title).font_bold().child("Decisions"))
-        // An unreadable board has its own message. Never call that one calm.
-        .when(!this.error, el => el.child(decisionText().id("director-tickets-waiting").text_size(type.control).text_color(t.secondary).child(waiting))))
-      .child(div().flex_1())
-      .child(button(t, this, "director-tickets-all-decisions", this.view.showDecisions ? "✓ Show all" : "Show all",
-        busy ? null : (_, cx) => this.setView({ showDecisions: !this.view.showDecisions }, cx))
-        .tooltip("Include deferred, answered, dropped, acknowledged and reverted decisions"))
-      .child(button(t, this, "director-tickets-new-decision", "Decision",
-        busy || this.error ? null : (_, cx) => this.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
-        .tooltip(this.error ? this.locked : "Ask a question about one or more tickets"));
-  }
-
-  decisionPage(t, seg, header, scrollHeader) {
-    const draft = this.decisionDraft;
-    const cancel = () => seg(t, "director-tickets-decision-cancel", "Cancel", false, null, cx => {
-      this.closeDecision(); this.saveError = null; cx.notify();
-    });
-    const decisions = this.decisions.filter(d => d.status === "open" || unreviewed(d) || this.view.showDecisions)
-      .sort((a, b) => Number(b.id === this.firstDecision) - Number(a.id === this.firstDecision)
-        || Number(unreviewed(b)) - Number(unreviewed(a)));
-    const open = decisions.filter(d => d.status === "open"), lead = decisions.filter(leadDecision);
-    const past = decisions.filter(d => d.status !== "open" && !leadDecision(d));
-    const toReview = lead.filter(unreviewed);
-    const current = draft?.d && decisions.find(d => d.id === draft.d.id);
-    const stale = draft?.d && !this.decisionModal && (!current || current.revision !== draft.d.revision ||
-      (draft.mode === "revert" ? current.status !== "decided_by_lead" : !["open", "deferred"].includes(current.status)));
-    // Only "Needs you" stands out.
-    const heading = (text, quiet) => decisionText().text_size(quiet ? type.body : type.section).font_semibold()
-      .text_color(quiet ? t.secondary : t.text).child(text);
-    const pad = this.width < 260 ? 4 : this.width < 480 ? 8 : 16;
-    // Side by side once both have something and a comfortable width: yours on the left, the lead's on the right.
-    const two = Boolean(this.width >= 1100 && (open.length || past.length) && lead.length);
-    // One height for every heading, so that both columns start on the same lines.
-    const headRow = (...children) => h_flex().flex_none().min_w(0).min_h(buttonSize.height).items_center().flex_wrap().gap(8).children(children);
-    const cards = (title, items, quiet) => items.length ? [headRow(heading(title, quiet)), ...items.map(d => this.decisionCard(t, d, cancel))] : [];
-    const questions = cards("Needs you", open, false);
-    const choices = lead.length ? [v_flex().id("director-tickets-lead-choices").flex_none().w_full().min_w(0).pt(two ? 0 : 8)
-      .child(headRow(heading("Decided by your lead", true).flex_1()).mb(pad)
-        .when(toReview.length > 1, el => el.child(smallButton(t, this, "director-tickets-ack-all", "OK to all",
-          this.saving || this.error || draft ? null : (_, cx) => this.acknowledgeAll(toReview, cx), "secondary")
-          .tooltip(`Keep these ${toReview.length} choices. Show all still lets you revert them`))))
-      .children(lead.map(d => this.leadChoice(t, d, cancel)))] : [];
-    // A link to one choice of the lead opens on it.
-    const leadFirst = lead.length && lead[0].id === this.firstDecision;
-    const closed = cards("Postponed or closed", past, true);
-    const page = this.width < 160 ? 160 : two ? 1360 : 820;
-    // The header lines up with the text under it.
-    const centred = el => v_flex().flex_none().w_full().min_w(160).items_center()
-      .child(el.w_full().min_w(160).max_w(page));
-    const column = items => v_flex().flex_1().min_w(0).gap(pad).children(items);
-    const body = v_flex().gap(pad).px(pad).pb(pad)
-      .when(Boolean(stale),
-        el => el.child(h_flex().flex_wrap().gap(6).child(decisionText().child("This decision has changed.")).child(cancel())))
-      .when(!stale && !decisions.length, el => el.child(emptyState(t, "No questions or choices to review",
-        this.view.showDecisions ? "Your lead's questions will show here." : "Show all to see previous answers.").px(pad)));
-    if (two) body.child(h_flex().items_start().gap(32).child(column([...questions, ...closed])).child(column(choices)));
-    else body.children(leadFirst ? [...choices, ...questions] : [...questions, ...choices]).children(closed);
-    const list = v_flex().id("director-tickets-decisions").flex_1().min_h(0).min_w(0).overflow_y_scrollbar()
-      .when(this.width < 160, el => el.overflow_scrollbar())
-      .when(scrollHeader, el => el.child(centred(header.p(8).px(pad))))
-      .child(centred(body));
-    return scrollHeader ? list : v_flex().flex_1().min_h(0).min_w(0).child(centred(header.px(pad))).child(list);
-  }
+  closeDecision() { return closeDecision(this); }
+  get decisionModal() { return decisionModal(this); }
+  startDecision(mode, d, cx) { return startDecision(this, mode, d, cx); }
+  decisionCard(t, d, cancel) { return decisionCard(this, t, d, cancel); }
 
   editor(t, seg, live) {
     const form = this.form, ticket = form.ticket, id = ticket?.id;
@@ -1844,7 +1409,7 @@ export class TicketsPart {
 
   header(t, seg, doneTip, { showTitle = true } = {}) {
     const board = this.layout === "board";
-    if (board && this.view.boardView === "decisions") return this.decisionHeader(t);
+    if (board && this.view.boardView === "decisions") return decisionHeader(this, t);
     const count = board ? filterCount(this.view) : 0;
     const showDone = board ? this.view.columns.some(closed) : this.view.showDone;
     const toggleDone = (cx) => {
@@ -1871,8 +1436,8 @@ export class TicketsPart {
       .child(busy ? disabledButton(t, "director-tickets-new", "+ New", busy)
         : seg(t, "director-tickets-new", "+ New", true, "Add a ticket", add))
       .child(seg(t, "director-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, toggleDone))
-      .when(this.owner?.openBoard, el => el.child(TicketsPart.decisionTab(t, this, "director-tickets-decisions-open",
-        this.error ? "!" : this.items ? TicketsPart.decisionCount(this.decisions) : null,
+      .when(this.owner?.openBoard, el => el.child(decisionTab(t, this, "director-tickets-decisions-open",
+        this.error ? "!" : this.items ? decisionCount(this.decisions) : null,
         { click: () => this.owner.openBoard("decisions"), compact: true }).h(buttonSize.small)));
 
     header.p(16).gap(12)
@@ -1966,7 +1531,7 @@ export class TicketsPart {
         this.width = logical;
         this.wide = logical >= 700;
         cx.notify();
-      }).child(deciding ? this.decisionPage(t, decisionSegment(seg), header, scrollHeader) : this.board(t, live));
+      }).child(deciding ? decisionPage(this, t, decisionSegment(seg), header, scrollHeader) : this.board(t, live));
     if (this.move && !t.reducedMotion) viewport.relative().child(this.movingCard(t, live));
     const drag = this.drag;
     if (drag) viewport.on_window_mouse_move((e, cx) => this.moveDrag(e, cx)).on_window_mouse_up("left", (e, cx) => this.releaseDrag(e, cx));
@@ -1987,7 +1552,7 @@ export class TicketsPart {
         .when(!t.reducedMotion, drawer => transition(t, drawer.relative().left(form.entered ? 0 : 420), "left", "drawer"))
         .child(formView()))));
     if (this.prompt) root.child(this.movePrompt(t, live));
-    if (modal) root.child(this.decisionDialog(t, decisionSegment(seg), this.decisionDraft));
+    if (modal) root.child(decisionDialog(this, t, decisionSegment(seg), this.decisionDraft));
     if (this.confirmation && !modal) root.child(transition(t, toast(t, "Decision sent").id("director-tickets-sent").absolute().right(16).bottom(16)
       .opacity(this.confirmation.visible || t.reducedMotion ? 1 : 0), "opacity", "confirm"));
     return root;
