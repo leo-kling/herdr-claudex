@@ -54,7 +54,7 @@ either can fill both roles.
 ### What it costs
 
 The lead and each dev run separate sessions. Running more sessions in parallel can use up your plan limits
-faster. The last line of the side panel shows your [usage](#usage-limits).
+faster. The last line of the Inspector shows your [usage](#usage-limits).
 
 > [!IMPORTANT]
 > **By default, agents run commands without approval prompts or a sandbox.** Use Director on projects you trust.
@@ -100,7 +100,7 @@ Try a small change in the lead terminal on the left.
 
 > Have a dev add a short overview to README.md. Check it against the code and show me the changes before merging.
 
-The lead opens a ticket, creates a worktree and starts a dev. **Dev 1** appears in the middle column.
+The lead opens a ticket, creates a worktree and starts a dev. **Dev #1** appears in the middle column.
 Click it to watch the dev work and the arrow to return to the list. When the dev finishes, it moves to
 **In review**. The branch's changes are in **Inspector → Files**.
 
@@ -148,7 +148,7 @@ when to push. To check a change before it is merged, say so.
   of that worktree. The last line shows the plan usage of each agent. Click it to see every account.
 
 Director follows the project the lead works on. When the lead creates a ticket or starts a dev in another
-Git repository, the bar, devs, the side panel and Settings switch to that repository.
+Git repository, the bar, devs, the Inspector and Settings switch to that repository.
 
 **Sidebar activity.** The Dev team pane never reports its own agent status, so Herdr lists only the
 lead at the top level. Director keeps one quiet headless helper row indented under the lead for each
@@ -321,7 +321,7 @@ to github.com and a GitHub remote. Without a PR, Director uses GitHub `origin` o
 GitHub repository in the remotes.
 
 The lead records the full commit SHA after a push. To follow an existing push yourself, open
-the ticket on the Board or in **Tickets**, expand **GitHub CI**, paste the full SHA and optionally
+the ticket on the Board or in **Tickets**, click **Set a commit** beside **CI**, paste the full SHA and optionally
 the PR URL, then save. Keep the ticket in **review** and the Director tab open. Director checks
 about every two minutes and waits longer after errors. It stops when all checks finish, the
 PR moves to another SHA, the ticket closes or 24 hours pass. Save the new SHA after another push.
@@ -330,7 +330,7 @@ A saved SHA can be replaced, not removed.
 **CI pending** includes commits with no checks yet. **CI not followed** means tracking is off,
 has stopped or cannot reach the checks. Click **CI failed** to open the failing check on GitHub.
 The ticket links each failure. The lead also gets a reminder to verify the failure and resume
-the authorized work. **Show done** keeps the last result visible after closure.
+the authorized work. **Show done and canceled** in the **Display** menu of **Tickets**, or **All** on the Board, keeps the last result visible after closure.
 
 #### Handle GitHub issues
 
@@ -357,7 +357,7 @@ and ticket count. Click it to review the mandate or **Stop** early. Director kee
 in Herdr's private data for this project. New tickets stay outside it. Pauses and waits still apply.
 
 The lead follows your current **Integration** setting. Every level merges reviewed work locally after
-checks pass. **Local** reports what remains unpushed. **Ask** puts the push question on the Board.
+checks pass. **Local** reports what remains unpushed. **Ask** puts the push question in **Decisions**.
 **Auto push** pushes that work. [Decisions](#decisions) apply only within the selected work.
 Investigations stay report-only while you're away.
 Required approvals wait under **Decisions** while unrelated tickets continue.
@@ -367,7 +367,7 @@ At Stop or expiry, current turns can finish and new dispatches go on hold. The l
 return reminder even if **Wake on events** is off. Check **Summary** in the bar or the
 card in **Dev team** for verified results, merges and pushes, failures, open decisions and
 changes flagged during the mandate.
-Click an ID to open it on the Board. If the lead is busy or offline, the card waits for its report.
+Click an ID to open the ticket or the decision. If the lead is busy or offline, the card waits for its report.
 Choose **Resume** to lift the hold or **New mandate** to select another set of tickets.
 
 #### The Decisions page
@@ -415,7 +415,7 @@ Run `director-dev decisions` from any project folder to see each setting.
 
 When all applicable categories are checked, the lead chooses the safest option that meets
 your request, records it under **Decisions → Lead chose** or flags the action on
-the ticket, and proceeds without asking in chat or on the Board. If a necessary category
+the ticket, and proceeds without asking in chat or in **Decisions**. If a necessary category
 is off, the lead can hold the affected tickets and continue unrelated work.
 
 Enable a category or raise **Integration** and Director prompts the idle lead to revisit
@@ -728,7 +728,7 @@ yourself if prompted. When GitHub does not expose token scopes, issue write acce
 until an actual submission. A network failure is temporary. Director retries when Settings opens,
 before delivery and every 15 minutes while running. Up to 20 filtered reports wait in a private local
 queue. If GitHub might have received a post before the connection dropped, Director skips resending
-it to prevent duplicates. Uncheck and save to stop collection and clear only this project's pending
+it to prevent duplicates. Turn it off to stop collection and clear only this project's pending
 reports. Published issues remain public.
 
 ### What carries over when you switch leads
@@ -741,7 +741,7 @@ from the main checkout across all worktrees. Keep `.director/` out of Git and ke
 | `lead-state.md` | Active tickets and devs, waits, recent requests and next steps, with a timestamp and the engine name |
 | `memory.md` | Project facts and preferences shared across engines, one per line |
 | `learned.md` | Lessons from reassignments, read separately with `director-ticket learned` |
-| `tickets.json` | Tickets and decisions on the Board |
+| `tickets.json` | Tickets and decisions |
 
 Use `director-dev state --show` to check the handoff or `director-dev state --file F` to replace it.
 Run `director-dev memory add "Reply in French"`, `director-dev memory show` or
@@ -768,7 +768,7 @@ If your provider resets a window early, the lower percent shows after the next r
 - **Repository changes.** The lead asks before deleting repo files or user data, editing migrations,
   CI or workflow files, manifests or lockfiles, or adding dependencies. Turn on **Files, CI, migrations
   and dependencies** to let it proceed and flag the changes. Sensitive permissions still apply.
-- **Escalation.** The lead groups blocking questions on the Board. Production deployments require
+- **Escalation.** The lead groups blocking questions in **Decisions**. Production deployments require
   explicit approval or the **Public actions** permission within your request.
 - **Stopping work.** Pause, resume, force or close any ticket from its menu. Closing a ticket stops its dev.
 - **Permissions.** Agents start with auto-approval by default. Switch a role to **Ask first** in Settings to keep
@@ -893,10 +893,10 @@ Director keeps the saved choice and refuses to launch. Update the CLI or choose 
 
 **A dev card says Needs lead.**
 The dev is waiting for an answer or an approval. Click its card to see the prompt. The lead answers technical
-questions and brings decisions to you. If a ticket shows **dev stopped**, ask the lead to check the run.
+questions and brings decisions to you. If a ticket shows **Dev stopped**, ask the lead to check the run.
 
-**The lead header shows `limits: n/a`.**
-The Claude lead was started outside Director. Restart it from Director with **Start lead** or **Save and restart lead**.
+**Hovering over the lead shows "No usage limit reported yet".**
+The Claude lead was started outside Director. Restart it from Director with **Start lead** in the bar or **Restart lead** in the project menu.
 
 **Panes are missing or sized oddly.**
 Choose **Reset the layout** in the project menu to recreate missing panes and reset their sizes.
