@@ -520,7 +520,7 @@ function agentRow(view, t, about, last) {
     .child(line(0).flex_none().size(20).justify_center().child(agentIcon(view, t, about, 18)).when(!installed, el => el.opacity(0.6)))
     .child(rowTitle(t, name, installed ? t.text : t.secondary)).when(words, el => el.child(rowText(t, words, t[tone]).max_w(260)))
     .when(dev.engine === key, el => el.child(rowText(t, "Default", t.secondary).flex_none()))
-    .child(div().flex_none().on_click((_, cx) => cx.stop_propagation()).child(allowAgent(view, t, id, about)))
+    .child(div().id(id + "-area").flex_none().on_click((_, cx) => cx.stop_propagation()).child(allowAgent(view, t, id, about)))
     .child(uiIcon(t, "chevron-right", 12, t.muted));
   return last ? el : el.border_b_1().border_color(t.divider);
 }

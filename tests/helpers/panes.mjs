@@ -1,4 +1,4 @@
-// Shared by tests/test_panes.mjs, shell, overview, settings and dialogs: the real mod with a fake clock and no Herdr or
+// Shared by tests/panes.test.mjs, shell, overview, settings and dialogs: the real mod with a fake clock and no Herdr or
 // hc process.
 import { directorHost, moduleSource, viewScope } from "../director-host.js";
 import { palette } from "../../mods/director/director.js";

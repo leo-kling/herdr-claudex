@@ -1,4 +1,4 @@
-// node --test tests/test_panes.mjs — real mod callbacks with a fake clock and no Herdr or hc process.
+// node --test tests/panes.test.mjs — real mod callbacks with a fake clock and no Herdr or hc process.
 // The panes and layout, the lead, devs, events and updates. The bar, Overview, Settings and dialogs have their own files.
 import test from "node:test";
 import { palette, shareWork } from "../mods/director/director.js";
@@ -1183,7 +1183,7 @@ test("a failed load of the release notes says so, and Check for updates retries 
   await h.poll(4000);
   const popup = await h.settings();
   h.render(popup);
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   assert.ok(!h.render(popup).some(label => /^Cannot load release notes/.test(label)), "not before the load ends");
   await h.drain();
   const failed = h.render(popup);
@@ -1211,7 +1211,7 @@ test("release dates read like the other dates, with the year only when it is ano
   await h.poll(4000);
   const popup = await h.settings();
   h.render(popup);
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   await h.drain();
   const labels = h.render(popup);
   for (const date of ["Dec 8", "Jan 1, 2025", "soon"]) assert.ok(labels.includes(date), date);
@@ -1239,24 +1239,46 @@ test("a late hourly check cannot restore an update after a successful click", as
   assert.ok(!h.render().includes("Update to v0.1.5"));
   const popup = await h.settings();
   h.render(popup);
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   await h.drain();
   const labels = h.render(popup);
-  assert.ok(labels.includes("installed"));
-  assert.ok(!labels.includes("new"));
+  assert.ok(labels.includes("Installed"));
+  assert.ok(!labels.includes("New"));
 });
 
 test("leaving the Team page releases its menus, also one that was opened", async () => {
-  const h = host();
+  const h = host(), made = [], { focus_handle } = h.cx;
+  h.cx.focus_handle = () => {
+    const handle = { ...focus_handle(), released: 0, release() { this.released++; } };
+    made.push(handle);
+    return handle;
+  };
+  await h.main();
+  h.git = () => noGit;
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : undefined;
+  publishBoard(h);
   const tab = h.init({ ...space, part: "board" });
   await h.drain();
-  let released = 0;
-  const handle = () => ({ release() { released++; } });
-  // An opened menu also holds its highlighted value and its confirm action.
-  const menu = { trigger: handle(), list: handle(), scroll: handle(), search: handle(), value: "model-1", confirm() {} };
-  tab.teamRules = { view: { menus: { "team-model": menu } } };
+  tab.syncBoard(h.cx);
+  await h.drain();
+  const { team } = tab, before = made.length;
+  team.team = { members: [{ id: "mia", name: "Mia", role: "Frontend" }] };
+  tab.showPage("team", h.cx);
+  const draw = async () => { tab.render(h.cx); await h.drain(); };
+  await draw();
+  await draw();
+  h.clicks["team-assign"]({}, h.cx);
+  await draw();
+  // An opened menu also holds the keyboard, its search field and its place in the list.
+  const { open, list, input, scroll } = team.directorMenu, freed = [];
+  assert.equal(open, "team-assign");
+  for (const item of [input, scroll]) { const { release } = item; item.release = () => { freed.push(item); release.call(item); }; }
+  const own = new Set([...team.directorFocus.values(), list]);
+  assert.ok(own.size > 3 && made.length > before);
   tab.closeTeam();
-  assert.equal(released, 4);
+  assert.deepEqual([...own].map(handle => handle.released), [...own].map(() => 1), "each one once");
+  assert.ok(freed.includes(input) && freed.includes(scroll) && freed.length === 2);
+  assert.equal(tab.team, null);
   assert.equal(tab.teamRules, null);
 });
 
@@ -1266,22 +1288,34 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   const { view } = await h.main();
   h.terms.push({ address: "d1", name: "dr-one", created_ms: 1, state: "live", status: "working", labels: { "director.role": "dev",
     "director.project": "/project", "director.task": "Task", "director.slug": "one", "director.engine": "codex", "director.number": "1" } });
-  // Deliberate exceptions. A Select handles Enter on its trigger, and the arrow keys on its list reach the rows.
-  // An effort slider takes the arrow keys itself, so its ticks are pointer targets.
+  // Deliberate exceptions.
   // The bar and a popover only hear the keys their controls let through. A menu holds the keyboard for its items.
-  const pointer = el => ["list_box_option", "menu_item"].includes(el.role) || /^s-(lead|dev)-effort-\d+$/.test(el.id);
-  // The choices of a segmented control: its group has the only handle, and the arrow keys choose.
-  const option = el => el.role === "radio_button" && [...h.interactive].some(key => key.id === el.id?.replace(/-\d+$/, "") + "-key");
-  // A field takes the keyboard itself. Its frame and the shortcut around it only listen.
-  const field = el => !el.on_click && (!el.id || ["director-note", "director-bar"].includes(el.id));
-  const composite = el => ["list_box", "slider"].includes(el.role) || /^s-(lead|dev)-[a-z]+-trigger$/.test(el.id);
+  const pointer = el => el.role === "menu_item" || /^s-dev-allow-.*-area$/.test(el.id); // around a switch, so that a near miss opens nothing
+  // The choices of a segmented control and the sections of Settings: the group has the only handle, and the arrow keys choose.
+  const groupKey = el => ["radio_button", "tab"].includes(el.role) && [...h.interactive].find(key => key.id === el.id?.replace(el.role === "tab" ? /-[a-z]+$/ : /-\d+$/, "") + "-key");
+  const option = el => el.on_click && groupKey(el);
+  // A field takes the keyboard itself. Its frame, the page and the shortcut around it only listen.
+  const field = el => !el.on_click && (!el.id || ["director-note", "director-bar", "connections-page", "s-dev-max", "s-dev-command", "s-accent-hex"].includes(el.id));
   const pointerOnly = { bar: [/^director-notice$/, /^director-project$/, /^director-new-ticket$/, /^director-files$/], head: [],
-    settings: [/^s-lead-e-claude$/, /^s-lead-o-safe$/, /^s-lead-integration-ask$/, /^s-dev-agent-codex$/] };
+    "settings agents": [/^s-agent-codex$/] };
+  const optionsOf = { "settings general": [/^s-tag-\d$/, /^s-section-lead$/], "settings lead": [/^s-lead-engine-\d$/, /^s-lead-mode-\d$/],
+    "settings autonomy": [/^autonomy-integration-\d$/, /^autonomy-preset-\d$/], "settings codex": [/^s-dev-mode-\d$/] };
   const check = async (name, owner, draw) => {
     const all = () => { h.interactive = new Set(); draw(); return [...h.interactive].filter(el => !pointer(el) && !option(el) && !field(el)); };
     all();
     await h.drain(); // handles are created right after the first draw, never during it
-    const drawn = all();
+    const drawn = all().filter(el => el.track_focus !== owner.directorKeys?.handle || !el.track_focus); // the page itself: see keyRouter
+    const options = [...h.interactive].filter(option);
+    for (const el of options) {
+      const where = `${name}: ${el.id}`, key = groupKey(el);
+      for (const method of ["track_focus", "tab_index", "tab_stop", "focus", "on_key_down", "on_mouse_down"])
+        assert.ok(!(method in el), `${where} has ${method}: a click could move the keyboard`);
+      assert.ok(el.accessibility_label, where + " has no name");
+      assert.ok("absolute" in key && key.w === 0 && key.h === 0, where + ": its group has a key target with a size");
+      assert.ok(!("on_click" in key || "on_mouse_down" in key), where);
+      assert.ok(key.accessibility_label, where + ": its group has no name");
+    }
+    for (const id of optionsOf[name] || []) assert.ok(options.some(el => id.test(el.id)), `${name}: ${id} is a choice of a group`);
     assert.ok(drawn.length, name + " draws controls");
     // Cards, choices, filters, gears and the notice answer to the pointer only. A press on a tracked element would take
     // the keyboard from the terminal, so their handle sits on a child that has no size for the pointer to press.
@@ -1297,14 +1331,14 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
       assert.equal(key.role, "button", where);
       assert.ok(key.accessibility_label, where + " has no name");
     }
-    for (const id of pointerOnly[name.split(" ")[0]] || [])
+    for (const id of pointerOnly[name] || pointerOnly[name.split(" ")[0]] || [])
       assert.ok(pressed.some(el => id.test(el.id)), `${name}: ${id} would take the keyboard on a click`);
     for (const el of drawn) {
       if (pressed.includes(el) || pressed.some(p => p.kids.includes(el))) continue;
       const where = `${name}: ${el.id}`;
       assert.ok(el.track_focus, where + " has no focus handle");
-      if (composite(el)) continue;
-      assert.equal(el.track_focus, owner.directorFocus.get(el.id?.replace(/-key$/, "")), where);
+      const id = el.id?.replace(/-key$/, "");
+      assert.equal(el.track_focus, owner.directorFocus.get(id) ?? owner.connections?.directorFocus?.get(id), where); // Connections keeps its own
       assert.ok(el.tab_index === 0 || el.tab_stop, where + " is not a tab stop");
       assert.ok(el.on_key_down, where + " ignores Enter and Space");
       assert.ok(el.role, where + " has no role");
@@ -1357,20 +1391,32 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
     await h.drain();
     assert.equal(head.directorFocus.size, 0, "a closed view creates no handle");
   }
-  const popup = h.init({ ...space, part: "settings" });
   h.props = { ...space, part: "settings" };
+  const popup = h.init(h.props);
   await h.drain();
-  Object.assign(popup, { sw: 1100, sh: 800, showMulti: true, showMissing: true });
-  for (const agent of popup.engines) {
-    popup.selectedAgent = agent.key;
-    await check("settings " + agent.key, popup, () => popup.render(h.cx));
+  Object.assign(popup, { sw: 1100, sh: 800 });
+  const draw = () => popup.render(h.cx);
+  draw();
+  const sections = Object.keys(h.clicks).filter(id => id.startsWith("s-section-")).map(id => id.slice(10));
+  assert.ok(sections.length >= 10);
+  for (const section of sections) {
+    h.clicks["s-section-" + section]({}, h.cx);
+    await h.drain();
+    assert.equal(popup.section, section);
+    await check("settings " + section, popup, draw);
   }
+  for (const agent of popup.engines) {
+    popup.showAgent(agent.key, h.cx);
+    await check("settings " + agent.key, popup, draw);
+  }
+  popup.showAgent(null, h.cx);
   popup.engines = popup.engines.map(row => row.key === "codex" ? row : { ...row, installed: false });
-  assert.ok((await check("settings, missing agent", popup, () => popup.render(h.cx)))("s-dev-missing"));
-  popup.openSelect = "s-lead-model";
-  await check("settings, open list", popup, () => popup.render(h.cx));
-  popup.showChangelog = true;
-  await check("changelog", popup, () => popup.render(h.cx));
+  assert.ok((await check("settings, missing agent", popup, draw))("s-dev-missing"));
+  h.clicks["s-section-lead"]({}, h.cx);
+  draw();
+  h.clicks["s-lead-model"]({}, h.cx);
+  assert.equal(popup.directorMenu.open, "s-lead-model");
+  await check("settings, open list", popup, draw);
   for (const part of ["exit", "inbox"]) {
     h.props = { ...space, part, slug: "one", label: "One", counts: {} };
     const dialog = h.init(h.props);
@@ -2675,7 +2721,7 @@ async function closingUpdate(command) {
   await h.poll(4000);
   const popup = await h.settings();
   h.render(popup);
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   await h.drain();
   h.render(popup);
   const work = hold(h, args => args[1] === command);
@@ -2717,7 +2763,7 @@ test("a check and release notes lost together both start again", async () => {
   const { h, popup, look } = await closingUpdate("none");
   const work = hold(h, args => ["check", "changelog"].includes(args[1]));
   Object.assign(h.updatesStore, { latest: null, releases: null });
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   h.render(popup);
   h.click("director-check");
   await settle(h);
@@ -2733,7 +2779,7 @@ test("a check and release notes lost together both start again", async () => {
 test("Settings closed while the release notes load: the bar loads them", async () => {
   const { h, popup, work, look } = await closingUpdate("changelog");
   h.updatesStore.releases = null;
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   await settle(h);
   assert.ok(h.updatesStore.loading);
   await popup.close(h.cx);
