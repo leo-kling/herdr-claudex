@@ -186,29 +186,35 @@ const groupOf = state => (GROUPS.find(([, , states]) => states.includes(state)) 
 const ICONS = { blocked: "waiting" }; // a terminal that is blocked waits for the lead
 // Work, review and idle are plain from the icon. The other states say their name.
 const said = (t, state, name = statusName(ICONS[state] ?? state)) => ["working", "review", "idle"].includes(state) ? null
-  : text(t, name, "small", ["disconnected", "error", "quota"].includes(state) ? t.danger : ["blocked", "external"].includes(state) ? t.attention : t.secondary).flex_none();
+  : { name, color: ["disconnected", "error", "quota"].includes(state) ? t.danger : ["blocked", "external"].includes(state) ? t.attention : t.secondary };
 
-const ROW_SIDE = 88, ACTION = 24;
+const ACTION = 24;
+// Who and where, in one line. In a narrow row the last words go away whole: the hover has them all.
+function whoLine(words, room) {
+  const said = words.filter(Boolean);
+  while (said.length > 2 && said.join(" · ").length * 6 > room) said.pop();
+  return said.join(" · ");
+}
 // Two lines: the title and its figures, then who and where. The actions take the place of the figures under the pointer.
-function devRow(view, t, { key, icon, face, title, titleTip, state, words, wordsTip, figures = [], marks = [], actions = [], back, below, onOpen, label, selected }) {
+function devRow(view, t, { key, icon, face, title, titleTip, state, words, wordsTip, figures = [], marks = [], marksWidth = 0, actions = [], back, below, onOpen, label, selected }) {
   const own = actions.map(action => key + action.name), on = view.devOver === key || own.includes(menuOpen(view))
     || [key, ...own].some(id => view.directorFocus?.get(id)?.is_focused?.());
-  const two = line(8).w_full().h(16).when(state, el => el.child(state))
-    .child(text(t, words.filter(Boolean).join(" · "), "small", t.muted).flex_1().min_w(0).truncate().when(wordsTip, el => el.tooltip(wordsTip)));
+  const keep = actions.length * (ACTION + 2), sides = [line(8).h(20).children(figures), line(6).h(16).children(marks)]
+    .map(el => el.flex_none().justify_end().min_w(keep).opacity(on && keep ? 0 : 1));
+  const room = (view.headW ?? Infinity) - 88 - (state ? state.name.length * 6 + 8 : 0) - Math.max(keep, marksWidth);
+  const two = line(8).w_full().h(16).when(state, el => el.child(text(t, state.name, "small", state.color).flex_none().max_w("60%").truncate()))
+    .child(text(t, whoLine(words, room), "small", t.muted).flex_1().min_w(0).truncate().when(wordsTip, el => el.tooltip(wordsTip))).child(sides[1]);
   const el = row(t, view, key, { height: size.devRow, onOpen, label, selected })
     .when(back, el => el.child(back)).child(cell(16, "center").child(icon)).child(cell(20, "center").child(face))
-    .child(v_flex().flex_1().min_w(0).gap(2).child(line(0).w_full().child(rowTitle(t, title).tooltip(titleTip || title))).child(two));
-  const side = v_flex().flex_none().min_w(actions.length * (ACTION + 2)).items_end().gap(2)
-    .child(line(8).h(20).children(figures)).child(line(6).h(16).children(marks));
+    .child(v_flex().flex_1().min_w(0).gap(2).child(line(8).w_full().child(rowTitle(t, title).tooltip(titleTip || title)).child(sides[0])).child(two));
   if (actions.length) {
-    side.opacity(on ? 0 : 1);
     el.on_hover((over, cx) => {
       if (!over && view.devOver !== key) return;
       view.devOver = over ? key : null;
       cx.notify();
     });
   }
-  el.child(side).when(actions.length, el => el.child(line(2).absolute().top(0).bottom(0).right(12).opacity(on ? 1 : 0).children(actions.map(action => action.draw(key + action.name)))));
+  el.when(actions.length, el => el.child(line(2).absolute().top(0).bottom(0).right(12).opacity(on ? 1 : 0).children(actions.map(action => action.draw(key + action.name)))));
   return below ? v_flex().w_full().flex_none().child(el).child(line(0).w_full().pl(64).pr(16).pb(8).child(below)) : el;
 }
 const inside = click => (e, cx) => { cx.stop_propagation(); click(e, cx); }; // a button in a row that opens something else
@@ -289,13 +295,15 @@ export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, r
   const model = hasModel(engine) ? modelTag(engine, st?.model_label || st?.model || "Default", st?.effort, true) : engine && paneEngine(view, engine, st?.engine_name);
   const wide = (view.headW ?? Infinity) >= 300;
   const tip = [sessionTip(view, engine, st, st?.place ?? { cwd: dev.cwd }), age && `Started ${age} ago`].filter(Boolean).join("\n");
+  const icons = [notesMark(view, t, root, slug), ...warnings(view, t, engine, st, { quiet: true })].filter(Boolean);
+  const context = share != null && wide && text(t, `context ${Math.round(share)}%`, "small", t.muted);
   const element = devRow(view, t, { key, title, titleTip: ticket ? `${ticket.id} · ${title}` : title, selected: !opened && Boolean(branch && cards?.selectedBranch === branch),
     icon: statusIcon(t, state === "paused" ? "doing" : ICONS[state] ?? state, { pct: progress?.pct, paused: state === "paused" }), face: faceOf(t, member, engine),
-    state: state === "external" ? text(t, ticket.waiting, "small", t.attention).flex_none().max_w("60%").truncate() : said(t, state, state === "paused" ? "Paused" : undefined),
+    state: said(t, state, state === "external" ? ticket.waiting : state === "paused" ? "Paused" : undefined),
     words: [taken && "Terminal open", devName(member, number), ticket?.id, slug, model], wordsTip: tip,
     figures: [progress && text(t, progress.pct + "%", "small", t.secondary).when(progress.at, el => el.tooltip(`Reported ${ago(progress.at) === "now" ? "less than 1 min ago" : ago(progress.at)}`)),
       age && cell(44, "right").child(text(t, age, "small", t.muted))].filter(Boolean),
-    marks: [notesMark(view, t, root, slug), ...warnings(view, t, engine, st, { quiet: true }), share != null && wide && text(t, `context ${Math.round(share)}%`, "small", t.muted)].filter(Boolean),
+    marks: [...icons, context].filter(Boolean), marksWidth: icons.length * 20 + (context ? 74 : 0),
     actions: rowActions(view, t, { root, slug, ticket: ticket?.id, label: devName(member, number) || slug, items: [
       !opened && !taken && { id: "show", label: "Show terminal", icon: "play", run: show },
       opened && { id: "all", label: "All devs", icon: "team", run: () => pickDev(view, null) },
@@ -316,9 +324,9 @@ function ticketRow(view, t, review, task) {
   const last = number && `Last: Dev ${number}${dev ? " · " + dev : ""}`, show = branch && (() => pickReview(view, branch));
   return { state, element: devRow(view, t, { key: `director-review-${id}`, title, titleTip: `${id} · ${title}`,
     icon: statusIcon(t, state, { pct: progress?.pct }), face: faceOf(t, member, task?.engine, review.kind === "investigation" ? "note" : "branch"),
-    state: state === "external" ? text(t, task.waiting, "small", t.attention).flex_none().max_w("60%").truncate() : said(t, state, task?.queueTip || undefined),
+    state: said(t, state, (state === "external" ? task.waiting : task?.queueTip) || undefined),
     words: [member?.name, id, dev], wordsTip: last, selected: Boolean(branch && view.reviewState()?.cards?.selectedBranch === branch),
-    figures: progress ? [text(t, progress.pct + "%", "small", t.secondary)] : [], marks: [notesMark(view, t, root, dev)].filter(Boolean),
+    figures: progress ? [text(t, progress.pct + "%", "small", t.secondary)] : [], marks: [notesMark(view, t, root, dev)].filter(Boolean), marksWidth: 28,
     actions: rowActions(view, t, { root, slug: dev, ticket: id, label: member?.name || dev }),
     below: reviewExtra(view, t, review), onOpen: show, label: `${id} · ${title}. Show its files` }) };
 }
