@@ -575,7 +575,12 @@ except FileNotFoundError:
   closeEditor(cx) {
     if (this.discarding) return;
     if (this.dirty && !this.recovery) {
-      if (Date.now() - this.armed > 3000) { this.armed = Date.now(); cx.notify(); return; }
+      if (Date.now() - this.armed > 3000) {
+        this.armed = Date.now();
+        cx.timer.after(3050, cx => cx.notify()); // the button asks nothing any more
+        cx.notify();
+        return;
+      }
       this.discard(cx);
     } else if (this.overlay) closeOverlay(this.overlay);
   }

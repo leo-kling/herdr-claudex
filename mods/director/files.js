@@ -30,7 +30,7 @@ const POLL_MS = 10000, DEBOUNCE_MS = 300, REST_MS = 2000;
 // They show only in All, in an open folder (showsInTree).
 const ELSEWHERE = /^(\.director\/worktrees\/[^/]+|\.git\/objects|\.git\/worktrees\/[^/]+)\//;
 const FEW_WORKTREES = 6;                    // more than this: the selector shows the useful ones and "+N"
-const USAGE_ROWS = 4, TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
+const TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
 const usageColor = (t, level, normal) => level === "out" ? t.danger : level === "high" ? t.attention : normal;
 const fileIcon = (t) => svg("mods/director/brand/file.svg").size(16).flex_none().text_color(t.muted);
 const MARK = { M: "M", T: "M", A: "A", C: "A", "?": "A", D: "D", R: "R", U: "U" };
@@ -886,7 +886,7 @@ export class FilesPart {
     if (!rows?.length) return card.child(div().pb(8).text_color(t.muted)
       .child(rows == null ? "Waiting for the first usage report…" : "No usage reported yet: it shows after each agent's first session"));
     return card.child(v_flex().id("director-files-usage-rows").max_h(this.newFile ? 96 : 156).overflow_y_scrollbar()
-      .children(rows.slice(0, USAGE_ROWS).map((row, i) => this.usageRow(t, row, i))));
+      .children(rows.map((row, i) => this.usageRow(t, row, i))));
   }
 
   renderFiles(root, t, w, tags) {

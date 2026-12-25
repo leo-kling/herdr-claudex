@@ -225,9 +225,12 @@ test("discard from prompt, pending switch, undo and confirmed Close clear only t
   await flush();
   assert.deepEqual(names(), []);
   b.code.type("temp");
+  const later = [];
+  cx.timer.after = (ms, fn) => later.push([ms, fn]);
   b.closeEditor(cx);
   await flush();
   assert.equal(names().length, 1);
+  assert.ok(later.length === 1 && later[0][0] > 3000, "the button is drawn again once it no longer asks");
   b.closeEditor(cx);
   await flush();
   assert.equal(controls.closed, "overlay");
@@ -1460,6 +1463,12 @@ test("the Plan usage card shows each account's 5h and week bars, and collapses t
   assert.ok(tooltips.includes("5h ▓▓▓░░░░░░░ 31% used"));
   assert.ok(tooltips.includes("Codex · Devs\nAccount: c@example.org\n5h ▓▓▓░░░░░░░ 31% used\nWeek ▓▓▓▓▓▓▓▓▓░ 92% used\nWeek: Nearly out"));
   assert.ok(tooltips.some(tip => tip.startsWith("Claude Code · Lead and devs\nAccount: Default account\n")));
+  const two = part.view.planUsage;
+  part.view.planUsage = () => Array.from({ length: 7 }, (_, i) => ({ ...two()[0], account: { label: `account ${i}`, default: false } }));
+  draw();
+  assert.ok(labels.includes("account 0") && labels.includes("account 6"), "every account, the card scrolls");
+  part.view.planUsage = two;
+  draw();
   clicks.get("director-files-usage-hide")({}, { notify() {} });
   assert.deepEqual(JSON.parse(store.get("director.files.view"))["/repo"], { sel: "/repo", filter: "changed", base: "branch", usage: false });
   draw();
