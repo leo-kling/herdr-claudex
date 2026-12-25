@@ -6,7 +6,7 @@ import { terminals } from "herdr";
 import { buttonSize, radius, type } from "./director.js";
 import { avatar, button, initControls, menuList, releaseControls, smallButton } from "./components.js";
 import { teamOf, teammate } from "./team.js";
-import { OWNERS, STATUSES, STATUS_LABEL, activeConflicts, age, alreadyLeft, ciBadge, ciLink, closed, commentError, commentRequired, conflictAuthors, decisionText, devTerminal, disabledButton, discardHint, editorFields, fieldLabel, fieldName, formComment, formDirty, formState, investigationReview, mergeForm, message, overwriteKey, ownerLabel, reportActions, reportControls, saveTicket, statusColor, ticketCommand, ticketDev, ticketIdentity, ticketOwner, ticketQueue, workWarnings } from "./ticket-model.js";
+import { OWNERS, STATUSES, STATUS_LABEL, activeConflicts, age, alreadyLeft, ciBadge, ciLink, closed, commentError, commentRequired, conflictAuthors, decisionText, devTerminal, disabledButton, discardHint, editorFields, fieldLabel, fieldName, formComment, formDirty, formState, investigationReview, keepsRunning, mergeForm, message, overwriteKey, ownerLabel, reportActions, reportControls, saveTicket, statusColor, ticketCommand, ticketDev, ticketIdentity, ticketOwner, ticketQueue, workWarnings } from "./ticket-model.js";
 
 export function startForm(view, ticket, cx, status = "backlog") {
   if (view.locked) return;
@@ -119,12 +119,6 @@ function formChanges(view, cx, confirmed) {
   if (view.form.action === "pause") changes.paused = !ticket.paused_at;
   if (!Object.keys(changes).length) { view.closeForm(); cx.notify(); return; }
   return changes;
-}
-
-// Closing a ticket does not stop its live dev: the user confirms that first.
-export function keepsRunning(view, ticket, status) {
-  return Boolean(closed(status) && !closed(ticket.status) && ticket.dev
-    && devTerminal(ticket.dev, view.root, terminals(), ticket.dev_instance));
 }
 
 export function submit(view, cx, confirmed = false) {

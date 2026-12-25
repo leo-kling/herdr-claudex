@@ -13,6 +13,8 @@ import { openEditor } from "./editor.js";
 export const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
 export const STATUSES = ["backlog", "todo", "doing", "blocked", "review", "done", "canceled"];
 export const STATUS_LABEL = { backlog: "Backlog", todo: "To do", doing: "Doing", blocked: "Blocked", review: "In review", done: "Done", canceled: "Canceled" };
+export const PRIORITIES = ["now", "high", "medium", "low"];
+export const PRIORITY_LABEL = { now: "Now", high: "High", medium: "Medium", low: "Low", none: "No priority" };
 export const closed = (status) => status === "done" || status === "canceled";
 export const needsReason = (status) => status === "blocked" || status === "canceled";
 const LIST_ORDER = { blocked: 0, review: 1, doing: 2, todo: 3, backlog: 4, done: 5, canceled: 5 };
@@ -198,7 +200,11 @@ export function saveArgs(root, id, changes, queue) {
   if (id && changes.ifStatus) by.push("--if-status", changes.ifStatus);
   if (changes.kind) by.push(`--kind=${changes.kind}`);
   if (changes.estimate_min !== undefined) by.push("--estimate", String(changes.estimate_min ?? "none"));
-  if (changes.depends_on !== undefined) by.push(`--depends-on=${changes.depends_on || "none"}`);
+  if (changes.depends_on !== undefined) by.push(`--depends-on=${[changes.depends_on || []].flat().join(",") || "none"}`);
+  if (changes.priority !== undefined) by.push("--priority", changes.priority || "none");
+  // The color goes with the name, so a name that ends like a color or reads "none" stays a name.
+  if (changes.labels?.length) for (const { name, color } of changes.labels) by.push(`--label=${name}:${color}`);
+  else if (changes.labels) by.push("--label", "none");
   if (changes.comment) by.push(`--comment=${changes.comment}`);
   if (changes.member !== undefined) by.push(`--member=${changes.member || "none"}`);
   if (!id) {
@@ -213,11 +219,208 @@ export function saveArgs(root, id, changes, queue) {
   }
   for (const field of ["title", "detail", "status", "assignee"])
     if (changes[field] != null) args.push(`--${field}=${changes[field]}`);
-  if (changes.priority === "now") args.push("--priority", "now");
   if (changes.paused != null) args.push("--paused", changes.paused ? "yes" : "no");
   if (changes.paused !== true) args.push("--queue", queue);
   return args;
 }
+
+/* Saving one property at a time, for one ticket or several. The new value shows at once, over the last board read, until a
+ * read that started after the command replaces it. Commands run one after the other in the order asked.
+ * view: { root, error, readTicket(id), refresh(cx), tell({ text, action, failed }, cx), confirmChange(ids, patch, cx),
+ * showFailed([{ id, reason }], cx) }, and changes and undoing kept here.
+ * patch: status, priority, assignee with member, labels, estimate_min, depends_on, kind, title, detail, paused or ci. comment
+ * is the reason that goes with a status, confirmed that the user let a live dev run on. */
+const EMPTY = { detail: "", depends_on: [], labels: [], kind: "change" };
+const valueOf = (ticket, key) => key === "paused" ? Boolean(ticket.paused_at)
+  : key === "ci" ? { revision: ticket.ci?.revision ?? "", pr: ticket.ci?.pr ?? "" }
+  : key === "labels" ? (Array.isArray(ticket.labels) ? ticket.labels : []).map(label => String(label?.name).toLowerCase())
+  : ticket[key] ?? EMPTY[key] ?? null;
+const sameValue = (key, a, b) => JSON.stringify(valueOf(a, key)) === JSON.stringify(valueOf(b, key));
+const properties = patch => Object.keys(patch).filter(key => !["comment", "confirmed"].includes(key));
+
+// The ticket once a change is made, with what director-ticket changes along with it.
+export function changed(ticket, patch) {
+  const { comment, confirmed, paused, ci, ...values } = patch, next = { ...ticket, ...values };
+  const pause = on => { next.paused_at = on ? ticket.paused_at || new Date(Date.now()).toISOString() : null; };
+  if (ci) next.ci = { ...ticket.ci, ...ci };
+  if (paused != null) pause(paused);
+  if (patch.priority === "now") {
+    if (!patch.status && ["backlog", "blocked"].includes(ticket.status)) next.status = "todo";
+    pause(false);
+  }
+  if (next.status === "backlog" || next.status === "blocked" || closed(next.status)) {
+    pause(false);
+    if (next.status !== "done" && ticket.priority === "now" && patch.priority === undefined) next.priority = null;
+  }
+  if (next.assignee !== "dev") next.member = null;
+  return next;
+}
+export const shownTicket = (view, ticket) => (view.changes ?? []).reduce((shown, change) =>
+  change.id === ticket.id ? changed(shown, change.patch) : shown, ticket);
+// The properties still on their way, drawn muted.
+export const savingKeys = (view, id) => new Set((view.changes ?? []).filter(c => c.id === id && !c.out).flatMap(c => properties(c.patch)));
+
+// Closing a ticket does not stop its live dev: the user confirms that first.
+export function keepsRunning(view, ticket, status) {
+  return Boolean(closed(status) && !closed(ticket.status) && ticket.dev
+    && devTerminal(ticket.dev, view.root, terminals(), ticket.dev_instance));
+}
+
+// Why a property cannot change, to say it before trying. null when it can.
+export function changeRefused(ticket, patch) {
+  if (closed(ticket.status) && patch.priority === "now") return "Reopen it before Force now";
+  if (closed(ticket.status) && patch.paused != null) return "Reopen it before pausing or resuming it";
+  if (patch.paused && ["backlog", "blocked"].includes(ticket.status)) return `A ${ticket.status} ticket cannot be paused`;
+  if (patch.kind === "change" && investigationReview(ticket)) return "Use Implement to approve a change";
+  return null;
+}
+
+const ownerName = (view, { assignee, member }) => assignee === "dev" && member
+  ? teammate(view.teamRoot, member)?.name || member : OWNERS.find(([key]) => key === assignee)?.[1] ?? "someone";
+const valueWords = (view, ticket, key) => key === "status" ? STATUS_LABEL[ticket.status]
+  : key === "priority" ? PRIORITY_LABEL[ticket.priority ?? "none"] : ["assignee", "member"].includes(key) ? ownerName(view, ticket) : null;
+const PROPERTY = { assignee: "owner", member: "owner", estimate_min: "estimate", depends_on: "dependencies", ci: "CI target", detail: "description" };
+const propertyName = key => PROPERTY[key] ?? key;
+
+function changeWords(view, count, id, patch) {
+  const what = count === 1 ? id : `${count} tickets`, [key] = properties(patch), ticket = { ...patch };
+  if (key === "status") return `${what} moved to ${STATUS_LABEL[patch.status]}`;
+  if (key === "assignee" || key === "member") return `${what} assigned to ${ownerName(view, ticket)}`;
+  if (key === "paused") return `${what} ${patch.paused ? "paused" : "resumed"}`;
+  if (key === "priority") return patch.priority === "now" ? `${what} forced now` : `${what} set to ${patch.priority ? PRIORITY_LABEL[patch.priority].toLowerCase() + " priority" : "no priority"}`;
+  return `${what}: ${propertyName(key)} changed`;
+}
+
+// "Mia changed T-6 to Review". Titles and descriptions changed by the lead are not in the history: never name a wrong author.
+function movedWords(view, ticket, key) {
+  const entry = (Array.isArray(ticket.history) ? ticket.history : []).findLast(e => e?.field === key);
+  const by = entry && JSON.stringify(entry.to) === JSON.stringify(ticket[key] ?? null) ? entry.by : null;
+  const who = by === "dev" ? ownerName(view, { assignee: "dev", member: ticket.member }) : by ? OWNERS.find(([k]) => k === by)?.[1] : null;
+  const value = valueWords(view, ticket, key);
+  return value ? `${who ?? "Someone"} changed ${ticket.id} to ${value}` : `${who ?? "Someone"} changed the ${propertyName(key)} of ${ticket.id}`;
+}
+
+// before: the values the user saw when choosing. seen: the whole ticket, for one that is not on the board.
+export function changeTickets(view, ids, patch, cx, { seen } = {}) {
+  if (view.error) return;
+  const batch = { patch, changes: [], results: [] };
+  for (const id of ids) {
+    const read = seen ?? view.byId?.get(id);
+    if (!read?.id) continue;
+    const before = shownTicket(view, read), refused = changeRefused(before, patch);
+    if (refused) batch.results.push({ id, error: new Error(refused) });
+    else if (patch.comment || !properties(patch).every(key => sameValue(key, before, changed(before, patch))))
+      batch.changes.push({ id, patch, before, batch,
+        terminal: patch.paused ? devTerminal(before.dev, view.root, terminals(), before.dev_instance) : null });
+  }
+  if (!batch.changes.length && !batch.results.length) return;
+  start(view, batch, cx);
+}
+
+function start(view, batch, cx) {
+  batch.left = batch.changes.length;
+  (view.changes ??= []).push(...batch.changes);
+  view.undoing = null;
+  cx.notify();
+  if (!batch.left) return finish(view, batch, cx);
+  if (view.savingChanges) return;
+  view.savingChanges = true;
+  cx.spawn(async cx => {
+    try {
+      let change;
+      while (change = view.changes.find(c => !c.out)) {
+        let error = null;
+        try { await saveChange(view, change); } catch (e) { error = e; }
+        settle(view, change, error, cx);
+      }
+    } finally { view.savingChanges = false; }
+  });
+}
+
+function settle(view, change, error, cx) {
+  const { batch } = change, saved = Boolean(change.out);
+  if (!saved) {
+    // What was asked on top of a refused value goes with it.
+    const lost = view.changes.filter(c => c === change || (!c.out && c.id === change.id
+      && properties(c.patch).some(key => properties(change.patch).includes(key))));
+    view.changes = view.changes.filter(c => !lost.includes(c));
+    for (const c of lost) if (c !== change) { c.batch.results.push({ id: c.id, dropped: true }); if (!--c.batch.left) finish(view, c.batch, cx); }
+  }
+  batch.results.push({ id: change.id, change, saved, error });
+  if (!--batch.left) finish(view, batch, cx);
+  view.refresh(cx);
+  cx.notify();
+}
+
+function finish(view, batch, cx) {
+  const { patch, results } = batch, saved = results.filter(r => r.saved), failed = results.filter(r => r.error);
+  if (batch.undo) {
+    const words = !failed.length ? "Change undone" : failed.every(r => r.error.code === 4)
+      ? `${failed.map(r => r.id).join(", ")} changed since, so nothing was undone there` : `Not undone: ${message(failed[0].error)}`;
+    return view.tell({ text: words, failed: failed.length > 0 }, cx);
+  }
+  if (!saved.length && !failed.length) return;
+  if (failed.length === 1 && results.length === 1) {
+    const [{ id, error }] = failed;
+    if (error.confirm) return view.confirmChange([id], patch, cx);
+    return view.tell({ text: error.current ? message(error) : saved.length ? message(error) : `${id} was not changed: ${message(error)}`, failed: true,
+      ...(error.current && { action: { label: "Overwrite", run: cx => changeTickets(view, [id], patch, cx, { seen: error.current }) } }) }, cx);
+  }
+  const left = saved.flatMap(r => r.change.out.unresolved_decisions ?? []);
+  const words = (saved.length ? changeWords(view, saved.length, saved[0].id, patch) : "Nothing changed")
+    + (failed.length ? ` · ${failed.length} failed` : "") + (left.length ? ` · Still unresolved: ${left.join(", ")}` : "");
+  const undoing = failed.length ? null : undoBatch(saved.map(r => r.change));
+  view.undoing = undoing;
+  view.tell({ text: words, failed: failed.length > 0, action: failed.length
+    ? { label: "Show", run: cx => view.showFailed(failed.map(r => ({ id: r.id, reason: message(r.error) })), cx) }
+    : undoing && { label: "Undo", run: cx => { if (view.undoing === undoing) start(view, undoing, cx); } } }, cx);
+}
+
+/* The changes that put the previous values back, each with the revision its command returned: anything written since refuses it.
+ * null when that would not restore the ticket exactly: Force now, a pause, a status that needs a reason, or a level or pause
+ * that the change cleared too. */
+function undoBatch(changes) {
+  const batch = { undo: true, patch: {}, results: [], changes: [] };
+  for (const { id, patch, before, out } of [...changes].reverse()) {
+    const keys = properties(patch), next = changed(before, patch);
+    const along = ["status", "priority", "paused"].filter(key => !keys.includes(key) && !sameValue(key, before, next));
+    if (!out.revision || along.length || patch.priority === "now" || patch.paused != null || patch.ci
+      || (keys.includes("priority") && before.priority === "now") || (keys.includes("status") && needsReason(before.status))) return null;
+    const back = Object.fromEntries(keys.map(key => [key, before[key] ?? EMPTY[key] ?? null]));
+    if (keys.includes("assignee") && back.assignee === "dev") back.member = before.member ?? null;
+    batch.changes.push({ id, patch: back, before: next, batch, revision: out.revision, notify: out.notify });
+  }
+  return batch.changes.length ? batch : null;
+}
+// Once the lead picked up the message of a change, taking the change back would leave it with a wrong one.
+export const canUndo = view => Boolean(view.undoing?.changes.every(({ id, notify }) => {
+  const ticket = view.byId?.get(id);
+  return !notify || !ticket || ticket.notify_rev !== notify.revision || ticket.notify_lead === notify.kind;
+}));
+
+// One change is one conditional set. After a lost race it is sent once more, unless the property itself moved.
+async function saveChange(view, change) {
+  const { id, patch, before, revision, terminal } = change, { confirmed, ...values } = patch, keys = properties(patch);
+  const send = ifRevision => saveTicket(view.root, id, { ...values, ifRevision }, terminal, { onSaved: out => { change.out = out ?? {}; } });
+  if (revision) return send(revision);
+  let current = await view.readTicket(id);
+  for (let again = false; ; again = true) {
+    const moved = keys.find(key => !sameValue(key, before, current));
+    if (moved && !patch.comment && keys.every(key => sameValue(key, current, changed(before, patch)))) { change.out = {}; return; }
+    if (moved) throw Object.assign(new Error(movedWords(view, current, moved)), { current });
+    if (!confirmed && keepsRunning(view, current, patch.status)) throw Object.assign(new Error("Its dev is still running"), { confirm: true });
+    try { return await send(current.revision); } catch (e) {
+      if (e.code !== 4 || change.out) throw e;
+      const latest = await view.readTicket(id);
+      if (latest.revision === current.revision) throw e;
+      if (again) throw new Error("it changed meanwhile, try again");
+      current = latest;
+    }
+  }
+}
+// Call with what was saved when a board read started, once that read is on screen: it holds those values.
+export const savedChanges = view => (view.changes ?? []).filter(change => change.out);
+export function forgetChanges(view, seen) { if (view.changes) view.changes = view.changes.filter(change => !seen.includes(change)); }
 
 // The terminal name alone is never proof of a dev's identity.
 function projectSlug(d, root) {

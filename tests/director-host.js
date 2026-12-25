@@ -9,7 +9,7 @@ import { ago } from "../mods/director/terms.js";
 
 // A screen's code is spread over several files that import each other. The tests run them as one script.
 const PARTS = {
-  tickets: ["ticket-model", "ticket-page", "tickets"],
+  tickets: ["ticket-model", "ticket-filters", "ticket-page", "tickets"],
   notes: ["common", "notes"], // for a side panel loaded on its own
   main: ["common", "notes", "dialogs", "settings", "overview", "commands", "shell", "decisions", "main"],
 };
