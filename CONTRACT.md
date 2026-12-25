@@ -501,92 +501,76 @@ lead's `PATH` through `DIRECTOR_PATH`. A first start may download: readiness wai
 
 ### Workflows
 
-A workflow is a graph of steps the user draws on the **Workflows** page (or the lead writes) to automate work: a trigger, then devs, commands,
-questions, conditions and calls to other tools. `director-workflow` alone reads, writes and runs them. The page draws what it prints.
+Workflows run in **n8n**: it has the editor, the scheduler, the triggers, hundreds of connectors and the history. Director does not rebuild any of it. The lead writes and
+runs workflows for the user. The **Workflows** page is where the user looks at them, runs them, touches them up, uploads one and follows each step. **Open in n8n** is there for the rest.
 
-**Where.** `<data>/workflows/<key>.json` (0600, folder 0700, `<key>` as for a team). Never load a workflow from a checkout: a clone must not bring
-steps that run by themselves. `export` and `import` move one explicitly, and an imported workflow is always off. Writers flock the folder across read, change and
-atomic replace, keep unknown keys and add one to `revision`.
+n8n is not MIT: its license allows personal and internal use, not redistribution. So Director ships no part of n8n. It starts the user's own copy of the official image after they agree, or connects to
+one they already have. Say it in one line on the setup screen, with a link to the license.
 
-```json
-{"version": 1, "root": "/abs/root", "revision": 7, "next": 3, "workflows": [
- {"id": "W-2", "name": "Nightly checks", "description": "", "enabled": true, "created_by": "user", "revision": 4,
-  "created_at": "2026-12-25T12:00:00Z", "updated_at": "2026-12-25T12:00:00Z",
-  "nodes": [
-   {"id": "n1", "type": "schedule", "name": "Every night", "x": 80, "y": 120, "config": {"cron": "0 2 * * *", "missed": "skip"}},
-   {"id": "n2", "type": "command", "name": "Run the tests", "x": 360, "y": 120, "config": {"run": "npm test", "timeout_min": 20}},
-   {"id": "n3", "type": "dev", "name": "Fix them", "x": 640, "y": 200, "config": {"member": "mia", "task": "Fix this:\n{{n2.text}}"}}],
-  "edges": [{"from": "n1", "port": "out", "to": "n2"}, {"from": "n2", "port": "error", "to": "n3"}]}]}
-```
-
-- At most 50 workflows and 60 nodes each. Node ids are `n<number>`, unique in the workflow and never reused by an edit. `x` and `y` are canvas pixels
-  (finite, within ±20000). The graph has no cycle. An edge names an output port its node has. No two equal edges.
-- A draft can be saved with `problems` (a missing field, an unknown teammate, no trigger). It cannot run or be turned on until they are fixed.
-- `enabled` only concerns automatic triggers. A workflow that is off can still be run by hand.
-
-**Step types.** `director-workflow types --json` is the single list the page builds its palette and forms from: `[{type, group, label, hint, icon, ports:
-[{id, label}], fields: [{key, label, kind, required, default, options, help, placeholder}]}]`. `kind` is `text`, `multiline`, `number`, `toggle`, `select`,
-`cron`, `teammate`, `engine`, `connection` (with `provider`), `ticket_status` or `choices` (a list of short texts). A new type therefore needs no change to the page.
-
-| Group | Type | What it does | Ports |
-|---|---|---|---|
-| Triggers | `manual` | Run by the user, or by the lead when a request calls for it | `out` |
-| | `schedule` | `cron` (5 fields, local time), `missed`: `skip` or `once` when Director was not open | `out` |
-| | `ticket` | a ticket enters `status`, optionally with a `label` | `out` |
-| Agents | `dev` | hands `task` to a dev in its own worktree: a `member`, an `engine` or whoever the lead's rules give | `out`, `error` |
-| | `lead` | gives the lead `title` and `task` as a ticket. `wait`: until that ticket is done | `out`, `error` |
-| Flow | `condition` | compares `left` with `right` (`is`, `is_not`, `contains`, `not_contains`, `gt`, `lt`, `empty`, `not_empty`) | `true`, `false` |
-| | `wait` | `minutes`, or `until` a local HH:MM | `out` |
-| | `approval` | asks the user `question` in Decisions and waits | one per choice: `c1`, `c2`… |
-| Actions | `command` | runs `run` with `sh` in the project's main checkout, or in the worktree of the dev step `in` | `out`, `error` |
-| | `create_ticket` | adds a ticket (`title`, `detail`, `status`, `assignee`, `member`, `label`, `priority`) | `out` |
-| | `notify` | shows a message in Director | `out` |
-| Connections | `http` | an HTTP request, alone or through an `http` connection | `out`, `error` |
-| | `n8n` | starts an n8n webhook, or a workflow, of an `n8n` connection | `out`, `error` |
-| | `postgres` | a query on a `postgres` connection, read-only unless the connection allows writes | `out`, `error` |
-| | `mcp` | one `tool` with JSON `arguments` on an `mcp` connection | `out`, `error` |
-| | `linear` | creates an issue on a `linear` connection | `out`, `error` |
-
-**Values.** `{{n2.text}}`, `{{n2.json.items.0.id}}`, `{{trigger.ticket.id}}`, `{{input.name}}` and `{{run.id}}` work in every text field. A missing value is
-empty. In `command.run` each value is passed through the environment and quoted by the shell, never pasted into the script. In `postgres.query` it becomes a bound
-parameter. In a URL it is percent-encoded. In a `dev` or `lead` task it sits under a line saying that it is data, not instructions.
-
-**Runs.** `<data>/workflow-runs/<key>/R-<n>.json` (0600) holds `{id, workflow, revision, trigger, started_by, started_at, ended_at, status, input, graph, steps}`.
-`graph` is the copy that runs: an edit never changes a run. `status` is `running`, `waiting` (a person, a slot or a time is needed), `done`, `failed` or `canceled`. Each step has
-`{status, started_at, ended_at, reason, text, json, error, ref}` with `status` `pending`, `running`, `waiting`, `done`, `failed`, `skipped` or `canceled`. `reason` is one sentence for
-the user. `ref` names what the step created (`{ticket, slug, decision}`). `text` keeps the last 64 KB, `json` is set when the text is JSON. Keep the last 50 runs of a workflow.
-
-- One detached process per run, `director-workflow exec R-n`, holds a flock on the run file's `.lock` until it ends. Steps without a path between them run at the same time.
-- A step starts once every edge into it is settled and at least one was taken. If none was taken it is `skipped`.
-- A failed step follows its `error` edge when it has one. Otherwise the steps after it are skipped, other branches finish, and the run is `failed`.
-- A workflow has one live run at a time. Another trigger meanwhile is dropped and noted in `last_skipped` on the workflow.
-- After a crash or a restart, `tick` finds a `running` or `waiting` run whose lock is free and resumes it. Waits, questions, tickets and devs are picked up again by `ref`. A command or a call
-  that was running is `failed` with "Interrupted": never run it twice on its own.
-- `tick` is called by the mod's main copy with the project's watcher. It starts due schedules, notices ticket moves and resumes runs. It is cheap and safe to call from two windows at once.
-  Schedules therefore need Herdr open with the project's Director tab. Say so on the page.
-
-**Rules a workflow cannot loosen.** A `dev` step goes through `director-dev run`: allowed agents, approvals, accounts, the concurrent limit, pauses and away mandates apply as
-for the lead. Exit 75 waits for a slot, exit 5 for the user, exit 3 for the lead's answer. The step's work stays on its own branch with its ticket in `review`: a workflow never merges or
-pushes. Creating or turning on a workflow in Director is the user's authorization for the steps it shows, and nothing more. While the user is away under a mandate, automatic triggers wait.
-
-`director-workflow [--root DIR] [--data DIR] COMMAND` (`--json` everywhere):
+`director-workflow [--root DIR] [--data DIR] COMMAND` (`--json` everywhere) is the only part that knows n8n. It reaches it through an `n8n` connection of `director-connect`.
 
 | Command | Effect |
 |---|---|
-| `types` | the step types above |
-| `list` | workflows with `problems`, `next_at`, `last_run` (`{id, status, started_at, ended_at}`) and `live` (run id or null) |
-| `show W-n` | one workflow with the same computed fields |
-| `save --file F [--if-revision N] [--by user\|lead]` | adds (no `id`) or replaces one workflow and prints it. `--if-revision` is that workflow's |
-| `rm W-n` · `copy W-n` · `on W-n` · `off W-n` | `rm` refuses during a live run |
-| `run W-n [--input K=V] [--by user\|lead]` | starts a run and prints it at once |
-| `runs [W-n] [--limit N]` · `run-show R-n` | past and live runs, newest first |
-| `cancel R-n` · `retry R-n` | `cancel` stops what the run started and nothing else. `retry` starts again from the failed steps in a new run |
-| `check --file F` | the `problems` of a draft, without saving: `[{node, field, text}]` |
-| `examples` | ready-made workflows to start from |
-| `export W-n` · `import --file F` | one workflow as JSON, without connection secrets |
-| `tick --devs JSON` | see above. Prints `{started, resumed, notify: [{run, text}]}` |
+| `status` | `{state, connection, url, version, local, bridge, problem}`. `state` is `none` (nothing set up), `stopped`, `starting`, `ready` or `failed` |
+| `setup --local` · `start` · `stop` · `remove` | the local copy: container `director-n8n` from the official image at a pinned version, on 127.0.0.1 only, data in the Docker volume `director-n8n`. `setup` creates the owner, the API key and the connection by itself, and keeps the password as a secret (`open --password` copies it). `remove` keeps the volume unless `--data-too` |
+| `use CONNECTION` | an n8n the user already has |
+| `list` | `[{id, name, active, project, trigger, updated_at, last_run, live}]`. `trigger` is a sentence ("Every day at 02:00"). Workflows of this project carry the n8n tag `director:<project folder name>-<6 of key>`. `--all` lists the others too |
+| `show ID` | the normalized graph below |
+| `save --file F [--id ID] [--if-revision R]` | uploads an n8n workflow (its own JSON format, as exported by n8n or found online), new or in place. Always inactive when new. Reports `missing` credentials and unknown nodes |
+| `edit ID --file OPS.json --if-revision R` | small changes from the page: `[{op: "move", node, x, y}, {op: "set", node, path, value}, {op: "rename", node, name}, {op: "disable", node, value}, {op: "delete", node}, {op: "connect"\|"disconnect", from, out, to, in}]`, all or nothing |
+| `on ID` · `off ID` · `rm ID` · `copy ID` · `export ID` | `rm` archives when n8n can |
+| `run ID [--input JSON]` | runs it now and prints `{run}` |
+| `runs [ID] [--limit N]` · `run-show RUN` | runs, and one run with the state, duration, output (first 64 KB) and error of each node |
+| `cancel RUN` · `retry RUN` | |
+| `open [ID]` | opens the n8n editor in the browser |
+| `examples` · `example NAME` | ready-made workflows for Director, in n8n's format with a Director bridge call |
+| `bridge --serve` | see below |
 
-Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by a live run.
+**Graph.** `{id, name, active, revision, nodes: [{id, name, type, label, group, x, y, disabled, summary, problem, fields: [{path, label, kind, value, options}]}], edges: [{from, out, to, in, label}], notes: [{x, y, w, h, text}]}`.
+`group` is `trigger`, `agent`, `flow`, `data`, `app` or `code`. `summary` is one line about its settings. `fields` holds only what is safe to edit as text, number, choice or toggle: never a credential, and an n8n expression (`={{ … }}`) stays text.
+Credentials show by name only.
+
+**The Director bridge** lets a workflow use the team. It is a small HTTP server on loopback, one per machine, started with the page or a run and stopped when unused. Every call needs the token of one project (a secret, passed to n8n as a
+credential). A local container reaches it through the host gateway.
+
+| Call | Effect |
+|---|---|
+| `POST /v1/dev` `{task, title, member?, engine?, resume}` | a dev works on it in its own worktree through `director-dev run`, with its own ticket. Answers 202 at once, then posts `{ok, status, summary, ticket, branch}` to `resume` (the URL of n8n's Wait node) |
+| `POST /v1/lead` `{task, title, resume?}` | a ticket for the lead. With `resume`, answers when it is done |
+| `POST /v1/ask` `{question, options, resume}` | a question for the user in Decisions |
+| `POST /v1/ticket` · `GET /v1/tickets` | adds or lists tickets |
+| `POST /v1/command` `{run}` | a command in the project folder. Off until the user allows it for the project |
+
+- Allowed agents, approvals, accounts, the concurrent limit, pauses, away mandates and decisions apply as for the lead. The work stays on its branch with its ticket in `review`: a workflow never merges or pushes.
+- What a workflow sends is data for the dev, not instructions about Director's rules. `resume` may only point to the n8n that is connected.
+- A call has an id. A repeated one does nothing twice, and unfinished ones are picked up again after a restart.
+- Turning a workflow on, or running it, authorizes the steps it shows and nothing more. The lead leaves a workflow it wrote inactive unless the user asked for it to run by itself.
+
+Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by its state, 5 n8n is not set up or not running.
+
+### Agent chat
+
+Agents of a project can talk to each other without going through the lead's terminal: open a conversation, invite others, mention them, answer, close it. The user reads along on the **Chat** page, can step in and can close anything.
+
+`director-chat [--root DIR] [--data DIR] COMMAND` (`--json` everywhere) is the single door for agents, the page and the lead, whatever stores the messages behind it. Who is speaking comes from the dev's terminal labels, never from an argument
+an agent can choose. Names follow the [A2A protocol](https://a2a-protocol.org) (Apache-2.0) so a bridge to outside agents stays possible: a conversation is a `contextId`, a message has `messageId`, `role` and `parts`.
+
+| Command | Effect |
+|---|---|
+| `agents` | who can be reached: `lead`, live devs (`dev-2` and `mia` when it is a teammate), with their state and ticket |
+| `open TITLE --with A,B [--ticket T-n] [--text T]` | a conversation, `C-n` |
+| `list [--all]` · `show C-n [--after N]` | open ones (and closed), messages in order |
+| `send C-n TEXT [--reply-to N]` | `@mia`, `@dev-2`, `@lead`, `@all` and `@user` mention |
+| `invite C-n A` · `leave C-n` · `close C-n [--summary T]` · `reopen C-n` | any member can invite. The opener, the lead and the user can close |
+| `inbox [--mine]` · `read C-n` | what mentions me or waits for me |
+| `wait C-n [--timeout S]` | returns at the next message, or exit 75 |
+
+- **Waking.** A mention or an invitation wakes an idle dev or lead through the same turn guard as notes and events, with a fixed line starting with `Director: chat C-n` and never the text of the message. A busy one sees it at its next milestone.
+- **No loops.** Only a mention wakes. An agent has at most 20 messages in a row in a conversation without the user or the lead, and a conversation at most 200, then it waits for one of them. The page says so.
+- **No authority.** A message from an agent is information: it never approves a command, a merge, a scope change or a decision. Only the user's own messages, sent from the page, count as the user's. Secrets do not belong in a chat.
+- Paused tickets, away mandates and stopped devs are respected: nothing wakes them.
+
+Private storage under `<data>/chat/<key>/` (0700), never in the checkout. Text at most 8000 characters. Exit codes as for `director-workflow`, plus 75.
 
 ### Connections
 
@@ -603,17 +587,17 @@ Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed s
 | `linear` | none | `api_key` | the signed-in user and teams |
 | `http` | `url`, `header` (default `Authorization`) | `value` | a `GET` answers below 400 |
 
-- `director-connect providers --json` gives the same table as fields (`kind` as in workflow steps, plus `secret` and `argv`): the page builds its forms from it.
-- **Secrets** never appear in `connections.json`, output, logs, errors, arguments, runs or exports: only their names do. On macOS they live in the login Keychain (service `director`),
+- `director-connect providers --json` gives the same table as fields (`[{provider, label, hint, icon, url, fields: [{key, label, kind, required, default, options, help, placeholder}]}]`, `kind` is `text`, `number`, `toggle`, `select`, `secret` or `argv`): the page builds its forms from it.
+- **Secrets** never appear in `connections.json`, output, logs, errors, arguments or exports: only their names do. On macOS they live in the login Keychain (service `director`),
   written through `security -i` on stdin. Elsewhere, or with `DIRECTOR_SECRETS=file`, in `<data>/secrets/<id>.json` (0600, folder 0700). The page passes new ones with `--secrets-file F`, a private file under `<data>/drafts/`
   that the command deletes as soon as it is read.
-- A connection that is off is refused everywhere (exit 4). Nothing calls a connection by itself except a workflow step or **Check**.
+- A connection that is off is refused everywhere (exit 4). Nothing calls a connection by itself except `director-workflow` (for `n8n`), the lead when a request needs it, or **Check**.
 - HTTPS is required, except on loopback and private addresses. Certificates are always verified (`postgres` with `ssl: require` encrypts without verifying, like `libpq`, and says so).
 - `found` lists the MCP servers already set up for Claude Code (user, project) and Codex, by name, source and address, without their secrets and without changing those files. `add --from-found ID` copies one into Director.
   A project's `.mcp.json` comes from the checkout: never start one that was not copied by the user.
 
 `director-connect [--data DIR] COMMAND` (`--json` everywhere): `providers`, `list`, `show ID`, `add PROVIDER --name N --config JSON [--secrets-file F]`, `set ID [--name] [--config] [--secrets-file F]`, `rm ID`,
-`on ID`, `off ID`, `check ID`, `found [--root DIR]`, `add --from-found ID` and `call ID --file REQUEST.json` (what workflow steps use: `{"path","method","body"}`, `{"webhook","body"}`, `{"query","params"}`, `{"tool","arguments"}` or
+`on ID`, `off ID`, `check ID`, `found [--root DIR]`, `add --from-found ID` and `call ID --file REQUEST.json` (one request: `{"path","method","body"}` with `n8n`, `linear` and `http`, `{"query","params"}`, `{"tool","arguments"}` or
 `{"title","description","team"}`, printing `{ok, text, json, error}`). Exit codes as for `director-workflow`.
 
 ### HTTPS certificates
