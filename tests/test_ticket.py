@@ -658,6 +658,21 @@ def test_a_hand_edited_ticket_can_still_be_changed(tmp_path, empty):
     assert [h["to"] for h in saved["history"]] == ["doing"] and [c["text"] for c in saved["comments"]] == ["Started"]
 
 
+@pytest.mark.parametrize("field", ["title", "assignee", "status", "dev_round"])  # the last one is null
+def test_the_user_can_repair_a_ticket_that_lost_a_field(tmp_path, field):
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "Job", "--assignee", "dev", "--dev", "one", "--status", "doing")
+    data = json.loads((tmp_path / FILE).read_text())
+    data["tickets"][0].update({"progress": 40, "dev_round": None})
+    if field != "dev_round":
+        del data["tickets"][0][field]
+    (tmp_path / FILE).write_text(json.dumps(data))
+    ticket(tmp_path, "ci", "T-1", "--revision", "a" * 40)
+    ticket(tmp_path, "comment", "T-1", "Seen", "--by", "user", "--queue", str(queue))
+    changed = view(tmp_path, queue, "set", "T-1", "--title", "Job", "--assignee", "lead", "--status", "todo", "--comment", "Fixed")
+    assert changed["changed"] and saved_ticket(tmp_path)["title"] == "Job" and saved_ticket(tmp_path)["assignee"] == "lead"
+
+
 def test_worktree_and_root_share_main_checkout(tmp_path):
     main = tmp_path / "main checkout"
     work = main / ".director/worktrees/dev"

@@ -675,7 +675,7 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
                  or any(key in changes for key in ("dev", "assignee", "kind")))
     reset_progress = new_round and "progress" in ticket
     if reset_progress:
-        ticket["dev_round"] = ticket.get("dev_round", 1) + 1
+        ticket["dev_round"] = (ticket.get("dev_round") or 1) + 1
         for field in ("progress", "progress_at", "progress_by", "progress_dev", "progress_round"):
             ticket.pop(field, None)
     if ticket.get("kind") == "investigation" and ("kind" in changes or status_to == "doing"):
@@ -695,7 +695,7 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
     changed = bool(changes) or pause_changed or args.comment is not None
     event = None
     if user:
-        if pickup and (target in (*CLOSED, "backlog") or ticket["assignee"] == "user"):
+        if pickup and (target in (*CLOSED, "backlog") or ticket.get("assignee") == "user"):
             ticket["notify_lead"] = None  # Withdraw without acknowledging delivery.
         elif args.cmd == "implement":
             event = notify(ticket, "implement")
@@ -743,7 +743,7 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
     line = None
     if user and "assignee" in changes:
         entry = next(e for e in reversed(ticket["history"]) if e.get("field") == "assignee")
-        title = " ".join(ticket["title"].splitlines())
+        title = " ".join((ticket.get("title") or ticket["id"]).splitlines())
         line = f'- {stamp[:10]} · "{title}": {entry["from"]} → {entry["to"]} (set by the user)\n'
     if args.cmd == "set" and (args.dev_number is not None or "dev" in changes or args.dev == "none"):
         changed |= set_dev_number(ticket, args.dev_number)
@@ -1034,7 +1034,7 @@ def enqueue(queue: Queue, root: str, ticket: dict, event: dict | None, comment: 
     events = [e for e in previous if not (e.get("root") == root and e.get("id") == ticket["id"])]
     if event:
         entry = {"root": root, "id": ticket["id"], "kind": event["kind"], "revision": event["revision"],
-                 "title": ticket["title"], "assignee": ticket["assignee"], "at": now()}
+                 "title": ticket.get("title") or ticket["id"], "assignee": ticket.get("assignee"), "at": now()}
         if outcome:
             entry["outcome"] = outcome
         if comment:
@@ -1512,7 +1512,7 @@ def local_ci_enabled(root: str, queue: Path | None = None) -> bool:
 
 
 def set_ci(item: dict, revision: str, pr: str | None, enabled: bool) -> bool:
-    if item["status"] in CLOSED:
+    if item.get("status") in CLOSED:
         raise Refused("Reopen the ticket before setting a CI revision")
     revision = revision.lower()
     if not CI_SHA.fullmatch(revision):
