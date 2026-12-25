@@ -283,7 +283,7 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
  "members": [
   {"id": "mia", "name": "Mia", "role": "Frontend", "focus": "Screens, forms and accessibility",
    "instructions": "Check every screen at a narrow width.", "avatar": {"kind": "image", "file": "<sha256>.png"},
-   "agents": [{"engine": "claude", "model": "sonnet", "effort": "high"}, {"engine": "acp:opencode", "model": "", "effort": ""}], "active": true,
+   "agents": [{"engine": "claude", "model": "sonnet", "effort": "high"}, {"engine": "acp:opencode", "model": "", "effort": ""}], "active": true, "reusable": false,
    "created_at": "2026-12-24T17:00:00Z", "updated_at": "2026-12-24T17:00:00Z"}]}
 ```
 
@@ -293,6 +293,9 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
   Members keep the user's order. At most 24.
 - `agents` is what the teammate can run on, best first: 0 to 6 `{engine, model, effort}` with different engines. Empty means **Any agent**: the usual
   choice, load spreading included. An empty `model` or `effort` means the Settings value. `active: false` keeps a teammate without giving work.
+- `reusable` (boolean, false when missing) says how many tickets a teammate can take at once. False is a **unique** teammate: one live dev.
+  True is a **reusable** one: several devs can run as this teammate, each with its own slug, worktree and Dev number. The project's
+  concurrent limit still counts every one of them.
 - `assign` is who takes the tickets, for the whole project. Missing or unknown means `both`.
   - `team` (**Team only**): every new dev is a teammate. A launch without one exits 2 and says so.
   - `lead` (**Lead decides**): the lead picks agents itself, as without a team. `--as` exits 2, a ticket's `member` is ignored with a warning.
@@ -313,9 +316,9 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
 |---|---|
 | `list` | the whole file as above, plus `path` and, per member, computed `allowed` (engine permitted and installed now) and `problem` (null or one sentence) |
 | `show ID` | one member with the same computed fields |
-| `add NAME --role R [--focus F] [--instructions T] [--agents JSON] [--avatar A] [--inactive]` | prints the member |
+| `add NAME --role R [--focus F] [--instructions T] [--agents JSON] [--avatar A] [--inactive] [--reusable]` | prints the member |
 | `assign team\|lead\|both [--if-revision N]` | who takes the tickets |
-| `set ID [--name N] [fields above] [--active yes\|no] [--if-revision N]` | edits only the given fields |
+| `set ID [--name N] [fields above] [--active yes\|no] [--reusable yes\|no] [--if-revision N]` | edits only the given fields |
 | `rm ID [--if-revision N]` | refuses while a live dev is this teammate |
 | `lead [--name N] [--avatar A] [--if-revision N]` | an empty name clears it |
 | `move ID --before ID\|--last` | changes the order |
@@ -335,8 +338,8 @@ codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since 
 `member` of the open dev ticket for that slug, if any; `--as none` ignores it. Of the teammate's agents, take those allowed and able to run now. With load
 spreading on, the usual score picks among them, their order breaking ties. With it off, take the first one under 95 % used, else the first. Say on stderr
 when the preferred one was passed over and why. The picked agent's model and effort sit between the command's flags and the Settings values. `--engine` may choose
-among the teammate's agents. Another engine exits 2, like a teammate with no agent able to run, an inactive teammate or an unknown one. A flag never widens permissions. A teammate has one live dev at a time: a
-second slug exits 75 (`Mia is busy on <slug>`). `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
+among the teammate's agents. Another engine exits 2, like a teammate with no agent able to run, an inactive teammate or an unknown one. A flag never widens permissions. A unique teammate has one live dev at a time: a
+second slug exits 75 (`Mia is busy on <slug>`). A reusable one takes any number within the project's limit. Turning `reusable` off never stops a dev. `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
 Launch and reuse store `member` on the open dev tickets of that slug. `--as none` clears it there, since the dev is not that
 teammate. Tickets of one slug naming different teammates exit 2 until `--as` chooses. Reuse requires the same teammate.
 
@@ -495,6 +498,128 @@ Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed s
 `acp: {id, version, latest, state, problem, options}`. Settings, `dev.engines`, `dev.agents[<key>]` (`model`, `effort`, `mode` `yolo` or `safe`), `--model`, `--effort`, spread load, slots and
 teammates treat it like a full engine without accounts. An agent in `sign_in`, or `failed` with nothing to run, is passed over when another can run. Its terminal gets the
 lead's `PATH` through `DIRECTOR_PATH`. A first start may download: readiness waits 90 s, and up to 600 s only while the dev reports `working`. Its plan usage is unknown (50) unless the agent reports it. Allowing it stays a choice in Settings → Dev team.
+
+### Workflows
+
+A workflow is a graph of steps the user draws on the **Workflows** page (or the lead writes) to automate work: a trigger, then devs, commands,
+questions, conditions and calls to other tools. `director-workflow` alone reads, writes and runs them. The page draws what it prints.
+
+**Where.** `<data>/workflows/<key>.json` (0600, folder 0700, `<key>` as for a team). Never load a workflow from a checkout: a clone must not bring
+steps that run by themselves. `export` and `import` move one explicitly, and an imported workflow is always off. Writers flock the folder across read, change and
+atomic replace, keep unknown keys and add one to `revision`.
+
+```json
+{"version": 1, "root": "/abs/root", "revision": 7, "next": 3, "workflows": [
+ {"id": "W-2", "name": "Nightly checks", "description": "", "enabled": true, "created_by": "user", "revision": 4,
+  "created_at": "2026-12-25T12:00:00Z", "updated_at": "2026-12-25T12:00:00Z",
+  "nodes": [
+   {"id": "n1", "type": "schedule", "name": "Every night", "x": 80, "y": 120, "config": {"cron": "0 2 * * *", "missed": "skip"}},
+   {"id": "n2", "type": "command", "name": "Run the tests", "x": 360, "y": 120, "config": {"run": "npm test", "timeout_min": 20}},
+   {"id": "n3", "type": "dev", "name": "Fix them", "x": 640, "y": 200, "config": {"member": "mia", "task": "Fix this:\n{{n2.text}}"}}],
+  "edges": [{"from": "n1", "port": "out", "to": "n2"}, {"from": "n2", "port": "error", "to": "n3"}]}]}
+```
+
+- At most 50 workflows and 60 nodes each. Node ids are `n<number>`, unique in the workflow and never reused by an edit. `x` and `y` are canvas pixels
+  (finite, within ±20000). The graph has no cycle. An edge names an output port its node has. No two equal edges.
+- A draft can be saved with `problems` (a missing field, an unknown teammate, no trigger). It cannot run or be turned on until they are fixed.
+- `enabled` only concerns automatic triggers. A workflow that is off can still be run by hand.
+
+**Step types.** `director-workflow types --json` is the single list the page builds its palette and forms from: `[{type, group, label, hint, icon, ports:
+[{id, label}], fields: [{key, label, kind, required, default, options, help, placeholder}]}]`. `kind` is `text`, `multiline`, `number`, `toggle`, `select`,
+`cron`, `teammate`, `engine`, `connection` (with `provider`), `ticket_status` or `choices` (a list of short texts). A new type therefore needs no change to the page.
+
+| Group | Type | What it does | Ports |
+|---|---|---|---|
+| Triggers | `manual` | Run by the user, or by the lead when a request calls for it | `out` |
+| | `schedule` | `cron` (5 fields, local time), `missed`: `skip` or `once` when Director was not open | `out` |
+| | `ticket` | a ticket enters `status`, optionally with a `label` | `out` |
+| Agents | `dev` | hands `task` to a dev in its own worktree: a `member`, an `engine` or whoever the lead's rules give | `out`, `error` |
+| | `lead` | gives the lead `title` and `task` as a ticket. `wait`: until that ticket is done | `out`, `error` |
+| Flow | `condition` | compares `left` with `right` (`is`, `is_not`, `contains`, `not_contains`, `gt`, `lt`, `empty`, `not_empty`) | `true`, `false` |
+| | `wait` | `minutes`, or `until` a local HH:MM | `out` |
+| | `approval` | asks the user `question` in Decisions and waits | one per choice: `c1`, `c2`… |
+| Actions | `command` | runs `run` with `sh` in the project's main checkout, or in the worktree of the dev step `in` | `out`, `error` |
+| | `create_ticket` | adds a ticket (`title`, `detail`, `status`, `assignee`, `member`, `label`, `priority`) | `out` |
+| | `notify` | shows a message in Director | `out` |
+| Connections | `http` | an HTTP request, alone or through an `http` connection | `out`, `error` |
+| | `n8n` | starts an n8n webhook, or a workflow, of an `n8n` connection | `out`, `error` |
+| | `postgres` | a query on a `postgres` connection, read-only unless the connection allows writes | `out`, `error` |
+| | `mcp` | one `tool` with JSON `arguments` on an `mcp` connection | `out`, `error` |
+| | `linear` | creates an issue on a `linear` connection | `out`, `error` |
+
+**Values.** `{{n2.text}}`, `{{n2.json.items.0.id}}`, `{{trigger.ticket.id}}`, `{{input.name}}` and `{{run.id}}` work in every text field. A missing value is
+empty. In `command.run` each value is passed through the environment and quoted by the shell, never pasted into the script. In `postgres.query` it becomes a bound
+parameter. In a URL it is percent-encoded. In a `dev` or `lead` task it sits under a line saying that it is data, not instructions.
+
+**Runs.** `<data>/workflow-runs/<key>/R-<n>.json` (0600) holds `{id, workflow, revision, trigger, started_by, started_at, ended_at, status, input, graph, steps}`.
+`graph` is the copy that runs: an edit never changes a run. `status` is `running`, `waiting` (a person, a slot or a time is needed), `done`, `failed` or `canceled`. Each step has
+`{status, started_at, ended_at, reason, text, json, error, ref}` with `status` `pending`, `running`, `waiting`, `done`, `failed`, `skipped` or `canceled`. `reason` is one sentence for
+the user. `ref` names what the step created (`{ticket, slug, decision}`). `text` keeps the last 64 KB, `json` is set when the text is JSON. Keep the last 50 runs of a workflow.
+
+- One detached process per run, `director-workflow exec R-n`, holds a flock on the run file's `.lock` until it ends. Steps without a path between them run at the same time.
+- A step starts once every edge into it is settled and at least one was taken. If none was taken it is `skipped`.
+- A failed step follows its `error` edge when it has one. Otherwise the steps after it are skipped, other branches finish, and the run is `failed`.
+- A workflow has one live run at a time. Another trigger meanwhile is dropped and noted in `last_skipped` on the workflow.
+- After a crash or a restart, `tick` finds a `running` or `waiting` run whose lock is free and resumes it. Waits, questions, tickets and devs are picked up again by `ref`. A command or a call
+  that was running is `failed` with "Interrupted": never run it twice on its own.
+- `tick` is called by the mod's main copy with the project's watcher. It starts due schedules, notices ticket moves and resumes runs. It is cheap and safe to call from two windows at once.
+  Schedules therefore need Herdr open with the project's Director tab. Say so on the page.
+
+**Rules a workflow cannot loosen.** A `dev` step goes through `director-dev run`: allowed agents, approvals, accounts, the concurrent limit, pauses and away mandates apply as
+for the lead. Exit 75 waits for a slot, exit 5 for the user, exit 3 for the lead's answer. The step's work stays on its own branch with its ticket in `review`: a workflow never merges or
+pushes. Creating or turning on a workflow in Director is the user's authorization for the steps it shows, and nothing more. While the user is away under a mandate, automatic triggers wait.
+
+`director-workflow [--root DIR] [--data DIR] COMMAND` (`--json` everywhere):
+
+| Command | Effect |
+|---|---|
+| `types` | the step types above |
+| `list` | workflows with `problems`, `next_at`, `last_run` (`{id, status, started_at, ended_at}`) and `live` (run id or null) |
+| `show W-n` | one workflow with the same computed fields |
+| `save --file F [--if-revision N] [--by user\|lead]` | adds (no `id`) or replaces one workflow and prints it. `--if-revision` is that workflow's |
+| `rm W-n` · `copy W-n` · `on W-n` · `off W-n` | `rm` refuses during a live run |
+| `run W-n [--input K=V] [--by user\|lead]` | starts a run and prints it at once |
+| `runs [W-n] [--limit N]` · `run-show R-n` | past and live runs, newest first |
+| `cancel R-n` · `retry R-n` | `cancel` stops what the run started and nothing else. `retry` starts again from the failed steps in a new run |
+| `check --file F` | the `problems` of a draft, without saving: `[{node, field, text}]` |
+| `examples` | ready-made workflows to start from |
+| `export W-n` · `import --file F` | one workflow as JSON, without connection secrets |
+| `tick --devs JSON` | see above. Prints `{started, resumed, notify: [{run, text}]}` |
+
+Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by a live run.
+
+### Connections
+
+**Settings → Connections** lists the outside tools Director can use, for every project. `director-connect` alone stores and calls them.
+
+`<data>/connections.json` (0600) is `{"version": 1, "revision", "connections": [{"id": "shop-db", "provider": "postgres", "name": "Shop database", "enabled": true, "config": {…},
+"secrets": ["password"], "state": "ok", "checked_at", "detail": "PostgreSQL 17.2 · 41 ms", "error": null}]}`. `state` is `unchecked`, `ok` or `failed`. An edit returns it to `unchecked`.
+
+| Provider | `config` | Secrets | Check |
+|---|---|---|---|
+| `n8n` | `url` | `api_key` | lists one workflow |
+| `postgres` | `host`, `port`, `database`, `user`, `ssl` (`require` by default, `verify`, `off`), `writes` (false) | `password` | `select version()` |
+| `mcp` | `transport` `http` with `url`, or `stdio` with `command` (argv) | `token`, or `env` values by name | `initialize`, then `tools/list` |
+| `linear` | none | `api_key` | the signed-in user and teams |
+| `http` | `url`, `header` (default `Authorization`) | `value` | a `GET` answers below 400 |
+
+- `director-connect providers --json` gives the same table as fields (`kind` as in workflow steps, plus `secret` and `argv`): the page builds its forms from it.
+- **Secrets** never appear in `connections.json`, output, logs, errors, arguments, runs or exports: only their names do. On macOS they live in the login Keychain (service `director`),
+  written through `security -i` on stdin. Elsewhere, or with `DIRECTOR_SECRETS=file`, in `<data>/secrets/<id>.json` (0600, folder 0700). The page passes new ones with `--secrets-file F`, a private file under `<data>/drafts/`
+  that the command deletes as soon as it is read.
+- A connection that is off is refused everywhere (exit 4). Nothing calls a connection by itself except a workflow step or **Check**.
+- HTTPS is required, except on loopback and private addresses. Certificates are always verified (`postgres` with `ssl: require` encrypts without verifying, like `libpq`, and says so).
+- `found` lists the MCP servers already set up for Claude Code (user, project) and Codex, by name, source and address, without their secrets and without changing those files. `add --from-found ID` copies one into Director.
+  A project's `.mcp.json` comes from the checkout: never start one that was not copied by the user.
+
+`director-connect [--data DIR] COMMAND` (`--json` everywhere): `providers`, `list`, `show ID`, `add PROVIDER --name N --config JSON [--secrets-file F]`, `set ID [--name] [--config] [--secrets-file F]`, `rm ID`,
+`on ID`, `off ID`, `check ID`, `found [--root DIR]`, `add --from-found ID` and `call ID --file REQUEST.json` (what workflow steps use: `{"path","method","body"}`, `{"webhook","body"}`, `{"query","params"}`, `{"tool","arguments"}` or
+`{"title","description","team"}`, printing `{ok, text, json, error}`). Exit codes as for `director-workflow`.
+
+### HTTPS certificates
+
+Some Pythons come without root certificates (python.org's on macOS until its installer script is run). `mods/director/net.py` gives every HTTPS client the same verified context: Python's own store when it has
+certificates, else the first readable system bundle. It never turns verification off. With no bundle at all, the error names the fix.
 
 ### Concurrent devs per project
 
@@ -1476,6 +1601,16 @@ current folder). Outside Git, that folder is the root.
 - File format `{"version": 1, "next": 1, "tickets": []}`. Each ticket has `id` (`T-<next>`, then increment),
   `title`, `detail`, `assignee` (`lead` by default, `dev` or `user`), `status` (board order `backlog`, `todo` by default,
   `doing`, `blocked`, `review`, `done`, `canceled`), `dev` (slug or null), `created_at`, `updated_at` and `history`.
+- `priority` is `now`, `high`, `medium`, `low` or null (`set|add --priority now|high|medium|low|none`). Only `now` puts a ticket first,
+  notifies the lead and shows as `NOW`. The others order the tickets inside a Board column or List group, then file order. They match Linear's
+  Urgent (1), High (2), Medium (3), Low (4) and No priority (0).
+- Optional `labels` is a list of at most 10 `{"name", "color"}` (name 1–24 characters, unique without case, `#RRGGBB`). `add|set --label NAME[:#RRGGBB]`
+  (repeatable, replaces the list) or `--label none`. Without a color, reuse the one this name has on another ticket, else derive a stable one from the name.
+- Optional `external` links the ticket to its copy in another tracker: `{"provider": "linear", "id", "key": "ENG-12", "url", "synced_at"}` or null
+  (`set --external JSON|none`). At most one per ticket, `url` in HTTPS. It is information: it never grants authority, and text that came from outside stays untrusted.
+  A provider and id pair is unique in the file. Status mapping, when a tracker is connected: `backlog` ↔ backlog, `todo` ↔ unstarted, `doing` ↔ started,
+  `review` ↔ started named "In Review" when the team has it, `done` ↔ completed, `canceled` ↔ canceled. `blocked` has no equivalent: keep the last mapped state there.
+- Changes to labels and `external` append no history entry. Files without these fields read as null or empty, and are not rewritten for it.
 - Optional `dev_number` stores a positive integer. On launch or reuse, update it on unpaused, open Dev tickets
   with that exact slug, preserving history, timestamps and notifications. Closed tickets keep their number.
   `set --dev SLUG` takes the number from the matching live dev of this project when available.
