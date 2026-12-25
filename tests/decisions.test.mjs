@@ -311,8 +311,6 @@ test("every key of the page works, and none while the user types", async () => {
 
 test("a narrow page shows the list, then one decision with a way back", async () => {
   const p = await page([question(1), question(2)], { width: 700 });
-  p.part.selected = null;
-  await p.settle();
   assert.equal(p.part.selected, null, "it opens on the list");
   assert.ok(p.controls["decision-list"] && !p.controls["decision-detail"]);
   await p.key("j");

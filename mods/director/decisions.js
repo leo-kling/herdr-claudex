@@ -95,7 +95,10 @@ export class DecisionsPart {
     if (!decisions) return;
     for (const d of decisions) if (!pending(d)) answers.delete(this.key(d.id));
     if (this.selected && !this.decision) this.selected = this.mode = null;
-    if (!this.selected && !this.form && this.wide) this.next(cx);
+    if (!this.selected && !this.form && this.wide) {
+      this.next(cx);
+      if (!this.width) this.picked = this.selected;
+    }
   }
   // The next question that waits. Without one: "Nothing needs you".
   next(cx, status = "open") {
@@ -312,7 +315,12 @@ export class DecisionsPart {
     const { wide } = this, root = v_flex().id("decisions-page").relative().size_full().min_h(0).min_w(0).overflow_hidden().bg(t.panel).text_color(t.text)
       .on_size_change(({ width }, cx) => {
         const logical = Math.round(width / (settings().zoom || 1));
-        if (this.width !== logical) { this.width = logical; cx.notify(); }
+        if (this.width === logical) return;
+        // The first size can say that the list is alone: the question picked to stand beside it leaves.
+        if (this.picked && this.picked === this.selected && !this.answer && logical < INBOX.wide) this.selected = null;
+        this.picked = null;
+        this.width = logical;
+        cx.notify();
       });
     if (!this.board.items || !this.directorFocus) return root.child(viewHeader(t, this, { title: "Decisions" }))
       .child(this.board.error ? this.middle(emptyState(t, { title: "The decisions cannot be read", text: this.board.error }))
