@@ -239,7 +239,7 @@ export default class UiTest extends Director {
       return;
     }
     if (this.part === "files" && this.sub) {
-      if (!this.sub.showTickets) this.sub.switchTab(true, cx);
+      if (!this.sub.showTickets) this.sub.switchTab("tickets", cx);
       const tickets = this.sub.tickets;
       if (!tickets?.items) return;
       if (u.board != null && tickets.view.board !== u.board) tickets.setView({ board: u.board }, cx);
