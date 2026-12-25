@@ -362,6 +362,18 @@ function idleDev(dev, root, previous, now) {
 }
 const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 
+// Claude Code stays "working" once its turn is over while a command of its runs in the background, and hc's turn counter
+// does not move. Only then does the status detail count these commands, and hc holds as many working records. A lead at
+// work shows no detail, even with such commands. The wording is Claude Code's: read it here only. In doubt, it works.
+// The detail is in `status` when hc get answers, in `report` (beside a one-word status) in Herdr's terminals().
+function turnOver(term) {
+  const state = stateOf(term), said = (typeof term?.status === "object" ? term.status : term?.report) || {};
+  if (state === "idle" || state === "done") return true;
+  const left = state === "working" && said.app === "claude-code" && /^([1-9]\d*) shells? still running$/.exec(said.msg);
+  const records = Object.values(term?.records || {}).map(r => r?.state);
+  return !!left && !records.includes("blocked") && records.filter(s => s === "working").length === Number(left[1]);
+}
+
 // Keep all ticket text, dev labels and report contents out of automatic terminal input.
 function eventMessage(events) {
   const hints = new Map([
@@ -2339,7 +2351,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const pane = this.leadOf(this.inTab()), engine = engineIn(pane);
     const term = engine && terminals().find(t => t.address === pane.terminal && localTerminal(t));
     const rev = shared("director.settings.rev") || 0;
-    if (!term || term.program?.shell || term.labels?.[ROLE] === "dev" || !["idle", "done"].includes(stateOf(term))
+    if (!term || term.program?.shell || term.labels?.[ROLE] === "dev" || !turnOver(term)
         || !Number.isFinite(term.created_ms) || this.leadFolder(term) !== this.folder()
         || !this.ready || (this.building && this.onScreen()) || this.launching || this.restarting || this.restartPending
         || this.settingsError || this.loadingSettings || rev !== this.settingsRev || this.ticketSent
@@ -2433,7 +2445,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const r = await exec("hc", ["get", terminal, "--json"], { timeout: 1000 });
     const term = r.code === 0 && JSON.parse(r.stdout);
     if (!localTerminal(term) || term.program?.shell || term.address !== terminal || term.created_ms !== idle.target.created
-        || term.turn !== idle.turn || !["idle", "done"].includes(stateOf(term)) || term.labels?.[ROLE] === "dev"
+        || term.turn !== idle.turn || !turnOver(term) || term.labels?.[ROLE] === "dev"
         || (idle.pid != null && term.foreground?.pid !== idle.pid)
         || (term.status?.app && engineIn({ app: term.status.app }) !== idle.engine)
         || this.leadFolder(term) !== this.folder() || !ready()) return false;
@@ -2573,7 +2585,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const idleLead = () => {
       const lead = this.leadOf(this.inTab()), addr = lead?.terminal;
       const term = addr && terminals().find((t) => t.address === addr);
-      const state = stateOf(term);
+      const over = turnOver(term);
       if (this.ticketLead !== addr) {
         this.ticketLead = addr;
         this.ticketIdleSince = null;
@@ -2582,10 +2594,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       // The last message is handled once its turn shows: working seen, the terminal's turn counter moved
       // (a short turn can fall between two samples), or 30 s later at most.
       const sent = this.ticketSent;
-      if (sent && (state === "working" || (sent.turn != null && term?.turn !== sent.turn) || Date.now() - sent.at > 30000))
+      if (sent && ((!over && stateOf(term) === "working") || (sent.turn != null && term?.turn !== sent.turn) || Date.now() - sent.at > 30000))
         this.ticketSent = null;
-      // Observed idle (or done) only: blocked, working or unknown restarts the 1.5 s wait.
-      if ((state !== "idle" && state !== "done") || !engineIn(lead) || this.ticketSent
+      // A finished turn only: blocked, working or unknown restarts the 1.5 s wait.
+      if (!over || !engineIn(lead) || this.ticketSent
         || (this.spaceFolder && this.leadFolder(term) !== this.folder())
         || !this.ready || this.building || this.launching || this.restarting || this.restartPending || (!this.onScreen()
           && (!this.awayPending || !localTerminal(term) || term.labels?.[ROLE] === "dev" || this.needsConsent()))) {

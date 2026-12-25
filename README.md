@@ -273,6 +273,7 @@ the number of pending events and when Director last woke the lead. In a narrow w
 It changes color while events wait or if the event queue cannot be read.
 
 Director waits for the lead to be idle and groups updates into one `Director: event` message.
+A Claude Code lead whose turn is over counts as idle even while its own commands still run in the background.
 These reminders grant no permissions. Your own ticket actions still arrive separately as
 `Director: the user` messages when the Director tab is visible.
 

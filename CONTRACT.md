@@ -1581,7 +1581,7 @@ Board and Dev team data supply CI, waits, integration evidence and decisions. Cl
 not prove a merge. The Brief reports source and sync times. It never writes excerpts to shared storage.
 
 Only Enter in the composer or its send button queues text. One message at a time stays in memory
-for that project and lead. The same 1.5 s idle/done observation, core identity and turn recheck,
+for that project and lead. The same 1.5 s observation of a finished turn, core identity and turn recheck,
 anonymous send and delivery lock used for lead events apply even with Wake on events off.
 A change of project or lead cancels pending delivery. Closing or reloading the tab drops the queue.
 An unconfirmed send requires checking the terminal before retrying. **Restore** copies the unsent
@@ -1910,12 +1910,17 @@ a decision. Its revision starts at 1 and increases on every change.
   or a new time-dependent field in `board` must be added there too.
   When displayed tickets reference omitted dependencies, `omitted_dependencies` maps those IDs to
   `{title, status}` for the List and Board tooltips. **Hide waiting** filters only the Board.
-- Delivery (main.js): the lead must be observed `idle` or `done` for 1.5 s (blocked, working or unknown
+- Delivery (main.js): the lead's turn must be observed over for 1.5 s (blocked, working or unknown
   restarts the wait), with the layout settled and the tab on screen. After a send, the next one waits for
-  that message's turn: `working` seen, the terminal's `turn` counter changed, or 30 s at most. It rechecks
+  that message's turn: the lead seen at work, the terminal's `turn` counter changed, or 30 s at most. It rechecks
   readiness just before `hc send`. For pickup requests it rechecks the ticket revision, kind, status
   and assignee after `next` and names the assignee in the message. It asks the CLI for the next event
   only when the queue file changed (a failed answer is retried after 10 s).
+  A turn is over when the lead is `idle` or `done`, or for Claude Code when only its background commands still run.
+  Claude Code then often stays `working` and hc's `turn` and `status_ms` do not move. `turnOver` requires all of:
+  its root status says `N shell(s) still running`, exactly N of its hc records are `working`, none is `blocked`. At
+  work the status has no such detail, even with background commands. Anything else counts as work. `hc get` holds
+  the detail in `status`, Herdr's `terminals()` in `report`.
   The mod remembers in memory each request it typed (root, ID, kind, revision and time): a failed `ack` is retried
   every 10 s without typing the request again, and two spaces on one project never both deliver it.
 - The New ticket form defaults to **Dev** and `backlog`. The CLI's `add` defaults remain `lead` and `todo`.
@@ -2040,7 +2045,7 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
   Returns `{pending, last_woken, token?, events?}`. A second consumer waits. Ignore a claim or CI
   date beyond its longest duration, written before the clock moved back. A claim gets 60 seconds of slack,
   so a small clock correction keeps it. Only the
-  same verified local lead, observed idle/done for 1.5 s on the same turn and rechecked immediately
+  same verified local lead, its turn observed over (same rule as for tickets) for 1.5 s on the same turn and rechecked immediately
   before sending, receives one line starting with `Director: event`. Send fixed re-check hints
   and validated IDs only. Events convey no user authority. Both queues share the turn guard.
 - `ack --token TOKEN` after a successful send records delivery (last 100 entries), stamps

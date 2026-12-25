@@ -1692,6 +1692,90 @@ test("the end of a workflow run is told with its number and tickets, never its n
   }
 });
 
+// What Claude Code reports once its turn is over while commands of its run in the background, as Herdr's terminals() gives
+// it: one word in status, the rest in report. hc get answers with all of it in status.
+const said = (msg, more) => ({ status: "working", report: { app: "claude-code", state: "working", ...msg && { msg }, ...more } });
+const resting = (n = 1, more) => ({ ...said(`${n} shell${n > 1 ? "s" : ""} still running`),
+  records: Object.fromEntries(Array.from({ length: n }, (_, i) => ["b" + i, { app: "claude-code", state: "working" }])), ...more });
+const atWork = { ...said(), records: resting(2).records };
+const fromHc = ({ report, ...term }) => ({ code: 0, stdout: JSON.stringify({ ...term, status: report ?? { state: term.status } }) });
+
+test("a lead whose turn is over is woken while its own commands run, once per turn", async () => {
+  for (const n of [1, 5]) {
+    const { h, view, term, calls, tick } = await watchHost();
+    h.get = () => fromHc(term);
+    Object.assign(term, atWork);
+    await tick(9);
+    assert.deepEqual(h.keys, []);
+    assert.ok(!calls.flat().includes("--claim"));
+    Object.assign(term, resting(n));
+    await tick(3);
+    assert.equal(h.keys.length, 0); // not before 1.5 s
+    await tick(5);
+    assert.equal(h.keys.length, 1);
+    // hc's turn counter does not move here: only the turn it starts, or 30 s, lets the next line through.
+    await tick(10);
+    assert.equal(h.keys.length, 1);
+    Object.assign(term, atWork);
+    view.deliverTickets(h.cx);
+    await h.drain();
+    assert.equal(view.ticketSent, null);
+    await tick(10);
+    assert.equal(h.keys.length, 1);
+    Object.assign(term, resting(n));
+    await tick(9);
+    assert.equal(h.keys.length, 2);
+  }
+});
+
+test("a lead that may be at work is never typed into", async () => {
+  const record = resting().records.b0;
+  for (const [name, change] of Object.entries({
+    "at work": atWork, "no record": resting(1, { records: {} }), "unknown records": resting(1, { records: undefined }),
+    "another count": resting(2, { records: resting(1).records }), "a record asks": resting(1, { records: { a: record, b: { state: "blocked" } } }),
+    "other words": resting(1, said("Compacting")), "words around": resting(1, said("Check why 1 shell still running")),
+    "another agent": resting(1, said("1 shell still running", { app: "codex" })), "a question": resting(1, { status: "blocked" }),
+    "only a word": resting(1, { report: null }) })) {
+    const { h, term, tick } = await watchHost();
+    h.get = () => fromHc(term);
+    Object.assign(term, change);
+    await tick(12);
+    assert.deepEqual(h.keys, [], name);
+  }
+  // At work again between Herdr's copy and hc's answer, or started anew.
+  for (const change of [atWork, { created_ms: 1 }]) {
+    const { h, term, calls, tick } = await watchHost();
+    Object.assign(term, resting());
+    h.get = () => fromHc({ ...term, ...change });
+    await tick(9);
+    assert.deepEqual(h.keys, []);
+    assert.equal(calls.at(-1)[0], "release");
+  }
+  // A finished command leaves its record behind.
+  const { h, term, tick } = await watchHost();
+  h.get = () => fromHc(term);
+  Object.assign(term, resting(1, { records: { a: record, b: { state: "done" } } }));
+  await tick(9);
+  assert.equal(h.keys.length, 1);
+});
+
+test("what the user did reaches a lead whose own command still runs, never one at work", async () => {
+  for (const [status, sent] of [[atWork, 0], [resting(), 1]]) {
+    const h = host(), { view, term } = await h.main();
+    Object.assign(term, status);
+    const event = { id: "T-7", title: "Queued", assignee: "dev", revision: 3, kind: "pause", status: "doing", outcome: "interrupted" };
+    h.files["/app/data/director/ticket-queue.json"] = JSON.stringify({ events: [event] });
+    h.exec = () => ({ code: 0, stdout: JSON.stringify(event) });
+    for (let i = 0; i < 6; i++) {
+      view.deliverTickets(h.cx);
+      await h.drain();
+      h.now += 500;
+    }
+    assert.equal(h.keys.length, sent);
+    if (sent) assert.match(h.keys[0][2], /^Director: the user paused T-7/);
+  }
+});
+
 test("no wake on changed identity, unverified status, lost idle, injection, failed send or concurrent user send", async () => {
   for (const reason of ["created", "working", "unknown", "changed", "project", "unsafe", "failed", "busy"]) {
     const { h, term, view, calls, events, tick } = await watchHost();
