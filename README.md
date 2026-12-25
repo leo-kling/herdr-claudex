@@ -121,11 +121,12 @@ when to push. To check a change before it is merged, say so.
   **Check for updates**, **Restart lead**, **Swap lead and devs**, **Reset the layout** and **Exit Director**.
   Then come the pages: **Overview** for the lead and team, **Decisions** with the number of questions that wait for you,
   **Board** with its open tickets, **Chat** for [what your agents say to each other](#let-agents-talk-to-each-other),
-  **Team** for your [named teammates](#team) and **Workflows**. A narrow window shows their icons, then a single menu.
+  **Team** for your [named teammates](#team) and **Workflows**. They open under the bar, in the same tab, and the bar stays as it is:
+  only the highlight moves. **Overview** brings the terminals back, with the keyboard where it was. With less room the last
+  pages go in a **More** menu, then all of them in one. The menu says when one of them waits for you.
 - On the right, one message at a time says what needs attention, and **+2** means two more. Click it for the details and
   what to do. **Start lead** appears when needed. The shield opens [**Autonomy**](#decisions): what the lead does
-  alone. The moon is [**I'm away**](#im-away), **+** a new ticket, and the last button shows or hides the side panel.
-- The other pages open in the **Director Board** tab, where the same pages are a sidebar.
+  alone. The moon is [**I'm away**](#im-away), **+** a new ticket, and the last button opens **Settings**.
 - **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the state, engine,
   model, effort and context, and a red shield when the session never asks for permission. Hover over the state
   for the account, cost and usage. **Terminal** opens by default.
@@ -196,7 +197,7 @@ sees it at its next milestone. Paused tickets, stopped devs and **I'm away** are
 - **They cannot go on forever.** A dev stops after 20 messages without you or the lead, and a conversation after 200 without you.
 - **Private.** Conversations stay in Herdr's data on your computer, outside Git. No account and no server.
 
-**Chat** in the sidebar shows who talks to whom, about what, and what waits for you. A dot marks it when one does.
+**Chat** in the bar shows who talks to whom, about what, and what waits for you. A dot marks it when one does.
 
 - **Read along.** Reading never makes you a member. New messages stay marked until you have seen them.
 - **Step in.** Write a message and type `@` to pick who to wake. `Cmd Enter` or `Ctrl Enter` sends. Unsent text is kept for each conversation.
@@ -211,14 +212,14 @@ Agents write from their own terminal, which is how Director knows who is speakin
 ### Tickets and the Board
 
 The lead opens a ticket for each change. Add your own with **+** in **Inspector → Tickets**,
-with **+** on the Board or with **C**. It starts for **Dev** in `backlog`, which sends no notification to the lead.
+with **+** in the bar or with **C**. It starts for **Dev** in `backlog`, which sends no notification to the lead.
 The **+** of a column or of a group starts a ticket with that status, priority or owner, and so do the filters in use.
 
-**Board** opens **Director Board** in its own Herdr tab: one column per status, or the same tickets as a **List**.
+**Board** has one column per status, or the same tickets as a **List**.
 **Open**, **Active**, **Backlog** and **All** at the top choose which tickets show. The display button groups them by status,
 priority or owner, orders them and picks the properties to see. Each project remembers its view.
 
-![Director Board with tickets grouped by status, including work in progress, dependencies and tickets in review](docs/screenshots/board.png)
+![The Board page under the bar, with tickets grouped by status, including work in progress, dependencies and tickets in review](docs/screenshots/board.png)
 
 Follow each ticket from the backlog through review.
 
@@ -277,7 +278,7 @@ A text that could not be saved stays there with **Edit again**, and a comment yo
 | **⌘ Enter** | Save the text, or send the comment |
 | **Esc** | Leave the field, then the ticket |
 
-**C** writes a new ticket over the page you are on, in the Board tab. **+** in the bar does the same. It goes to a dev, in the backlog, unless the filters or the column you started from say
+**C** writes a new ticket over the page you are on. **+** in the bar does the same. It goes to a dev, in the backlog, unless the filters or the column you started from say
 otherwise. **Create more** keeps the window open for the next one. **Esc** closes it and keeps your text for the next time.
 
 If the tickets cannot be read, the last ones stay on screen under the error. You can change them again at the next good read.
@@ -371,7 +372,7 @@ Choose **Resume** to lift the hold or **New mandate** to select another set of t
 
 #### The Decisions page
 
-Open **Decisions** in the sidebar. Its count is the number of questions that wait for you, including those on
+Open **Decisions** in the bar. Its count is the number of questions that wait for you, including those on
 closed tickets. No count means nothing needs you, even when the lead made choices.
 **Needs you** comes first, then what the **lead chose**, what you put off for **later** and what is **done**.
 
@@ -400,7 +401,7 @@ dropped. Other waits, pauses and manual blocks stay in place.
 #### Decisions
 
 Each project starts with **Integration** set to **Ask** and all decisions off.
-Open **Autonomy** (the shield) in the bar or the sidebar to choose what the lead handles on its own for this project.
+Open **Autonomy** (the shield) in the bar to choose what the lead handles on its own for this project.
 Choose **Cautious** (all off), **Product** (only product choices) or **Free** (all on, including sensitive actions).
 **Customize** lists every choice and says how many are on.
 Run `director-dev decisions` from any project folder to see each setting.
@@ -439,7 +440,7 @@ always stops integration.
 
 #### Team
 
-Open **Team** in the sidebar to give your devs a name, a role, a picture and a way of working. The lead picks from
+Open **Team** in the bar to give your devs a name, a role, a picture and a way of working. The lead picks from
 this team when it hands out work. The team is optional: without one, devs work as before.
 
 ![The Team page with the tech lead, four teammates, their agents and the ticket each one works on](docs/screenshots/team.png)
@@ -938,6 +939,7 @@ and the outside tools of Settings → Connections are stand-ins with invented ke
 ```bash
 scripts/ui-sandbox start
 scripts/ui-sandbox view list          # or: view board, view files
+scripts/ui-sandbox page board         # a page of the bar: overview, decisions, board, chat, team, workflows
 scripts/ui-sandbox open settings      # views that need a click: settings, form, tickets, board
 scripts/ui-sandbox open settings --agent codex --models dev  # show the dev model menu
 scripts/ui-sandbox open settings --agents list               # show the agents to add

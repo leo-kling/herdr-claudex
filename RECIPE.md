@@ -48,7 +48,7 @@ status colors. Herdr persists the swatch and repaints all views when it changes.
 
 | Surface or line | Dark | Light | Use |
 | --- | --- | --- | --- |
-| backdrop | #0D0E10 | #F3F3F1 | Sidebar, column, page behind a dialog |
+| backdrop | #0D0E10 | #F3F3F1 | The bar, column, page behind a dialog |
 | panel | #131416 | #FFFFFF | Page, headers, pane headers |
 | tile | #1A1B1E | #FAFAF9 | Quiet fill: input, code, group header |
 | raised | #1C1D20 | #FFFFFF | Card, menu, dialog, toast |
@@ -93,7 +93,7 @@ font once, with Herdr's fonts as fallback. Honor the editor font size.
 | title | 20 / 28 | 600 | Ticket title, question |
 | section | 15 / 22 | 600 | Section of a page or of Settings |
 | body | 14 / 22 | 400 | Description, question context, comment |
-| control | 13 / 18 | 400 or 500 | Rows, buttons, inputs, menus, sidebar |
+| control | 13 / 18 | 400 or 500 | Rows, buttons, inputs, menus, the bar |
 | small | 12 / 16 | 400 | Metadata, IDs, counts, hints |
 | micro | 11 / 14 | 400 | Key caps and tab badges only |
 | code | 13 | 400 | Code in the editor. 12 in metadata |
@@ -101,7 +101,7 @@ font once, with Herdr's fonts as fallback. Honor the editor font size.
 `spacing` is 2, 4, 6, 8, 12, 16, 24, 32. `radius` is 4 for a mark, 6 for a control or a row, 8 for a card or a menu,
 10 for a panel, 12 for a dialog. `size` holds the fixed heights and widths: `size.row` 36, `size.compactRow` 32,
 `size.group` 32, `size.menuItem`, `size.property` and `size.input` 28, `size.viewHeader` 44, `size.filterBar` 36,
-`size.paneHeader` 36, `size.sidebar` 208, `size.rail` 48, `size.pageMax` 1200, `size.readMax` 720, `size.properties` 264,
+`size.paneHeader` 36, `size.pageMax` 1200, `size.readMax` 720, `size.properties` 264,
 `size.peek` 440. A button is 28 px tall (`buttonSize`), a small one 24. Every pointer target is at least 24 × 24.
 Only a menu, a dialog, a toast and a dragged card have a shadow: `shadow_lg()` with a 1 px `stroke`.
 Keep the installed version in muted 11 px type beside the update action at every width.
@@ -193,20 +193,24 @@ close() { releaseControls(this); }
   keyboard where it was. A menu takes it while it is open, then gives it back to the pane that had it. `segmented` and `row` are always quiet.
 - **Fields.** A field drawn by hand goes in `typing(view, element)`, or its letters run the shortcuts of the page.
 
-**A page of the Board tab** (`shell.js`, `commands.js`). The shell draws the sidebar, the keyboard, the command menu and the project menu.
-A page is a line in `appPages` (`commands.js`), its name in `boardPages` (`director.js`) and its content in `renderBoard()` (`main.js`).
+**A page** (`shell.js`, `commands.js`). The shell draws the bar, the keyboard, the command menu and the project menu. Overview is the tab with its
+terminals. Any other page is the bar's own pane, zoomed over them (`pane.zoom`): `goTo(page, cx)` asks for it, and `page` follows the zoom Herdr
+reports, so its chip, its key or a restart never leave the bar and the window on two pages. While a page is open, nothing is split, resized or
+read for the terminals behind it: `followPage()` catches up on return and gives them the keyboard. Herdr fades a pane without the keyboard, so the
+shell fades the bar as much on a page: the bar has the same pixels everywhere, apart from the highlight.
+A page is a line in `appPages` (`commands.js`), its name in `boardPages` (`director.js`) and its content in `renderPage()` (`main.js`).
 A page that is not in `boardPages` is listed nowhere.
 
 ```js
 return pageFrame(t, this, {                       // also draws the toast of this
-  header: viewHeader(t, this, { title: "Team", count: 4, back: null, left: [], right: [iconButton(…)] }),
+  header: viewHeader(t, this, { count: "4 teammates", back: null, left: [], right: [iconButton(…)] }),
   filters: null,                                  // a 36 px line, only when there is something in it
   body: this.list(t), side: this.editor(t),       // side: a panel at the right
 });
 ```
 
-`viewHeader` is 44 px and starts with the pages menu when the window has no room for the sidebar: it finds it through `this.owner`, the Herdr
-view. A page with a header of its own puts `pagesButton(t, view)` first in it, or the tab adds a second header above. The tab has one router, `owner.keys`. The object of a page answers it with optional methods: `pageKeys()` a map of chords, `pageList()`
+`viewHeader` is 44 px, under the bar. It has a `title` only when it says more than the bar does, such as a detail with a way back. The object of a
+page finds the Herdr view through `this.owner`, which has one router, `owner.keys`. The object of a page answers it with optional methods: `pageKeys()` a map of chords, `pageList()`
 the list on screen, `pageDialog()` the keys of an open dialog or null, and `pageCommands()` its commands, such as **This ticket**.
 `mod-k`, `?`, `C` and `G` then a letter belong to the shell. Every other action goes in `commands.js` once: menus, shortcuts and tooltips read it there.
 Settings → Keyboard is a written table (`SHORTCUTS`): a test compares it with the keys the pages listen to.
@@ -264,7 +268,10 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    **Restart lead**, **Swap lead and devs**, **Reset the layout** and **Exit Director**. Then the pages of `boardPages`, with an icon,
    a word and a count. The current one has the neutral selection. Decisions turns `action` and counts only when a question waits, and its
    tooltip says **2 decisions need you**. It stays plain when only lead choices are unreviewed. Decisions and Board show a warning when the
-   tickets cannot be read. Below 1120px the words go, below 720px one button opens the same entries as a menu.
+   tickets cannot be read. Marks lie on the icons and the count of Board has its room, so nothing moves when they come.
+   `barStep(width)` picks one step per width, the same on every page: the words of Autonomy and Away go first, then the last pages go in
+   **More** (4, 3, then 2 stay out), then one menu holds them all, and last the project is only its mark. The menu names the current page
+   when it holds it, and has a dot and a tooltip for a hidden page that waits. Herdr measures no text for a mod: `room()` reserves the widths.
    On the right, `barNotices` gives **one message at a time**, the most urgent first, and **+N** for the others: an error, a lead waiting
    for its restart, a notice, a playbook not read, an update. A click opens all of them in a popover, in full, with their actions.
    An error stays until it is repaired, a notice can be dismissed.
@@ -282,8 +289,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    Enabling categories or raising Integration in the bar or Settings sends one reminder to the
    idle lead to revisit open choices with `decide take`. Rapid clicks count as one change.
    Skip the reminder if only user questions, quoted limits, deferred or external waits remain.
-   Then **I'm away**, **New ticket**, a dialog over the page, and the side panel, selected
-   while open. The bar sits above terminals: its controls are `quiet`, so a
+   Then **I'm away**, **New ticket**, a dialog over the page, and **Settings**. The bar sits above terminals: its controls are `quiet`, so a
    click leaves the keyboard where it was, and a menu gives it back when it closes.
    During setup the bar shows a loader with
    `brand/Director.svg` 40px, "Setting up Director…" 15px, a dim 12px phase and a 240×5px progress bar in the Director
@@ -359,8 +365,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      used and red from 95%. Hover over a bar for its window, share used and reset time, over an account for the agent, who uses it (Lead,
      Devs or both) and every window. Before any figure it reads "Plan usage: not reported yet".
 
-The separate **Director Board** tab starts with one 44 px line: the title, **Open | Active | Backlog | All**, then search, filter,
-display options and **+**. Below 640 px the four views become a menu. Hover over the title for the open count, the dev
+The **Board** page starts with one 44 px line: **Open | Active | Backlog | All**, then search, filter and display options.
+Below 640 px the four views become a menu. Hover over them for the open count, the dev
 slots in use and the wake status. Filters in use add a second line. Each project remembers its last view.
 
 - **Board** (default) places the columns side by side: 300 px wide, down to 190 px when that shows them all, else they
@@ -391,9 +397,9 @@ slots in use and the wake status. Filters in use add a second line. Each project
   - **New question** opens a form in the same place. Esc or another decision leaves it as it is, **Cancel** throws it away.
   - Coral is for the questions that wait, the chosen option, the one filled button and the focus. Lead choices and done ones are quiet.
   - The page reads what the Board read and writes through its queue: no process of its own.
-- **Chat** (`chat.js`) opens from the sidebar: a 340 px list on the left, the conversation on the right with its people in the
+- **Chat** (`chat.js`): a 340 px list on the left, the conversation on the right with its people in the
   header. Under 900 px it shows one part at a time, with an arrow to go back. Text is at most 720 px wide.
-  - Its entry in the sidebar and the bar has a dot while a conversation waits for the user. `director-chat` writes which ones in `wake.json`, which the
+  - Its entry in the bar has a dot while a conversation waits for the user. `director-chat` writes which ones in `wake.json`, which the
     app already reads for its reminders.
   - The list has **Needs you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. It is a `rowList` with rows of 56 px. The open
     conversation keeps its place although it is read by now. A color always comes with a word: **Paused**, **Asks you**, **3 new**.
@@ -421,7 +427,7 @@ slots in use and the wake status. Filters in use add a second line. Each project
   (264 px, below on a narrow page) what they do now, **Runs on** with up to six agents, best first, and **Assignment**. It keeps **Save**
   (`mod-enter`), because `director-team` takes the whole card. A change made elsewhere meanwhile is named and needs a second **Save**.
   **Esc** goes back, and asks once before it drops edits.
-- **Workflows** opens from the sidebar and reads everything through `director-workflow`.
+- **Workflows** reads everything through `director-workflow`.
   Without n8n it offers **Start n8n on this computer** and **Use an n8n I already have**, then shows the setup step by step.
   The list has one line per workflow: the state of its last run, its name, its trigger in words, when it last ran, its switch and **▷** to run it.
   **↑ ↓** move, **Enter** opens, **⌘Enter** runs, **O** turns it on or off, **N** opens it in n8n, and a right click shows the same as a menu.
@@ -541,7 +547,7 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   Devs take new settings at their next start.
 - **Director icon in tabs** in Settings starts off. Choose **Turn on**, check the active layout’s name and
   **Confirm switch** to use a copy across the window. It keeps your options and clicks and adds the D
-  to Director and Board tabs, including overflow, and Director pane strips. **Tabs only** keeps a
+  to the Director tab, including overflow, and Director pane strips. **Tabs only** keeps a
   customised pane header. An incompatible tab renderer blocks the switch. This change is independent
   of **Reset the layout**. Use **Refresh** and confirm to pick up later edits to the original.
   **Turn off** switches back. If the original is gone, **Turn off to main** returns to Herdr’s default.
@@ -618,10 +624,10 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, including legacy titles)
   or, for the two terminals, by a unique marker passed as `bash -c`'s `$0`.
 - **Mod copies**, told apart by `props`: `{}` launcher (palette / New tab, opens or selects the real tab then
-  closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
+  closes itself); `{space, folder}` main (the bar, the pages under it, the layout, the 4 s status poll, ticket delivery);
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
-  `{…, part: "board"}` the Board tab (`tickets.js`), the Decisions page (`decisions.js`), its Chat page (`chat.js`) and its Team page (`team.js`);
+  `{…, part: "board"}` a Director Board tab kept from an earlier version: it hands its page to the bar and closes;
   `agents.js` draws the Add agent pages inside Settings;
   `connections.js` draws Settings' Connections page: the list, the forms (built only from `director-connect providers`)
   and the servers found on this computer. It never stores or shows a secret;
@@ -633,8 +639,8 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   share. For tickets, `tickets.js` reads them and draws the side panel, `ticket-board.js` the Board and List, `ticket-toolbar.js` the top of their page, `ticket-actions.js` what one can do to a ticket, `ticket-page.js` the open ticket, `new-ticket.js` a new one, `ticket-model.js`
   reads the board and saves one property at a time (`changeTickets`: shown at once, conditional, one toast with Undo), and
   `ticket-filters.js` says which tickets a view shows and in what order. A screen's functions take the view first (`renderBar(view, t, cx)`) and never import
-  `main.js`. The class keeps a one-line method only when a test or another part calls it. A page of the Board tab needs
-  its name in `boardPages` (`director.js`), a line in `appPages` (`commands.js`) and its content in `renderBoard()`
+  `main.js`. The class keeps a one-line method only when a test or another part calls it. A page needs
+  its name in `boardPages` (`director.js`), a line in `appPages` (`commands.js`) and its content in `renderPage()`
   (`main.js`). A section of Settings goes in `SECTIONS` and `PAGES` (`settings.js`).
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
@@ -720,7 +726,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   chosen engine and its header fills (model, access, context) within a few seconds.
 - `director-dev run demo --cwd <worktree> --file brief.md --task Demo` from the lead shows a Demo card with a
   working signal; clicking it shows the dev's terminal; **← Devs** returns to the list.
-- **Autonomy** changes the integration level in the bar, the sidebar, Settings and **I'm away** without restarting the lead.
+- **Autonomy** changes the integration level in the bar, Settings and **I'm away** without restarting the lead.
 - **Autonomy** saves individual choices and all three presets for this project without restarting the lead.
 - **Team** creates a ready team in one click. Saving a teammate, moving one and dropping a picture on theirs all show
   at once. Empty choices read **Same as Settings** with today's value, and agents not allowed in Settings cannot be chosen.

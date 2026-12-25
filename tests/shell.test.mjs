@@ -78,6 +78,33 @@ test("a zoom that ends after the focus does not keep the keyboard on the bar", a
   assert.ok(!h.calls.some(([cmd]) => cmd === "pane.focus"));
 });
 
+test("a page fades the bar as Herdr does over the terminals", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  h.layout = { type: "row", children: [{ type: "block", content: { tab: "active", pane: { gap: 1, veil: 0.15 } } }] };
+  const veil = () => { for (const id of Object.keys(h.controls)) delete h.controls[id]; view.render(h.cx); return h.controls["director-veil"]?.opacity; };
+  h.focus = h.panes.find(p => p.pane === "lead");
+  assert.equal(veil(), undefined, "Herdr does it on Overview");
+  await openPage(h, view, "chat");
+  assert.equal(veil(), 0.15);
+  h.layout = null;
+  assert.equal(veil(), undefined, "a layout without it");
+});
+
+test("a pass over the layout after a page leaves the bar in place", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  const draw = () => { h.labels.length = 0; view.render(h.cx); return h.labels; };
+  assert.ok(draw().includes("Board"));
+  await openPage(h, view, "chat");
+  view.goTo("overview", h.cx);
+  h.tick(150, 1);
+  view.ensure(true, h.cx);
+  assert.ok(view.building);
+  const labels = draw();
+  assert.ok(labels.includes("Board") && labels.includes("Setting up…"), labels.join());
+});
+
 test("Herdr's own zoom turns the page, and another pane it zooms is not a page", async () => {
   const h = host(), { view, pane } = await h.main();
   h.git = () => noGit;

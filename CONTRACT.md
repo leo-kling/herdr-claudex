@@ -142,7 +142,7 @@ once and alone: it merges that field into the current project, keeps unknown key
   pushes unless the user requests it. **Ask** (`ask`, the default) asks before pushing.
   **Auto push** (`push`) pushes the tested branch. Decisions apply independently at every level.
   The bar saves immediately through the same guarded write as **Settings → Autonomy → Integration**.
-  Both use the same **Autonomy** form, also in the Board tab's sidebar.
+  Both use the same **Autonomy** form, on every page.
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
   integration` also warns on stderr and the lead merges and pushes nothing.
@@ -1786,7 +1786,7 @@ a decision. Its revision starts at 1 and increases on every change.
   **Revert** requires confirmation and runs `decide revert D-1 --revision N --queue FILE`.
   Both require a current `decided_by_lead` revision under lock (exit 4 on stale or repeat).
   **OK to all** runs one `ack` per listed choice with the revision on screen, continues after an exit 4 and names
-  the refused IDs. Only `open` decisions count on the **Decisions** entry of the sidebar.
+  the refused IDs. Only `open` decisions count on the **Decisions** entry of the bar.
   Even after OK, Revert marks the choice `reverted`, stamps UTC `reverted_at` and sets
   `revert_ticket` to a new user-created Dev change in `todo` titled `Revert D-1: <question>`.
   Its `reverts_decision` and `linked_tickets` record the original IDs without adding dependencies.

@@ -2,7 +2,7 @@
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { window, settings } from "herdr";
+import { focused, layout, settings, theme, window } from "herdr";
 import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, popover, popoverOpen, pressable, smallButton, statusIcon, text, toastLayer, transition, uiIcon } from "./components.js";
 import { AUTONOMY, appPages, awayState, commands, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, updateResult } from "./commands.js";
 import { radius, size, type } from "./director.js";
@@ -10,6 +10,14 @@ import { INTEGRATIONS, base, changedPlaybookCopy, engineIn, outsideGit, redraw, 
 import { awayTime } from "./dialogs.js";
 import { autonomyFields } from "./settings.js";
 import { dateTime } from "./terms.js";
+
+// How Herdr draws the panes of a tab: gap, the space between them, and veil, how much it fades those without the keyboard.
+function paneLook(node = layout()) {
+  if (!node || typeof node !== "object") return null;
+  if (node.tab && node.pane && typeof node.pane === "object") return node.pane; // the block that shows the tab
+  for (const child of Object.values(node)) { const found = paneLook(child); if (found) return found; }
+  return null;
+}
 
 function measureBar(view, { width }, cx) {
   view.measureWindow();
@@ -160,7 +168,7 @@ function noticeWords(label, space) {
   if (room(label) <= most) return label;
   const words = label.split(" ");
   while (words.length && room(words.join(" ")) + 8 > most) words.pop();
-  return words.join("").length > 3 ? words.join(" ") + "…" : null;
+  return words.join("").length > 5 ? words.join(" ") + "…" : null;
 }
 const noticeIcon = (t, { icon, calm, failed }) => icon ? uiIcon(t, icon, 16, t.secondary) : calm ? null : statusIcon(t, failed ? "error" : "warning");
 // null when there is nothing to say: GPUI refuses it as a child.
@@ -190,16 +198,20 @@ function noticesPopover(view, t, found, spare) {
 }
 
 // The bar, with the page under it unless Overview is on screen. Until Herdr has made the pane small again, the page stays.
+const SETTING_UP = "Setting up…";
 export function renderShell(view, t, cx) {
   const open = view.paged || Boolean(view.mine()?.zoomed);
   if (view.exiting) return line(8).size_full().px(16).font_family(t.type.ui).child(text(t, "Exiting Director…", "control", t.secondary));
-  if (!open && (view.building ? !view.building.expired : view.barAlone())) return view.renderLoader(t);
+  // The loader is for a tab that has no bar yet. A later pass, such as after a page, leaves the bar where it is.
+  if (!open && (view.building ? !view.building.expired && !view.barSeen : view.barAlone())) return view.renderLoader(t);
   const lead = view.leadOf(view.inTab());
   // The pane list can still be incomplete while the window is hidden.
   if (!open && !view.building && !view.builtAt && !lead && !view.legacyIssue && window()?.visible === false) return view.renderLoader(t);
   const roles = leadRoles(view), name = base(view.folder()), state = awayState(view), guarded = view.needsConsent() && lead?.program?.shell;
   const start = lead?.program?.shell && (guarded ? "Start anyway" : "Start lead");
-  const step = barStep(barSpace(view), { name, away: Boolean(state), word: integrationWord(roles), extra: [view.building && "Setting up…", start].filter(Boolean) });
+  const step = barStep(barSpace(view), { name, away: Boolean(state), word: integrationWord(roles), extra: start ? [start] : [] });
+  if (lead) view.barSeen = true;
+  const busy = view.building && step.spare >= room(SETTING_UP) + 40;
   const project = projectMenu(t, view, (toggle, open) => {
     const el = line(8).id("director-project").min_w(0).max_w(200).h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
       .tooltip(`${name} · Project, version and Exit`);
@@ -223,8 +235,8 @@ export function renderShell(view, t, cx) {
     .child(div().min_w(0).child(project)).child(div().flex_none().w(1).h(16).mx(6).bg(t.divider))
     .when(!step.single, el => el.children(appPages.slice(0, step.shown).map(page => barItem(t, view, page))))
     .when(step.shown || step.single, el => el.child(pagesMenu(t, view, step.single ? appPages : appPages.slice(step.shown), step.single)))
-    .child(line(0).flex_1().min_w(0).justify_end().children([noticesPopover(view, t, barNotices(view, roles, lead), step.spare)].filter(Boolean)))
-    .when(view.building, el => el.child(text(t, "Setting up…", "control", t.secondary).flex_none().px(6)))
+    .child(line(0).flex_1().min_w(0).justify_end().children([noticesPopover(view, t, barNotices(view, roles, lead), step.spare - (busy ? room(SETTING_UP) + 16 : 0))].filter(Boolean)))
+    .when(busy, el => el.child(text(t, SETTING_UP, "control", t.secondary).flex_none().px(6)))
     .when(start, el => el.child(smallButton(t, view, "director-start", start, (_, cx) => {
       if (guarded) view.notice = null;
       view.startLead(cx, guarded ? view.folder() : null);
@@ -234,9 +246,12 @@ export function renderShell(view, t, cx) {
       : iconButton(t, view, "director-away", uiIcon(t, "moon"), awayTip, () => openAway(view), { quiet: true }))
     .child(iconButton(t, view, "director-new-ticket", uiIcon(t, "plus"), `New ticket (${keyText("c")})`, (_, cx) => newTicket(view, cx), { quiet: true }))
     .child(iconButton(t, view, "director-settings", uiIcon(t, "settings"), `Settings (${keyText("g s")})`, () => view.openSettings(), { quiet: true }));
-  // On Overview the rest of the pane is under Herdr's own line, and too low for the command menu.
+  // On Overview the keyboard is in a terminal, so Herdr fades the bar and draws a line under it. A page looks the same.
+  const look = paneLook() || {}, own = theme() || {}, back = own.background || t.background, veil = Number(look.veil) || 0;
+  if (veil && focused()?.pane === view.mine()?.pane) bar.child(div().id("director-veil").absolute().inset_0().bg(back).opacity(veil));
+  const edge = () => div().flex_none().w_full().pt(Math.max(0, Number(look.gap) || 0)).bg(back).child(div().w_full().h(1).bg(own.border || t.divider));
   const root = v_flex().id("director-root").relative().size_full().bg(t.backdrop).child(bar)
-    .when(open, el => el.child(div().id("director-page").flex_1().w_full().min_h(0).border_t_1().border_color(t.divider).child(view.renderPage(t, cx))))
+    .when(open, el => el.child(edge()).child(div().id("director-page").flex_1().w_full().min_h(0).child(view.renderPage(t, cx))))
     .child(commandMenu(t, view, { commands: () => commands(view), popup: !open })).when(view.keys, el => el.child(view.keys.hint(t)));
   return view.keys ? view.keys.root(root) : root;
 }

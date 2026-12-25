@@ -100,7 +100,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   // The header and the frame of a page, without the rest of the shell.
   const shell = read("shell").match(/^export function viewHeader[\s\S]*?^export function pageFrame[\s\S]*?^}/m)[0].replace(/^export /gm, "");
   const frame = Function("tokens", "components", "h_flex", "v_flex", "div", `const { size, type } = tokens, { iconButton, keyText, line, text, toastLayer, uiIcon } = components;\n${shell}\nreturn { viewHeader, pageFrame };`)(tokens, components, element, element, element);
-  return { ...tokens, ...accent, ...terms, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element,
+  return { ...tokens, ...accent, ...terms, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element, theme: () => host.theme?.() ?? {}, layout: () => host.layout?.() ?? null,
     v_virtual_list: base.v_virtual_list, Scrollbar: base.Scrollbar, VirtualListScrollHandle: base.VirtualListScrollHandle };
 }
 
