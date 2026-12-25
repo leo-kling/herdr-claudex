@@ -238,7 +238,7 @@ The rest is smaller:
   Herdr's own icon when it has one, else a gray grid.
   Resolve the engine from session status, then the terminal label. Never infer it from the dev
   number or a role default. Resolve the live number before the saved ticket number.
-- `statusIcon(t, state)` turns while a dev works and names its state for a screen reader. Use `progressBar(t, percent, color)`
+- `statusIcon(t, state)` turns in small steps while a dev works, which costs little, and names its state for a screen reader. Use `progressBar(t, percent, color)`
   for measured 0–100 progress and pair it with the numeric value.
 
 ### Interaction and verification

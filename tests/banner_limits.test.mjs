@@ -182,7 +182,7 @@ test("a very narrow column keeps the title, the progress and the state, and cuts
 });
 
 test("every state of a dev has its icon and its name, and only work turns", () => {
-  const turning = row => row.filter(el => el.path?.endsWith("/spinner.svg") && el.attrs.spin).length;
+  const turning = row => row.filter(el => el.attrs.frames).length;
   for (const [state, percent, name, shown] of [["working", 100, "Working", false], ["blocked", 99, "Needs lead", true], ["idle", 100, "Quota reached", true],
     ["idle", 10, "Idle", false], ["disconnected", 100, "Disconnected", true], ["exited", 12, "Stopped", true], ["starting", 0, "Starting", true],
     ["queued", 0, "Queued", true]]) {

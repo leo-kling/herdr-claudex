@@ -97,10 +97,22 @@ test("every control has a focus handle, a tab stop and a name, and reduced motio
     }
     // A click on these must leave the keyboard where it is: their handle is on a part with no size.
     for (const id of ["seg", "c", "r", "card", "g", "press"]) assert.ok(!find(w.tree, id).attrs.track_focus && find(w.tree, id + "-key").attrs.w === 0, id);
-    if (reduced) assert.ok(!nodes(w.tree).some(({ el }) => el.attrs.transition || el.attrs.spin || el.attrs.loop));
+    if (reduced) assert.ok(!nodes(w.tree).some(({ el }) => el.attrs.transition || el.attrs.spin || el.attrs.loop || el.attrs.frames));
     w.releaseControls(view);
     assert.ok(stops.every(({ el }) => el.attrs.track_focus.released));
   }
+});
+
+test("the ring of a working dev turns in eight whole steps, a few times a second, and stands still with reduced motion", () => {
+  const w = world(), ring = w.statusIcon(w.t, "working", { size: 14, label: "Works" }), [strip] = ring.kids, [text, drawing] = strip.kids;
+  assert.ok(ring.attrs.accessibility_label === "Works" && ring.attrs.overflow_hidden);
+  const [frames, ms] = text.attrs.frames;
+  assert.ok(ms >= 300, "each step draws the whole window");
+  // The empty lines above the strip bring one position after the other into the box.
+  assert.deepEqual(frames.map(lines => (strip.attrs.top + lines.split("\n").length * parseInt(text.attrs.line_height)) / -14 + 0), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(drawing.attrs.h === 8 * 14 && !frames.join("").trim());
+  const still = world({ reduced: true });
+  assert.ok(!nodes(still.statusIcon(still.t, "working")).some(({ el }) => el.attrs.frames));
 });
 
 test("a busy button keeps its words for its width and takes no click", () => {
