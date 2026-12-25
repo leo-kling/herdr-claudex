@@ -28,8 +28,8 @@ def repositories(tmp_path_factory):
     base = tmp_path_factory.mktemp("repositories")
     seed, repo = base / "seed", base / "my clone"
 
-    def git(*args, cwd=repo):
-        subprocess.run(["git", *args], cwd=cwd, env={**os.environ, **GIT_ENV}, capture_output=True, check=True)
+    def git(*args, cwd=repo):  # its maintenance in the background would move files during the copies
+        subprocess.run(["git", "-c", "maintenance.auto=false", *args], cwd=cwd, env={**os.environ, **GIT_ENV}, capture_output=True, check=True)
 
     git("init", "-q", "-b", "main", seed, cwd=base)
     for folder in ("mods", "skill", "hooks", "migration"):
@@ -48,7 +48,7 @@ def repositories(tmp_path_factory):
     git("commit", "-qm", "update")
     git("checkout", "-q", "main")
     for folder in (seed, repo):
-        git("repack", "-adq", cwd=folder)  # few files to copy, and nothing for Git to maintain meanwhile
+        git("repack", "-adq", cwd=folder)  # few files to copy
     return base
 
 

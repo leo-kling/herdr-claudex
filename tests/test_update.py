@@ -23,8 +23,8 @@ INITIAL = """# Changelog
 """
 
 
-def git(cwd, *args):
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+def git(cwd, *args):  # its maintenance in the background would move files during the copies
+    result = subprocess.run(["git", "-c", "maintenance.auto=false", *args], cwd=cwd, capture_output=True, text=True)
     assert result.returncode == 0, (args, result.stderr)
     return result.stdout.strip()
 

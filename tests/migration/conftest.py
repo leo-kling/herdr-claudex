@@ -63,7 +63,8 @@ class Lab:
                               text=True, timeout=self.TIMEOUT, check=True, **options).stdout
 
     def git(self, *args, cwd=None):
-        return self.run("git", *args, cwd=cwd).rstrip("\n")
+        # Without its maintenance in the background: a repository is copied right after a commit.
+        return self.run("git", "-c", "maintenance.auto=false", *args, cwd=cwd).rstrip("\n")
 
     def fixture(self, name):
         raw = (BASE / (name + ".json")).read_text()
@@ -114,8 +115,6 @@ class Lab:
             folders = make(*args)
             keep = Path(tempfile.mkdtemp(dir=Lab.kept.name))
             for folder in folders:
-                if (folder / ".git").exists() or (folder / "HEAD").exists():
-                    self.git("repack", "-adq", cwd=folder)
                 shutil.copytree(folder, keep / folder.name, symlinks=True)
             Lab.made[name] = keep
         else:
