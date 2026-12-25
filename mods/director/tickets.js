@@ -504,7 +504,7 @@ function mergeForm(form, current) {
   if (rebound || previous.status !== current.status) form.confirmClose = false;
   // A staged Pause must never turn into Resume or follow a replacement dev.
   if (form.action && (rebound || previous.status !== current.status || previous.paused_at !== current.paused_at
-      || (form.action === "force" && previous.priority !== current.priority))) {
+      || (form.action === "force" && (previous.priority === "now") !== (current.priority === "now")))) {
     form.action = null;
     form.actionNotice = "Ticket changed. Check the on-save action again.";
   }

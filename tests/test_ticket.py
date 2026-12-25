@@ -389,6 +389,166 @@ def test_priority_history_and_view_fields(tmp_path, pending):
     assert not any(line.startswith("priority:") for line in ticket(tmp_path, "show", "T-1").splitlines())
 
 
+def saved_ticket(root, index=0):
+    return json.loads((root / FILE).read_text())["tickets"][index]
+
+
+def test_levels_other_than_now_only_sort(tmp_path):
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "Low", "--priority", "low")
+    ticket(tmp_path, "add", "High", "--priority", "high")
+    ticket(tmp_path, "add", "Plain", "--priority", "none")
+    assert "priority" not in saved_ticket(tmp_path, 2) and saved_ticket(tmp_path)["history"] == []
+    assert ticket(tmp_path, "list").splitlines() == [
+        "T-1  todo    lead  Low  time in doing 0m · priority low",
+        "T-2  todo    lead  High  time in doing 0m · priority high",
+        "T-3  todo    lead  Plain  time in doing 0m"]
+    out = view(tmp_path, queue, "set", "T-3", "--priority", "medium")
+    assert out["changed"] and out["notify"] is None and not queue.exists()
+    assert saved_ticket(tmp_path, 2)["history"][0]["to"] == "medium"
+    ticket(tmp_path, "set", "T-3", "--priority", "now")
+    assert ticket(tmp_path, "list").startswith("T-3  NOW  todo    lead  Plain  time in doing 0m\nT-1  todo")
+    listed = lambda *args: [t["id"] for t in json.loads(ticket(tmp_path, "list", "--json", *args))]
+    assert listed("--priority", "high") == ["T-2"] and listed("--priority", "now") == ["T-3"]
+    assert listed("--priority", "none") == []
+
+
+def test_force_now_and_back_to_the_level_before(tmp_path):
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "Job", "--priority", "high")
+    assert view(tmp_path, queue, "set", "T-1", "--priority", "now")["notify"]["kind"] == "now"
+    assert "priority: high → now" in ticket(tmp_path, "show", "T-1")
+    ticket(tmp_path, "set", "T-1", "--priority", "high")
+    assert [(h["from"], h["to"]) for h in saved_ticket(tmp_path)["history"]] == [("high", "now"), ("now", "high")]
+    assert view(tmp_path, queue, "set", "T-1", "--priority", "now")["notify"] == {"kind": "now", "revision": 2}
+
+
+@pytest.mark.parametrize("args", [("--status", "backlog"), ("--status", "blocked", "--comment", "Why"),
+                                  ("--status", "canceled", "--comment", "Why"), ("--status", "done")])
+def test_leaving_the_queue_clears_only_now(tmp_path, args):
+    ticket(tmp_path, "add", "Level", "--priority", "medium")
+    ticket(tmp_path, "add", "Forced", "--priority", "now")
+    ticket(tmp_path, "add", "Both", "--priority", "now")
+    ticket(tmp_path, "set", "T-1", *args)
+    assert saved_ticket(tmp_path)["priority"] == "medium"
+    ticket(tmp_path, "set", "T-1", "--comment", "Still here")
+    assert saved_ticket(tmp_path)["priority"] == "medium"
+    ticket(tmp_path, "set", "T-2", *args)
+    assert saved_ticket(tmp_path, 1)["priority"] == ("now" if "done" in args else None)
+    ticket(tmp_path, "set", "T-3", *args, "--priority", "low")
+    assert saved_ticket(tmp_path, 2)["priority"] == "low"
+    ticket(tmp_path, "add", "Never", *args, "--priority", "now", exit_code=4)
+
+
+def test_a_ticket_the_user_adds_with_now_is_forced(tmp_path):
+    queue = tmp_path / "q.json"
+    assert view(tmp_path, queue, "add", "Fire", "--priority", "now")["notify"] == {"kind": "now", "revision": 1}
+    event = pending(tmp_path, queue)
+    assert (event["kind"], event["title"]) == ("now", "Fire") and ack(tmp_path, queue, event)["acked"]
+    assert view(tmp_path, queue, "add", "Later", "--priority", "high")["notify"]["kind"] == "new"
+
+
+def test_labels_replace_the_list_and_keep_their_colors(tmp_path):
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "One", "--label", "Bug:#d73a4a", "--label", "area:ui")
+    bug, area = saved_ticket(tmp_path)["labels"]
+    assert bug == {"name": "Bug", "color": "#D73A4A"} and re.fullmatch(r"#[0-9A-F]{6}", area["color"])
+    ticket(tmp_path, "add", "Two", "--label", "bug", "--label", " AREA:UI ")
+    assert saved_ticket(tmp_path, 1)["labels"] == [{"name": "bug", "color": "#D73A4A"}, {"name": "AREA:UI", "color": area["color"]}]
+    other = tmp_path / "other"
+    other.mkdir()
+    ticket(other, "add", "Alone", "--label", "area:ui")
+    assert saved_ticket(other)["labels"] == [area], "the same color in every project"
+    ticket(tmp_path, "set", "T-1", "--label", "Bug:#000000")
+    ticket(tmp_path, "set", "T-1", "--label", "Bug")  # its own color comes before another ticket's
+    assert saved_ticket(tmp_path)["labels"] == [{"name": "Bug", "color": "#000000"}] and saved_ticket(tmp_path)["history"] == []
+    before = (tmp_path / FILE).read_bytes()
+    out = view(tmp_path, queue, "set", "T-1", "--label", "Bug")
+    assert not out["changed"] and (tmp_path / FILE).read_bytes() == before
+    out = view(tmp_path, queue, "set", "T-1", "--label", "Docs")
+    assert out["changed"] and out["notify"] is None and not queue.exists()
+    assert ticket(tmp_path, "list", "--label", "DOCS") == "T-1  todo    lead  One  time in doing 0m · labels Docs\n"
+    assert [t["id"] for t in json.loads(ticket(tmp_path, "list", "--json", "--label", "Area:UI"))] == ["T-2"]
+    ticket(tmp_path, "set", "T-1", "--label", "none")
+    assert saved_ticket(tmp_path)["labels"] == [] and "labels" not in ticket(tmp_path, "show", "T-1")
+
+
+@pytest.mark.parametrize("args, code", [
+    (("",), 2), (("x" * 25,), 2), (("a\nb",), 2), (("a\x1b[1m",), 2), (("Bug:#12",), 2), ((":#D73A4A",), 2),
+    (("Bug", "bug"), 1), (("none", "Bug"), 1), (tuple("abcdefghijk"), 1),
+])
+def test_invalid_labels_change_nothing(tmp_path, args, code):
+    ticket(tmp_path, "add", "One")
+    before = (tmp_path / FILE).read_bytes()
+    flags = [part for name in args for part in ("--label", name)]
+    ticket(tmp_path, "set", "T-1", *flags, exit_code=code)
+    ticket(tmp_path, "add", "Two", *flags, exit_code=code)
+    assert (tmp_path / FILE).read_bytes() == before
+
+
+LINK = {"provider": "linear", "id": "a1b2", "key": "ENG-12", "url": "https://linear.app/acme-shop/issue/ENG-12"}
+
+
+def test_external_links_a_ticket_to_one_copy(tmp_path):
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "One")
+    ticket(tmp_path, "add", "Two", "--status", "done")
+    data = json.loads((tmp_path / FILE).read_text())
+    data["tickets"][0]["updated_at"] = old = "2020-01-01T00:00:00Z"
+    (tmp_path / FILE).write_text(json.dumps(data))
+    out = view(tmp_path, queue, "set", "T-1", "--external", json.dumps(LINK))
+    saved = saved_ticket(tmp_path)
+    assert out["changed"] and out["notify"] is None and not queue.exists()
+    assert saved["external"] == {**LINK, "synced_at": None} and saved["updated_at"] == old and saved["history"] == []
+    ticket(tmp_path, "set", "T-2", "--external", json.dumps(LINK), exit_code=1)
+    ticket(tmp_path, "set", "T-2", "--external", json.dumps({**LINK, "provider": "jira"}))
+    synced = {**LINK, "synced_at": "2026-12-25T10:00:00Z"}
+    ticket(tmp_path, "set", "T-1", "--external", json.dumps(synced))
+    assert saved_ticket(tmp_path)["external"] == synced
+    assert f"external: linear ENG-12 {LINK['url']}\n" in ticket(tmp_path, "show", "T-1")
+    ticket(tmp_path, "set", "T-1", "--external", "none")
+    assert saved_ticket(tmp_path)["external"] is None and "external" not in ticket(tmp_path, "show", "T-1")
+    ticket(tmp_path, "set", "T-1", "--external", json.dumps(LINK))
+
+
+@pytest.mark.parametrize("change", [
+    {"url": "http://linear.app/x"}, {"url": "https://"}, {"url": "https://me@linear.app/x"}, {"url": "https://a b"},
+    {"url": "https://[x/"}, {"provider": "Linear"}, {"id": ""}, {"id": 3}, {"key": "a\nb"}, {"synced_at": "today"}, {"role": "admin"},
+])
+def test_invalid_external_links_exit_2(tmp_path, change):
+    ticket(tmp_path, "add", "One")
+    before = (tmp_path / FILE).read_bytes()
+    for value in (json.dumps({**LINK, **change}), "{", "[]", json.dumps({"provider": "linear"})):
+        ticket(tmp_path, "set", "T-1", "--external", value, exit_code=2)
+    assert (tmp_path / FILE).read_bytes() == before
+
+
+def test_broken_labels_and_links_never_reach_the_board_or_the_terminal(tmp_path):
+    ticket(tmp_path, "add", "One")
+    data = json.loads((tmp_path / FILE).read_text())
+    data["tickets"][0].update(priority=["now"], external={**LINK, "url": "javascript:alert(1)"}, labels=[
+        {"name": "Bug", "color": "#D73A4A"}, {"name": "bug", "color": "#000000"}, {"name": "x\x1b[1m", "color": "#000000"},
+        {"name": "red", "color": "red"}, {"name": 1, "color": "#000000"}, "Bug", None])
+    (tmp_path / FILE).write_text(json.dumps(data))
+    (item,) = json.loads(ticket(tmp_path, "board"))["tickets"]
+    assert item["labels"] == [{"name": "Bug", "color": "#D73A4A"}] and item["external"] is None
+    assert ticket(tmp_path, "list") == "T-1  todo    lead  One  time in doing 0m · labels Bug\n"
+    assert "javascript" not in ticket(tmp_path, "show", "T-1")
+    assert json.loads(ticket(tmp_path, "list", "--json"))[0]["labels"] == data["tickets"][0]["labels"]
+
+
+def test_files_without_the_new_fields_are_not_rewritten_for_them(tmp_path):
+    ticket(tmp_path, "add", "Old")
+    path = tmp_path / FILE
+    before = path.read_bytes()
+    for args in (("list",), ("list", "--json"), ("show", "T-1"), ("board",),
+                 ("set", "T-1", "--label", "none", "--external", "none", "--priority", "none")):
+        ticket(tmp_path, *args)
+        assert path.read_bytes() == before
+    ticket(tmp_path, "set", "T-1", "--title", "New")
+    assert not {"labels", "external", "priority"} & set(saved_ticket(tmp_path))
+
+
 @pytest.mark.parametrize("pending", [None, "new", "now", "pause", "resume"])
 def test_pause_resume_history_and_notifications(tmp_path, pending):
     ticket(tmp_path, "add", "Request", "--status", "doing", "--dev", "worker")
@@ -495,7 +655,7 @@ def test_worktree_and_root_share_main_checkout(tmp_path):
 @pytest.mark.parametrize("args", [
     ("add",), ("add", "Bad", "--assignee", "admin"), ("set", "T-1", "--status", "open"),
     ("set", "T-1", "--dev", "two words"), ("list", "--title", "Bad"), ("show",),
-    ("set", "T-1", "--priority", "high"), ("add", "Bad", "--priority", "now"),
+    ("set", "T-1", "--priority", "urgent"), ("add", "Bad", "--priority", "1"),
     ("set", "T-1", "--paused", "true"), ("add", "Bad", "--paused", "yes"),
     ("add", "Bad", "--estimate", "0"), ("set", "T-1", "--estimate", "-1"),
     ("set", "T-1", "--estimate", "1.5"), ("progress", "half"), ("comment", "T-1", "Hi", "--by", "other"),

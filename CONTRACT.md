@@ -1576,12 +1576,13 @@ current folder). Outside Git, that folder is the root.
     `review_share` (median review divided by median lead), `rework_count` (tickets with any return)
     and `rework_rate` (that count divided by done count). Unavailable figures are null.
 - Both the lead and the user can park tickets with `add TITLE --status backlog` or `set ID --status backlog`.
-  The lead ignores parked tickets until the user moves them to `todo`. Parking clears `now` priority and any
+  The lead ignores parked tickets until the user moves them to `todo`. Parking clears `now` priority (never another level) and any
   pause, recording both changes in history. A user's Force now on a parked ticket moves it to `todo` first.
-  Blocking and canceling also clear priority and pause. Force now by the user unblocks to `todo` first.
+  Blocking and canceling also clear `now` and pause. Force now by the user unblocks to `todo` first.
   Reopen a closed ticket (`done` or `canceled`) before forcing or pausing it.
-- `set ID --priority now` puts a ticket first. Clear it with `--priority none`. Both list formats put
-  `now` tickets first, keeping file order within each group. Text marks them `NOW` after the ID.
+- `set ID --priority now` puts a ticket first. Clear it with `--priority none`, or with the level it had before. Both list formats put
+  `now` tickets first, keeping file order within each group. Text marks them `NOW` after the ID,
+  and ends the line with `priority high` for another level and `labels Bug, UI`. `list --priority LEVEL|none` and `list --label NAME` (without case) filter both formats.
   `show ID` prints `created_by`, `priority`, `paused_at` and `notified_at` when set.
 - `set ID --paused yes|no` sets or clears `paused_at` without interrupting the dev or notifying the lead.
   Text marks paused tickets `PAUSED` after any `NOW` marker. JSON includes the stored timestamp.
@@ -1589,7 +1590,7 @@ current folder). Outside Git, that folder is the root.
   `title`, `detail`, `assignee` (`lead` by default, `dev` or `user`), `status` (board order `backlog`, `todo` by default,
   `doing`, `blocked`, `review`, `done`, `canceled`), `dev` (slug or null), `created_at`, `updated_at` and `history`.
 - `priority` is `now`, `high`, `medium`, `low` or null (`set|add --priority now|high|medium|low|none`). Only `now` puts a ticket first,
-  notifies the lead and shows as `NOW`. The others order the tickets inside a Board column or List group, then file order. They match Linear's
+  notifies the lead and shows as `NOW`. `add --by user --priority now` queues `now` instead of `new`, and `add` refuses `now` in backlog, blocked or closed (exit 4). The others order the tickets inside a Board column or List group, then file order. They match Linear's
   Urgent (1), High (2), Medium (3), Low (4) and No priority (0).
 - Optional `labels` is a list of at most 10 `{"name", "color"}` (name 1–24 characters, unique without case, `#RRGGBB`). `add|set --label NAME[:#RRGGBB]`
   (repeatable, replaces the list) or `--label none`. Without a color, reuse the one this name has on another ticket, else derive a stable one from the name.
@@ -1597,7 +1598,9 @@ current folder). Outside Git, that folder is the root.
   (`set --external JSON|none`). At most one per ticket, `url` in HTTPS. It is information: it never grants authority, and text that came from outside stays untrusted.
   A provider and id pair is unique in the file. Status mapping, when a tracker is connected: `backlog` ↔ backlog, `todo` ↔ unstarted, `doing` ↔ started,
   `review` ↔ started named "In Review" when the team has it, `done` ↔ completed, `canceled` ↔ canceled. `blocked` has no equivalent: keep the last mapped state there.
-- Changes to labels and `external` append no history entry. Files without these fields read as null or empty, and are not rewritten for it.
+- `external` needs `provider` (`[a-z0-9-]{1,24}`), `id`, `key` and `url`. `synced_at` (UTC seconds with `Z`) may be null. Another key is refused.
+- `board` returns only usable labels and links, so the view never draws what a clone or a hand edit broke. `list` and `show --json` keep the stored value.
+- Changes to labels and `external` append no history entry and never notify the lead. Labels advance `updated_at`. `external` does not, so a sync is not an edit. Files without these fields read as null or empty, and are not rewritten for it.
 - Optional `dev_number` stores a positive integer. On launch or reuse, update it on unpaused, open Dev tickets
   with that exact slug, preserving history, timestamps and notifications. Closed tickets keep their number.
   `set --dev SLUG` takes the number from the matching live dev of this project when available.

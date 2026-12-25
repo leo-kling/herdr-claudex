@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from graphlib import CycleError, TopologicalSorter
@@ -30,6 +31,10 @@ STATUSES = ("backlog", "todo", "doing", "blocked", "review", "done", "canceled")
 CLOSED = ("done", "canceled")
 REASON_KINDS = {"blocked": "blocked", "canceled": "cancel"}  # statuses that require a comment
 TICKET_KINDS = ("change", "investigation")
+PRIORITIES = ("now", "high", "medium", "low")  # only now jumps the queue and reaches the lead
+MAX_LABELS = 10
+# A label without a color gets one of these from its name.
+LABEL_COLORS = ("#5E6AD2", "#26B5CE", "#4CB782", "#F2C94C", "#F2994A", "#EB5757", "#BB87FC", "#95A2B3")
 TRACKED = ("assignee", "status", "dev", "member", "priority", "estimate_min", "depends_on", "kind")
 # Delivery order of the user's notifications, most urgent first.
 KINDS = ("now", "cancel", "pause", "blocked", "close", "resume", "reopen", "implement", "comment", "new")
@@ -331,6 +336,105 @@ def dependencies(tickets: list[dict], ticket_id: str, value: str) -> list[str]:
     return ids
 
 
+def unsafe(text: str) -> bool:
+    """Control characters, line separators and lone surrogates. These texts reach a terminal and the Board."""
+    return any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in text)
+
+
+def fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def check_label(name: object, color: object) -> dict:
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 24 or unsafe(name):
+        raise ValueError("a label name needs 1 to 24 characters on one line")
+    if color is not None and (not isinstance(color, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", color)):
+        raise ValueError(f"invalid color for label {name.strip()}: use #RRGGBB")
+    return {"name": name.strip(), "color": color and color.upper()}
+
+
+def labels_of(ticket: dict) -> list[dict]:
+    """The usable labels. tickets.json can come from a clone or a hand edit: skip anything else."""
+    found = {}
+    stored = ticket.get("labels")
+    for item in stored if isinstance(stored, list) else []:
+        try:
+            label = check_label(item["name"], item["color"])
+        except (ValueError, TypeError, LookupError):
+            continue
+        if label["color"]:
+            found.setdefault(fold(label["name"]), label)
+    return list(found.values())[:MAX_LABELS]
+
+
+def choose_labels(tickets: list[dict], own: dict, wanted: list) -> list[dict]:
+    """The whole new list. A label without a color keeps the one it has here, else elsewhere in the project."""
+    if "none" in wanted:
+        if len(wanted) > 1:
+            raise ValueError("--label none clears the labels: use it alone")
+        return []
+    if len(wanted) > MAX_LABELS:
+        raise ValueError(f"a ticket has at most {MAX_LABELS} labels")
+    if len({fold(label["name"]) for label in wanted}) != len(wanted):
+        raise ValueError("give each label once")
+    known = {}
+    if any(not label["color"] for label in wanted):
+        for ticket in (own, *tickets):
+            for label in labels_of(ticket):
+                known.setdefault(fold(label["name"]), label["color"])
+
+    def color(name: str) -> str:
+        pick = hashlib.sha256(fold(name).encode()).digest()[0] % len(LABEL_COLORS)
+        return known.get(fold(name)) or LABEL_COLORS[pick]
+
+    return [{"name": label["name"], "color": label["color"] or color(label["name"])} for label in wanted]
+
+
+def check_external(value: object) -> dict:
+    """A link to the ticket's copy in another tracker. Information only: it grants nothing."""
+    from urllib.parse import urlsplit  # only needed with a link
+
+    if not isinstance(value, dict) or not {"provider", "id", "key", "url"} <= set(value) <= {
+            "provider", "id", "key", "url", "synced_at"}:
+        raise ValueError("an external link needs provider, id, key and url, and may have synced_at")
+    link = {k: value.get(k) for k in ("provider", "id", "key", "url", "synced_at")}
+    if not isinstance(link["provider"], str) or not re.fullmatch(r"[a-z0-9-]{1,24}", link["provider"]):
+        raise ValueError("an external provider uses a-z, 0-9 and -, up to 24 characters")
+    for field in ("id", "key"):
+        text = link[field]
+        if not isinstance(text, str) or not 1 <= len(text) <= 100 or unsafe(text) or text != text.strip():
+            raise ValueError(f"an external {field} needs 1 to 100 characters on one line")
+    url = link["url"]
+    if not isinstance(url, str) or not re.fullmatch(r"https://[!-~]{1,2000}", url):
+        raise ValueError("an external url must be a complete https:// address")
+    parts = urlsplit(url)  # raises ValueError on a broken host
+    if not parts.hostname or "@" in parts.netloc:
+        raise ValueError("an external url needs a host and no user name")
+    stamp = link["synced_at"]
+    if stamp is not None:
+        if not isinstance(stamp, str):
+            raise ValueError("an external synced_at must be a UTC time such as 2026-12-25T10:00:00Z")
+        datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+    return link
+
+
+def external_of(ticket: dict) -> dict | None:
+    try:
+        return check_external(ticket.get("external"))
+    except ValueError:
+        return None
+
+
+def link_external(tickets: list[dict], ticket_id: str, value: dict | str) -> dict | None:
+    if value == "none":
+        return None
+    for other in tickets:
+        link = external_of(other)
+        if link and other["id"] != ticket_id and (link["provider"], link["id"]) == (value["provider"], value["id"]):
+            raise ValueError(f'{other["id"]} is already linked to {value["provider"]} {value["key"]}')
+    return value
+
+
 def dump(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
@@ -431,6 +535,9 @@ def add_ticket(data: dict, args: argparse.Namespace) -> tuple[dict, dict | None]
     stamp = now()
     if args.by == "user" and not args.title.strip():
         raise Refused("Title is required")
+    force = getattr(args, "priority", None) == "now"
+    if force and args.status in ("backlog", "blocked", *CLOSED):
+        raise Refused(f"A {args.status} ticket cannot have priority now")
     ticket = {
         "id": f'T-{data["next"]}', "title": args.title.strip() if args.by == "user" else args.title,
         "detail": args.detail or "", "assignee": args.assignee or "lead", "status": args.status or "todo",
@@ -442,6 +549,11 @@ def add_ticket(data: dict, args: argparse.Namespace) -> tuple[dict, dict | None]
     if member not in (None, "none"):
         ticket["member"] = member
         ticket["history"].append({"at": stamp, "by": args.by, "field": "member", "from": None, "to": member})
+    if getattr(args, "priority", None) not in (None, "none"):
+        ticket["priority"] = args.priority
+    labels = choose_labels(data["tickets"], ticket, getattr(args, "label", None) or [])
+    if labels:
+        ticket["labels"] = labels
     if args.estimate_min is not None and args.estimate_min != "none":
         ticket["estimate_min"] = args.estimate_min
     if args.depends_on is not None:
@@ -455,7 +567,7 @@ def add_ticket(data: dict, args: argparse.Namespace) -> tuple[dict, dict | None]
     ticket["created_by"] = "user"
     if ticket["status"] == "backlog":
         return ticket, None
-    return ticket, notify(ticket, REASON_KINDS.get(ticket["status"], "new"))
+    return ticket, notify(ticket, "now" if force else REASON_KINDS.get(ticket["status"], "new"))
 
 
 def dev_number(value: str) -> int:
@@ -534,8 +646,8 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
     if target in ("backlog", "blocked", *CLOSED):
         if force or paused == "yes":
             raise Refused(f"A {target} ticket cannot have priority now or be paused")
-        if target != "done":
-            args.priority = "none"
+        if target != "done" and ticket.get("priority") == "now" and getattr(args, "priority", None) is None:
+            args.priority = "none"  # The other levels only sort: they stay.
         paused = "no"
     if user and getattr(args, "title", None) is not None:
         if not args.title.strip():
@@ -575,6 +687,10 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
         ticket["history"].append({"at": stamp, "by": by, "field": "paused" if value else "resumed",
                                   "from": ticket.get("paused_at"), "to": value})
         ticket["paused_at"] = value
+    labels = getattr(args, "label", None)  # resolved by write_command
+    if labels is not None and labels != (ticket.get("labels") or []):
+        ticket["labels"] = labels
+        changes.append("labels")
     changed = bool(changes) or pause_changed or args.comment is not None
     event = None
     if user:
@@ -605,6 +721,10 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
             event = notify(ticket, "comment")
     if changed or event:
         ticket["updated_at"] = stamp
+    link = getattr(args, "external", None)
+    if link is not None and ticket.get("external") != (link := None if link == "none" else link):
+        ticket["external"] = link  # Like progress, a sync is not an edit: updated_at stays.
+        changed = True
     phase = getattr(args, "activity", None)
     if phase is not None or status_to in ("blocked", *CLOSED):
         activity = None
@@ -672,6 +792,10 @@ def summary(ticket: dict, index: TicketIndex, names: dict[str, str]) -> str:
         details.insert(0, "investigation")
     if ticket.get("progress") is not None:
         details.append(f'progress {ticket["progress"]}%')
+    if ticket.get("priority") in PRIORITIES[1:]:
+        details.append(f'priority {ticket["priority"]}')
+    if labels_of(ticket):
+        details.append("labels " + ", ".join(label["name"] for label in labels_of(ticket)))
     if ticket["waiting_on"]:
         details.append("waits on " + ", ".join(ticket["waiting_on"]))
         for dep in ticket["waiting_on"]:
@@ -692,6 +816,9 @@ def show(ticket: dict, index: TicketIndex, names: dict[str, str]) -> None:
     for field in ("created_by", "priority", "paused_at", "notified_at", "investigation_report"):
         if ticket.get(field) is not None:
             print(f"{field}: {ticket[field]}")
+    link = external_of(ticket)
+    if link:
+        print(f'external: {link["provider"]} {link["key"]} {link["url"]}')
     ci = ticket.get("ci")
     if isinstance(ci, dict):
         print(f'CI {ci.get("state")} · {ci.get("revision")} · {ci.get("pr") or "no PR"}'
@@ -1514,6 +1641,10 @@ def write_command(meta: Folder, root: str, args: argparse.Namespace) -> int:
         check_guards(data["tickets"], ticket, args)
         if args.depends_on is not None:
             args.depends_on = dependencies(data["tickets"], args.id, args.depends_on)
+        if args.label is not None:
+            args.label = choose_labels(data["tickets"], ticket, args.label)
+        if args.external is not None:
+            args.external = link_external(data["tickets"], args.id, args.external) or "none"
     # Check the private request against the pre-edit ticket under both locks. In particular,
     # a checkout carrying notify_lead=implement must never manufacture user approval.
     replacing = (args.by == "user" and ticket.get("notify_lead") in PICKUPS
@@ -1673,6 +1804,10 @@ def board(meta: Folder | None, root: str, args: argparse.Namespace) -> int:
                 or item.get("progress_round") != item.get("dev_round", 1)):
             item.pop("progress", None)
         item.setdefault("kind", "change")
+        if "labels" in item:
+            item["labels"] = labels_of(ticket)
+        if "external" in item:
+            item["external"] = external_of(ticket)
         item.update(index.computed(ticket))
         if isinstance(item.get("ci"), dict) and item["ci"].get("state") == "pending":
             if following is None:
@@ -1804,6 +1939,10 @@ def read_command(meta: Folder | None, root: str, args: argparse.Namespace) -> in
         if not args.all:
             hidden = CLOSED if args.json else ("backlog", *CLOSED)
             tickets = [t for t in tickets if t.get("status") not in hidden]
+        if args.priority:
+            tickets = [t for t in tickets if (t.get("priority") or "none") == args.priority]
+        if args.label:
+            tickets = [t for t in tickets if fold(args.label.strip()) in (fold(x["name"]) for x in labels_of(t))]
         tickets = sorted(tickets, key=lambda t: t.get("priority") != "now")
         for ticket in tickets:
             ticket.setdefault("kind", "change")
@@ -1861,6 +2000,26 @@ def estimate(value: str) -> int | str:
     if not re.fullmatch(r"[0-9]+", value) or int(value) < 1:
         raise argparse.ArgumentTypeError("expected positive minutes or none")
     return int(value)
+
+
+def label(value: str) -> dict | str:
+    """NAME or NAME:#RRGGBB. A name may hold a colon, as in area:ui."""
+    if value == "none":
+        return value
+    name, mark, color = value.rpartition(":#")
+    try:
+        return check_label(name, "#" + color) if mark else check_label(value, None)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def external(value: str) -> dict | str:
+    if value == "none":
+        return value
+    try:
+        return check_external(json.loads(value))
+    except (ValueError, RecursionError) as exc:
+        raise argparse.ArgumentTypeError(f"expected none or a JSON link: {exc}") from exc
 
 
 def revision(value: str) -> int:
@@ -1933,6 +2092,11 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--member", metavar="ID|none", help="the teammate for this ticket (director-team list)")
             p.add_argument("--estimate", dest="estimate_min", type=estimate, metavar="MINUTES|none")
             p.add_argument("--depends-on", metavar="ID[,ID...]|none", help="replace or clear ticket dependencies")
+            p.add_argument("--priority", choices=(*PRIORITIES, "none"),
+                           help="now goes first (with set --by user it also moves a backlog or blocked ticket to todo), "
+                                "the others only sort the Board")
+            p.add_argument("--label", type=label, action="append", metavar="NAME[:#RRGGBB]|none",
+                           help="repeat for several: they replace the whole list")
         if cmd in ("add", "set", "enqueue"):
             p.add_argument("--comment", metavar="TEXT")
         if cmd == "comment":
@@ -1952,8 +2116,8 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--new-round", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--ci-revision", metavar="SHA")
             p.add_argument("--ci-pr", metavar="URL")
-            p.add_argument("--priority", choices=("now", "none"),
-                           help="with --by user, now also moves a backlog or blocked ticket to todo")
+            p.add_argument("--external", type=external, metavar="JSON|none",
+                           help="link to its copy in another tracker: provider, id, key, url and optional synced_at")
             p.add_argument("--paused", choices=("yes", "no"))
         if cmd in ("add", "set", "done", "comment"):
             p.add_argument("--by", choices=ASSIGNEES if cmd == "comment" else ("lead", "user"), default="lead",
@@ -1976,6 +2140,8 @@ def parser() -> argparse.ArgumentParser:
         if cmd == "list":
             p.add_argument("--all", action="store_true",
                            help="include backlog and closed tickets (--json already includes backlog)")
+            p.add_argument("--priority", choices=(*PRIORITIES, "none"), help="only this priority")
+            p.add_argument("--label", metavar="NAME", help="only tickets with this label")
         if cmd == "done":
             p.set_defaults(status="done", comment=None)
     return ap

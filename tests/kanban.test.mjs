@@ -2022,6 +2022,20 @@ test("Save detects a change before polling, merges CI fields separately and skip
   assert.ok(!set.some(s => /^--(title|detail)=/.test(s)));
 });
 
+test("Force now survives a new sorting level and stops only when the ticket is already NOW", async () => {
+  for (const [priority, kept] of [["high", true], ["now", false]]) {
+    const h = host();
+    h.items = [ticket(1, "todo")];
+    await h.open();
+    await h.click("T-1-edit");
+    await h.click("T-1-force");
+    h.items[0] = { ...h.items[0], priority };
+    await h.click("save");
+    assert.equal(h.labels.includes("Ticket changed. Check the on-save action again."), !kept);
+    assert.equal(h.commands.some(c => c[2] === "set" && c.includes("--priority")), kept);
+  }
+});
+
 test("Save fails closed on a disappeared ticket and cancels Pause when the binding changed between polls", async () => {
   const h = host();
   h.terminals.push(worker);

@@ -233,7 +233,8 @@ keep their engine badge.
 
 ![List view with tickets grouped by status and the invoice export open in the ticket editor](docs/screenshots/list.png)
 
-Use the editor to change priorities or stop work.
+Use the editor to put a ticket first or stop work. A ticket can also have a high, medium or low priority and up to 10 labels:
+ask your lead, or run `director-ticket set T-12 --priority high --label Bug --label UI`. Only **Force now** jumps the queue.
 
 | Action | What happens |
 | --- | --- |
