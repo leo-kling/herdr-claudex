@@ -771,6 +771,21 @@ def test_a_dev_that_reports_a_question_keeps_the_run_waiting(team, other):
     assert len([c for c in dev_calls(team) if c[0] == "run"]) == 1
 
 
+def test_a_canceled_run_says_so_while_its_dev_works(team):
+    (team.home / "dev.json").write_text('["work"]')
+    (team.home / "hold").touch()
+    team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
+    team.until(lambda: (team.home / "live").exists())
+    call = next((team.data / "workflows/calls").glob("*.json"))
+    call.with_suffix(".cancel").touch()
+    ticket = team.until(lambda: (t := team.tickets()["T-1"]).get("comments") and t)
+    assert ticket["comments"][-1]["text"] == "The workflow run was canceled. The dev was left as it is."
+    assert ticket["status"] == "doing" and (team.home / "live").exists()  # the lead stops it or keeps its work
+    (team.home / "hold").unlink()
+    team.until(lambda: json.loads(call.read_text())["state"] == "done")
+    assert not team.n8n.resumed
+
+
 def test_a_question_nobody_answers_ends_with_its_ticket(team):
     (team.home / "dev.json").write_text('["ask"]')
     team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})

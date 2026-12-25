@@ -603,6 +603,8 @@ class Bridge:
                 code, said = self.follow(call, tree, runs)
             if code is None:
                 return None
+            if self.store.canceled(call["id"]):
+                return self.leave(call, result)
             if code in (75, 5) or "Dispatch on hold" in said:
                 self.note(call, hold={75: "Waiting for a dev slot", 5: "The ticket is paused"}.get(code, "Waiting for the end of your absence"))
                 self.pause(call, max(self.poll, 0 if self.poll < 1 else 20))
@@ -627,7 +629,7 @@ class Bridge:
         self.change(call, "--status", "doing", "--if-status", found["status"], "--if-dev", call["slug"])
         args = ["run", call["slug"], "--cwd", str(tree), "--file", str(runs / "brief.md"), "--task", call["title"], "--expect", str(runs / "report.json"),
                 "--log", str(runs / "log.txt"), *(["--as", call["member"]] if call["member"] else []), *(["--engine", call["engine"]] if call["engine"] else [])]
-        code, said = self.wait_for(args, tree, runs)
+        code, said = self.wait_for(call, args, tree, runs)
         if code == 75 or "Dispatch on hold" in said:  # nothing started
             self.note(call, step="ready")
             self.change(call, "--status", "todo", "--if-status", "doing", "--if-dev", call["slug"])
@@ -635,10 +637,10 @@ class Bridge:
 
     def follow(self, call: dict, tree: Path, runs: Path) -> tuple[int | None, str]:
         folder = tree if tree.is_dir() else Path(call["root"])  # the lead may have cleaned up after another dev
-        return self.wait_for(["wait", call["slug"], "--expect", str(runs / "report.json"), "--log", str(runs / "log.txt")], folder, runs)
+        return self.wait_for(call, ["wait", call["slug"], "--expect", str(runs / "report.json"), "--log", str(runs / "log.txt")], folder, runs)
 
-    def wait_for(self, args: list[str], tree: Path, runs: Path) -> tuple[int | None, str]:
-        """director-dev in its own session: it goes on when the bridge stops. None means we stopped first."""
+    def wait_for(self, call: dict, args: list[str], tree: Path, runs: Path) -> tuple[int | None, str]:
+        """director-dev in its own session: it goes on when the bridge stops or the run is canceled. None means the bridge stops."""
         path = runs / "bridge.log"
         with open(path, "wb") as out:
             process = subprocess.Popen([sys.executable, str(n8n.BIN / "director-dev"), *args], cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -646,6 +648,8 @@ class Bridge:
         while process.poll() is None:
             if self.stop.wait(min(self.poll, 1)):
                 return None, ""
+            if self.store.canceled(call["id"]):
+                return 0, ""
         return process.returncode, last_word(path.read_text(encoding="utf-8", errors="replace"))
 
     @staticmethod
