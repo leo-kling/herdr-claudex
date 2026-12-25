@@ -1428,6 +1428,37 @@ test("All reuses flattened paths across redraws and refreshes on folder toggles 
   assert.equal(lists[3].key(2), "rfd1/new");
 });
 
+test("an open folder of a submodule does not take away what Git ignores elsewhere", async t => {
+  const home = mkdtempSync(tmpdir() + "/director-submodule-"), root = home + "/main", tasks = [], cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "protocol.file.allow=always", ...args], { cwd, env });
+  for (const name of ["lib", "main"]) {
+    mkdirSync(`${home}/${name}/src`, { recursive: true });
+    git(`${home}/${name}`, "init", "-q");
+    writeFileSync(`${home}/${name}/.gitignore`, name === "lib" ? "*.tmp\n" : "*.log\n");
+    git(`${home}/${name}`, "add", ".");
+    git(`${home}/${name}`, "commit", "-qm", "Initial");
+  }
+  git(root, "submodule", "--quiet", "add", home + "/lib", "lib");
+  for (const name of ["a.log", "src/b.log", "lib/c.tmp", "lib/d.log"]) writeFileSync(root + "/" + name, "");
+  const { part } = files(async (cmd, args, opts) => {
+    const r = spawnSync(cmd, args, { ...opts, env, encoding: "utf8" });
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  });
+  Object.assign(part, { filter: "all", tickets: null, watch() {} });
+  Object.assign(part.view, { onScreen: () => false, folder: () => root });
+  const flush = async () => { while (tasks.length) await tasks.shift(); };
+  part.refresh(cx);
+  await flush();
+  for (const folder of ["src", "lib"]) part.toggleFolder(folder, cx);
+  await flush();
+  part.refresh(cx);
+  await flush();
+  const ignored = [...part.ignored].flatMap(([path, { names }]) => [...names].map(name => [path, name].filter(Boolean).join("/")));
+  assert.deepEqual(ignored.sort(), ["a.log", "lib/c.tmp", "src/b.log"]);
+});
+
 test("All checks one batch per folder in the selected worktree without delaying the tree", async t => {
   const home = mkdtempSync(tmpdir() + "/director-ignore-"), root = home + "/main", linked = home + "/linked";
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -1665,12 +1696,10 @@ test("the Tickets tab groups open tickets, puts decisions first, and opens one i
   assert.deepEqual(draw(), ["gdecision", "rT-3", "greview", "rT-2", "gdoing", "gtodo", "rT-1"]);
   part.tickets.view.showDone = true;
   assert.ok(draw().includes("rT-4"));
-  Object.assign(part.tickets, { closeNotice: "T-2 is closed.", saveError: "Not saved", error: "Cannot read the board", locked: "Wait until tickets can be read again" });
+  Object.assign(part.tickets, { error: "Cannot read the board", locked: "Wait until tickets can be read again" });
   draw();
-  for (const text of ["T-2 is closed.", "Not saved", "Cannot read the board"]) assert.ok(labels.includes(text), text);
+  assert.ok(labels.includes("Cannot read the board"));
   assert.ok(!clicks.has("director-tickets-new"));
-  clicks.get("director-files-dismiss-saveError")({}, cx);
-  assert.equal(part.tickets.saveError, null);
   Object.assign(part.tickets, { items: [], open: [], error: null });
   labels.length = 0;
   part.render();

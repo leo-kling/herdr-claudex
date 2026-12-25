@@ -70,9 +70,14 @@ async function directories(root, paths) {
 async function ignoredPaths(root, folders) {
   // Herdr's exec has no stdin option. Pass each folder as "/path" then its names, and feed Git NUL-separated
   // worktree paths. The ./ also protects names beginning with a pathspec magic colon.
-  const script = `for a do case $a in /) at=./ ;; /*) at=.$a/ ;; *) printf '%s%s\\0' "$at" "$a" ;; esac; done | git ${READ.join(" ")} check-ignore --stdin -z`;
+  const script = `for a do case $a in /) at=./ ;; /*) at=.$a/ ;; *) printf '%s%s\\0' "$at" "$a" ;; esac; done | LC_ALL=C git ${READ.join(" ")} check-ignore --stdin -z`;
   const names = folders.flatMap(({ path, entries }) => ["/" + path, ...entries.map(e => e.name)]);
   const r = await exec("sh", ["-c", script, "files", ...names], { cwd: root, timeout: 5000 });
+  // One path in a submodule and Git answers for none: then each folder is asked from the inside.
+  if (/ is in submodule /.test(r.stderr) && folders.some(({ path }) => path)) {
+    const each = await Promise.all(folders.map(async ({ path, entries }) => [...await ignoredPaths(root + "/" + path, [{ path: "", entries }])].map(name => path ? path + "/" + name : name)));
+    return new Set(each.flat());
+  }
   return new Set(r.code === 0 ? r.stdout.split("\0").filter(Boolean).map(path => path.slice(2)) : []);
 }
 
@@ -826,8 +831,6 @@ export class FilesPart {
     const { tickets } = this, live = TicketsPart.liveDevs(tickets.root, this.devs(), d => this.view.statusOf?.(d.address));
     if (editing) return body.child(tickets.render(t, live));
     const note = (words, color = t.muted) => body.child(text(t, words, "control", color).px(12).py(8).whitespace_normal());
-    const told = (field, color) => tickets[field] && body.child(line(8).flex_none().pl(12).pr(8).py(4).child(text(t, tickets[field], "small", color).flex_1().min_w(0).whitespace_normal())
-      .child(iconButton(t, this, "director-files-dismiss-" + field, uiIcon(t, "close", 14), "Dismiss", (_, cx) => { tickets[field] = null; cx.notify(); }, { small: true, quiet: true })));
     const add = tickets.locked ? null : (_, cx) => tickets.startForm(null, cx), { showDone } = tickets.view;
     body.child(line(4).flex_none().w_full().h(size.filterBar + 4).pl(12).pr(8)
       .child(text(t, tickets.open ? `${tickets.open.length} open` : "", "small", t.muted).flex_1().min_w(0).truncate())
@@ -836,8 +839,6 @@ export class FilesPart {
         ...this.view.openBoard ? [{ id: "board", label: "Open the Board", icon: "board", run: () => this.view.openBoard() }] : []],
       trigger: (toggle, open) => iconButton(t, this, "director-files-display", uiIcon(t, "display"), "Display", toggle, { quiet: true, active: open }) }))
       .child(iconButton(t, this, "director-tickets-new", uiIcon(t, "plus"), tickets.locked || "New ticket", add, { quiet: true })));
-    told("closeNotice", t.attention);
-    told("saveError", t.danger);
     if (tickets.error) note(tickets.error, t.danger);
     if (!tickets.items) return tickets.error ? body : note("Loading tickets…");
     const shown = listTickets(tickets.items, showDone);
