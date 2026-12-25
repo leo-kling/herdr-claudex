@@ -142,9 +142,9 @@ function cardFace(t, view, face, live, state = {}) {
 // ── Columns ──
 /* Where everything is, in the pixels of the layout from the left of the page: { columns, hidden, width }. A column is
  * { key, group, left, width, folded, faces, tops, total }. An event needs it too, so it depends on nothing drawn. */
-function layBoard(view) {
+function layBoard(view, groups = boardGroups(view)) {
   const { theme: t, live } = view.drawn, { hiddenColumns, folded } = view.view;
-  const groups = boardGroups(view), shown = groups.filter(group => !hiddenColumns.includes(group.key)), hidden = groups.filter(group => hiddenColumns.includes(group.key));
+  const shown = groups.filter(group => !hiddenColumns.includes(group.key)), hidden = groups.filter(group => hiddenColumns.includes(group.key));
   const closedCount = shown.filter(group => folded.includes(group.key)).length, open = shown.length - closedCount;
   const room = (view.width || 1300) - PAD * 2 - GAP * (shown.length - 1 + (hidden.length ? 1 : 0)) - closedCount * FOLDED - (hidden.length ? HIDDEN : 0);
   const wide = open * SLIM <= room ? Math.min(WIDE, Math.floor(room / open)) : WIDE;
@@ -262,8 +262,8 @@ function hiddenView(t, view, hidden, drop) {
     }));
 }
 
-function columnsView(t, view, live) {
-  const laid = layBoard(view), { list } = view, drop = view.drag?.active ? dropOn(view, view.drag) : null;
+function columnsView(t, view, live, groups) {
+  const laid = layBoard(view, groups), { list } = view, drop = view.drag?.active ? dropOn(view, view.drag) : null;
   list.checks = true;
   list.on = { open: (id, cx) => view.openTicket(id, cx), move(id, cx) { revealCard(view, id); view.followPeek(id, cx); }, peek: (id, cx) => view.peekTicket(id, cx) };
   list.set(laid.columns.map(column => column.faces.map(face => face.ticket.id)));
@@ -279,29 +279,26 @@ function columnsView(t, view, live) {
 // ── The List ──
 function listCells(t, view, ticket, live, width) {
   const { shown } = view.view, saving = savingKeys(view, ticket.id), on = key => shown.includes(key), narrow = width < 560, small = width < 900, note = ticketNote(t, view, ticket, live);
-  const quiet = ticket.paused_at || closed(ticket.status), waits = ticket.waiting_on?.length || 0, ci = ciLook(ticket.ci), labels = ticket.labels || [], over = overEstimate(ticket);
-  const fact = (icon, words, color, tip) => line(4).flex_none().tooltip(tip).child(uiIcon(t, icon, 14, color)).when(words, el => el.child(rowText(t, words)));
+  const quiet = ticket.paused_at || closed(ticket.status), labels = ticket.labels || [], over = overEstimate(ticket);
+  const facts = narrow ? [] : factsOf(t, view, ticket), draw = (...keys) => facts.filter(fact => keys.includes(fact.key)).map(fact => fact.draw());
   return [
     !narrow && on("priority") && dim(cell(16).when(ticket.priority, el => el.child(priorityIcon(t, ticket.priority))), saving, "priority"),
     !narrow && on("id") && cell(48).child(rowText(t, ticket.id)),
     dim(cell(16, "center").child(ticketIcon(t, view, ticket)), saving, "status", "paused"),
     line(8).flex_1().min_w(narrow ? 0 : 160).child(rowTitle(t, ticket.title, quiet ? t.muted : t.text).flex_none().flex_shrink(1).max_w("100%").tooltip([ticket.title, ticket.detail?.slice(0, 400)].filter(Boolean).join("\n\n")))
       .when(note && !narrow, el => el.child(rowText(t, note.text, ["action", "danger"].includes(note.color) ? t[note.color] : t.muted).min_w(0).flex_1().tooltip(note.tip))),
-    !narrow && ticket.kind === "investigation" && fact("file", null, t.muted, "Investigation: ends with a report"),
-    !narrow && waits > 0 && fact("link", waits, ticket.waiting_on.some(id => view.byId.get(id)?.status === "canceled") ? t.danger : t.muted, "Waits for\n" + waitTip(view, ticket)),
-    !narrow && on("comments") && ticket.comments?.length > 0 && fact("comment", ticket.comments.length, t.muted, countWords(ticket.comments.length, "comment")),
-    !narrow && ci && fact(ci[0], "CI", t[ci[1]], ci[2]),
+    ...draw("kind", "depends_on", "comment", "ci"),
     ...(on("labels") && width >= 760 ? labels.slice(0, 2).map(label => dim(labelChip(t, label), saving, "labels")) : []),
     on("labels") && width >= 760 && labels.length > 2 && rowText(t, "+" + (labels.length - 2)).flex_none().tooltip(labels.slice(2).map(l => l.name).join("\n")),
-    !narrow && on("external") && ticket.external?.key && rowText(t, ticket.external.key).flex_none(),
+    ...draw("external"),
     width >= 640 && on("estimate") && dim(cell(small ? 64 : 116, "right").when(ticket.estimate_min, el => el.child(rowText(t, small && over ? duration(ticket.spent_min) : estimateText(ticket), over ? t.attention : t.muted)
       .tooltip(over ? `${estimateText(ticket)}: time in doing, over its estimate` : "Estimate"))), saving, "estimate_min"),
     !small && on("age") && cell(80, "right").child(rowText(t, ago(ticket.updated_at) || "").tooltip("Last change")),
     on("owner") && dim(line(0).flex_none().w(24).justify_center().child(ownerMark(t, view, ticket, live)), saving, "assignee", "member"),
   ];
 }
-function listView(t, view, live) {
-  const groups = boardGroups(view), { folded } = view.view, plain = view.view.group === "none", byId = new Map(groups.flatMap(group => group.tickets.map(ticket => [ticket.id, ticket])));
+function listView(t, view, live, groups) {
+  const { folded } = view.view, plain = view.view.group === "none", byId = new Map(groups.flatMap(group => group.tickets.map(ticket => [ticket.id, ticket])));
   const items = groups.flatMap(group => {
     const open = plain || !folded.includes(group.key);
     return [...(plain ? [] : [{ group: group.key, label: group.label, icon: t => groupIcon(t, view, group), count: group.tickets.length, open }]), ...(open ? group.tickets : []).map(ticket => ({ id: ticket.id }))];
@@ -333,18 +330,18 @@ function strip(t, view, id, words, color, { label, run, close, tip } = {}) {
 export function boardStrips(t, view) {
   return [view.error && strip(t, view, "tickets-error", "Cannot read tickets" + (view.items ? ". These are the last ones read." : ""), t.danger, { label: "Retry", tip: view.error, run: cx => view.refresh(cx) }),
     view.closeNotice && strip(t, view, "tickets-notice", view.closeNotice, t.attention, { close: () => { view.closeNotice = null; } }),
-    view.failures && strip(t, view, "tickets-failures", view.failures.map(({ id, reason }) => `${id}: ${reason}`).join(" · "), t.danger, { close: () => { view.failures = null; } }),
-    view.saveError && !view.form && strip(t, view, "tickets-save-error", view.saveError, t.danger, { close: () => { view.saveError = null; } })].filter(Boolean);
+    view.failures && strip(t, view, "tickets-failures", view.failures.map(({ id, reason }) => `${id}: ${reason}`).join(" · "), t.danger, { close: () => { view.failures = null; } })].filter(Boolean);
 }
 function content(t, view, live) {
   if (!view.items) return view.error ? div() : outlines(t, view);
   // Nothing is on screen: the keys and the selection bar must not act on the tickets drawn before.
   const middle = el => { view.list.set([[]]); return v_flex().size_full().justify_center().pb(64).child(el); };
   if (!view.file.length) return middle(emptyState(t, { icon: "board", title: "No tickets yet", text: "Tell your lead what to build, or write a ticket.", action: smallButton(t, view, "tickets-first", "New ticket", (_, cx) => view.newTicket(cx), "secondary", uiIcon(t, "plus", 14)), keys: "c" }));
-  if ((view.view.filters.length || view.search) && !boardGroups(view).some(group => group.tickets.length))
+  const list = view.view.layout === "list", groups = boardGroups(view);
+  if ((view.view.filters.length || view.search) && !groups.some(group => group.tickets.length))
     return middle(emptyState(t, { icon: "filter", title: "No ticket matches", action: smallButton(t, view, "tickets-clear", "Clear filters", (_, cx) => clearFilters(view, cx), "secondary"), keys: "shift-f" }));
-  if (view.view.layout === "list" && !boardGroups(view).length) return middle(emptyState(t, { icon: "check", title: view.view.view === "backlog" ? "The backlog is empty" : "Nothing open", keys: "c", text: "Closed tickets are under All." }));
-  return view.view.layout === "list" ? listView(t, view, live) : columnsView(t, view, live);
+  if (list && !groups.length) return middle(emptyState(t, { icon: "check", title: view.view.view === "backlog" ? "The backlog is empty" : "Nothing open", keys: "c", text: "Closed tickets are under All." }));
+  return (list ? listView : columnsView)(t, view, live, groups);
 }
 
 // ── The page ──

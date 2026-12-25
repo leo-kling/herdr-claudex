@@ -75,15 +75,14 @@ const valueIcon = (view, value) => value.status ? t => statusIcon(t, value.statu
 const FIELD_ICON = { status: t => statusIcon(t, "todo"), priority: t => priorityIcon(t, "medium"), owner: "team", member: "team", label: "label",
   kind: "file", waiting: "clock", decision: "choice", paused: "pause", external: "link" };
 // The values of a field, checked as in the filter now.
-const valueItems = (view, { field, values }) => values.map(value => ({ id: field + ":" + value.value, label: value.label, icon: valueIcon(view, value),
-  checked: Boolean(view.view.filters.find(f => f.field === field)?.values.includes(value.value)), run: cx => view.setView(toggleFilter(view.view, field, value.value), cx) }));
+const valueItem = (view, field, value, label) => ({ id: field + ":" + value.value, label, icon: valueIcon(view, value),
+  checked: Boolean(view.view.filters.find(f => f.field === field)?.values.includes(value.value)), run: cx => view.setView(toggleFilter(view.view, field, value.value), cx) });
+const valueItems = (view, { field, values }) => values.map(value => valueItem(view, field, value, value.label));
 // Typing finds the values of every field at once: "sam" gives Owner · Sam.
 function filterItems(view) {
   const fields = fieldsOf(view), typed = view.directorMenu?.path.length ? "" : view.directorMenu?.input?.value() || "";
   return [...fields.map(field => ({ id: field.field, label: field.label, icon: FIELD_ICON[field.field], items: () => valueItems(view, field) })),
-    ...findValues(fields, typed).map(value => ({ id: value.field + ":" + value.value, label: `${value.fieldLabel} · ${value.label}`, icon: valueIcon(view, value),
-      checked: Boolean(view.view.filters.find(f => f.field === value.field)?.values.includes(value.value)),
-      run: cx => view.setView(toggleFilter(view.view, value.field, value.value), cx) }))];
+    ...findValues(fields, typed).map(value => valueItem(view, value.field, value, `${value.fieldLabel} · ${value.label}`))];
 }
 
 function displayOptions(t, view) {

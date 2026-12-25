@@ -14,12 +14,12 @@
 import { div } from "gpui-kit";
 import { v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { terminals } from "herdr";
-import { commandMenu, createList, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
+import { commandMenu, createList, initControls, keyRouter, openCommands, openMenu, releaseControls, showToast, syncControls, toastLayer } from "./components.js";
 import { radius } from "./director.js";
 import { readTeam, teammate } from "./team.js";
 import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, decisionCount, devNumber, expectsDev, forgetChanges, investigationReview, listTickets, liveDevs, matchDev, message, readBoard, reportActions, savedChanges, sortTickets, termState, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { readView, viewOf } from "./ticket-filters.js";
-import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
+import { askingNow, confirmChange } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
 import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
@@ -182,7 +182,7 @@ export class TicketsPart {
   }
 
   // What changeTickets asks of the view, see ticket-model.js.
-  tell(said, cx) { tellUser(this, said, cx); }
+  tell(said, cx) { showToast(this, cx, said); }
   confirmChange(ids, patch, cx) { confirmChange(this, ids, patch, cx); }
   // Leaves them checked, so that the same key tries again.
   showFailed(failed, cx) {

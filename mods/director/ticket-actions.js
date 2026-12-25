@@ -1,7 +1,7 @@
 // What the user does to one ticket or several, wherever they are shown: the menus of the properties, the menu of actions, the
 // reason a status asks for and the message that follows. view is the TicketsPart, and it saves with changeTickets().
 import { v_flex } from "gpui-base";
-import { avatar, avatarColor, button, createInput, input, labelDot, line, menu, menuOpen, openMenu, openPopover, closePopover, popover, popoverOpen, priorityIcon, showToast, statusIcon, text, uiIcon } from "./components.js";
+import { avatar, avatarColor, button, createInput, input, labelDot, line, menu, menuOpen, openMenu, openPopover, closePopover, popover, popoverOpen, priorityIcon, statusIcon, text, uiIcon } from "./components.js";
 import { teamOf } from "./team.js";
 import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, changeRefused, changeTickets, closed, commentError, commentRequired, keepsRunning, shownTicket } from "./ticket-model.js";
 import { labelList, ownerKey, ownerPatch } from "./ticket-filters.js";
@@ -75,11 +75,10 @@ export const PROPERTY_LABEL = { status: "Status", priority: "Priority", owner: "
 export const PROPERTY_KEY = { status: "s", priority: "p", owner: "a", labels: "l" };
 const SEARCHED = ["owner", "labels", "estimate", "depends"], MULTI = ["labels", "depends"];
 const NOTHING = { labels: "Type a name to create a label", estimate: "Type a number of minutes", depends: "No open ticket matches" };
-const choicesFor = (view, name, ids) => choices[name](view, ticketsOf(view, ids));
-/* The menu of a property, for menu(). ticket: { id, … } as it shows now, or the values of a new one, which has no id. onPick(patch, cx),
- * where patch can be a function of the ticket. */
-export const propertyMenu = (view, name, ticket, onPick) => ({ search: SEARCHED.includes(name), multi: MULTI.includes(name), empty: NOTHING[name],
-  items: () => choices[name](view, [ticket]), onPick: (item, cx) => onPick(item.patch, cx) });
+/* The menu of a property, for menu(). tickets(): { id, … } as they show now, or the values of a new one, which has no id.
+ * onPick(patch, cx), where patch can be a function of the ticket. */
+export const propertyMenu = (view, name, tickets, onPick) => ({ search: SEARCHED.includes(name), multi: MULTI.includes(name), empty: NOTHING[name],
+  items: () => choices[name](view, tickets()), onPick: (item, cx) => onPick(item.patch, cx) });
 
 // Ask what the change needs first: a reason, or a yes when a live dev keeps running. Then save it.
 export function requestChange(view, ids, patch, cx) {
@@ -139,7 +138,7 @@ export function ticketActions(view, ids) {
   if (!tickets.length) return [];
   const submenu = name => ({ id: name, label: PROPERTY_LABEL[name], icon: { status: t => statusIcon(t, one?.status ?? "todo"), priority: t => priorityIcon(t, one?.priority ?? null),
     owner: t => one ? ownerIcon(t, one, view) : uiIcon(t, "team"), labels: "label" }[name], keys: PROPERTY_KEY[name],
-    ...(name === "labels" ? { run: cx => openProperty(view, name, cx) } : { items: () => choicesFor(view, name, ids).map(item => ({ ...item, run: run(item.patch) })) }) });
+    ...(name === "labels" ? { run: cx => openProperty(view, name, cx) } : { items: () => choices[name](view, ticketsOf(view, ids)).map(item => ({ ...item, run: run(item.patch) })) }) });
   const live = tickets.filter(ticket => !closed(ticket.status)), paused = live.filter(ticket => ticket.paused_at);
   const pausable = live.filter(ticket => !ticket.paused_at && !changeRefused(ticket, { paused: true }));
   const decision = one && view.pendingDecision(one);
@@ -172,9 +171,6 @@ function openFor(view, id, cx) {
 // choice, can take them out of the view and move the cursor to another ticket.
 export function ticketMenus(t, view) {
   const ids = menuOpen(view) && view.acting || view.targetIds();
-  const property = name => menu(t, view, SET + name, { label: `${PROPERTY_LABEL[name]} of ${actedOn(ids)}`, search: SEARCHED.includes(name), multi: MULTI.includes(name), empty: NOTHING[name], items: () => choicesFor(view, name, ids), onPick: (item, cx) => requestChange(view, ids, item.patch, cx) });
+  const property = name => menu(t, view, SET + name, { ...propertyMenu(view, name, () => ticketsOf(view, ids), (patch, cx) => requestChange(view, ids, patch, cx)), label: `${PROPERTY_LABEL[name]} of ${actedOn(ids)}` });
   return [...Object.keys(PROPERTY_KEY).map(property), menu(t, view, MORE, { label: `Actions on ${actedOn(ids)}`, search: false, width: 240, items: () => ticketActions(view, ids) }), reasonPopover(t, view)];
 }
-
-// The message after a change. The part shows it at the bottom of the page.
-export const tellUser = (view, { text: words, action, failed }, cx) => showToast(view, cx, { text: words, action, failed });

@@ -111,7 +111,7 @@ export const draftKeys = view => ({ escape: cx => closeDraft(view, cx), "mod-ent
 
 function pick(t, view, name) {
   const { values } = view.draft, { icon, value, words } = propertyValue(t, view, name, values), id = SET_NEW + name, list = Array.isArray(value), said = words || (list ? "" : value);
-  return menu(t, view, id, { ...propertyMenu(view, name, values, (patch, cx) => setValues(view, patch, cx)), label: PROPERTY_LABEL[name], width: MENU_WIDTH[name] ?? 240, trigger: (click, open) => smallButton(t, view, id, "", click, "secondary").max_w("100%")
+  return menu(t, view, id, { ...propertyMenu(view, name, () => [values], (patch, cx) => setValues(view, patch, cx)), label: PROPERTY_LABEL[name], width: MENU_WIDTH[name] ?? 240, trigger: (click, open) => smallButton(t, view, id, "", click, "secondary").max_w("100%")
     .accessibility_label(`${PROPERTY_LABEL[name]}: ${said || "none"}`).tooltip(PROPERTY_LABEL[name]).when(open, el => el.bg(t.selected)).when(icon, el => el.child(typeof icon === "string" ? uiIcon(t, icon, 14, t.muted) : icon))
     .child(list ? line(8).min_w(0).children(value) : text(t, value || HINT[name] || PROPERTY_LABEL[name], "control", value ? t.text : t.secondary).font_normal().truncate()) });
 }
@@ -119,7 +119,7 @@ function pick(t, view, name) {
 function moreMenu(t, view) {
   const { values } = view.draft, rest = ["kind", "depends"].filter(name => !shownMore(values, name));
   return !rest.length ? null : menu(t, view, MORE_NEW, { label: "More properties", search: false, width: 240, trigger: (click, open) => iconButton(t, view, MORE_NEW, uiIcon(t, "more"), "More properties", click, { small: true, active: open }),
-    items: () => rest.map(name => ({ id: name, label: PROPERTY_LABEL[name], icon: { kind: "file", depends: "link" }[name], items: () => propertyMenu(view, name, values).items().map(item => ({ ...item, run: cx => setValues(view, item.patch, cx) })) })) });
+    items: () => rest.map(name => ({ id: name, label: PROPERTY_LABEL[name], icon: { kind: "file", depends: "link" }[name], items: () => propertyMenu(view, name, () => [values]).items().map(item => ({ ...item, run: cx => setValues(view, item.patch, cx) })) })) });
 }
 const shownMore = (values, name) => name === "kind" ? values.kind === "investigation" : values.depends_on.length > 0;
 

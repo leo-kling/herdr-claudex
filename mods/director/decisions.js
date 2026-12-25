@@ -11,7 +11,6 @@ import { radius, size } from "./director.js";
 import { button, checkbox, closeMenu, createInput, createList, emptyState, focusKey, iconButton, initControls, input, keyText, line, menu, openMenu, own, releaseControls, removeInput, rowList, rowText, rowTitle, segmented, showToast, statusIcon, syncControls, text, textarea, toastLayer, uiIcon } from "./components.js";
 import { LEAD_DECISIONS } from "./common.js";
 import { message, ticketCommand, ticketQueue } from "./ticket-model.js";
-import { write } from "./ticket-page.js";
 import { TicketsPart } from "./tickets.js";
 import { viewHeader } from "./shell.js";
 import { ago, shortDate } from "./terms.js";
@@ -215,19 +214,27 @@ export class DecisionsPart {
     });
   }
   run(id, action, cx, done) {
+    const { board } = this;
     if (this.locked) return;
-    this.failed = null;
+    this.failed = board.closeNotice = null;
     // The user can open another decision meanwhile: it stays, and does not take the error of this one.
     const from = this.selected, form = this.form, here = () => this.selected === from && this.form === form;
-    write(this.board, id, cx, async () => {
-      try { await action(); } catch (e) {
+    board.lastAt = null; // discard an in-flight board read
+    board.saving = id;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await action();
+        const stayed = here();
+        if (stayed) this.mode = null;
+        done?.(stayed);
+      } catch (e) {
         if (here()) this.failed = reason(e);
         else showToast(this, cx, { text: reason(e), failed: true });
-        return;
       }
-      const stayed = here();
-      if (stayed) this.mode = null;
-      done?.(stayed);
+      board.saving = null;
+      board.refresh(cx);
+      cx.notify();
     });
   }
   decide(d, action, args, cx, done) {

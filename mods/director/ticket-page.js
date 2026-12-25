@@ -209,7 +209,7 @@ export function propertyValue(t, view, name, ticket) {
 function property(t, view, name, ticket, narrow) {
   const { icon, value, words } = propertyValue(t, view, name, ticket), id = SET + name, saving = savingKeys(view, ticket.id), off = Boolean(view.error);
   const muted = (SAVED_AS[name] ?? [name]).some(key => saving.has(key)), list = Array.isArray(value), shown = list ? line(10).flex_wrap().children(value) : value;
-  const options = propertyMenu(view, name, ticket, (patch, cx) => requestChange(view, [ticket.id], patch, cx));
+  const options = propertyMenu(view, name, () => [ticket], (patch, cx) => requestChange(view, [ticket.id], patch, cx));
   if (!narrow) return propertyRow(t, view, id, { label: PROPERTY_LABEL[name], icon, value: shown, ...(off ? { onOpen: null } : options), empty: UNSET[name], keys: PROPERTY_KEY[name], width: MENU_WIDTH[name] ?? 240, anchor: "right" }).when(muted, el => el.opacity(0.5));
   return menu(t, view, id, { ...options, label: PROPERTY_LABEL[name], width: MENU_WIDTH[name] ?? 240, trigger: (click, open) => smallButton(t, view, id, "", off ? null : click, "ghost").px(6).max_w("100%")
     .accessibility_label(`${PROPERTY_LABEL[name]}: ${words || value || UNSET[name]}`).tooltip(PROPERTY_LABEL[name] + (PROPERTY_KEY[name] ? ` (${PROPERTY_KEY[name].toUpperCase()})` : ""))
@@ -437,21 +437,4 @@ export function ticketSheet(t, view, live, { back } = {}) {
       .child(text(t, id, "control", t.text).font_medium().role("heading")).child(div().flex_1()).children(headerActions(t, view, ticket))
       .when(peek, el => el.child(iconButton(t, view, "ticket-close", uiIcon(t, "close"), "Close (Space)", (_, cx) => closePage(view, cx)))))
     .child(div().flex_1().min_h(0).child(ticket ? pageContent(t, view, ticket, live, true, peek ? 20 : 12) : waiting(t, view))).child(reasonHere(t, view));
-}
-
-// What Decisions sends: view.saving and view.saveError say how it goes.
-export function write(view, id, cx, action) {
-  if (view.saving) return;
-  view.lastAt = null; // discard an in-flight board read
-  view.saving = id || "new"; view.saveError = view.closeNotice = null;
-  cx.notify();
-  cx.spawn(async (cx) => {
-    try { await action(); }
-    catch (e) { view.saveError = message(e); }
-    finally {
-      view.saving = null;
-      view.refresh(cx);
-      cx.notify();
-    }
-  });
 }

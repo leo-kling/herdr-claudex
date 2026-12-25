@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, terminals } from "herdr";
-import { agentIdentity, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
+import { agentIdentity, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
 import { acpName, isAcp, smallButton } from "./components.js";
 import { openEditor } from "./editor.js";
 import { ago } from "./terms.js";
@@ -486,9 +486,6 @@ export const investigationReview = ticket => ticket?.kind === "investigation" &&
 export const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
   "ci.revision": "CI revision", "ci.pr": "CI pull request", member: "teammate" })[field] || field;
 
-const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5)
-  .border_1().border_color(t.border).text_size(11).text_color(t.dim).opacity(0.6).tooltip(tip).child(label);
-
 // flex_wrap moves whole items. Bound the text too, so GPUI can wrap even a single long path.
 export const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();
 
@@ -529,8 +526,8 @@ export function reportActions(t, host, root, ticket, onDone, disabled = "", view
   const id = ticket.id, key = JSON.stringify([root, id, ticket.dev, ticket.updated_at]);
   const action = host.reportAction?.key === key ? host.reportAction : {};
   const row = h_flex().flex_none().items_center().flex_wrap().gap(4).text_size(11);
-  const button = (name, label, click, primary = false) => smallButton(t, view, `director-tickets-${id}-${name}`, label,
-    (_, cx) => { cx.stop_propagation(); click(cx); }, "ghost").rounded(5).font_normal().text_size(11)
+  const button = (name, label, click, primary = false, tip) => smallButton(t, view, `director-tickets-${id}-${name}`, label,
+    click && ((_, cx) => { cx.stop_propagation(); click(cx); }), "ghost", null, { tip }).rounded(5).font_normal().text_size(11)
     .border_color(primary ? t.accent : t.border).text_color(primary ? t.accent : t.foreground);
   const request = (cmd, cx) => {
     if (host.reportAction?.busy) return;
@@ -559,8 +556,7 @@ export function reportActions(t, host, root, ticket, onDone, disabled = "", view
     .child(button("confirm-implement", "Confirm", cx => request("confirm", cx), true))
     .child(button("cancel-implement", "Cancel", cx => { host.reportAction = null; cx.notify(); }));
   return row.child(button("report", "Open report", cx => request("open", cx)))
-    .child(reason ? disabledButton(t, `director-tickets-${id}-implement`, "Implement", reason)
-      : button("implement", "Implement", cx => request("prepare", cx), true))
+    .child(button("implement", "Implement", reason ? null : cx => request("prepare", cx), !reason, reason))
     .when(Boolean(action.error), el => el.child(div().text_color(t.ansi1).child(action.error)));
 }
 
