@@ -1231,7 +1231,7 @@ def test_a_silent_new_version_falls_back_before_director_dev_gives_up(world):
     say(world.acp("orca"))
     next_version(world, "2.0.0", on={"initialize": [{"quiet": True}]})
     shown = world.acp("orca")
-    shown.wait("idle", timeout=85)
+    shown.wait("idle", timeout=150)  # npx may download first: 120 s, and director-dev waits longer than that
     say(shown)
 
 
