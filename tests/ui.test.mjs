@@ -540,3 +540,34 @@ test("the fake elements refuse the children that a real window refuses", () => {
   assert.throws(() => div().child(row), /single-use/);
   assert.deepEqual(div().child("a").child(0).child(entity({})).children([div(), ""]).when(false, () => null).kids.length, 5);
 });
+
+test("in a menu that stays open, the cursor follows its item when the order changes", async () => {
+  const w = world(), on = new Set(), names = ["a", "b", "c", "d"];
+  const items = () => [...names.filter(id => on.has(id)), ...names.filter(id => !on.has(id))].map(id => ({ id, label: id, checked: on.has(id) }));
+  const draw = () => w.draw(() => w.menu(w.t, w.view, "m", { label: "Depends on", search: false, multi: true, items, onPick: ({ id }) => { if (!on.delete(id)) on.add(id); } }));
+  await draw();
+  w.openMenu(w.view, "m", w.cx); await draw();
+  for (const key of ["down", "down", "enter"]) { press(w, key); await draw(); }
+  assert.deepEqual([...on], ["c"]);
+  press(w, "enter"); await draw();
+  assert.deepEqual([...on], [], "the same key takes it back");
+});
+
+test("a new range keeps the rows that were checked before it", () => {
+  const w = world(), list = w.createList(w.view, "list"), shift = { shift: true };
+  list.checks = true;
+  list.set([["a", "b", "c", "d", "e", "f"]]);
+  list.focus("a", w.cx);
+  list.key(event("x"), w.cx);
+  list.key(event("down", shift), w.cx);
+  assert.deepEqual(list.targets(), ["a", "b"]);
+  list.toggle("d", w.cx);
+  list.focus("d", w.cx);
+  list.extend("e", w.cx);
+  assert.deepEqual(list.targets(), ["a", "b", "d", "e"]);
+});
+
+test("a switch is a target of 24 px", () => {
+  const w = world(), el = w.toggle(w.t, "wake", "Wake on events", true, () => {}, false, true);
+  assert.ok(nodes(el).some(({ el }) => el.attrs.min_h >= 24));
+});

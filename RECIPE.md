@@ -223,8 +223,6 @@ The rest is smaller:
   click on it never takes the keyboard from a terminal: the focus handle is on a child without a size.
   Never put `track_focus` on the element itself, and never call `on_click` alone: a test fails when a
   Director view draws a control without a focus handle.
-- Use `popoverTrigger(t, view, id, tip, toggle, icon, text)` inside a controlled Popover.
-  The host handles pointer presses and dismissal. The trigger handles Enter and Space.
 - `badge(t, text, color)` is for metadata, `data(t, value, size)` for metrics and `card(t, selected)` for a group.
 - A dev is written **Dev #2**, or by the name of the teammate it runs as. Never pad the number.
 - `ago(at)` of terms.js writes every moment (`just now`, `5 min ago`, `2 h ago`, then `Dec 8`), `dateTime(at)` the exact one for a tooltip,
@@ -241,7 +239,7 @@ The rest is smaller:
 
 ### Interaction and verification
 
-`focusRing(t, element)` gives immediate keyboard feedback. `hover(t, element, view, id)`
+`hover(t, element, view, id)`
 cross-fades a background layer over 80 ms. Add the layer before the content. Retain the
 terminal's shortcuts. Use `transition(t, element, property, timing)` with `view` (120 ms)
 for a change of view, `drawer` (160 ms) for opening, `move` (180 ms) after saving a move and
@@ -581,7 +579,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
     **⌘Enter**. **Esc** leaves an edit without saving it. An empty title is refused. Every write goes through `changeTickets`, with
     the ticket the user saw when the edit began: if someone changed the same text meanwhile, nothing is written, the message names
     them and the page keeps the text under **Edit again · Discard**.
-  - A comment is written at the bottom and kept with its ticket until it is sent. `blocked` and `canceled` ask why first, and
+  - A comment is written at the bottom and kept with its ticket until it is sent, even when the page closes. So is an open edit: the
+    ticket then offers it under **Edit again · Discard**. `blocked` and `canceled` ask why first, and
     closing a ticket with a live dev asks for a yes.
   - **Activity** merges the history and the comments, the oldest first. The same property changed again by the same person within
     5 minutes is one line, and none if it is back where it was. The last 20 lines show, **Show N earlier** adds the rest.

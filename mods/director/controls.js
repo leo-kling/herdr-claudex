@@ -61,10 +61,6 @@ export function syncControls(view, cx) {
   });
 }
 
-export function focusRing(t, el, color = t.action) {
-  return el.tab_index(0).focus(s => s.border_2().border_color(color));
-}
-
 // Tab stop and keys. The focus handle comes from the view (initControls, syncControls). keys replaces Enter and Space.
 function keyboard(view, el, id, click, role = "button", keys) {
   view?.directorDrawn?.add(id);
@@ -107,7 +103,7 @@ const spinner = (t, color) => {
 
 // primary: one per view. danger: outlined, and filled ("danger-solid") only for the step that confirms.
 // quiet: beside a terminal, where a click must leave the keyboard alone (see focusKey).
-function control(t, view, id, click, variant, { trigger = false, small = false, square = false, loading = false, quiet = false, name } = {}) {
+function control(t, view, id, click, variant, { small = false, square = false, loading = false, quiet = false, name } = {}) {
   const primary = variant === "primary", danger = variant === "danger", solid = variant === "danger-solid";
   const high = small ? buttonSize.small : buttonSize.height, pad = small ? buttonSize.smallPadding : buttonSize.padding;
   const ink = primary ? t.ink : solid ? t.panel : danger ? t.danger : t.text;
@@ -125,13 +121,7 @@ function control(t, view, id, click, variant, { trigger = false, small = false, 
   if (quiet) return pressable(t, view, el, id, click, name);
   // The ring is 1 px thicker than the border: take it off the padding, so nothing moves.
   el.tab_index(0).focus(s => (square ? s : s.px(pad - 1)).border_2().border_color(primary || solid ? t.text : t.action));
-  // Popover owns pointer presses and dismissal. Only add keyboard activation to its trigger.
-  return keyboard(view, el, id, click).cursor_pointer().when(!trigger, el => el.on_click(click));
-}
-
-export function popoverTrigger(t, view, id, tip, toggle, icon, words) {
-  return control(t, view, id, toggle, "ghost", { trigger: true, square: !words }).tooltip(tip).accessibility_label(tip)
-    .when(icon, el => el.child(icon)).when(words, el => el.child(words));
+  return keyboard(view, el, id, click).cursor_pointer().on_click(click);
 }
 
 // No click: disabled. loading: a spinner takes the place of the icon, or of the words, and the width does not change.
@@ -207,7 +197,7 @@ export function toggle(t, id, words, checked, change, disabled = false, bare = f
       change(value, cx);
       cx.notify();
     })
-    .child(line().when(disabled, el => el.opacity(0.6)).when(!disabled, el => el.cursor_pointer())
+    .child(line().min_h(buttonSize.small).when(disabled, el => el.opacity(0.6)).when(!disabled, el => el.cursor_pointer())
       .child(switchMark(t, checked))
       .when(!bare, el => el.child(div().min_w(0).whitespace_normal().text_size(type.control).line_height(lineHeight.control).child(words))));
 }

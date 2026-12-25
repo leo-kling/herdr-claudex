@@ -85,7 +85,7 @@ class ListState {
     if (this.cursor == null) return;
     const near = this.near(...this.spot);
     this.cursor = near ?? null;
-    this.from = null;
+    this.from = this.range = null;
   }
   place(id) {
     if (id == null) return null;
@@ -119,18 +119,19 @@ class ListState {
       do { column += across; } while (this.columns[column] && !this.columns[column].length);
       if (!this.columns[column]) return;
     }
-    this.from = null;
+    this.from = this.range = null;
     this.focus(this.near(column, at + down), cx);
   }
   edge(last, cx) {
     const column = this.columns[this.spot[0]] || [];
-    this.from = null;
+    this.from = this.range = null;
     this.focus(column.at(last ? -1 : 0), cx);
   }
   toggle(id, cx) {
     if (id == null) return;
     if (!this.checked.delete(id)) this.checked.add(id);
     this.from = id;
+    this.range = null; // the next one starts here, and this one stays checked
     cx.notify();
   }
   // From the row where the selection began to this one, in one column.

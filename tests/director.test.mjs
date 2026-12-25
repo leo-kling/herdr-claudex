@@ -239,11 +239,10 @@ test("compact buttons, tabs and popover triggers share desktop sizes and focus r
     }) });
     return el;
   }
-  const { button, smallButton, iconButton, popoverTrigger, directorIcon } = directorHost(element);
+  const { button, smallButton, iconButton, directorIcon } = directorHost(element);
   const t = palette("dark"), click = () => {}, icon = directorIcon(t, "plus");
   assert.equal(icon.attrs.size, buttonSize.icon);
-  for (const control of [button(t, null, "new", "New ticket", click), iconButton(t, null, "add", icon, "Add", click),
-    popoverTrigger(t, null, "more", "More", click, directorIcon(t, "plus"))]) {
+  for (const control of [button(t, null, "new", "New ticket", click), iconButton(t, null, "add", icon, "Add", click)]) {
     assert.equal(control.attrs.h, buttonSize.height);
     assert.equal(control.attrs.text_size, type.control);
     assert.equal(typeof control.attrs.focus, "function");

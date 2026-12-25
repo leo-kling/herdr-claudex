@@ -130,10 +130,17 @@ const usable = item => item && item !== "-" && !item.heading && !item.disabled;
 function driver(view, state, { rows, search, multi, pick, close }) {
   const spots = rows.flatMap((item, i) => usable(item) ? [i] : []);
   const checked = rows.findIndex(item => usable(item) && item.checked);
+  // The order can change under an open menu: the cursor stays on its item.
+  if (state.at != null && state.row != null && rows[state.at]?.id !== state.row) {
+    const moved = rows.findIndex(item => usable(item) && item.id === state.row);
+    if (moved >= 0) state.at = moved;
+  }
   if (!spots.includes(state.at)) state.at = search && state.input?.value() ? spots[0] ?? null : checked >= 0 && !multi ? checked : spots[0] ?? null;
+  const put = at => { state.at = at; state.row = rows[at]?.id; };
+  put(state.at);
   const go = (at, cx) => {
     if (at == null) return;
-    state.at = at;
+    put(at);
     state.scroll.scroll_to_item(at);
     cx.notify();
   };
@@ -151,7 +158,11 @@ function driver(view, state, { rows, search, multi, pick, close }) {
       state.input.set_value("");
       state.scroll.scroll_to_item(0);
       cx.notify();
-    } else if (multi) { pick(item, cx); cx.notify(); }
+    } else if (multi) {
+      pick(item, cx);
+      cx.notify();
+      cx.timer.after(0, () => { if (state.open && state.at != null) state.scroll.scroll_to_item(state.at); });
+    }
     else { close(cx); pick(item, cx); }
   };
   state.enter = cx => choose(rows[state.at], cx);
@@ -172,10 +183,10 @@ function driver(view, state, { rows, search, multi, pick, close }) {
     if (e.key === "enter" || e.key === "space") return done(() => { if (!e.is_held) state.enter(cx); });
     if (/^[1-9]$/.test(e.key_char || "")) {
       const at = spots[Number(e.key_char) - 1];
-      if (at != null) done(() => { state.at = at; state.enter(cx); });
+      if (at != null) done(() => { put(at); state.enter(cx); });
     }
   };
-  return { keys, choose, over: (at, cx) => { if (state.at !== at) { state.at = at; cx.notify(); } } };
+  return { keys, choose, over: (at, cx) => { if (state.at !== at) { put(at); cx.notify(); } } };
 }
 const glyph = (t, icon, color) => typeof icon === "string" ? uiIcon(t, icon, buttonSize.smallIcon, color) : typeof icon === "function" ? icon(t) : icon;
 // The pointer chooses when it moves. At rest under a menu that opens, it leaves the choice to the keyboard.
