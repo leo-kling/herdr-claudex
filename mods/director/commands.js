@@ -113,7 +113,7 @@ function appCommands(view) {
   return [
     ...settingsSections.map(([id, label]) => ({ id: "settings-" + id, label, icon: "settings", section: "Settings", keywords: "settings " + label,
       keys: id === "keyboard" ? "?" : undefined, run: () => view.openSettings(id) })),
-    { id: "side-panel", label: view.filesWanted() ? "Hide the side panel" : "Show the side panel", icon: "panel", section: "View", keywords: "files tickets usage",
+    { id: "side-panel", label: view.filesWanted() ? "Hide the Inspector" : "Show the Inspector", icon: "panel", section: "View", keywords: "files tickets usage",
       run: cx => view.toggleFiles(cx) },
     { id: "layout", label: "Reset the layout", icon: "grid", section: "View", keywords: "panes columns sizes", tip: "Recreate missing panes and set the sizes again",
       run: cx => { view.goTo("overview", cx); view.ensure(true, cx); } },

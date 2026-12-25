@@ -2903,7 +2903,7 @@ test("Update lists the texts it would drop, and discards them only after a yes",
     ["Chat · New conversation", words => view.chat.form.text.set_value(words), () => view.chat.form.text.set_value("")],
     ["Team · New teammate", words => { view.team.startForm({}, cx); field(view.team, "team-name").set_value(words); }, () => view.team.closeForm()],
     ["Workflows · New request", words => view.workflows.ask.set_value(words), () => view.workflows.ask.set_value("")],
-    ["Side panel · search", words => panel({ notesPart: { texts: [["/project\nsearch", words]] } })(), panel(null)],
+    ["Inspector · search", words => panel({ notesPart: { texts: [["/project\nsearch", words]] } })(), panel(null)],
   ];
   const question = "Discard unsaved text and update?", asks = () => drawBar(h, view, null).includes(question);
   for (const [place, type, drop] of texts) {

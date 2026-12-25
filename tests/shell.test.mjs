@@ -834,7 +834,7 @@ test("the header of Dev team brings the side panel back, and saves it for the ba
   const button = () => { delete h.clicks["director-files"]; head.render(h.cx); return h.clicks["director-files"]; };
   assert.equal(view.filesWanted(), false);
   button()({}, h.cx);
-  assert.equal(h.tips["director-files"], "Show the side panel");
+  assert.equal(h.tips["director-files"], "Show the Inspector");
   h.tick(150);
   h.tick(150);
   assert.equal(view.scoped(() => view.filesWanted()), true);

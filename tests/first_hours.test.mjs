@@ -1,7 +1,7 @@
 // What someone reads in their first hours: a narrow window, a lead that is not started, a restart. The real mod on a fake host.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { elapse, host, openPage, settledTab, shell, space, ui } from "./helpers/panes.mjs";
+import { elapse, host, openPage, settledTab, shell, space, ui, watchHost } from "./helpers/panes.mjs";
 
 const drawn = (h, draw) => { h.labels.length = 0; draw(); return [...h.labels]; };
 
@@ -76,4 +76,18 @@ test("a message that cannot leave says why", async () => {
   assert.equal(said("hello"), "Not sent · lead changed");
   view.live.brief.target.created = lead.term.created_ms;
   assert.equal(said("hello"), "Queued");
+});
+
+test("a project folder that is gone is named in the bar until it is back", async () => {
+  const { h, view, tick } = await watchHost(), answer = h.exec;
+  let gone = true;
+  h.exec = (cmd, args) => cmd === "test" ? { code: gone ? 1 : 0 } : args[0].endsWith("/director-watch") ? { code: 1, stderr: "No such file" } : answer(cmd, args);
+  await tick(12);
+  assert.equal(view.notice, "Folder not found: /project. Put it back, or open another folder.");
+  gone = false;
+  await tick(12);
+  assert.equal(view.notice, "Cannot check project events. Retrying…", "another fault of the same command");
+  h.exec = answer;
+  await tick(12);
+  assert.equal(view.notice, null);
 });

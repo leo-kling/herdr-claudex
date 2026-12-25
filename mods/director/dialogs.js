@@ -397,7 +397,7 @@ async function quitLead(view, req, engine, cx) {
     const term = JSON.parse(r.stdout);
     if (!localTerminal(term) || term.address !== target.terminal || term.created_ms !== target.created
         || term.labels?.[ROLE] === "dev" || view.leadFolder(term) !== req.folder) {
-      // Core can know about a replacement before once(panes) does. Do not close its tab or end its registry entry.
+      // Core can know about a replacement before panes() does. Do not close its tab or end its registry entry.
       req.changed = true;
       throw new Error();
     }

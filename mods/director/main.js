@@ -239,8 +239,8 @@ function unsavedTexts(home) {
   const bars = [...live.values()].map(({ view }) => view).filter(Boolean), of = pick => bars.map(pick).filter(Boolean), panel = bar => bar.reviewState()?.files;
   return [["Decisions", "New question", leftAnswers(), of(bar => bar.decisions)], ["Board", "New ticket", leftTicketTexts(), of(bar => bar.board)],
     ["Chat", "New conversation", leftChats(), of(bar => bar.chat)], ["Team", "New teammate", [], of(bar => bar.team)],
-    ["Workflows", "New request", [], of(bar => bar.workflows)], ["Side panel", "New ticket", [], of(bar => panel(bar)?.tickets)],
-    ["Side panel", "Note", leftNotes(), of(bar => panel(bar)?.notesPart)]].flatMap(([page, fresh, left, parts]) => {
+    ["Workflows", "New request", [], of(bar => bar.workflows)], ["Inspector", "New ticket", [], of(bar => panel(bar)?.tickets)],
+    ["Inspector", "Note", leftNotes(), of(bar => panel(bar)?.notesPart)]].flatMap(([page, fresh, left, parts]) => {
     const found = new Map(left), open = parts.flatMap(part => part.texts);
     for (const [key] of open) found.delete(key);
     for (const [key, words] of open) if (words.trim()) found.set(key, words);
@@ -381,7 +381,7 @@ const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 // Claude Code stays "working" once its turn is over while a command of its runs in the background, and hc's turn counter
 // does not move. Only then does the status detail count these commands, and hc holds as many working records. A lead at
 // work shows no detail, even with such commands. The wording is Claude Code's: read it here only. In doubt, it works.
-// The detail is in `status` when hc get answers, in `report` (beside a one-word status) in Herdr's once(terminals).
+// The detail is in `status` when hc get answers, in `report` (beside a one-word status) in Herdr's terminals().
 function turnOver(term) {
   const state = stateOf(term), said = (typeof term?.status === "object" ? term.status : term?.report) || {};
   if (state === "idle" || state === "done") return true;
@@ -2530,7 +2530,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.watching || !root || !this.ready || this.settingsError || this.loadingSettings
         || this.needsConsent() || (this.roles().lead.watch === false && !this.returnPending) || !this.mine()
         || Date.now() < this.nextWatch) return;
-    const warning = "Cannot check project events. Retrying…";
+    const warn = async cx => {
+      const gone = (await exec("test", ["-d", root], { timeout: 1000 })).code === 1;
+      if (this.project !== root) return;
+      this.notice = this.watchNotice = gone ? `Folder not found: ${root}. Put it back, or open another folder.` : "Cannot check project events. Retrying…";
+      cx.notify();
+    };
     this.nextWatch = Date.now() + POLL_MS;
     const devs = this.devs(once(terminals)).filter(d => d.labels[PROJECT] === root && d.labels["director.instance"]
       && d.labels["director.slug"] && d.labels[TASK]).map(d => ({
@@ -2546,16 +2551,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       let token, sent = false;
       try {
         const batch = await call("scan", "--devs", JSON.stringify(devs), ...(idle ? ["--claim"] : []));
-        if (this.notice === warning) { this.notice = null; cx.notify(); }
+        if (this.notice && this.notice === this.watchNotice) { this.notice = null; cx.notify(); }
         if (batch.ci_due && this.ready && !this.closed && !this.pollingCI && this.project === root && this.roles().lead.follow_ci === true) {
           this.pollingCI = true;
           cx.spawn(async cx => {
             try {
               const r = await tool("director-watch", ["ci", "--root", root, "--data", settingsDir()], 25000);
               if (r.code !== 0) throw new Error();
-            } catch {
-              if (this.project === root) { this.notice = warning; cx.notify(); }
-            } finally { this.pollingCI = false; }
+            } catch { await warn(cx); } finally { this.pollingCI = false; }
           });
         }
         token = batch.token;
@@ -2565,7 +2568,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         sent = await this.sendIdleLead(idle, message);
       } catch (e) {
         modFault(root, "events", e);
-        if (this.project === root) { this.notice = warning; cx.notify(); }
+        await warn(cx);
       } finally {
         if (token) {
           const finish = () => call(sent ? "ack" : "release", "--token", token);
