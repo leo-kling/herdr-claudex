@@ -3869,7 +3869,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .id("director-check").tooltip(result.tip);
       return this.actionButton(t, "director-check", "Check for updates", "Check for updates", cx => checkNow(this, cx), "ghost").text_color(t.secondary);
     }
-    return line(0).child(this.actionButton(t, "director-update", `Update to v${version}`, releaseNotes() || "Pull and reinstall Director",
+    return line(0).items_end().child(this.actionButton(t, "director-update", `Update to v${version}`, releaseNotes() || "Pull and reinstall Director",
       cx => this.installUpdate(cx)).border_color(t.action).text_color(t.action)).child(updateQuestion(t, this));
   }
 
