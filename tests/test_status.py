@@ -1,4 +1,6 @@
 """Tests of bin/director-status and bin/director-statusline (synthetic transcripts, rollouts and snapshots)."""
+from __future__ import annotations
+
 import importlib.machinery
 import importlib.util
 import json

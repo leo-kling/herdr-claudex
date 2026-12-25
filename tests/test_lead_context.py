@@ -21,7 +21,7 @@ def project(tmp_path):
     for folder in (root, home, data):
         folder.mkdir(parents=True)
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "HERDR_APP_HOME": str(app),
-           "PYTHONUTF8": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+           "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1"}
 
     def run(*args, cwd=root, code=0):
         result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=10)
