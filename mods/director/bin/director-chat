@@ -479,23 +479,27 @@ class Turn:
         self.people.refresh(self.chat)
         return True
 
-    def count(self) -> None:
+    def count(self, newcomer: bool) -> None:
         since, me = self.chat["since"], self.me["id"]
         if me == USER:
             self.chat["since"] = {"total": 0}
         elif me == LEAD:
             # The lead is an agent too. Its messages free the devs but count, or the two could go on forever.
-            self.chat["since"] = {"total": 1 if since["total"] >= IN_ALL else since["total"] + 1}
+            # It starts the count again once it has read that the conversation waits, not with an answer already on its way.
+            aware = newcomer or self.chat["people"][LEAD]["read"] == self.chat["messages"]
+            self.chat["since"] = {"total": 1 if since["total"] >= IN_ALL and aware else since["total"] + 1}
         else:
             since["total"] += 1
             since[me] = since.get(me, 0) + 1
+        if self.chat["since"]["total"] >= IN_ALL:  # nobody goes on because of an earlier mention
+            self.box.wakes[:] = [w for w in self.box.wakes if w["chat"] != self.chat["id"] or w.get("user")]
 
     def add(self, text: str, *, event: str = "", who: tuple = (), reply_to: int | None = None,
             counted: bool = True) -> dict:
         chat, me = self.chat, self.me["id"]
-        self.join(me)
+        newcomer = self.join(me)
         if counted:
-            self.count()
+            self.count(newcomer)
         n = chat["messages"] + 1
         meta = {"n": n, "chat": chat["id"], "at": now_ms(), "from": {"id": me, "name": shown({**self.me, "id": me})}}
         if event:
@@ -523,7 +527,7 @@ class Turn:
         if id_ != LEAD and id_ not in self.people.live:
             self.asleep.append(id_)
             return
-        if me not in (LEAD, USER) and self.chat["since"]["total"] >= IN_ALL:
+        if me != USER and self.chat["since"]["total"] >= IN_ALL:
             return
         old = [w for w in self.box.wakes if (w["to"], w["chat"]) == (id_, self.chat["id"])]
         self.box.wakes[:] = [w for w in self.box.wakes if w not in old]

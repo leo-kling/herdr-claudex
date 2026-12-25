@@ -314,6 +314,32 @@ def test_limits_stop_two_agents_and_wait_for_the_user_or_the_lead(world, monkeyp
     world.ok("t3", "send", "C-1", "thanks")
 
 
+def test_agents_that_always_answer_stop_at_the_limit(world, monkeypatch):
+    """An earlier mention of the lead does not start the count again, nor does an answer it was already writing."""
+    monkeypatch.setattr(chat, "IN_ALL", 12)
+    terminal = {"lead": "t1", "dev:auth": "t2", "dev:billing": "t3"}
+    world.ok("t2", "open", "Loop", "--with", "lead,mia", "--text", "@all go")
+    turns = 0
+    while world.wakes():
+        turns += 1
+        assert turns < 60, "they go on for ever"
+        who = terminal[min(world.wakes())[0]]
+        world.ok(who, "read", "C-1")
+        world.run(who, "send", "C-1", "@all yes")
+    assert world.ok("user", "list")[0]["held"]["reason"] == "conversation"
+    world.ok("user", "send", "C-1", "Go on")
+    world.ok("t1", "read", "C-1")
+    for n in range(12):
+        world.ok("t2" if n % 2 else "t3", "send", "C-1", "more")
+    assert world.ok("t1", "send", "C-1", "@all my answer to the first one")["woken"] == [] and world.ok("user", "list")[0]["held"]
+    world.ok("t1", "read", "C-1")
+    assert world.ok("t1", "send", "C-1", "@mia go on")["woken"] == ["dev:billing"] and not world.ok("user", "list")[0]["held"]
+    world.ok("t2", "open", "Without the lead", "--with", "mia")
+    for n in range(11):
+        world.ok("t2" if n % 2 else "t3", "send", "C-2", "more")
+    assert world.ok("t1", "send", "C-2", "@mia go on")["woken"] == ["dev:billing"]
+
+
 def test_the_app_can_see_which_conversations_wait_for_the_user(world, monkeypatch):
     def waiting():
         return json.loads((chat.chat_dir(world.data, str(world.root)) / "wake.json").read_text())["waiting"]
