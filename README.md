@@ -816,7 +816,7 @@ settings, messages, projects and Git checkout alone. Rolling back to a release t
 a Claude skill removes its unchanged files and account links. Updating again reinstalls the skill.
 
 **Linked installs** run directly from the checkout. The button and `director-update apply`
-defer the pull if a lead or dev is busy, a notification is pending or Director cannot verify
+defer the pull if a lead or dev is busy, a notification waits for a running lead or Director cannot verify
 session status. Retry when idle. Let sends finish and avoid starting work during the pull.
 For the first upgrade from an older updater, or before pulling by hand, wait for all projects
 to be idle yourself. Git's automatic reinstall hook runs after the checkout has changed.

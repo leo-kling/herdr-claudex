@@ -859,7 +859,7 @@ account `links` of that attempt. Write it before staging anything. A run that on
 one too, deletes it at the end and keeps the saved rollback. Each numbered item holds the displaced
 payload for that zero-based index. On failure, or on SIGINT, SIGTERM or SIGHUP before the manifest is
 written, restore already published paths, `programs.json` and `keys.json` only if they still match the
-attempted update. Keep the staging directory for inspection until the next run. Retire the last verified
+attempted update. Keep the staging directory for inspection until the next run, unless it stopped before moving anything: delete it then. Retire the last verified
 rollback after a successful replacement or rollback.
 
 **Interrupted runs.** Before planning, every action undoes each `.publish-…` attempt the manifest does not
@@ -946,7 +946,7 @@ need one reinstall to record the path. Commands print one JSON object on success
   Without a known latest tag, `latest` defaults to `current`. Only the current release has `installed: true`.
   Each later version has `new: true`.
 - The Update button defers for pending UI sends across spaces. In link mode `apply` checks
-  local `hc` terminals, lead markers and dev roles, queued notifications and active event claims
+  local `hc` terminals, lead markers and dev roles, notifications queued for a live lead and active event claims
   before pulling. A busy or uncertain result exits 1 with a retry message. No automatic retry.
   A dev without a status counts as busy. A lead or feed terminal without one is idle only while its own bare
   shell, or the feed's own loop, is in front.
@@ -2061,6 +2061,7 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
   `stamps` are the inode, size and date of every file a scan reads (settings, queues, tickets, reports, the tools themselves),
   `until` the first grace, claim, mandate or CI date, 60 s at most. A scan writes it only when it had nothing to deliver and
   no file is younger than 2 s. Anything different means a full scan. Never follow a link for it, and never use it for events.
+- An event file that is not JSON (a power cut) moves to `<key>.bad` and the next scan observes everything again.
 - A source that cannot be read (away mandates, chat reminders, workflow news or `tickets.json`) stops only what depends on it.
   The scan prints its answer and exits 1 naming the file, so Director warns. With a `token` or `ci_due` it exits 0 first, and the next scan warns.
 - `dev-ended` covers a completed turn or fresh standard run report (file identity and time only),

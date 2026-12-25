@@ -1,7 +1,9 @@
 """The event queue survives independent invocations. No real agents or Herdr sockets."""
 import json
 import os
+import runpy
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -249,6 +251,20 @@ def test_a_damaged_source_stops_only_itself(project, damaged):
     assert result.returncode == 1 and "cannot read" in result.stderr and "Traceback" not in result.stderr
 
 
+def test_a_damaged_event_file_starts_again(project):
+    """A power cut can leave it empty. The project must not stay silent for good."""
+    _, data, save, run, _, path = project
+    save(item(status="review"))
+    run(dev())
+    path().write_text("")
+    assert run(dev(state="done", turn=2))["pending"] == 1
+    assert path().with_suffix(".bad").exists() and run(dev(state="done", turn=2))["pending"] == 1
+    (data / "state.json").write_text("{")
+    result = subprocess.run([BIN / "director-watch", "scan", "--root", project[0], "--data", data, "--devs", "[]"],
+                            capture_output=True, text=True)
+    assert result.returncode and f"cannot read {data / 'state.json'}" in result.stderr
+
+
 @pytest.fixture
 def quiet(project):
     """A project at rest whose saved answer is marked: a scan that gives the mark has read nothing again."""
@@ -280,6 +296,31 @@ def test_a_scan_at_rest_gives_the_last_answer(quiet):
     rest(dev())
     assert run(dev(), claim=True)["pending"] != 99  # the lead is idle now
     assert last["until"] - last["at"] <= 60
+
+
+def test_a_change_made_while_a_scan_waits_for_its_turn_is_not_missed(quiet, monkeypatch, capsys):
+    """The chat is read before the lock. What is written there while the scan waits is not in its answer."""
+    (root, data, _, run, _, path), rest = quiet
+    rest(dev())
+    path().with_suffix(".quiet").unlink()
+    wake = data / "chat" / path().stem / "wake.json"
+    wake.parent.mkdir(parents=True)
+    monkeypatch.setattr(sys, "argv", ["director-watch", "scan", "--root", str(root), "--data", str(data),
+                                      "--devs", json.dumps([dev()])])
+    watch = runpy.run_path(str(BIN / "director-watch"))
+    queue, clock = watch["ticket"].Queue, time.time
+
+    class Busy(queue):
+        def __enter__(self):
+            wake.write_text(json.dumps(dict(version=1, root=str(root), wakes=[dict(to="lead", chat="C-1", n=1, at=1)])))
+            monkeypatch.setattr(time, "time", lambda: clock() + 5)  # its turn comes five seconds later
+            return super().__enter__()
+
+    watch["ticket"].Queue = Busy
+    watch["main"]()
+    monkeypatch.setattr(time, "time", clock)
+    assert json.loads(capsys.readouterr().out)["pending"] == 0
+    assert not path().with_suffix(".quiet").exists() and run(dev())["pending"] == 1
 
 
 @pytest.mark.parametrize("change", ["tickets", "report", "new report", "chat", "news", "settings", "away", "events", "expired",

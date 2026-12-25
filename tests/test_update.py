@@ -552,6 +552,19 @@ def test_apply_still_takes_an_intermediate_release(clone):
     assert update("apply")["to"] == "1.0.10"
 
 
+def test_a_message_nobody_can_receive_defers_nothing(clone, monkeypatch):
+    """The lead of a project was closed, or its folder removed, with a message still waiting for it."""
+    c, tab = clone, director_tab()
+    linked(c)
+    data = c.manifest.parent
+    (data / "ticket-queue.json").write_text('{"events": [{"root": "/closed"}]}')
+    (data / "leads.json").write_text(json.dumps({tab.lead["address"]: {"project": "/open"}}))
+    monkeypatch.setenv("TEST_TERMS", json.dumps(list(vars(tab).values())))
+    assert update("apply")["to"] == "1.0.10"
+    (data / "ticket-queue.json").write_text('{"events": [{"root": "/open"}]}')
+    assert "a send is pending" in update("apply", exit_code=1)
+
+
 @pytest.mark.parametrize("name, age, deferred", [("events/old.json", 3600, False), ("events/new.json", 0, True),
                                                   ("ticket-queue.json", 3600, True)])
 def test_a_damaged_private_file_is_named_and_an_old_one_defers_nothing(clone, name, age, deferred):

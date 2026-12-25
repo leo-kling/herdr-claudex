@@ -334,7 +334,7 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
             return False
         return recent and (private(path).get("claim") or {}).get("until", 0) > time.time()
 
-    reason = None
+    reason, led = None, set()  # the projects of the live leads, None for one that is not known
     try:
         leads = private(data / "leads.json")
         terms = hc("ls")["terminals"]
@@ -362,6 +362,8 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
             feed = role == "feed" or any(str(m).startswith("director-feed-") for m in markers)
             if not (role == "dev" or lead or feed):
                 continue
+            if lead:
+                led.add((leads.get(term.get("address", address)) or {}).get("project"))
             status = term.get("status") or {}
             # A dev without a status is unknown, never at rest.
             idle = (status.get("state") in ("idle", "done")
@@ -369,7 +371,9 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
             if no_sessions or not idle or term.get("pending_send") or status.get("pending_send"):
                 reason = "a Director session is running" if no_sessions else "a Director session is busy"
                 break
-        if not no_sessions and (private(data / "ticket-queue.json").get("events") or any(
+        # Without a live lead a message goes nowhere: it waits in its file, and the update must not wait for it.
+        waiting = [] if no_sessions else private(data / "ticket-queue.json").get("events") or []
+        if not no_sessions and (any(None in led or e.get("root") in led for e in waiting) or any(
                 map(claimed, (data / "events").glob("*.json")))):
             reason = "a send is pending"
     except (*ERRORS, KeyError, TypeError, AttributeError, RecursionError):

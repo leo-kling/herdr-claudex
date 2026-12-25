@@ -365,10 +365,16 @@ def project_events(args, root):
         raise ValueError("invalid events directory")
     with ticket.Queue(path) as queue:
         text = queue.dir.read(path.name)
-        data = json.loads(text) if text is not None else {
-            "version": 1, "root": root, "events": [], "next": 1, "delivered": [], "last_woken": None,
-            "watch": {"tickets": {}, "devs": {}},
-        }
+        try:
+            data = json.loads(text) if text is not None else None
+        except ValueError:  # after a power cut: all of it can be observed again, and silence would last for good
+            os.replace(path, path.with_suffix(".bad"))
+            data = text = None
+        if data is None:
+            data = {
+                "version": 1, "root": root, "events": [], "next": 1, "delivered": [], "last_woken": None,
+                "watch": {"tickets": {}, "devs": {}},
+            }
         if data.get("version") != 1 or data.get("root") != root or not isinstance(data.get("events"), list):
             raise ValueError("invalid project event queue")
 
@@ -511,6 +517,7 @@ def poll_ci(args, root):
 
 
 def update(args):
+    began = time.time()
     root = str(args.root.resolve(strict=True))
     ticket.gate_project(Path(root), args.data)
     if args.cmd == "ci":
@@ -544,11 +551,11 @@ def update(args):
             finish(data, now, args.token, args.cmd == "ack")
         result = dict(result, pending=len(data["events"]), last_woken=data["last_woken"])
     if args.cmd == "scan" and items is not None and not unread and not result.keys() & {"token", "ci_due"}:
-        keep_quiet(args, root, now, result, data, items, deadlines)
+        keep_quiet(args, root, now, began, result, data, items, deadlines)
     return result
 
 
-def keep_quiet(args, root, now, answer, data, tickets, deadlines):
+def keep_quiet(args, root, now, began, answer, data, tickets, deadlines):
     """Save the answer with the stamps of everything it came from, and the first moment time alone can change it."""
     watch = data["watch"]
     due = [now + QUIET_S, *deadlines, *(c["next_at"] for c in watch.get("ci", {}).values())]
@@ -576,7 +583,7 @@ def keep_quiet(args, root, now, answer, data, tickets, deadlines):
     try:
         found = stamps(paths)
         # A file written during this scan may hold more than it read: wait for the next one.
-        if any(s[-1] > (now - 2) * 10**9 for s in found if s and len(s) > 1):
+        if any(s[-1] > (began - 2) * 10**9 for s in found if s and len(s) > 1):
             return
         folder = ticket.Folder(os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
         try:
