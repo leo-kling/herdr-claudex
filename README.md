@@ -922,9 +922,10 @@ python3 -m pytest -q -n auto tests
 node --test tests/*.mjs
 ```
 
-Without a global pytest, `uv run --no-project --with pytest --with pytest-xdist python -m pytest -q -n auto tests`
-works too (about 25 s instead of 105 s on 8 cores). Offline without pytest-xdist in uv's cache, drop
-`--with pytest-xdist` and `-n auto`.
+Without a global pytest, `uv run --no-project --with pytest --with pytest-xdist --with pyyaml python -m pytest -q
+-n auto tests` works too. Offline without pytest-xdist in uv's cache, drop `--with pytest-xdist` and `-n auto`.
+GitHub runs the suites in four parts at once (`.github/workflows/tests.yml`). A new test file joins one by itself, and
+`tests/test_release.py` checks that each file runs in exactly one: without PyYAML it skips that check.
 See [RECIPE.md](RECIPE.md) for the tab's layout and behavior and [CONTRACT.md](CONTRACT.md) for the
 command-line tools and file formats. See [the brand guide](docs/BRAND.md) for assets, colors and voice.
 

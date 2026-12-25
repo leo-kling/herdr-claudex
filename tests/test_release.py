@@ -1,5 +1,6 @@
 """Exercise scripts/release in temporary repositories without a remote."""
 import os
+import shlex
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -181,3 +182,42 @@ def test_director_distribution_and_residue(repo):
     git(repo, "restore", "README.md")
     git(repo, "update-index", "--chmod=-x", "mods/director/bin/director-ticket")
     assert "director-ticket" in run(repo, "scripts/check-release", exit_code=1)
+
+
+def workflow(name):
+    yaml = pytest.importorskip("yaml", reason="needs PyYAML, which GitHub's part has")
+    return yaml.safe_load((RELEASE.parents[1] / ".github/workflows" / name).read_text())
+
+
+def test_each_test_file_runs_in_exactly_one_part_on_github():
+    root = RELEASE.parents[1]
+    parts = {row["part"]: shlex.split(row["run"]) for row in workflow("tests.yml")["jobs"]["test"]["strategy"]["matrix"]["include"]}
+
+    def runs(words, path):
+        """Whether that command runs the file: named, or in a folder it is given, and not ignored."""
+        if words[0] == "node":
+            return any(path.match(word) and path.parent == Path(word).parent for word in words if word.endswith(".mjs"))
+        ignored = [Path(word.partition("=")[2]) for word in words if word.startswith("--ignore=")]
+        given = [Path(word) for word in words if word.split("/")[0] == "tests"]
+        assert given and all((root / name).exists() for name in given + ignored), words
+        family = {path, *path.parents}
+        return path.suffix == ".py" and bool(family.intersection(given)) and not family.intersection(ignored)
+
+    tests = root / "tests"
+    files = {path.relative_to(root) for pattern in ("test_*.py", "*_test.py", "*.test.mjs") for path in tests.rglob(pattern)}
+    files |= {path.relative_to(root) for path in tests.glob("*.mjs")}
+    assert len(files) > 60
+    tomorrow = {Path("tests") / name for name in ("test_new.py", "migration/test_new.py", "new/test_new.py", "new.test.mjs")}
+    for path in files | tomorrow:
+        found = [part for part, words in parts.items() if runs(words, path)]
+        assert len(found) == 1, (path, found)
+
+
+def test_a_release_waits_for_every_part_and_the_parts_for_nothing():
+    tests, release_ = workflow("tests.yml"), workflow("release.yml")
+    (job,), needs = tests["jobs"].values(), release_["jobs"]["release"]["needs"]
+    assert "needs" not in job and job["timeout-minutes"] <= 15 and job["strategy"]["fail-fast"] is False
+    # Otherwise the last part to start would cancel the others.
+    assert "${{ matrix.part }}" in job["concurrency"]["group"] and job["concurrency"]["cancel-in-progress"] is True
+    assert job["steps"][-1]["run"] == "${{ matrix.run }}" and "workflow_call" in tests["on"]
+    assert needs == "tests" and release_["jobs"]["tests"]["uses"] == "./.github/workflows/tests.yml"

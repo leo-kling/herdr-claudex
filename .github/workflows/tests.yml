@@ -10,12 +10,36 @@ permissions:
 
 jobs:
   test:
+    name: ${{ matrix.part }}
     if: "${{ !startsWith(github.event.head_commit.message, 'release: v') }}"
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The part is in the group: a newer push stops the older run, and the parts of one run leave each other alone.
     concurrency:
-      group: tests-${{ github.ref }}
+      group: tests-${{ github.ref }}-${{ matrix.part }}
       cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        # About equal times. A file named in one part is ignored by "Python: the rest", which takes every new one.
+        # tests/test_release.py checks that each test file runs in exactly one part.
+        include:
+          - part: "Python: install and tickets"
+            run: >-
+              uv run --no-project --with pytest --with pytest-xdist python -m pytest -q -n 6
+              tests/test_install.py tests/test_ticket.py tests/test_issue.py tests/test_github.py tests/test_watch.py
+          - part: "Python: migration and workflows"
+            run: >-
+              uv run --no-project --with pytest --with pytest-xdist python -m pytest -q -n 6
+              tests/migration tests/test_update.py tests/test_workflow.py
+          - part: "Python: the rest"
+            run: >-
+              uv run --no-project --with pytest --with pytest-xdist --with pyyaml python -m pytest -q -n 6 tests
+              --ignore=tests/test_install.py --ignore=tests/test_ticket.py --ignore=tests/test_issue.py
+              --ignore=tests/test_github.py --ignore=tests/test_watch.py
+              --ignore=tests/migration --ignore=tests/test_update.py --ignore=tests/test_workflow.py
+          - part: Node
+            run: node --test --test-concurrency=2 tests/*.mjs
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,8 +62,5 @@ jobs:
           git config --global user.name "Director Tests"
           git config --global user.email "tests@example.org"
 
-      - name: Python tests
-        run: uv run --no-project --with pytest --with pytest-xdist python -m pytest -q -n 6 tests
-
-      - name: Node tests
-        run: node --test --test-concurrency=2 tests/*.mjs
+      - name: Tests
+        run: ${{ matrix.run }}
