@@ -54,7 +54,7 @@ either can fill both roles.
 ### What it costs
 
 The lead and each dev run separate sessions. Running more sessions in parallel can use up your plan limits
-faster. Hover over an agent badge in the Dev team header to check [usage](#usage-limits).
+faster. The last line of the side panel shows your [usage](#usage-limits).
 
 > [!IMPORTANT]
 > **By default, agents run commands without approval prompts or a sandbox.** Use Director on projects you trust.
@@ -100,9 +100,9 @@ Try a small change in the lead terminal on the left.
 
 > Have a dev add a short overview to README.md. Check it against the code and show me the changes before merging.
 
-The lead opens a ticket, creates a worktree and starts a dev. A **Dev 01** card appears in the middle column.
-Click it to watch the dev work and **← Devs** to return to the list. When the dev finishes, its card shows
-**in review**. Click it to see the branch's changes in **Inspector → Files**.
+The lead opens a ticket, creates a worktree and starts a dev. **Dev 1** appears in the middle column.
+Click it to watch the dev work and the arrow to return to the list. When the dev finishes, it moves to
+**In review**. The branch's changes are in **Inspector → Files**.
 
 ### 4. Read the result
 
@@ -117,9 +117,6 @@ when to push. To check a change before it is merged, say so.
 
 ### The Director tab
 
-The column headers use a person with a star for **Tech lead**, a group for **Dev team** and a
-magnifying glass for **Inspector**.
-
 - **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
   **Board** counts open tickets. **Decisions** lights up when a question waits for you.
   **Chat** shows [what your agents say to each other](#let-agents-talk-to-each-other).
@@ -132,26 +129,25 @@ magnifying glass for **Inspector**.
   **Integration** level for details and click to apply it immediately.
   The **Decisions** menu beside it sets what the lead may decide. Use **I'm away** to plan a work session
   or **New ticket** to open the Board’s ticket form.
-- **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the engine, state,
-  account, model, effort, permissions, context and usage. **Terminal** opens by default.
+- **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the state, engine,
+  model, effort and context, and a red shield when the session never asks for permission. Hover over the state
+  for the account, cost and usage. **Terminal** opens by default.
   Select **Brief** for recent messages, dev activity, checks, decisions and the handoff, each with its
   source. Director remembers the view per project and keeps the terminal running.
-  In **Message your lead…**, press Enter or click **↑**. **Queued** waits for an idle lead.
+  In **Message your lead…**, press Enter or click **Send**. **Queued** waits for an idle lead.
   Keep the tab open until you see **Sent**. Switch back to **Terminal** for prompts and shortcuts.
-- **Dev team** lists the allowed engines, with the default outlined and missing ones dimmed. Click an
-  engine to filter live devs, then click it again to clear the filter. Hover over a badge to see the devs running
-  on that agent, its account, model and effort, plan usage per window (5h, day, week) with reset times, and a
-  plain verdict judged by your pace in the window (**Plenty left**, **On track**, **Getting high**,
-  **Burning fast**, **Nearly out**). Each live card shows the dev’s symbol, engine, state, task and usage.
-  Ticket IDs and progress appear when available. Click a live card to show its terminal and **← Devs**
-  to return. **Needs lead** means the dev is waiting for an answer. **Waiting external** marks a dependency.
-  Click a finished dev’s **In review** card to inspect its branch in Files.
-- **Inspector** on the right has **Files** and **Tickets** tabs. Pick a worktree to see the files
-  it changed with `+`/`−` counts. Compare the whole branch or just **Uncommitted** changes. Click a file to open it in
-  the built-in editor (**Ctrl+S** saves, **Ctrl+F** finds, **Ctrl+G** goes to a line). A small **Plan usage**
-  card at the bottom shows each account's 5h, day and weekly usage (click **Plan usage** to hide or show it).
-  In **Files**, click **+** and enter a path to create and open a file in the selected worktree.
-  **Files → All** dims files and folders that Git ignores in the selected worktree.
+- **Dev team** groups your devs, with those that need attention first. A dev shows its task, progress, age, teammate or
+  number, ticket and context. Click it to show its terminal, and the arrow to return. **Needs lead** means
+  the dev is waiting for an answer, and **Waiting for …** names an outside dependency. Point at a dev for its notes, its ticket
+  and its files. Use the filter to see one agent; hover over an agent there for its account, defaults and plan usage
+  per window with a plain verdict judged by your pace (**Plenty left**, **On track**, **Getting high**,
+  **Burning fast**, **Nearly out**).
+- **Inspector** on the right has **Files**, **Tickets** and **Notes** tabs. Pick a worktree in the menu to see the files
+  it changed with `+`/`−` counts. The same menu compares the whole branch or just **Uncommitted** changes. Click a file to open it in
+  the built-in editor (**Ctrl+S** saves, **Ctrl+F** finds, **Ctrl+G** goes to a line).
+  Click **+** and enter a path to create and open a file in the selected worktree.
+  **All** dims files and folders that Git ignores in the selected worktree. **Notes** leaves an instruction for the dev
+  of that worktree. The last line shows the plan usage of each agent. Click it to see every account.
 
 Director follows the project the lead works on. When the lead creates a ticket or starts a dev in another
 Git repository, the bar, devs, the side panel and Settings switch to that repository.
@@ -215,7 +211,7 @@ Agents write from their own terminal, which is how Director knows who is speakin
 
 ### Tickets and the Board
 
-The lead opens a ticket for each change. Add your own with **+ New** in **Inspector → Tickets**
+The lead opens a ticket for each change. Add your own with **+** in **Inspector → Tickets**
 or **+ New ticket** on the Board. Both default to **Dev** and `backlog`. The **+** in **To do** starts a
 ticket in `todo`. Creating a backlog ticket sends no notification to the lead.
 You can choose a different status or assign the ticket to the **Lead** or to **You** before saving.
@@ -703,11 +699,9 @@ This list replaces the defaults. Use `[]` to omit instructions. See the [limits 
 
 ### Usage limits
 
-The lead header and each dev card show how much of the reported plan limits is **used**.
-Up to two windows fit in a banner, with five-hour, daily and weekly windows shown first.
-In narrow panes they shrink to `5h 41%` and `wk 63%`. Hover for exact figures, reset times and a
-verdict on your pace. In the Dev team header, usage appears only when you hover over an agent badge.
-The **Plan usage** card at the bottom of the Inspector lists every account in use.
+The last line of the Inspector shows how much of the reported plan limits each agent has **used**, at its fullest window.
+Click it to list every account in use with its five-hour, daily and weekly windows. Hover for exact figures, reset times and a
+verdict on your pace. The lead header and a dev show a warning only when a limit is near its end.
 If your provider resets a window early, the lower percent shows after the next response of any Claude Code session.
 
 ## Safety and control

@@ -107,9 +107,9 @@ Only a menu, a dialog, a toast and a dragged card have a shadow: `shadow_lg()` w
 Keep the installed version in muted 11 px type beside the update action at every width.
 Truncate it if needed and keep the full installation details in its tooltip.
 
-Today Tech lead, Dev team and Inspector share `paneBanner`, a block of 52 px (`paneHeader`) with a 24 px title row, a 20 px
-metrics row and one bottom rule. Start its title with `paneIcon(t, name)` at 18 px: `lead`, `team` or `inspector`.
-Keep the rule in both Brief and Terminal. In Brief, both native terminal titles use the same lift
+Tech lead, Dev team and the side panel each start with one line of `size.paneHeader` (36 px) and a bottom rule. Herdr's own pane title
+names the pane, so the line starts with what matters: the state of the lead, the number of devs, the tabs of the panel. A dev is a row of
+`size.devRow` (52 px). In Brief, both native terminal titles use the same lift
 from minimum height. Resize the existing split in two steps to keep the lead attached.
 
 ### Components
@@ -230,7 +230,7 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   `countPill(t, n)` for counts, `data(t, value, size)` for metrics, and `sectionLabel(t, text)`
   for short headings. A chip is passive until `pressable` makes it a choice.
 - Use `card(t, selected)` for a group and `panelHeader(t, title, { icon, subtitle, actions })`
-  for its heading. Set `compact: true` for a single row in a terminal header.
+  for its heading.
   Use `emptyState(t, title, hint, action)` to offer a next step and
   `toast(t, message, failed)` for transient feedback. The caller owns placement and dismissal.
 - `agentTile(t, devNumber, size, { engine, caption, history, member })` pairs the number with the engine mark.
@@ -316,7 +316,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 2. **Tech lead** (left half). The header pane named `Tech lead` sits above the native terminal.
    **Terminal** is the default. The segmented **Brief | Terminal** control remembers the view per project.
    Brief expands this header above the still-attached terminal. Returning restores the terminal and its focus.
-   The header uses up to 52px for two lines when space permits.
+   The header is one line of 36 px.
    - Brief shows recent plain-text exchanges, the latest report’s check totals, Board decisions,
      CI, integration evidence, waits, live dev states and the handoff. Each update names its source.
      Closed tickets contribute their results only while among the ten most recently updated.
@@ -325,31 +325,18 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      If the tickets cannot be read, the Board says so and opens the latest request at the next good read. Leaving the
      Board or changing project cancels it.
      Keep the last sync and **Message your lead…** below the scrolling updates. In a short Brief
-     with decisions, let them scroll with the cards so the questions remain reachable. Enter and **↑**
+     with decisions, let them scroll with the cards so the questions remain reachable. Enter and **Send**
      submit one message. **Queued** waits for an idle lead and **Sent** confirms delivery.
-   - The first line shows the lead icon, **Tech lead**, engine, session status, account pill from 700px
-     wide, repository and branch with a worktree tag when applicable, and the Settings gear.
-     Hover over the heading for the account and over the repository for its path. Below 450px the engine, the
-     repository and the branch show only in the heading's tooltip.
-   - The second line shows one model and effort tag (e.g. `Opus 5.5 · high`), the
-     access pill (`Bypass permissions`, `Full access`… with an `ansi1` border when nothing is asked), a 46×6px
-     context meter (`ansi2` up to 60%, `ansi3` to 85%, `ansi1` above) with its percent (hover for the tokens, and for
-     the limit Claude Code measures against when it is not the full window), the session cost
-     (`$1.60`, Claude only), up to two usage bars for reported windows with 38×7px tracks showing what is
-     left, then the token total (Codex) or a `skill: <name>` pill (Claude). Narrow banners prioritize usage
-     and show percentages used instead of bars. A tag that does not fit is left out, never cut: first the skill,
-     then the effort (still in the model's tooltip), then the access. Limits stay dim below 70% usage and turn
-     amber at 70% and red at 90%.
+   - The line shows the lead's face and name when the team has one, the icon and the word of its state, then engine, model and effort.
+     A session that never asks shows a red shield, a limit near its end or a lost argument a warning, each with its reason on hover.
+     Then come a small ring for the context with its percent, **Brief | Terminal** and **⋯** (Lead settings, Restart lead when idle).
+     Hover over the state for the account, access, folder, tokens, cost, skill and every limit.
+     In a narrow pane the words go first, then the state's name, then the context. The shield, the switch and the menu always stay.
 3. **Dev team** (right half, balanced with the lead in terminal columns). The `Dev team` header
-   shows the live count and engine filters. Click an engine to see its live devs and click it again
-   to clear the filter. There is one badge per agent allowed for new devs
-   (Settings → Dev team), the default first with a ring, then Settings order. A badge counts the devs running
-   on it (`Codex 2`); an agent that is not installed is dimmed; a dev still running on an agent removed
-   from the list keeps its badge. The count highlights waiting devs first, then working devs. Hover for
-   both counts. From 320px wide, account pills appear beside the badges if they all fit. Plan usage appears
-   only in the badge tooltips. Hovering a badge shows its stats, from data already polled (no process
-   per hover): name and default or allowed status, the devs running on it (`Running now: 2 devs (Dev #3,
-   Dev #5)`), the account (`default account` when none is set), model and effort defaults, the mode, then
+   shows the live count and how many wait, a filter by agent and the way to Settings → Dev team. The filter lists each agent allowed
+   for new devs with its count and account; an agent that is not installed is dimmed, and a dev still running on an agent removed
+   from the list keeps its line. Hover over an agent for its stats, from data already polled (no process per hover): the devs running
+   on it (`Running now: 2 devs (Dev #3, Dev #5)`), the account, model and effort defaults, the mode, then
    **Plan usage** with one text bar per window (`5h ▓▓▓░░░░░░░ 31% used · resets 15:40`, then `Day …` and
    `Week ▓▓▓▓▓▓░░░░ 58% used · 31% of the week gone · resets Dec 22 09:00`) and a verdict from the worst window,
    named when several are shown (`Week: …`), by share used and pace (projected use at the reset = used ÷ share of
@@ -357,52 +344,43 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    when projected at 100% or more, **Getting high** from 75% used or 85% projected, **Plenty left** under 50% used
    and 60% projected, else **On track**.
    Without figures it says why: `No usage report yet`, `… for this account: it shows after its first
-   session`, `Basic agent: no usage data`, or multiple account devs. On two
-   lines the badges sit on the second line. Multiple accounts add a red `⚠ MULTI` badge and a `multi user`
-   pill after the count and hide account usage.
-   - **List** — Live devs appear newest first. Each card pairs the dev symbol and number with its engine.
-     A terminal number takes precedence over a saved ticket number. The status shows a turning ring
-     only during work. **Needs lead** marks a blocked session and **Waiting external** a dependency.
-     The ticket ID and title, worktree slug, reported progress and session figures follow.
-     Hover over the identity for the account. Basic agents show their reported or configured mode.
-     Select a branch in Files to highlight its card. Click a live card to watch its terminal unless it
-     already has its own pane. **+ Note** opens the inbox without switching terminals.
-     Below the live cards, a review keeps its branch link while a worktree has `director/<slug>` checked out.
-     The saved number appears as **Last Dev 01**, for example. Click to open Files on that branch.
+   session`, `Basic agent: no usage data`, or multiple account devs. Multiple accounts show a warning after the count and hide account usage.
+   - **List** — Groups in this order: **Needs attention**, **Working**, **In review**, **Waiting to start**, **Idle**. A click folds one.
+     A row has two lines. The first has the ticket title, the reported progress and the age. The second has who, the ticket ID, the
+     worktree and the model, then the share of the context used. A narrow row drops its last words whole, then the age and the context.
+     The icon tells the state, and turns only during work. **Needs lead**, **Waiting for …**, **Stopped**, **Quota reached** and
+     **Disconnected** are also written. A terminal number takes precedence over a saved ticket number.
+     A small shield marks a session that never asks, a warning a limit near its end, a note the notes not read yet. Each explains itself on hover.
+     Under the pointer or the keyboard, **Notes**, **Open ticket** and **⋯** (Show terminal, Show its files) replace the figures.
+     Select a branch in Files to highlight its row. Click a live dev to watch its terminal unless it already has its own pane.
+     A review keeps its row while a worktree has `director/<slug>` checked out. Click it to open Files on that branch.
      Queued requests, starting devs and stopped assignments stay separate from the live count.
      An empty list invites the user to enter a first goal in the lead terminal.
-   - **one dev** — The card has a **← Devs** button. The bottom pane shows the dev's live terminal under
+   - **one dev** — Its row stays on top with an arrow back to all devs. The bottom pane shows the dev's live terminal under
      `Director · Dev #N · <task>` or `Director · <task>` when unnumbered. With the list shown, that pane
      shrinks to its minimum, 12px above the window's bottom edge, and holds a blank, silent shell.
 4. **Side panel** (optional, far right, full height under the bar, minimum + 320px, pane `Inspector`). Herdr supplies the pane title. The Inspector fills the
-   pane and shares the 52px header height with Tech lead and Dev team. The header shows the selected
-   checkout or dev, branch and actions. **Files** and **Tickets** follow, with an open ticket count.
-   **Plan usage** stays at the bottom while the list above it scrolls.
-   - **Files** shows one chip per worktree (main branch first, then each linked branch without its
-     `director/` prefix). Each dev has an engine mark and a 6px state dot, mint while working. Hover over
-     the chip for the checkout path, branch and each dev's number, slug, task and open tickets. Hover over
-     a dot for one dev's details. Up to three rows of chips show, then they scroll. Below the chips are `Since <branch>` / `Uncommitted` for a dev worktree,
-     `Changed` / `All` and **+** (New file), a total line
+   pane. Its 36 px header has **Files**, **Tickets** with the open count, **Notes**, and a button that hides the panel.
+   The line of plan usage stays at the bottom while the list above it scrolls. The panel works down to 280 px.
+   - **Files** starts with the worktree menu: the main checkout first, then each linked branch without its `director/` prefix, with
+     its dev and state. Hover over a line for the path, the branch and each dev's number, slug, task and open tickets.
+     The menu also compares with `Since <branch>` or `Uncommitted` in a dev worktree, and refreshes. It has a search above seven lines.
+     Beside it are **Changed | All** and **+** (New file). A line for the dev of the worktree opens its ticket. Then come a total line
      (`12 files · +340 −25`), and the files: name, folder dim, `+n` in `ansi2`, `−n` in `ansi1`, and a status
      letter (M `ansi3`, A `ansi2`, D `ansi1`, R `ansi6`, U conflict in `ansi9`). Outside Git, a plain tree of the folder.
-   - **Tickets** shows the open count, **+ New** and **Show done** above a compact list. Each ticket
-     shows its `NOW` badge when applicable, ID, title, status pill, owner dot and progress
-     or estimate when available. Lead activity and warnings wrap under the title.
-     `NOW` comes first, then `blocked`, `review`, `doing`, `todo` and `backlog`,
-     newest first in each group. Hover over the title for details, time and comment count.
-   - **Plan usage** card, at the bottom (top border, 156px of rows at most, then they scroll). One row per account
-     with usage data, from the main copy's poll (the accounts the Dev Team header reads, every 16 s and as soon as
-     the account changes or a limit resets, then the lead's own when it is another one), generic over engines: the engine icon and name, the account label dim
-     (`default` when unknown) and the short verdict on the right (dim while ok, `ansi3` for **Getting high** or
-     **Burning fast**, `ansi1` for **Nearly out**); below, its first two windows (`5h`, `Day`, then `wk`), the
-     second giving way to a later one with a worse verdict, each with a
-     5px bar and the percentage, in the engine's tint, or `ansi3` or `ansi1` when that window's verdict says so, pace included.
-     When two limits of an account share a window (Antigravity's model groups), each also names its group.
-     Hover over a bar for its window, share used and reset time, over a row for the engine,
-     who uses the account (Lead, Devs or both), the account and every window. Before the first poll it reads
-     "Waiting for the first usage report…"; with no data, "No usage reported yet: it shows after each agent's
-     first session". Click its **Plan usage** header to hide or show the rows; the choice
-     is remembered per project. The card steps aside while a ticket is edited in the panel.
+   - **Tickets** shows the open count, **Display** (Show done) and **+** above a list in groups: **Needs you**, **In review**, **Doing**,
+     **Blocked**, **To do** and **Backlog**. A row has the icon of its status with its progress, the title, the priority when it is high or
+     **NOW**, and who does it. Hover over it for the ID, details, time and comments. Click it to edit the ticket here.
+   - **Notes** shows the inbox of the dev of the selected worktree, and a field to leave an instruction. Without a dev it says so.
+     The same notes open in a dialog from the row of a dev.
+   - **Plan usage** is one line at the bottom: each agent with its highest share used, the fullest first. Click it to unfold every account
+     (the choice is remembered per project, and the line steps aside while a ticket is edited in the panel). The figures come from the
+     main copy's poll (the accounts of the allowed agents, every 16 s and as soon as the account changes or a limit resets, then the
+     lead's own when it is another one). An account shows the agent, its label (`default` when unknown) and a short verdict; below, its
+     first two windows (`5h`, `Day`, then `Week`), the second giving way to a later one with a worse verdict. When two limits
+     of an account share a window (Antigravity's model groups), each also names its group. Bars stay neutral, amber from 80%
+     used and red from 95%. Hover over a bar for its window, share used and reset time, over an account for the agent, who uses it (Lead,
+     Devs or both) and every window. Before any figure it reads "Plan usage: not reported yet".
 
 The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List** switch,
 **Filters · N**, **Show done** and **+ New ticket**. Each project remembers its last view.
@@ -653,10 +631,10 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
 - **Board** opens the Kanban in its own Herdr tab in the same space. Click again to select that tab.
   It follows the same project as the side panel, waiting for you to save or cancel any open edit before switching.
   Closing Board leaves the Director icon layout intact.
-- **Side panel → Files**: click a worktree chip to show that worktree. Files remembers the selection per folder
+- **Side panel → Files**: pick a worktree in the menu to show it. Files remembers the selection per folder
   and checks it against the next successful Git worktree listing. Click a file to open it in the editor.
   **All** shows the tree immediately. As Git reports ignored files and folders, their names and folder
-  arrows dim. Hover for **Ignored by git**. Everything inside an ignored folder also dims. Tracked files
+  arrows dim. Hover for **Ignored by Git**. Everything inside an ignored folder also dims. Tracked files
   keep their usual colors even if they match an ignore rule. The tree refreshes these results per folder.
   Click **+** beside **All** and type a relative path, with or without an extension. In **All** the field
   starts in the selected folder. Otherwise it starts at the worktree root. The tooltip names the worktree,
@@ -727,7 +705,8 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   and the servers found on this computer. It never stores or shows a secret;
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds each engine's words and the plan usage wording.
 - **One file per screen**: `main.js` keeps the start, the project, the panes and layout, the lead's launch, events, and
-  reading and saving settings. `shell.js` draws the bar and its menus, `overview.js` the headers and the dev cards,
+  reading and saving settings. `shell.js` draws the bar and its menus, `overview.js` the headers and the dev rows,
+  `brief.js` the Brief, `notes.js` the notes of a dev (side panel and dialog),
   `settings.js` Settings and the Changelog, `dialogs.js` the I'm away and Exit dialogs. `common.js` holds what they
   share. For tickets, `tickets.js` draws the Board and List, `ticket-page.js` the open ticket, and `ticket-model.js`
   reads, sorts and saves. A screen's functions take the view first (`renderBar(view, t, cx)`) and never import
@@ -756,7 +735,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `worktrees/`), project files through the editor, and `~/.claude*` / `~/.codex*` (session status, usage,
   account email; tokens are never read out), `~/.gemini/antigravity-cli/` (read only: `settings.json`'s model and
   its logs' sign-in line), and caches `agy models` / `agy usage` in `~/.cache/director/`.
-- **Art**: `brand/Director.svg` (bar, loader, Settings), `brand/Director-icon.svg` (New tab), `gear.svg` (the spinning skill gear).
+- **Art**: `brand/Director.svg` (bar, loader, Settings), `brand/Director-icon.svg` (New tab).
 - **Keys**: the section `"mod:director": {"ctrl-s": "director.save", "ctrl-f": "director.find", "ctrl-g":
   "director.goto", "f3": "director.find-next", "shift-f3": "director.find-prev"}`.
 
