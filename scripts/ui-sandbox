@@ -54,7 +54,8 @@ size    narrow: a 1280x800 window at zoom 1. wide: the window maximized at zoom 
         2560x1440 screen. demo: a 1240x775 (16:10) window at zoom 0.8, for the README pictures; reaching or
         leaving it reopens the window (terminals keep running). demo hides Herdr's sidebar.
 Sandbox folder: $DIRECTOR_UI_SANDBOX (default /tmp/director-ui-sandbox). Herdr shows it in paths, so keep it
-neutral (e.g. DIRECTOR_UI_SANDBOX=/tmp/acme for screenshots). Every command runs with HOME set to the sandbox's
+neutral (e.g. DIRECTOR_UI_SANDBOX=/tmp/acme for screenshots). DIRECTOR_UI_TICKETS=300 on start adds plain
+tickets up to that many. Every command runs with HOME set to the sandbox's
 userhome/ and its stand-in claude, codex and agy first on PATH: your ~/.config/herdr-app, ~/.local/bin and
 herdr-core are never written, and your ~/.claude, ~/.codex, ~/.gemini and keyring are never read.
 EOF
@@ -588,7 +589,7 @@ start() {
   seed_agents > "$sb/agents.log" 2>&1 || { cat "$sb/agents.log" >&2; die "agent setup failed"; }
   seed_connections > "$sb/connections.log" 2>&1 || { cat "$sb/connections.log" >&2; die "connection setup failed"; }
   seed_team > "$sb/team.log" 2>&1 || { cat "$sb/team.log" >&2; die "team setup failed"; }
-  sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
+  sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" "${DIRECTOR_UI_TICKETS:-0}" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
   sx python3 "$lib/seed-chats" "$home/mods/director/bin/director-chat" "$project" > "$sb/chats.log" \
     || die "chat seeding failed (see $sb/chats.log)"

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fill the UI sandbox project's .director/tickets.json through director-ticket (scripts/ui-sandbox).
 
-    seed-tickets TOOL ROOT QUEUE
+    seed-tickets TOOL ROOT QUEUE [TOTAL]
 
 TOOL is the installed director-ticket, ROOT the fake project, QUEUE the sandbox's ticket-queue.json.
+With TOTAL, plain tickets are added until the project has that many, to see how a view holds.
 Every change goes through director-ticket's own main() (locks, validation, history). Only its clock is moved
 back, so tickets get realistic ages and time spent ("est 20m · spent 1h 35m") without waiting.
 """
@@ -11,12 +12,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
 tool, root, queue = sys.argv[1:4]
+total = int(sys.argv[4]) if len(sys.argv) > 4 else 0
 loader = SourceFileLoader("director_ticket", tool)
 spec = spec_from_loader("director_ticket", loader)
 ct = module_from_spec(spec)
@@ -51,6 +54,16 @@ def life(tid: str, start: float, *steps: tuple[float, list[str]]) -> None:
         run(minutes_ago, "set", tid, *args)
 
 
+BACKEND, FRONTEND, BUG = ("--label", "backend:#5B8DEF"), ("--label", "frontend:#B07CE8"), ("--label", "bug:#E5645E")
+DOCS, PERF = ("--label", "docs:#3FA98C"), ("--label", "performance:#D99A3D")
+
+
+def link(tid: str, key: str) -> None:
+    """A copy in another tracker, as a connection would write it."""
+    run(1, "set", tid, "--external", json.dumps({"provider": "linear", "id": key.lower(), "key": key,
+        "url": f"https://linear.app/acme-shop/issue/{key}", "synced_at": None}))
+
+
 LONG = ("Finance came back with two quotes. Stripe charges 1.5% + 0.25 EUR per European card and has the "
         "invoicing API we want; Adyen is cheaper above 50k EUR a month but needs a 12-month contract and a "
         "separate onboarding for each country. I need you to pick one (or tell me to prototype both behind "
@@ -77,16 +90,16 @@ run(3 * DAY - 14, "done", t)
 # Work in progress.
 auth = add(2 * HOUR, "Refactor session handling into an auth service with refresh-token rotation, a revocation "
            "list and audit log entries for every sign-in", "--assignee", "dev", "--estimate", "45",
-           "--detail", "Move the cookie/session code out of the routes into src/auth/. Keep the public API.")
+           "--detail", "Move the cookie/session code out of the routes into src/auth/. Keep the public API.", *BACKEND, *BUG)
 life(auth, 0, (32 * MIN, ["--status", "doing", "--dev", "auth-refactor", "--member", "sam"]), (31 * MIN, ["--priority", "now"]))
 run(4 * MIN, "progress", "60", "--ticket", auth)
-search = add(3 * HOUR, "Build the product search index", "--assignee", "dev", "--estimate", "20")
+search = add(3 * HOUR, "Build the product search index", "--assignee", "dev", "--estimate", "20", "--priority", "high", *BACKEND, *PERF, "--label", "search:#6FA8A0")
 life(search, 0, (95 * MIN, ["--status", "doing", "--dev", "search-index", "--member", "noa"]))
 run(6 * MIN, "progress", "85", "--ticket", search)
-docs = add(70 * MIN, "Sweep the docs for outdated API examples", "--assignee", "dev", "--estimate", "15")
+docs = add(70 * MIN, "Sweep the docs for outdated API examples", "--assignee", "dev", "--estimate", "15", "--priority", "low", *DOCS)
 life(docs, 0, (12 * MIN, ["--status", "doing", "--dev", "docs-sweep"]))
 run(3 * MIN, "progress", "30", "--ticket", docs)
-perf = add(5 * HOUR, "Lazy-load product images", "--assignee", "dev", "--estimate", "25")
+perf = add(5 * HOUR, "Lazy-load product images", "--assignee", "dev", "--estimate", "25", *FRONTEND, *PERF)
 life(perf, 0, (4 * HOUR, ["--status", "doing", "--dev", "perf-images"]), (3 * HOUR, ["--paused", "yes", "--by", "user"]))
 run(3 * HOUR, "comment", perf, "Paused until the CDN contract is signed.", "--by", "user")
 lead = add(50 * MIN, "Wire alerting for checkout errors", "--assignee", "lead", "--estimate", "10")
@@ -94,16 +107,16 @@ life(lead, 0, (20 * MIN, ["--status", "doing"]))
 run(5 * MIN, "progress", "20", "--ticket", lead)
 
 # Waiting for review.
-bill = add(5 * HOUR, "Export invoices as CSV", "--assignee", "dev", "--estimate", "30")
+bill = add(5 * HOUR, "Export invoices as CSV", "--assignee", "dev", "--estimate", "30", "--priority", "high", *BACKEND)
 life(bill, 0, (4 * HOUR, ["--status", "doing", "--dev", "billing-export"]), (3 * HOUR + 35, ["--status", "review"]))
 run(3 * HOUR + 36, "progress", "100", "--ticket", bill)
-dark = add(26 * HOUR, "Dark mode toggle in the account menu", "--assignee", "dev", "--estimate", "20")
+dark = add(26 * HOUR, "Dark mode toggle in the account menu", "--assignee", "dev", "--estimate", "20", "--priority", "medium", *FRONTEND)
 life(dark, 0, (25 * HOUR, ["--status", "doing", "--dev", "dark-mode"]), (24 * HOUR, ["--status", "review"]))
 rate = add(7 * HOUR, "Rate-limit the public API", "--assignee", "lead")
 life(rate, 0, (6 * HOUR, ["--status", "doing"]), (5 * HOUR, ["--status", "review"]))
 
 # Blocked on the user or outside.
-pay = add(2 * DAY, "Choose a payment provider (Stripe or Adyen)", "--assignee", "user")
+pay = add(2 * DAY, "Choose a payment provider (Stripe or Adyen)", "--assignee", "user", "--priority", "high")
 run(2 * DAY - 10, "set", pay, "--status", "blocked", "--comment", LONG)
 run(2 * DAY - 30, "comment", pay, "Leaning Stripe, asking finance about volume pricing.", "--by", "user")
 run(DAY, "comment", pay, "Reminder: the email receipts ticket is waiting on this.")
@@ -118,22 +131,35 @@ run(7 * DAY - 60, "set", old, "--status", "canceled", "--comment", "Nobody uses 
 
 # Ready to start, some waiting on others.
 add(90 * MIN, "Add product reviews with star ratings and moderation", "--member", "mia", "--estimate", "40",
-    "--depends-on", search)
-add(80 * MIN, "Email receipts after checkout", "--assignee", "dev", "--estimate", "25", "--depends-on", f"{bill},{pay}")
+    "--depends-on", search, "--priority", "medium", *FRONTEND)
+add(80 * MIN, "Email receipts after checkout", "--assignee", "dev", "--estimate", "25", "--depends-on", f"{bill},{pay}", "--priority", "high", *BACKEND)
 add(75 * MIN, "Gift cards", "--assignee", "dev", "--estimate", "60", "--depends-on", loyal)
 add(60 * MIN, "Write the onboarding guide for new contributors", "--assignee", "user")
 add(40 * MIN, "Translate checkout into French and German", "--assignee", "dev", "--by", "user",
-    "--detail", "Strings live in src/i18n/. Keep prices formatted per locale.")  # pending, not queued: "not sent"
-add(2 * MIN, "Paginate the orders page", "--assignee", "dev", "--by", "user", "--queue", queue)  # delivered to the lead
+    "--detail", "Strings live in src/i18n/. Keep prices formatted per locale.", *FRONTEND)  # pending, not queued: "not sent"
+add(2 * MIN, "Paginate the orders page", "--assignee", "dev", "--by", "user", "--queue", queue, "--priority", "medium", *BUG)  # delivered to the lead
 
 # Parked.
 add(3 * DAY, "Investigate a memory leak in the image resizer worker under sustained heavy load (only in production)",
-    "--status", "backlog", "--assignee", "dev")
-add(2 * DAY, "Accessibility audit", "--status", "backlog", "--estimate", "60")
+    "--status", "backlog", "--assignee", "dev", "--priority", "high", *BUG, *PERF, "--kind", "investigation")
+add(2 * DAY, "Accessibility audit", "--status", "backlog", "--estimate", "60", "--priority", "low", *FRONTEND)
 add(DAY, "Try Bun for the test runner", "--status", "backlog", "--by", "user")
 
 run(2 * MIN, "decide", "add", bill, "What should an empty invoice export contain?",
     "--option", "Column headers only", "The download contains no invoice rows.",
     "--option", "No file", "Show a message instead of a download.",
     "--recommend", "Column headers only", "--why", "Keeps spreadsheet imports working.")
+link(bill, "ENG-12")
+link(dark, "ENG-31")
+
+# Filler, in every status, with long and short titles.
+PARTS = [("Tidy", "the cart totals"), ("Speed up", "the category page when a shop has thousands of variants and several price lists"),
+         ("Test", "refunds"), ("Rename", "legacy order fields"), ("Document", "the webhook retries for partners who integrate by hand")]
+made = len(json.loads(run(0, "list", "--all", "--json")))
+for n in range(made, total):
+    verb, thing = PARTS[n % len(PARTS)]
+    status = ("backlog", "todo", "doing", "review", "done")[n % 7 % 5]
+    level = ("none", "low", "medium", "high", "none", "none")[n % 6]
+    add(total - n + 5, f"{verb} {thing} ({n})", "--status", status, "--priority", level, "--assignee", ("dev", "lead", "user")[n % 3],
+        *(["--estimate", str(5 + n % 9 * 5)] if n % 4 else []), *((), BACKEND, FRONTEND, DOCS)[n % 4])
 print(run(0, "list", "--all"))
