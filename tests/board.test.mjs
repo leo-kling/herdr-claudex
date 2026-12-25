@@ -46,7 +46,7 @@ test("a draw of the Board works on the cards on screen, not on every ticket", as
     const h = await board(Array.from({ length: count }, (_, i) => ticket(i + 1, ["todo", "backlog", "review"][i % 3], { title: `Check the export of order batch ${i} on the staging shop`, estimate_min: 20 })));
     h.onScreen = 5;
     let read = 0;
-    for (const item of h.part.file) for (const key of ["title", "labels", "estimate_min"]) {
+    for (const item of h.part.file) for (const key of ["title", "labels", "estimate_min", "priority"]) {
       const value = item[key];
       Object.defineProperty(item, key, { get() { read++; return value; } });
     }

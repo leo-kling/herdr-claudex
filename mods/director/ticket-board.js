@@ -23,10 +23,14 @@ const zoomOf = () => settings().zoom || 1;
 
 // ── What is shown ──
 const contextOf = view => ({ members: membersOf(view), decisionOf: ticket => view.pendingDecision(ticket) });
-// The tickets as they show now, with the changes on their way, in groups.
+// The tickets as they show now, with the changes on their way, in groups. Kept until one of what they come from changes.
 function boardGroups(view) {
-  const context = contextOf(view), tickets = (view.file ?? []).map(ticket => shownTicket(view, ticket));
-  return groupTickets(orderTickets(shownTickets(tickets, view.view, view.search, context), view.view.order), view.view, context);
+  const context = contextOf(view), from = [view.file, view.view, view.search, view.pendingByTicket, view.changes, view.changes?.length, ...context.members], kept = view.grouped;
+  if (kept?.from.length === from.length && from.every((part, i) => part === kept.from[i])) return kept.groups;
+  const tickets = (view.file ?? []).map(ticket => shownTicket(view, ticket));
+  const groups = groupTickets(orderTickets(shownTickets(tickets, view.view, view.search, context), view.view.order), view.view, context);
+  view.grouped = { from, groups };
+  return groups;
 }
 export function boardShows(view, ticket) {
   const { hiddenColumns, layout } = view.view, shown = shownTickets([ticket], view.view, view.search, contextOf(view));
