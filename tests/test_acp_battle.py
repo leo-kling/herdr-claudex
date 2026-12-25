@@ -1093,6 +1093,16 @@ def test_model_and_effort(world):
 
 
 @ready
+def test_a_model_told_before_its_answer(world):
+    """The agent announces the new choice, then answers with nothing in it: the dev still becomes ready."""
+    told = [{**CONFIG[0], "currentValue": "large"}]
+    shown = world.acp(world.custom(session={"configOptions": CONFIG[:1]}, on={"session/set_config_option": [
+        {"update": {"sessionUpdate": "config_option_update", "configOptions": told}}, {"reply": {}}]}), "--model", "large")
+    shown.wait("idle")
+    assert "is not used" not in shown.text()
+
+
+@ready
 def test_an_old_models_list(world):
     models = {"currentModelId": "small", "availableModels": [{"modelId": "small", "name": "Small"}, {"modelId": "large", "name": "Large"}]}
     shown = world.acp(world.custom(session={"models": models}), "--model", "large")

@@ -208,6 +208,7 @@ class Acp:
         self.methods: list[dict] = []  # sign-in: {id, name, type, args, env}
         self.config: list[dict] = []
         self.models: dict = {}  # the older `models` list
+        self.wanted = ""  # the last value asked for
         self.modes: list[dict] = []
         self.version = ""
         self.junk, self.junk_text = 0, ""
@@ -258,12 +259,11 @@ class Acp:
 
     def choose(self, what: str, value: str) -> None:
         option = self._option(what)
+        self.wanted = value
         if option:
             self.request(what, "session/set_config_option",
                          {"sessionId": self.sid, "configId": option["id"], "value": value}, CHOOSE_S)
-            option["wanted"] = value
         else:
-            self.models["wanted"] = value
             self.request(what, "session/set_model", {"sessionId": self.sid, "modelId": value}, CHOOSE_S)
 
     def answer(self, ask: Ask, answers: dict | None, declined: bool = False) -> None:
@@ -421,7 +421,7 @@ class Acp:
                 self.offers(body)
             else:
                 option = self._option(kind)
-                (option or self.models)["currentValue" if option else "currentModelId"] = (option or self.models)["wanted"]
+                (option or self.models)["currentValue" if option else "currentModelId"] = self.wanted
         return [("chosen", kind, message)]
 
     def offers(self, body: dict) -> None:
