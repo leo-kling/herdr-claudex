@@ -833,6 +833,7 @@ remains a snapshot of the last install.
 **Publication during use.** Installer, automatic reinstall and updater take an exclusive advisory
 lock on `data/.director-install.lock`, then `data/director/install.lock` before reading installation state. Keep it through the pull,
 publication and hook writes. Nested installs inherit the locked descriptor.
+`director-update check` and `changelog` take both locks shared: they wait for an installation, but projects still open during a lookup.
 A run that has to wait says so on stderr, only when that is a terminal. The separate data
 directory lock still serializes account registrations with manifest writes. Save absolute
 `destinations.bin` and `destinations.skills`. Recover older paths from consistent manifest entries.
@@ -1208,7 +1209,8 @@ issues pause delivery. Network errors are temporary. Resume without changing con
 a known component (see `--help`) and three generic single lines of at most 240 characters each.
 Off is a no-op. Refuse unsafe text or unreadable project context with exit 2. Report the rule
 locally without echoing the input. Private names are the project, ticket, dev and branch names,
-the names in this project's team, the agents added with a custom command, the owner and repository of each Git
+the names in this project's team (removed teammates included), its conversation titles, the workflow names kept for the lead,
+the connection names, the agents added with a custom command, the owner and repository of each Git
 remote, the Git user name and mailbox name, the login and the host name.
 Skip a remote, Git, login or host name shorter than three characters or generic (`admin`, `github`, `macbook`).
 Match private names at word boundaries, ignoring case and internal separators. Refuse numbers of eight digits
@@ -1718,7 +1720,8 @@ current folder). Outside Git, that folder is the root.
   path). Before any write the IDs must be unique and `next` above every ID number; otherwise the command
   fails and leaves the file untouched. `.director`, `tickets.json` and `learned.md` are never followed through
   a symbolic link (the command fails instead), and only regular files are read.
-- Text `list` and `show` accept a hand-edited ticket that lacks a displayed field. They print a stand-in and
+- `set` and `comment` accept a hand-edited ticket without `history` or `comments`.
+  Text `list` and `show` accept one that lacks a displayed field. They print a stand-in and
   a warning on stderr with the ticket ID, file and field. JSON keeps the stored record. An unreadable file, or
   a ticket without an ID, fails with the file path.
 - Exit codes: 0 done, 1 error (invalid file, links, I/O), 2 usage, 3 unknown ticket, 4 refused by the

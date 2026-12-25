@@ -530,6 +530,7 @@ Reviewing a command gives no permission to integrate the branch (§8).
 | 0 | turn ended, report written | review (section 7). When the report says `blocked` or `partial`, `run` leaves the dev open: `reply`, or stop it |
 | 1 | turn ended without the expected file | read the screen; `ask` again with a short follow-up ("write the report") |
 | 2 | engine, account or teammate refused on `start` / `run` | read the message: retry without `--engine` and `--account`, or follow the team's rule (§2) |
+| 2 | the ticket is not assigned to `dev` (`start`, `run`, `ask`, `reply`) | nothing was sent. Read the ticket: respect the assignee, or set it back to `dev` if you changed it |
 | 2 | timeout | the dev may still be working: `hc read dr-<slug>`, then `director-dev wait <slug>` again or stop it |
 | 3 | dev blocked: it asks something | the screen is printed on stderr (else `hc read dr-<slug>`); **answer it yourself** with `director-dev reply` (it waits for the turn) |
 | 3 | dev waits for you in the chat | its turn is over and you have not read its mention: stderr names the conversation. Read it, answer there with a mention (that wakes the dev), then `director-dev wait <slug>` with the same `--expect` |
