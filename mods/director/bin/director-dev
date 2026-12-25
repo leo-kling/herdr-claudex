@@ -55,8 +55,9 @@ lists agents, best first: those allowed and able to run now are kept, then Sprea
 one under 95 % used. --engine chooses among them. Their model and effort sit between the flags and Settings, which
 keep every permission. An unknown or inactive teammate, no agent able to run or another --engine exits 2. The project
 says who takes the tickets (director-team assign): with `team` a new dev without a teammate exits 2, with `lead` --as
-exits 2 and a ticket's teammate is ignored. A teammate runs one dev at a time: another slug exits 75. Their role is
-written to .director/runs/<slug>/role.md and read before the first brief of the launch.
+exits 2 and a ticket's teammate is ignored. A unique teammate runs one dev at a time: another slug exits 75. A reusable
+one runs several, each on its own slug, within the project's limit. Their role is written to
+.director/runs/<slug>/role.md and read before the first brief of the launch.
 
 Spread load (on unless dev.spread_load is false, per project only) picks the engine of a new dev when --engine, --model,
 --effort and --account are all absent: the allowed, installed full-support engines, added agents and the default, the lowest
@@ -1851,7 +1852,7 @@ def assigned_tickets(dev: DevTerminal) -> list[dict]:
 
 
 class DevSlotsFull(RuntimeError):
-    """The project's running devs occupy all available slots, or the teammate already has a dev."""
+    """The project's running devs occupy all available slots, or a unique teammate already has a dev."""
 
 
 # ---------------------------------------------------------------- teammates
@@ -1868,6 +1869,7 @@ class Teammate:
     name: str = ""
     agents: tuple[tuple[str, str, str], ...] = ()  # (engine, model, effort), best first, empty for any agent
     explicit: bool = False  # chosen for this launch, by --as or a ticket: store it on the tickets
+    reusable: bool = False  # several devs can run as this teammate at once
 
     def runs_on(self, engine: str) -> tuple[tuple[str, str, str], ...]:
         """The agents this launch can use. --engine only chooses among the teammate's own."""
@@ -1877,10 +1879,12 @@ class Teammate:
                                    "Omit --engine or use --as none.")
         return left
 
-    def recheck(self, root: str) -> None:
+    def recheck(self, root: str) -> "Teammate":
         """Under number_lock: the team may have changed since the choice, e.g. while usage was looked up."""
-        if teammate_from(find_member(root, self.id), self.id).agents != self.agents:
+        now = teammate_from(find_member(root, self.id), self.id)
+        if now.agents != self.agents:
             raise TeammateMismatch(f"{self.name} changed during the launch. Start again.")
+        return now
 
 
 def find_member(root: str, wanted: str, *, by_name: bool = False) -> dict | None:
@@ -1902,7 +1906,7 @@ def teammate_from(member: dict | None, wanted: str) -> Teammate:
         raise TeammateMismatch(f"{member['name']} gets no work for now (see director-team list). "
                                "Choose another teammate or --as none.")
     agents = tuple((canon(a["engine"]), a.get("model", ""), a.get("effort", "")) for a in member.get("agents", []))
-    return Teammate(member["id"], member["name"], agents, True)
+    return Teammate(member["id"], member["name"], agents, True, member.get("reusable") is True)
 
 
 def assign_rule(root: str, slug: str) -> str:
@@ -2152,7 +2156,8 @@ def team_context(root: str) -> dict | None:
         return None
     rule = ticket_api().assign_of(team)
     return {"assign": rule, "rule": ticket_api().TEAM_RULES[rule],
-            "members": [{"id": m["id"], "name": m["name"], "role": m.get("role", ""), "active": m.get("active") is not False}
+            "members": [{"id": m["id"], "name": m["name"], "role": m.get("role", ""), "active": m.get("active") is not False,
+                         "reusable": m.get("reusable") is True}
                         for m in team["members"]]}
 
 
@@ -2167,7 +2172,7 @@ def print_context(data: dict) -> None:
     if data["team"]:
         print("## Team")
         print(data["team"]["rule"])
-        print(", ".join(f"{m['name']} ({m['role']}{'' if m['active'] else ', OFF'})" for m in data["team"]["members"])
+        print(", ".join(f"{m['name']} ({m['role']}{', reusable' if m['reusable'] else ''}{'' if m['active'] else ', OFF'})" for m in data["team"]["members"])
               + ". See director-team list.")
     print("## Handoff state")
     show(data["state"])
@@ -2667,9 +2672,10 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
     reuse = old and old.get("state") == "live"
     items = check_dispatch(dev, mandate, None if reuse else len(peers))
     if choice.id:
-        choice.recheck(root)
-        busy = next((p["labels"]["director.slug"] for p in peers if p["labels"].get("director.member") == choice.id
-                     and p["labels"]["director.slug"] != name), None)
+        now = choice.recheck(root)
+        # A live dev keeps its teammate, even one made unique while several of their devs run.
+        busy = None if reuse or now.reusable else next(
+            (p["labels"]["director.slug"] for p in peers if p["labels"].get("director.member") == choice.id), None)
         if busy:
             raise DevSlotsFull(f"{choice.name} is busy on {busy}")
     if not reuse:

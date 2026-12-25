@@ -314,16 +314,16 @@ Writers flock the team folder across read, change and atomic replace. Unknown ke
 
 | Command | Effect |
 |---|---|
-| `list` | the whole file as above, plus `path` and, per member, computed `allowed` (engine permitted and installed now) and `problem` (null or one sentence) |
+| `list` | the whole file as above, plus `path` and, per member, computed `reusable` (always a boolean), `allowed` (engine permitted and installed now) and `problem` (null or one sentence) |
 | `show ID` | one member with the same computed fields |
 | `add NAME --role R [--focus F] [--instructions T] [--agents JSON] [--avatar A] [--inactive] [--reusable]` | prints the member |
 | `assign team\|lead\|both [--if-revision N]` | who takes the tickets |
 | `set ID [--name N] [fields above] [--active yes\|no] [--reusable yes\|no] [--if-revision N]` | edits only the given fields |
-| `rm ID [--if-revision N]` | refuses while a live dev is this teammate |
+| `rm ID [--if-revision N]` | refuses while any live dev is this teammate, and names them all |
 | `lead [--name N] [--avatar A] [--if-revision N]` | an empty name clears it |
 | `move ID --before ID\|--last` | changes the order |
 | `teams` | other projects with a team: `root`, `name`, `members` count |
-| `import --from ROOT [ID...]` | copies teammates and pictures. A name already used is skipped and reported |
+| `import --from ROOT [ID...]` | copies teammates, `reusable` included, and pictures. A name already used is skipped and reported |
 | `role ID` | the role text a dev receives |
 
 With `--json`, `list` prints the file with `path` and computed members, `show`, `add` and `set` one member (`add` and `set` with
@@ -339,7 +339,7 @@ codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since 
 spreading on, the usual score picks among them, their order breaking ties. With it off, take the first one under 95 % used, else the first. Say on stderr
 when the preferred one was passed over and why. The picked agent's model and effort sit between the command's flags and the Settings values. `--engine` may choose
 among the teammate's agents. Another engine exits 2, like a teammate with no agent able to run, an inactive teammate or an unknown one. A flag never widens permissions. A unique teammate has one live dev at a time: a
-second slug exits 75 (`Mia is busy on <slug>`). A reusable one takes any number within the project's limit. Turning `reusable` off never stops a dev. `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
+second slug exits 75 (`Mia is busy on <slug>`). A reusable one takes any number within the project's limit. Turning `reusable` off never stops a dev, and a live dev can still be reused. The check reads the team again under the launch lock. `--dry-run` shows the same choice. The terminal gets `director.member` (the id).
 Launch and reuse store `member` on the open dev tickets of that slug. `--as none` clears it there, since the dev is not that
 teammate. Tickets of one slug naming different teammates exit 2 until `--as` chooses. Reuse requires the same teammate.
 

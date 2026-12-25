@@ -397,6 +397,8 @@ this team when it hands out work. The team is optional: without one, devs work a
 - **Runs on** is **Any agent**, or up to six agents, best first, each with its own model and effort. A new task goes to one that
   can run and has plan left. Use the arrows to change the order. **Same as Settings** follows the value set there.
   Allowed agents, approvals, accounts and limits stay in **Settings → Dev team**, where you can also [add agents](#add-agents).
+- **Tickets at once**: a **Unique** teammate takes one ticket at a time. A **Reusable** one takes several, with one dev for each,
+  within **Max concurrent devs**. Their card then lists every dev with its ticket. Changing this never stops a dev.
 - **Picture**: choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
   Drop it on the picture or select **Choose a picture…**. A picture that is gone shows the initials.
 - Turn off **Gets work** to keep a teammate without handing them tasks. **⋯** on a card also moves, duplicates and removes.

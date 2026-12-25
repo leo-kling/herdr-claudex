@@ -3821,6 +3821,50 @@ def test_a_teammate_has_one_live_dev(crew, caplog):
     assert _launched(hc)[0]["director.member"] == "sam"
 
 
+def test_a_reusable_teammate_has_several_live_devs_within_the_limit(crew, settings, caplog):
+    crew.team({**MIA, "reusable": True})
+    hc = crew.hc([None, ("idle", 0)])
+    for number, slug in enumerate(("orders", "cart"), 1):
+        hc.peers["dr-" + slug] = peer(crew.root, number)
+        hc.peers["dr-" + slug]["labels"].update({"director.member": "mia", "director.slug": slug})
+    crew.start("--as", "mia")
+    labels, _ = _launched(hc)
+    assert (labels["director.member"], labels["director.number"]) == ("mia", "3")
+    settings.write(state={"projects": {settings.root: {"dev": {"engines": ["claude"], "max_concurrent": 3}}}})
+    hc = crew.hc([None, ("idle", 0)])
+    for number in (1, 2, 3):
+        hc.peers[f"dr-p{number}"] = peer(crew.root, number)
+    crew.start("--as", "mia", code=75)
+    assert "Mia is busy" not in caplog.text and not hc.sent("run")
+
+
+def test_the_launch_lock_decides_whether_a_teammate_is_still_reusable(crew, monkeypatch, caplog):
+    crew.team({**MIA, "reusable": True})
+    hc = crew.hc([None, ("idle", 0)])
+    hc.peers["dr-orders"] = peer(crew.root, 1)
+    hc.peers["dr-orders"]["labels"]["director.member"] = "mia"
+    lock = cd.number_lock
+
+    def unique(root):
+        crew.team(MIA)
+        return lock(root)
+
+    monkeypatch.setattr(cd, "number_lock", unique)
+    crew.start("--as", "mia", code=75)
+    assert "Mia is busy on orders" in caplog.text and not hc.sent("run")
+
+
+def test_making_a_teammate_unique_keeps_their_live_devs(crew):
+    crew.team({**MIA, "reusable": True})
+    hc = crew.hc([None, ("idle", 0)])
+    hc.peers["dr-orders"] = peer(crew.root, 1)
+    hc.peers["dr-orders"]["labels"]["director.member"] = "mia"
+    crew.start("--as", "mia")
+    crew.team(MIA)
+    crew.start("--as", "mia")  # the same slug again: reused, not a second dev
+    assert len(hc.sent("run")) == 1
+
+
 def test_reuse_requires_the_same_teammate(crew, caplog):
     crew.team(MIA)
     hc = crew.hc([None, ("idle", 0)])

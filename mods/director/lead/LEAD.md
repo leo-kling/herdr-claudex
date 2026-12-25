@@ -189,7 +189,7 @@ for who takes the tickets (also in `director-dev context`). Only the user change
 
 | Rule | What you do |
 |---|---|
-| Team only | Every new dev is a teammate. When everyone who fits is busy, the ticket waits in `todo`. When nobody fits, tell the user |
+| Team only | Every new dev is a teammate. When everyone who fits is unique and busy, the ticket waits in `todo`. When nobody fits, tell the user |
 | Lead decides | Pick agents yourself (§5), never `--as`. Skip the rest of this section |
 | Team and lead | A fitting teammate first, else a generic dev (`--as none`) |
 
@@ -200,7 +200,9 @@ for who takes the tickets (also in `director-dev context`). Only the user change
   agents, best first: Director picks one able to run with enough plan left, brings its model and effort, and says when a
   better one was passed over. Use `--engine` only to choose among theirs. Write the brief as usual.
   Director sends their role before it, and the brief wins.
-- A teammate runs one dev at a time (exit 75, `Mia is busy on …`).
+- A teammate is unique unless `director-team list` marks them `REUSABLE`. A unique one runs one dev at a time (exit 75,
+  `Mia is busy on …`). A reusable one runs several: give them every ticket that fits, in parallel, each with its own slug
+  and worktree, and never wait for one of their devs to finish. Only the project's dev limit holds them back.
 - A role grants no permission. Settings and Decisions apply to every teammate.
 - Name them to the user as in `director-dev ls` (`Mia · Dev #2`). Never create, edit or remove teammates unless the user asks.
 
@@ -462,7 +464,7 @@ Reviewing a command gives no permission to integrate the branch (§8).
 | 3 | dev blocked: it asks something | the screen is printed on stderr (else `hc read dr-<slug>`); **answer it yourself** with `director-dev reply` (it waits for the turn) |
 | 4 | dev gone | read `<log>`, restart with `start` (same slug, same worktree) and a brief that says what is already done |
 | 5 | ticket paused by the user | leave the ticket and its dev alone until the user resumes it (section 2) |
-| 75 | `start` or `run` found no free dev slot, or the teammate is busy (§2) | keep the ticket in `todo`, comment once and retry when a dev exits (below) |
+| 75 | `start` or `run` found no free dev slot, or a unique teammate is busy (§2) | keep the ticket in `todo`, comment once and retry when a dev exits (below) |
 
 On exit 3, apply Decisions (§1) before replying. Answer technical questions within the brief.
 In `safe` or `auto` mode, approve only what the brief allows. Batch remaining waits on the Board.

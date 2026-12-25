@@ -7,6 +7,7 @@ A teammate says who does the work: a name, a role, how they work and, optionally
 ever read from a checkout: a role goes to agents that may run without approvals.
 
 --agents takes a JSON array, best first: [{"engine": "claude", "model": "sonnet", "effort": "high"}]. [] means any agent.
+--reusable lets several devs run as the teammate at once. Without it they are unique: one ticket at a time.
 A picture is none, preset:<id>:<#RRGGBB> or image:<absolute path>. Write --focus=TEXT when TEXT may start with a dash.
 Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since --if-revision or refused by a
 live dev.
@@ -42,6 +43,7 @@ TEXTS = {"name": ("Name", 1, 24, False), "role": ("Role", 1, 40, False), "focus"
          "instructions": ("Instructions", 0, 4000, True), "model": ("Model", 0, 100, False),
          "effort": ("Effort", 0, 32, False)}
 COPIED = ("role", "focus", "instructions")
+MISSING = {"active": True, "reusable": False}  # what a member stored without the key means
 
 
 class Invalid(ValueError):
@@ -249,7 +251,7 @@ def computed(store: Store, members: list[dict]) -> list[dict]:
         problem = None
         if not allowed:
             problem = agents[0]["problem"] if len(agents) == 1 else f"None of {m['name']}'s agents can run now."
-        rows.append({**m, "agents": agents, "allowed": allowed, "problem": problem})
+        rows.append({**m, "reusable": m.get("reusable") is True, "agents": agents, "allowed": allowed, "problem": problem})
     return rows
 
 
@@ -313,7 +315,8 @@ def printed(store: Store, team: dict, member: dict) -> dict:
 
 def add(store: Store, args: argparse.Namespace) -> dict:
     avatar, picture = parse_avatar(args.avatar)
-    values = {"role": "", "focus": "", "instructions": "", "agents": parse_agents(store, args.agents or "[]", []), **given(args)}
+    values = {"role": "", "focus": "", "instructions": "", "agents": parse_agents(store, args.agents or "[]", []),
+              "reusable": args.reusable, **given(args)}
     with store.edit(pictures=[picture]) as team:
         member = join(team, values, avatar, not args.inactive)
     return printed(store, team, member)
@@ -326,7 +329,7 @@ def join(team: dict, values: dict, avatar: dict | None, active: bool) -> dict:
     stamp = ticket_api().now()
     member = {"id": new_id(team, values["name"]), "name": values["name"], "role": values["role"],
               "focus": values["focus"], "instructions": values["instructions"], "avatar": avatar,
-              "agents": values["agents"], "active": active,
+              "agents": values["agents"], "active": active, "reusable": values["reusable"],
               "created_at": stamp, "updated_at": stamp}
     team["members"].append(member)
     return member
@@ -339,13 +342,14 @@ def edit(store: Store, args: argparse.Namespace) -> dict:
         values["agents"] = parse_agents(store, args.agents, find(store.read(), args.id).get("agents", []))
     if args.avatar is not None:
         values["avatar"], picture = parse_avatar(args.avatar)
-    if args.active is not None:
-        values["active"] = args.active == "yes"
+    for key in MISSING:
+        if getattr(args, key) is not None:
+            values[key] = getattr(args, key) == "yes"
     with store.edit(args.if_revision, [picture]) as team:
         member = find(team, args.id)
         if "name" in values:
             check_name(team, values["name"], member)
-        changes = {k: v for k, v in values.items() if member.get(k) != v}
+        changes = {k: v for k, v in values.items() if member.get(k, MISSING.get(k)) != v}
         if changes:
             member.update(changes, updated_at=ticket_api().now())
     return printed(store, team, member)
@@ -365,10 +369,10 @@ def remove(store: Store, args: argparse.Namespace) -> dict:
             raise ValueError(f"Cannot check whether this teammate is working: {exc}") from exc
         with store.edit(args.if_revision) as team:
             member = find(team, args.id)
-            busy = next((d["labels"]["director.slug"] for d in devs
-                         if d["labels"].get("director.member") == args.id), None)
+            busy = [d["labels"]["director.slug"] for d in devs if d["labels"].get("director.member") == args.id]
             if busy:
-                raise Refused(f"{member['name']} is busy on {busy}. Remove them once that dev has stopped.")
+                raise Refused(f"{member['name']} is busy on {', '.join(busy)}. "
+                              f"Remove them once {'that dev has' if len(busy) == 1 else 'those devs have'} stopped.")
             team["members"].remove(member)
             team.setdefault("retired", []).append({"id": member["id"], "name": member["name"]})
     return {"id": args.id, "revision": team["revision"]}
@@ -438,7 +442,7 @@ def copy_from(store: Store, args: argparse.Namespace) -> dict:
         for m in chosen:
             try:
                 values = {**{k: m.get(k) or "" for k in COPIED}, "name": m["name"],
-                          "agents": [dict(a) for a in m.get("agents", [])]}
+                          "agents": [dict(a) for a in m.get("agents", [])], "reusable": m.get("reusable") is True}
                 # Pictures already sit in the folder all teams share, unless the other team just dropped one.
                 avatar = m.get("avatar")
                 if avatar and avatar.get("kind") == "image" and not store.path.with_name("images").joinpath(avatar.get("file") or "").is_file():
@@ -453,6 +457,8 @@ def describe(member: dict) -> str:
     runs = ", then ".join(" · ".join(filter(None, (a.get(k) for k in ("engine", "model", "effort"))))
                           for a in member["agents"]) or "any agent"
     line = f"{member['id']}  {member['name']} · {member.get('role') or 'Teammate'}  ({runs})"
+    if member["reusable"]:
+        line += "  REUSABLE"
     if member.get("active") is False:
         line += "  OFF"
     if member.get("focus"):
@@ -531,6 +537,7 @@ def parser() -> argparse.ArgumentParser:
         if cmd == "add":
             p.add_argument("name", metavar="NAME")
             p.add_argument("--inactive", action="store_true", help="give no work yet")
+            p.add_argument("--reusable", action="store_true", help="several devs can run as this teammate at once")
         if cmd in ("set", "lead"):
             p.add_argument("--name")
         if cmd in ("add", "set"):
@@ -542,6 +549,7 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--avatar", metavar="A", help="none, preset:<id>:<#RRGGBB> or image:<absolute path>")
         if cmd == "set":
             p.add_argument("--active", choices=("yes", "no"))
+            p.add_argument("--reusable", choices=("yes", "no"), help="yes: several tickets at once, no: one at a time")
         if cmd == "assign":
             p.add_argument("rule", choices=("team", "lead", "both"))
         if cmd in ("set", "rm", "lead", "assign"):

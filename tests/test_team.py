@@ -33,14 +33,15 @@ class Team:
         (self.bin / name).write_text("#!/bin/sh\n")
         (self.bin / name).chmod(0o755)
 
-    def devs(self, member, slug="orders", code=0):
-        """hc shows one live dev running as that teammate, or none."""
-        info = {"state": "live", "name": f"dr-{slug}", "address": "t1", "labels": {
+    def devs(self, member, *slugs, code=0):
+        """hc shows live devs running as that teammate (one unless slugs say more), or none."""
+        found = {f"dr-{slug}": {"state": "live", "name": f"dr-{slug}", "address": f"t{i}", "labels": {
             "director.role": "dev", "director.project": str(self.root.resolve()), "director.slug": slug,
-            "director.member": member}}
-        ls = {"terminals": [{"name": f"dr-{slug}", "address": "t1"}] if member else []}
+            "director.member": member}} for i, slug in enumerate(slugs or ("orders",), 1)} if member else {}
+        ls = {"terminals": [{"name": name, "address": info["address"]} for name, info in found.items()]}
+        gets = "".join(f"*{name}*) echo '{json.dumps(info)}';; " for name, info in found.items())
         (self.bin / "hc").write_text(f"#!/bin/sh\n[ {code} = 0 ] || exit {code}\n"
-                                     f"case $1 in ls) echo '{json.dumps(ls)}';; get) echo '{json.dumps(info)}';; esac\n")
+                                     f"case $1 in ls) echo '{json.dumps(ls)}';; get) case \"$*\" in {gets}esac;; esac\n")
         (self.bin / "hc").chmod(0o755)
 
     def acp(self, *rows):
@@ -107,7 +108,7 @@ def test_add_stores_the_contract_format_privately(team):
                *agents(CLAUDE, "agy"), "--avatar", "preset:owl:#5b8def")
     stored = json.loads(team.path.read_text())
     member = stored["members"][0]
-    assert list(member) == ["id", "name", "role", "focus", "instructions", "avatar", "agents", "active",
+    assert list(member) == ["id", "name", "role", "focus", "instructions", "avatar", "agents", "active", "reusable",
                             "created_at", "updated_at"]
     assert member["agents"] == [CLAUDE, {"engine": "agy", "model": "", "effort": ""}]
     seen = [{**member["agents"][0], "allowed": True, "problem": None},
@@ -173,6 +174,23 @@ def test_set_edits_only_given_fields_and_keeps_unknown_keys(team):
     assert [a["engine"] for a in team("set", "mia", *agents("codex", CLAUDE))["agents"]] == ["codex", "claude"]
     assert team("set", "mia", "--agents", "[]")["agents"] == []
     assert team("set", "sam", "--name", "x", code=3)
+
+
+def test_reusable_is_stored_and_off_when_missing(team):
+    assert team("add", "Mia", "--role", "Dev", "--reusable")["reusable"] is True
+    assert team("add", "Sam", "--role", "Dev")["reusable"] is False
+    assert team.raw("list").stdout.splitlines()[1:] == ["mia  Mia · Dev  (any agent)  REUSABLE", "sam  Sam · Dev  (any agent)"]
+    out = team("set", "mia", "--reusable", "no")
+    assert (out["reusable"], out["revision"]) == (False, 3)
+    data = json.loads(team.path.read_text())
+    del data["members"][0]["reusable"]  # a team saved before the choice existed
+    data["members"][1]["reusable"] = "yes"
+    team.path.write_text(json.dumps(data))
+    assert [m["reusable"] for m in team("list")["members"]] == [False, False]
+    before = team.path.read_bytes()
+    assert team("set", "mia", "--reusable", "no")["revision"] == 3 and team.path.read_bytes() == before
+    assert team("set", "mia", "--reusable", "yes")["reusable"] is True
+    assert team.raw("set", "mia", "--reusable", "maybe").returncode == 2
 
 
 def test_if_revision_guards_every_edit(team):
@@ -289,10 +307,13 @@ def test_rm_refuses_while_the_teammate_works(team):
     team("add", "Mia", "--role", "Dev")
     team.devs("mia")
     assert "orders" in team("rm", "mia", code=4)
+    team("set", "mia", "--reusable", "yes")
+    team.devs("mia", "orders", "cart")
+    assert "Mia is busy on orders, cart. Remove them once those devs have stopped." in team("rm", "mia", code=4)
     team.devs("mia", code=9)  # hc cannot answer: never guess that nobody works
     assert team("rm", "mia", code=1)
     team.devs("sam")
-    assert team("rm", "mia") == {"id": "mia", "revision": 2}
+    assert team("rm", "mia") == {"id": "mia", "revision": 3}
 
 
 # ---------------------------------------------------------------- pictures
@@ -362,7 +383,7 @@ def test_teams_and_import(team, tmp_path):
     (tmp_path / "me.png").write_bytes(PNG)
     team("add", "Mia", "--role", "Frontend", *agents(CLAUDE, "codex"),
          "--avatar", f"image:{tmp_path / 'me.png'}")
-    team("add", "Sam", "--role", "Tester", "--inactive")
+    team("add", "Sam", "--role", "Tester", "--inactive", "--reusable")
     blog = tmp_path / "blog"
     blog.mkdir()
     team("add", "MIA", "--role", "Writer", root=blog)
@@ -370,11 +391,12 @@ def test_teams_and_import(team, tmp_path):
     assert team("teams", root=blog) == [{"root": source, "name": "acme-shop", "members": 2}]
     out = team("import", "--from", source, root=blog)
     assert [m["name"] for m in out["imported"]] == ["Sam"] and out["imported"][0]["active"] is False
+    assert out["imported"][0]["reusable"] is True
     assert [(s["id"], s["name"]) for s in out["skipped"]] == [("mia", "Mia")] and out["revision"] == 2
     third = tmp_path / "third"
     third.mkdir()
     copied = team("import", "--from", source, "mia", root=third)["imported"][0]
-    assert ([a["engine"] for a in copied["agents"]], copied["avatar"]["kind"]) == (["claude", "codex"], "image")
+    assert ([a["engine"] for a in copied["agents"]], copied["avatar"]["kind"], copied["reusable"]) == (["claude", "codex"], "image", False)
     assert team("import", "--from", source, "zoe", root=third, code=3)
     assert team("import", "--from", third, root=third, code=2)
     assert team("import", "--from", tmp_path, root=third, code=1)
@@ -446,10 +468,10 @@ def test_lead_context_shows_the_rule_first(team):
 
     assert json.loads(context("--json"))["team"] is None and "## Team" not in context()
     team("add", "Mia", "--role", "Frontend")
-    team("add", "Sam", "--role", "Backend", "--inactive")
+    team("add", "Sam", "--role", "Backend", "--inactive", "--reusable")
     team("assign", "team")
     found = json.loads(context("--json"))["team"]
     assert found["assign"] == "team" and [(m["id"], m["active"]) for m in found["members"]] == [("mia", True), ("sam", False)]
     text = context()
-    assert text.startswith("## Team\nTeam only: ") and "\nMia (Frontend), Sam (Backend, OFF). See director-team list.\n" in text
+    assert text.startswith("## Team\nTeam only: ") and "\nMia (Frontend), Sam (Backend, reusable, OFF). See director-team list.\n" in text
     assert team.raw("list").stdout.startswith(found["rule"])
