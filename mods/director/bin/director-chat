@@ -666,12 +666,27 @@ class App:
         labels = labels_of(shape)
         for id_ in dict.fromkeys(turn.asleep):
             text += f"\n{labels[id_]} has no running dev and will not be woken."
-        if turn.woken:
-            text += "\nWakes " + ", ".join(labels[i] for i in turn.woken) + "."
+        # Herdr says "done" until someone looks at the finished turn, and a reminder is only typed into an idle dev.
+        held_up = [i for i in turn.woken if turn.people.live.get(i, {}).get("state") == "done"]
+        if waking := [labels[i] for i in turn.woken if i not in held_up]:
+            text += "\nWakes " + ", ".join(waking) + "."
+        for id_ in held_up:
+            text += f"\n{labels[id_]} finished a turn that nobody has looked at in Herdr, so the reminder waits until someone does."
+            if self.me["id"] == LEAD:
+                text += f"\nTo reach them now: director-dev reply {id_[4:]} \"Run director-chat read {shape['id']} and answer there.\""
+        if turn.woken and self.me["id"] != USER:
+            text += "\n" + self.next_step(shape["id"])
         behind = shape["unread"]
         if behind and self.me["id"] != USER:
             text += f"\nYou have {behind} unread: director-chat read {shape['id']}"
         return self.emit({"chat": shape, "message": message, "woken": turn.woken, "asleep": turn.asleep}, text)
+
+    def next_step(self, id_: str) -> str:
+        """How the answer arrives, or an agent sleeps and polls."""
+        wait = f"director-chat wait {id_}"
+        if self.me["id"] == LEAD and ticket.watch_settings(self.data, self.root).get("watch", True) is True:
+            return f"Go on, or end your turn: an answer that mentions you wakes you. To wait for it here: {wait}"
+        return f"To wait for the answer: {wait}"
 
     @contextmanager
     def turn(self):

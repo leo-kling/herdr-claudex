@@ -601,6 +601,8 @@ else use the number. The lead and the user can step in anywhere. Naming someone 
 - **Waking.** A mention or an invitation wakes an idle dev or lead through the same turn guard as notes and events, with a fixed line starting with `Director: chat C-n` and never the text of the message. A busy one sees it at its next milestone.
   For a dev, `director-dev inbox SLUG --deliver` sends its notes first, else the chat line, with the same checks and three attempts at most. For the lead, `director-watch scan` turns an unread mention into a `chat` event, always in its own batch.
   With **Wake on events** off, only the user's mentions wake the lead. Reading or closing the conversation withdraws the reminder. An unread mention keeps a one-shot dev open, like an open note.
+  A dev whose last turn nobody has looked at is `done` in Herdr and not yet `idle`: its reminder waits. The text output of `open`, `send` and
+  `invite` says so, gives the lead the `director-dev reply` that reaches it now, and says how the answer arrives.
 - **No loops.** Only a mention or an invitation wakes. A dev has at most 20 messages in a conversation without the user or the lead, and a conversation at most 200 without the user, then it waits for one of them (`held`). The page says so.
   The lead's messages free a dev from its 20 but count towards the 200, or the two could go on forever. Once there, a message from the lead starts the count again, and the message that reached it wakes nobody. Invitations and reopening count as
   messages. A dev opens at most 10 conversations an hour.

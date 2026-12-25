@@ -266,6 +266,22 @@ def test_a_renamed_teammate_and_two_devs_of_one(world):
     assert world.ok("t2", "send", "C-1", "@lead")["woken"] == ["lead"]
 
 
+def test_the_text_says_how_the_answer_arrives(world):
+    said = world.text("t1", "open", "Names", "--with", "dev-2", "--text", "@dev-2 which name?")
+    assert "Wakes Dev #2." in said and said.rstrip().endswith("an answer that mentions you wakes you. To wait for it here: director-chat wait C-1")
+    assert "Wakes Lead.\nTo wait for the answer: director-chat wait C-1\n" in world.text("t2", "send", "C-1", "@lead total")
+    assert "wait C-1" not in world.text("t2", "send", "C-1", "no mention")
+
+    world.terminals["t2"]["status"]["state"] = "done"  # its last turn was not looked at: Herdr's state, and no reminder reaches it
+    said = world.text("t1", "send", "C-1", "@dev-2 @mia fine")
+    assert "Wakes Mia · Dev #3." in said and "Dev #2 finished a turn that nobody has looked at in Herdr" in said
+    assert 'director-dev reply auth "Run director-chat read C-1 and answer there."' in said
+    assert "director-dev reply" not in world.text("t3", "send", "C-1", "@dev-2 hello")
+
+    (world.data / "state.json").write_text(json.dumps({"projects": {str(world.root): {"lead": {"watch": False}}}}))
+    assert "wakes you" not in world.text("t1", "send", "C-1", "@mia more")
+
+
 def test_a_stopped_dev_is_never_woken_and_its_number_can_move(world):
     world.ok("t2", "open", "One", "--with", "mia")
     world.ok("t3", "read", "C-1")
