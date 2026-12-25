@@ -440,10 +440,12 @@ class Store:
             folder.close()
             os.close(lock)
 
-    def values(self, entry: dict) -> dict[str, str]:
-        """Its secrets, read only to be used now."""
+    def values(self, entry: dict, path: object = None) -> dict[str, str]:
+        """Its secrets, read only to be used now. path: of the request, when there is one."""
         found = {}
-        for name in entry["secrets"]:
+        # The page asks n8n every few seconds, and each read starts a process of the Keychain.
+        only = {"api_key"} if entry["provider"] == "n8n" and str(path).startswith("/api/") else entry["secrets"]
+        for name in (name for name in entry["secrets"] if name in only):
             value = self.secrets.read(entry, name)
             if value is None:
                 raise Unreachable(f"{entry['name']}: {label_of(entry, name)} is no longer saved. Enter it again.")
@@ -1085,7 +1087,7 @@ def use(store: Store, args: argparse.Namespace) -> dict:
     if not isinstance(asked, dict) or not any(asked.keys() <= shape and asked.keys() & shape & set(NEEDED) for shape in shapes):
         raise Invalid(f"A request to {entry['provider']} is {' or '.join('{' + ', '.join(sorted(shape)) + '}' for shape in shapes)}.")
     wait_of(asked)
-    values = store.values(entry)
+    values = store.values(entry, asked.get("path"))
     try:
         result = attempt(entry, wait_of(asked) + (0 if entry["provider"] == "mcp" else 5), lambda: call(entry, values, asked))
         code = 0 if result["ok"] else 1

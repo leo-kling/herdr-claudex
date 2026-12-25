@@ -516,7 +516,7 @@ one they already have. Say it in one line on the setup screen, with a link to th
 | Command | Effect |
 |---|---|
 | `status` | `{state, connection, url, version, local, bridge, docker, progress, problem}`. `state` is `none` (nothing set up), `stopped`, `starting`, `ready` or `failed` |
-| `setup --local` · `start` · `stop` · `remove` | the local copy: container `director-n8n` from the official image at a pinned version, on 127.0.0.1 only, data in the Docker volume `director-n8n`. `setup` creates the owner, the API key and the connection by itself, and keeps the password as a secret (`open --password` copies it). It takes a minute or more the first time: `--background` returns at once with `status`, to follow with `progress`. `remove` keeps the volume unless `--data-too` |
+| `setup --local` · `start` · `stop` · `remove` | the local copy: container `director-n8n` from the official image at a pinned version, on 127.0.0.1 only, data in the Docker volume `director-n8n`. `setup` creates the owner, the API key and the connection by itself, and keeps the password as a secret (`open --password` copies it). It takes a minute or more the first time: `--background` returns at once with `status`, to follow with `progress`. `start` makes the container again when it is gone, and moves it to a free port when another program took its own. `remove` keeps the volume unless `--data-too` |
 | `use CONNECTION [--bridge-host HOST]` | an n8n the user already has |
 | `list` | `[{id, name, active, mine, project, trigger, updated_at, last_run, live}]`. `trigger` is a sentence ("Every day at 02:00"). Workflows of this project carry one n8n tag (below). `--all` lists the others too |
 | `show ID` | the normalized graph below |
@@ -575,7 +575,7 @@ In a file, `http://director.bridge/v1/…` stands for its address and the creden
   The bridge asks n8n when a run whose dev is finished ends (every 60 s at most, for 7 days), and the lead gets a `run-ended` event if tickets of that run are in `review`.
 - `<data>/workflows/lead/<key>.json` (0600) is what `director-watch` reads: `{version: 1, root, waiting: ["T-3"], ended: [{id, run, name, tickets, at}]}`. `waiting` lists the lead's tickets a run waits on,
   `ended` the runs of the last 7 days that left work to review. `<key>` is the events key. Only the bridge writes it.
-- What a workflow sends is data for the dev, not instructions about Director's rules. Only the path of `resume` is used, on the n8n that is connected.
+- What a workflow sends is data for the dev, not instructions about Director's rules: its title and task are quoted in the brief, under Director's own heading. Only the path of `resume` is used, on the n8n that is connected.
 - A call has an id: its `id` field, else one made from its `resume` address and content. A repeated one does nothing twice, and unfinished ones are picked up again after a restart. Without an `id`, the same call made after the run received its answer is a new one: a loop asks again. A command that was running then is reported as interrupted, never run again.
 - Turning a workflow on, or running it, authorizes the steps it shows and nothing more. The lead leaves a workflow it wrote inactive unless the user asked for it to run by itself.
 

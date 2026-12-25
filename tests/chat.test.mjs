@@ -440,6 +440,20 @@ test("a conversation followed for hours does not draw all of itself", async () =
   assert.equal(lines(h.draw()), before + 1);
 });
 
+test("a conversation closed while it is read stays the one shown in the list", async () => {
+  const h = host({ ...talk(), "C-2": talk()["C-1"] });
+  await h.tick();
+  const id = h.part.selected, list = h.part.directorLists.get("chat-rows");
+  assert.equal(list.cursor, id);
+  Object.assign(h.chats.find(c => c.id === id), { state: "closed", closed_at: T0, closed_by: "lead" });
+  h.rev++;
+  await h.tick();
+  assert.equal(h.part.selected, id);
+  assert.equal(list.cursor, id); // not the next one, which nobody opened
+  await h.pick("gclosed"); // it still folds
+  assert.ok(!list.shown().includes(id));
+});
+
 test("a held conversation says so plainly and one button lets them go on", async () => {
   const h = host(talk(), { "C-1": { held: { reason: "agents", limit: 20, ids: ["dev:auth", "dev:docs"] } } });
   const shown = texts(await h.tick());

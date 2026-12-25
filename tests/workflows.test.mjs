@@ -292,6 +292,14 @@ test("what is typed while something is saved is kept when another step is opened
   assert.equal(p.part.open.history.ops[0].value, "npm run all");
 });
 
+test("a stopped n8n says why when the reason is known", async t => {
+  const p = open(t);
+  await p.read();
+  Object.assign(p.part, { open: null, status: { ...p.part.status, state: "stopped", problem: "Docker is not running. Start it, then start n8n." } });
+  const shown = texts(p.draw());
+  assert.ok(shown.includes("n8n is stopped") && shown.includes("Docker is not running. Start it, then start n8n."));
+});
+
 test("a run that waits for someone is read less often than one that works", async t => {
   const p = open(t);
   await p.view("wNightly");

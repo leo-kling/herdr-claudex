@@ -367,7 +367,8 @@ export class ChatPart {
     this.suggest = null;
     closeMenu(this, cx, false);
   }
-  unfolded(key) { return this.folds.get(key) ?? (key !== "closed" || !this.chats.some(c => c.state === "open")); }
+  // The closed ones are folded, unless there is nothing else or one of them is on screen.
+  unfolded(key) { return this.folds.get(key) ?? (key !== "closed" || this.chat?.state === "closed" || !this.chats.some(c => c.state === "open")); }
 
   // ── Mentions ──
   typed(text, cx) {

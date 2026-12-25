@@ -321,6 +321,19 @@ def test_n8n_key_goes_to_the_api_only(connect):
     assert sent["Authorization"] == f"Bearer mcp-{KEY}" and "event-stream" in sent["Accept"] and sent["X-A"] == "b" and "X-N8N-API-KEY" not in sent
 
 
+def test_an_n8n_call_reads_only_the_key_it_sends(connect):
+    """Each read starts a process of the Keychain, and the page asks n8n every few seconds."""
+    web = connect.web
+    connect.add("n8n", {"url": web.url}, {"api_key": KEY, "mcp_token": "mcp-" + KEY})
+    path = connect.data / "secrets/shop.json"
+    kept = json.loads(path.read_text())
+    del kept["values"]["mcp_token"]
+    path.write_text(json.dumps(kept))
+    web.pages["/api/v1/workflows"] = (200, {}, {"data": []})
+    assert connect.ask("shop", {"path": "/api/v1/workflows"})["ok"]
+    assert "MCP access token is no longer saved" in connect.ask("shop", {"path": "/mcp-server/http"}, code=5)
+
+
 def test_n8n_problems_are_said_plainly(connect):
     page = "/api/v1/workflows?limit=1"
     connect.add("n8n", {"url": connect.web.url}, {"api_key": KEY})

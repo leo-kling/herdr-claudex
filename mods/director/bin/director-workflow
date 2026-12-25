@@ -118,7 +118,7 @@ class Flows:
                 if out["docker"] != "ready":
                     out["problem"] = "Docker is not running. Start it, then start n8n."
                 elif running is None:
-                    out["problem"] = "The n8n container is gone. Set it up again: your workflows are kept."
+                    out["problem"] = "The n8n container is gone. Start n8n to make it again: your workflows are kept."
                 return
             if not n8n.healthy(out["url"]):
                 if n8n.up_for(local["container"]) > n8n.STARTS:
@@ -163,7 +163,7 @@ class Flows:
                 s["local"] = {**current, "container": container, "port": port, "connection": current.get("connection")}
             url = here.wait(port)
             connection = current.get("connection")
-            if not connection or not self.works(connection):
+            if not connection or port != current.get("port") or not self.works(connection):  # never the key to who took the old port
                 connection = n8n.save_connection(self.data, connection, url, here.keys(url))
             with self.store.edit() as s:
                 s["local"].update(connection=connection, port=port)
@@ -193,13 +193,18 @@ class Flows:
         if not local:
             raise graph.Down("Director did not start a local n8n here.")
         state = n8n.container_state(local["container"])
-        if state is None:
-            raise graph.Refused("The n8n container is gone. Run setup --local again: your workflows are kept.")
+        if state is None and (verb == "stop" or not self.local):
+            raise graph.Refused("The n8n container is gone. Your workflows are kept.")
         stuck = (verb == "start" and state == "running" and n8n.up_for(local["container"]) > n8n.STARTS
                  and not n8n.healthy(f"http://127.0.0.1:{local['port']}"))
-        n8n.Local.check(n8n.docker("restart" if stuck else verb, local["container"], timeout=90))
+        done = None if state is None else n8n.docker("restart" if stuck else verb, local["container"], timeout=90)
+        if self.local and (done is None or n8n.port_taken(done)):  # setup makes it again, on a free port, with the same data
+            self.setup(local["container"])
+        else:
+            n8n.Local.check(done)
+            if verb == "start":
+                n8n.Local(self.data, local["container"], lambda _: None).wait(local["port"])
         if verb == "start":
-            n8n.Local(self.data, local["container"], lambda _: None).wait(local["port"])
             self.wake_bridge()
         return self.status()
 

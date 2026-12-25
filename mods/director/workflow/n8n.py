@@ -256,6 +256,10 @@ def free_port(ports: range = PORTS) -> int:
     raise Refused(f"No free port between {ports[0]} and {ports[-1]}.")
 
 
+def port_taken(done: subprocess.CompletedProcess) -> bool:
+    return bool(done.returncode and re.search(r"port is already allocated|address already in use|ports are not available", done.stderr, re.I))
+
+
 def timezone_name() -> str:
     """n8n's schedules follow this machine's clock."""
     if re.fullmatch(r"[A-Za-z_+-]+(/[A-Za-z0-9_+-]+)*", os.environ.get("TZ", "")):
@@ -309,8 +313,13 @@ class Local:
         if state is not None:
             image = docker("container", "inspect", "--format", "{{.Config.Image}}", self.name).stdout.strip()
             if image != IMAGE or port is None:
-                docker("rm", "-f", self.name, timeout=60)
-                state = None
+                state = self.drop()
+            elif state != "running":
+                done = docker("start", self.name, timeout=60)
+                if port_taken(done):
+                    state, port = self.drop(), free_port(range(port + 1, PORTS[-1] + 20))
+                else:
+                    self.check(done)
         if state is None:
             if docker("image", "inspect", IMAGE).returncode:
                 self.say("Downloading n8n (about 310 MB)")
@@ -322,15 +331,17 @@ class Local:
                 done = docker(*run_command(self.name, port, shared), timeout=120)
                 if done.returncode == 0:
                     break
-                docker("rm", "-f", self.name, timeout=60)
-                if not re.search(r"port is already allocated|address already in use|ports are not available", done.stderr, re.I):
+                self.drop()
+                if not port_taken(done):
                     self.check(done)
                 port = free_port(range(port + 1, PORTS[-1] + 20))  # taken between the look and the start
             else:
                 self.check(done)
-        elif state != "running":
-            self.check(docker("start", self.name, timeout=60))
         return port
+
+    def drop(self) -> None:
+        """The container only: the data is in its volume."""
+        docker("rm", "-f", self.name, timeout=60)
 
     @staticmethod
     def check(done: subprocess.CompletedProcess) -> None:

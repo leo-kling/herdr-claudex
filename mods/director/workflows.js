@@ -616,7 +616,7 @@ export class WorkflowsPart {
     if (this.working || status.state === "starting") return box("flows-starting").max_w(width)
       .child(line(8).child(runIcon(t, "running", 16)).child(title(status.progress || "Starting n8n…")))
       .child(say(this.working === "setup" || status.progress ? "The first start downloads n8n once, which can take a few minutes. You can leave this page." : "This takes a few seconds."));
-    const problem = this.setupFailed || (status.state === "failed" && status.problem), stopped = status.state === "stopped";
+    const problem = this.setupFailed || (["failed", "stopped"].includes(status.state) && status.problem), stopped = status.state === "stopped";
     if (stopped || (status.state === "failed" && status.connection)) return box("flows-stopped").max_w(width).child(title(stopped ? "n8n is stopped" : "n8n cannot be reached"))
       .child(say(problem || (stopped ? "Your workflows are kept. None of them runs until n8n starts again." : "Check that it runs, then try again."), problem ? t.danger : t.secondary))
       .child(line(8).flex_wrap().pt(8)

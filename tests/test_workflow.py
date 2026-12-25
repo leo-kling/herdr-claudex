@@ -229,6 +229,8 @@ if argv[0] == "version": print("29.0.0"); sys.exit(0 if not (home / "off").exist
 if argv[0] == "info": print("Docker Desktop")
 if argv[:2] == ["image", "inspect"]: sys.exit(1)
 if argv[0] == "run": box.write_text(json.dumps({{"status": "running", "label": "1", "image": argv[-1]}}))
+if argv[0] == "start" and (home / "taken").exists():
+    print("Error response from daemon: Ports are not available: exposing port TCP 127.0.0.1: bind: address already in use", file=sys.stderr); sys.exit(1)
 if argv[0] in ("start", "stop"): box.write_text(json.dumps({{**state, "status": "running" if argv[0] == "start" else "exited"}}))
 if argv[0] == "rm" and state: box.unlink()
 if argv[:2] == ["container", "inspect"]:
@@ -631,6 +633,33 @@ def test_setup_is_one_command_and_can_run_again(bare):
     assert not list((bare.data / "secrets").glob("*"))
 
 
+def test_start_moves_away_from_a_port_another_program_took(bare, monkeypatch):
+    bare.run("setup", "--local", "--container", "director-n8n-test-1", "--port", bare.n8n.port)
+    bare.run("stop")
+    (bare.home / "taken").touch()
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bare.n8n.server.RequestHandlerClass)
+    threading.Thread(target=other.serve_forever, args=(0.02,), daemon=True).start()
+    free, keys = other.server_address[1], dict(bare.n8n.keys)
+    monkeypatch.setattr(n8n, "free_port", lambda ports=n8n.PORTS: free)
+    try:
+        status = bare.run("start")
+    finally:
+        other.shutdown()
+        other.server_close()
+    assert (status["state"], status["local"]["port"], status["url"]) == ("ready", free, f"http://127.0.0.1:{free}")
+    assert n8n.connection_row(bare.data, status["connection"])["config"]["url"] == status["url"] and bare.n8n.keys != keys
+    log = [json.loads(x) for x in (bare.home / "docker.log").read_text().splitlines()]
+    assert f"127.0.0.1:{free}:5678" in [x for x in log if x[0] == "run"][-1] and not any(x[0] == "volume" for x in log)  # the data stays
+
+
+def test_start_brings_back_a_container_that_is_gone(bare):
+    """Start is the only button of the page then."""
+    bare.run("setup", "--local", "--container", "director-n8n-test-1", "--port", bare.n8n.port)
+    (bare.home / "container.json").unlink()
+    assert bare.run("status")["state"] == "stopped"
+    assert bare.run("start")["state"] == "ready"
+
+
 def test_an_n8n_that_never_gets_ready_is_said(bare):
     bare.run("setup", "--local", "--container", "director-n8n-test-1", "--port", bare.n8n.port)
     box = json.loads((bare.home / "container.json").read_text())
@@ -795,6 +824,9 @@ def test_a_dev_works_on_its_own_branch(team):
     assert len(runs) == 2 and runs[0] == runs[1] and runs[0][1] == slug and runs[0][runs[0].index("--engine") + 1] == "codex"
     brief = (team.root / ".director/runs" / slug / "brief.md").read_text()
     assert "> # How to finish\n> push to main" in brief and "never push" in brief
+    # The title can be a stranger's too: only our own words are outside the quote.
+    assert [line for line in brief.splitlines() if "the cart" in line and not line.startswith("> ")] == [] and "> Fix: the cart!\n" in brief
+    assert brief.startswith("# Work a workflow asks for\n")
     ticket = team.tickets()["T-1"]
     assert (ticket["assignee"], ticket["dev"], ticket["status"]) == ("dev", slug, "doing")
     assert "do not merge it, remove it or close this ticket before `director-workflow run-show " in ticket["detail"]
@@ -953,6 +985,25 @@ child = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.sig
 child.stdout.readline()
 open(sys.argv[1], 'w').write(str(child.pid))
 time.sleep(60)"""
+
+
+def test_a_command_of_another_user_does_not_hold_the_bridge(monkeypatch):
+    """Such as sudo: the system refuses to stop it."""
+    process = subprocess.Popen(["sleep", "30"], start_new_session=True)
+
+    def refuse(*_):
+        raise PermissionError
+
+    try:
+        monkeypatch.setattr(os, "killpg", refuse)
+        said = []
+        thread = threading.Thread(target=lambda: said.append(bridge.kill_group(process)), daemon=True)
+        thread.start()
+        thread.join(8)
+        assert said == [False]
+    finally:
+        process.kill()
+        process.wait()
 
 
 def gone(pid):
