@@ -35,25 +35,25 @@
 // the bar (top), the lead and the feed (their top border = their header) and the lead's right border are resized;
 // missing panes are split off their neighbour and swapped into place; nothing is done to a tab that is not on screen.
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, InputState, Popover, ScrollHandle, Textarea, TextareaState } from "gpui-base";
-import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
+import { h_flex, v_flex, InputState, Popover, ScrollHandle, TextareaState } from "gpui-base";
+import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, usageLevel, usageLimits, usagePaceText, usageStatus } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, pressable, programIcons, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, syncControls, toggle } from "./components.js";
-import { buttonSize, devEngine, devTerminalName, lostJob, paneHeader, radius, shareWork, validDevSlug } from "./director.js";
+import { acpAgents, acpName, badge, button, data, directorIcon, directorMark, effortSlider, hover, iconButton, initControls, menuList, navTab, popoverTrigger, pressable, programIcons, releaseControls, sectionLabel, smallButton, syncControls, toggle } from "./components.js";
+import { buttonSize, devTerminalName, lostJob, paneHeader, radius, shareWork, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
-import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
 import { TicketsPart } from "./tickets.js";
-import { readBoard, ticketCommand } from "./ticket-model.js";
+import { ticketCommand } from "./ticket-model.js";
 import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
-import { TeamPart, readTeam, teamOf, teammate, teamPath } from "./team.js";
+import { TeamPart, teamPath } from "./team.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, CHANGELOG_LINKS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, clock, commitDate, concrete, defaultChoice, devNumber, devSlug, engineIn, fullEngine, integrationName, integrationTip, interpreter, isFiles, isHead, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, localTerminal, modDir, modelNote, norm, numberedTitle, object, programs, projectTags, projectWorktrees, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, updateTool, updates, validDevLimit, validText } from "./common.js";
-import { awayButton, exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit, returnCard } from "./dialogs.js";
-import { agentList, applyAccent, chooseEngine, devAccountBlocked, devCheckbox, gear, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
+import { BASIC_MODES, CARD_H, CHANGELOG_LINKS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, clock, commitDate, concrete, cut, decisionCount, defaultChoice, devLabel, devSlug, engineIn, fullEngine, hasModel, integrationName, integrationTip, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, paneStatus, programs, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { awayButton, exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
+import { agentList, applyAccent, chooseEngine, devCheckbox, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
+import { devBanner, leadAccountDir, pollDevCards, refreshNotes, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 const TAB_NAME = "Director";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
@@ -71,9 +71,6 @@ const localOnly = "Director needs a local space. Remote spaces are not supported
 const unverified = "Unverified panes. Wait for reconnection or use Layout to create new panes.";
 const BOARD_TITLE = "Director Board";
 const BOARD_EDITING = "Finish editing the current ticket first";
-const decisionCount = tickets => tickets?.error ? "!"
-  : tickets?.items ? TicketsPart.decisionCount(tickets.items.flatMap(t => t.decisions || [])) : null;
-const openCount = tickets => tickets?.error ? "!" : tickets?.open?.length ?? "…";
 // tab.new can publish the tab before the Board copy has named its pane. Never take it for a launcher or bar.
 const isBoard = (p, tab) => p?.mod === MOD && (p.name === BOARD_TITLE
   || (!p.name && (tab?.name === BOARD_TITLE || tab?.name === "Board") && (tab.panes ?? 1) === 1));
@@ -87,7 +84,6 @@ function boardIn(space) {
 const MARKER = "director.marker";
 const LAYOUT = "director-8";                 // stamp of the applied layout: change it to re-apply on every tab
 const BAR = 110, HEADER_INSET = 10;          // Herdr's pane title extends ~10px below its minimum pane height
-const CARD_W = 640, CARD_H = 148;
 const FILES_W = 320;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
@@ -125,9 +121,7 @@ const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → 
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
 const SUPERSEDED = { gemini: "agy" };
 const superseded = (key, config) => Object.hasOwn(SUPERSEDED, key) && !Object.hasOwn(object(config?.engines) ? config.engines : {}, key);
-const validKey = (key) => validText(key) && key !== MOD;
 const engineKey = (key) => (typeof key === "string" && Object.hasOwn(ENGINE_ALIASES, key) ? ENGINE_ALIASES[key] : key);
-const hasModel = (key) => fullEngine(key) || acpEngine(key); // Director sets its model, effort and permissions
 // Rows come from director-dev engines, director-agents or its file. Each view reads names and options from acpAgents.
 // The file has no state, which director-agents works out: keep the last one it gave.
 function learnAcp(rows) {
@@ -143,14 +137,6 @@ const changedPlaybookCopy = s => !s.current && s.version === s.current_version &
 let nextAgentCheck = 0;
 const lookups = new Map(); // the agents and the hourly update check, see shareWork
 const leadTools = ["director-dev", "director-ticket", "director-restart-lead", "director-issue"];
-async function modFault(root, site, error, engine) {
-  // Operational errors (including cancellation, timeout and refusal) aren't programming faults.
-  try {
-    if (!["TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError"].includes(error?.name)
-        || !root || !(await issuePrefs(root)).enabled) return;
-    await issueTool("_mod", "--root", root, site, error.name, ...(["claude", "codex", "agy"].includes(engine) ? [engine] : []));
-  } catch {} // Reporting is always best effort, and never reports itself.
-}
 
 // Herdr keeps the environment it was started with. Started from a terminal, it carries that terminal's
 // HC_TERMINAL_ID, and hc then tags each send as a message from it (<hc from="t1">…</hc>): a shell cannot
@@ -365,46 +351,12 @@ function feedCommand(view, revision = view.activityRevision, reset = null) {
     + `${tail}sleep 5; done`
     + (revision ? ` # director-activity-${revision}` : "");
 }
-const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const oneLine = (s) => String(s).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ");
-const devLabel = (t, cards) => numberedTitle(devNumber(t, cards), t.labels?.[TASK] || t.name || t.address || "?");
-// "Dev #3", or the dev's task or name before it has a number.
-const devShort = (t, cards) => {
-  const number = devNumber(t, cards);
-  return number ? `Dev #${number}` : cut(t.labels?.[TASK] || t.name || t.address || "?", 24);
-};
-const variantLevel = (engine, model) => engine === "agy" && model?.match(/-(low|medium|high|xhigh)$/)?.[1];
-function modelTag(engine, model, effort, compact = false) {
-  if (engine === "agy" && effort) {
-    // A session label already includes the level. Before the first report we may have only the ID.
-    if (model.toLowerCase().endsWith(` (${effort})`)) model = model.slice(0, -effort.length - 3);
-    else if (variantLevel(engine, model) === effort) model = model.slice(0, -effort.length - 1);
-  }
-  return effort && !compact ? `${model} · ${effort}` : model;
-}
 function selectMenu(cx) {
   const menu = { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new(), search: InputState.new({ placeholder: "Search", value: "" }) };
   menu.search.on("change", (_e, cx) => { menu.value = null; menu.scroll.scroll_to_item(0); cx.notify(); });
   menu.search.on("submit", (_e, cx) => menu.confirm(cx));
   return menu;
-}
-
-async function noteCommand(root, cmd, ...args) {
-  const r = await tool("director-dev", [cmd, "--root", root, "--data", settingsDir(), ...args], 12000);
-  if (r.code !== 0) throw new Error(r.stderr?.trim() || "Cannot access dev notes.");
-  return r.stdout.trim();
-}
-
-async function readNotes(directory, root, slug) {
-  if (!validDevSlug(slug)) throw new Error("Invalid dev slug.");
-  const text = await readTextFile(`${directory}/${slug}.json`);
-  if (text === null) return [];
-  const box = JSON.parse(text);
-  if (box?.root !== root || box.slug !== slug || box.version !== 1 || !Array.isArray(box.notes)
-      || box.notes.some((n, i) => n?.id !== i + 1 || !validText(n.text)
-        || !["pending", "read", "done", "cancelled"].includes(n.state)))
-    throw new Error("Cannot read dev notes.");
-  return box.notes;
 }
 
 // Who still has an unread mention. director-chat writes it, and the file holds no message.
@@ -427,45 +379,13 @@ function idleDev(dev, root, previous, now) {
   }
   return { key, target, last: now, since: now };
 }
-
-const ticketProgress = task => Number.isFinite(task?.progress) && task.progress >= 0 && task.progress <= 100
-  ? { pct: task.progress, at: task.at } : null;
-
-// A warning or a projected overrun is not a stopped session. A live report
-// of work wins over old usage figures and over a ticket still marked review.
-function paneStatus(reported, st, ticket, terminal) {
-  if (terminal === "disconnected" || reported === "disconnected") return "disconnected";
-  if (terminal === "exited" || reported === "exited" || reported === "stopped") return "stopped";
-  if (reported === "working") return "working";
-  if (reported === "quota" || usageLimits(st?.limits).some(l => l.percent >= 100 && (!l.resets_at || l.resets_at * 1000 > Date.now()))) return "quota";
-  if (["error", "starting", "queued"].includes(reported)) return reported;
-  if (ticket?.waiting) return "external";
-  if (reported === "blocked") return "blocked";
-  if (ticket?.status === "review") return "review";
-  return ["idle", "done"].includes(reported) ? "idle" : "unknown";
-}
 function projectTag(snapshot) {
   const tag = snapshot?.stateFile?.projects?.[snapshot.stateKey]?.tag;
   return tag === "work" || tag === "personal" ? tag : "none";
 }
 const slotLabel = (used, limit) => `${used}/${limit} devs`;
 const freeSlots = (used, limit) => `${Math.max(0, limit - used)} free`;
-const devCounts = (devs, limit) => {
-  const working = devs.filter((d) => stateOf(d) === "working").length;
-  const waiting = devs.filter((d) => stateOf(d) === "blocked").length;
-  const count = limit ? `${devs.length}/${limit}` : devs.length;
-  return { label: `${count}${waiting ? ` · ${waiting} waiting` : working ? ` · ${working} working` : ""}`,
-    tip: `${devs.length} dev${devs.length === 1 ? "" : "s"} · ${working} working · ${waiting} waiting` };
-};
-const devAge = (d) => {
-  if (!d.created_ms) return "";
-  const m = Math.max(0, Math.floor((Date.now() - d.created_ms) / 60000));
-  return m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
-};
 const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
-const bannerLine = () => h_flex().w_full().min_w(0).gap(6).items_center();
-const limitTag = l => `${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`;
-const metricsLine = () => bannerLine().h(paneHeader.metrics).flex_none();
 
 // Keep all ticket text, dev labels and report contents out of automatic terminal input.
 function eventMessage(events) {
@@ -544,14 +464,6 @@ function ticketMessage(event, status) {
     new: `Director: the user added ${id}: ${pickup} Pick it up.${comment}`,
   }[kind];
 }
-const money = (n) => (n == null ? null : `$${Number(n).toFixed(2)}`);
-// Claude Code can measure its percentage against a limit below the window. director-status works that limit out:
-// the rounded percentage alone names a wrong one.
-const contextTip = (engine, { used, window, percent, limit }) => {
-  const tip = `Context: ${tok(used)} / ${tok(window)} tokens`;
-  if (engine !== "claude" || !(percent > 0 && limit > 0)) return tip;
-  return `${tip}\n${Math.round(percent)}% of about ${tok(limit)}, the limit behind Claude Code's own percentage`;
-};
 // What a late lookup left unknown keeps its last value for the same engine and session, so a loaded machine never blanks a header.
 const keepKnown = (now, before) => {
   if (!now?.late) return now;
@@ -659,8 +571,8 @@ export default class Director extends View {
       }
       if (this.part === "inbox") {
         this.noteInput = TextareaState.new({ placeholder: "Leave an instruction for this dev…", value: "", rows: 3 });
-        this.refreshNotes(cx);
-        cx.timer.every(2000, cx => this.refreshNotes(cx));
+        refreshNotes(this, cx);
+        cx.timer.every(2000, cx => refreshNotes(this, cx));
         return;
       }
       if (this.part === "board") {
@@ -2291,186 +2203,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       finally { view.running = false; }
     });
   }
-
-  notesButton(t, root, slug, id, label) {
-    const inboxes = live.get(this.spaceId)?.inboxes;
-    const notes = inboxes?.root === root ? inboxes.notes.get(slug) : null;
-    const pending = notes?.filter(n => n.state === "pending").length || 0;
-    const read = notes?.filter(n => n.state === "read").length || 0;
-    const count = pending || read ? `${pending} note${pending === 1 ? "" : "s"} pending / ${read} read`
-      : notes?.length ? `Notes (${notes.length})` : "+ Note";
-    const labelChip = div().px(4).text_size(11).rounded(5).border_1().border_color(pending ? t.action : t.stroke).child(count);
-    return smallButton(t, this, `director-notes-${id}`, labelChip, (_, cx) => {
-      cx.stop_propagation();
-      openOverlay({ mod: MOD, kind: "dialog", width: 580, height: 0.68,
-        props: { part: "inbox", space: this.spaceId, folder: root, slug, label } });
-    }, "ghost").px(0).font_normal().text_color(pending ? t.action : t.secondary)
-      .tooltip("View notes or leave an instruction for the next milestone");
-  }
-
-  refreshNotes(cx, action) {
-    const { folder, slug } = props();
-    if (this.savingNote || (this.loadingNotes && !action)) return;
-    if (action) { this.savingNote = true; this.noteError = null; }
-    this.loadingNotes = true;
-    const revision = this.noteRevision = (this.noteRevision || 0) + 1;
-    cx.spawn(async cx => {
-      try {
-        if (action) {
-          await noteCommand(folder, action[0], slug, ...action.slice(1));
-          if (action[1] === "--" && this.noteInput.value() === action[2]) this.noteInput.set_value("");
-        }
-        this.noteDir ||= await noteCommand(folder, "inbox", "--path");
-        const notes = await readNotes(this.noteDir, folder, slug);
-        if (revision === this.noteRevision) { this.notes = notes; this.loadNoteError = null; }
-      } catch (e) {
-        modFault(folder, "inbox", e);
-        if (action) this.noteError = e.message;
-        else this.loadNoteError = e.message;
-      } finally {
-        if (revision === this.noteRevision) {
-          this.loadingNotes = this.savingNote = false;
-          cx.notify();
-        }
-      }
-    });
-  }
-
-  renderInbox(t) {
-    const { slug, label, overlay } = props();
-    const list = v_flex().id("director-notes-list").min_h(0).flex_1().overflow_y_scrollbar();
-    if (!this.notes?.length) list.child(div().py(12).text_color(t.dim)
-      .child(this.notes ? "No notes yet." : "Loading notes…"));
-    for (const note of [...(this.notes || [])].reverse()) {
-      const { id, state } = note, pending = state === "pending";
-      const head = h_flex().items_center().gap(8)
-        .child(div().font_semibold().child(`#${id}`))
-        .child(this.pill(t, state, pending ? t.accent : state === "done" ? t.ansi2 : null))
-        .child(div().flex_1().text_size(11).text_color(t.dim).child(ago(note.at) || ""));
-      if (pending || state === "read") {
-        const action = pending ? "read" : "done";
-        head.child(this.btn(t, `director-note-${action}-${id}`, `Mark ${action}`, pending
-          ? "Acknowledge for the dev and stop reminders" : "Mark this instruction complete",
-          this.savingNote ? null : cx => this.refreshNotes(cx, ["inbox", "--" + action, String(id)])));
-        head.child(this.btn(t, `director-note-cancel-${id}`, "Cancel", "Withdraw this instruction",
-          this.savingNote ? null : cx => this.refreshNotes(cx, ["note", "--cancel", String(id)])));
-      }
-      list.child(v_flex().w_full().flex_none().gap(5).py(10).border_b_1().border_color(t.border)
-        .child(head).child(div().text_color(state === "cancelled" ? t.dim : t.foreground).child(note.text)));
-    }
-    const error = this.noteError || this.loadNoteError;
-    return v_flex().size_full().p(16).gap(10).bg(t.chrome).text_color(t.foreground).text_size(13)
-      .child(h_flex().items_center().gap(10)
-        .child(directorMark(t, { size: 20 }))
-        .child(div().font_semibold().text_size(16).child("Dev notes"))
-        .child(div().flex_1().truncate().text_color(t.dim).tooltip(slug).child(label || slug))
-        .child(this.btn(t, "director-notes-close", "Close", "Close notes", () => closeOverlay(overlay))))
-      .child(div().text_color(t.dim).child("The dev checks at milestones and gets a reminder when idle."))
-      .child(list)
-      .when(Boolean(error), el => el.child(div().text_color(t.ansi1).child(error)))
-      .child(div().h(66).px(8).flex_none().rounded(5).border_1().border_color(t.input).bg(t.background)
-        .cursor_text().child(Textarea.new(this.noteInput).h_full().w_full().text_size(13).text_color(t.foreground)))
-      .child(h_flex().justify_end().child(this.btn(t, "director-note-add", this.savingNote ? "Saving…" : "Add note",
-        "Queue without interrupting the dev", this.savingNote ? null : cx =>
-          this.refreshNotes(cx, ["note", "--", this.noteInput.value()]), t.accent)));
-  }
-
-  pollDevCards(cx) {
-    if (this.readingCards || !this.onScreen()) return;
-    const state = this.reviewState();
-    if (!state) return;
-    this.readingCards = true;
-    cx.spawn(async (cx) => {
-      let cards = null, count = "!", decisions = "!", team = null;
-      try {
-        const folder = this.folder();
-        let files = state.files;
-        if (!files) {
-          // Share the Devs poll with the bar when Files is closed. Even --done 0 includes pending closures.
-          const done = live.get(this.spaceId)?.brief ? "10" : "0";
-          const { tickets, root } = JSON.parse(await readBoard(folder, { done }, this, cx));
-          const open = tickets.filter(t => t.status !== "done" && t.status !== "canceled");
-          const worktrees = open.some(t => t.status === "review" && t.dev && t.kind !== "investigation")
-            ? await projectWorktrees(folder).catch(() => []) : [];
-          files = { tickets: { root, open, items: tickets }, worktrees };
-        }
-        const brief = live.get(this.spaceId)?.brief;
-        if (brief && state === this.reviewState() && files.tickets?.root === brief.root
-            && files.tickets.items && !files.tickets.reading && !files.tickets.error) {
-          brief.tickets = files.tickets.items;
-          brief.boardAt = files.tickets.lastAt || Date.now();
-        }
-        count = openCount(files.tickets);
-        decisions = decisionCount(files.tickets);
-        cards = await FilesPart.devCards(files, folder, this, cx);
-        if (!files.tickets?.error) TicketsPart.addInvestigations(cards, files.tickets?.open || []);
-        if (!files.tickets?.error) for (const ticket of files.tickets?.open || []) {
-          if (ticket.status !== "review" || !ticket.ci || !/^T-\d+$/.test(ticket.id)) continue;
-          const review = cards.reviews.find(r => r.id === ticket.id);
-          if (review) review.ci = ticket.ci;
-          else cards.reviews.push({ id: ticket.id, title: ticket.title, dev: ticket.dev,
-            dev_instance: ticket.dev_instance, dev_number: ticket.dev_number, ci: ticket.ci });
-        }
-        cards.root = files.tickets?.root || this.project || folder;
-        // Reuse the board snapshot. Store only fields shown in the team, never comments or reports.
-        const open = files.tickets?.error ? [] : files.tickets?.open || [];
-        let board = files.tickets;
-        if (!board?.starting) {
-          if (state.teamTickets?.root !== cards.root) state.teamTickets = new TicketsPart(cards.root);
-          board = state.teamTickets;
-          await board.readBindings(open);
-        }
-        team = await readTeam(cards.root);
-        cards.selectedBranch = files.worktrees?.find(w => w.path === files.sel)?.branch;
-        const limit = this.ready && !this.settingsError && awayLimit(this.roles().dev.max_concurrent, live.get(this.spaceId)?.away);
-        const full = limit && this.devs(terminals()).length >= limit;
-        cards.tasks = [];
-        for (const ticket of open) {
-          const { id, title, dev, dev_number, dev_instance, status, progress, progress_at, member } = ticket;
-          const queued = ticket.notify_queued && ["new", "now", "reopen", "implement"].includes(ticket.notify_lead);
-          const slotWait = full && status === "todo" && !ticket.waiting_on?.length
-            && !(ticket.notify_lead && ticket.notify_queued === false);
-          if ((!dev && !queued && !slotWait) || !/^T-\d+$/.test(id) || typeof title !== "string") continue;
-          const waiting = ticket.waiting_on?.length ? "Waiting for " + ticket.waiting_on.join(", ") : null;
-          const queueTip = slotWait ? "Waiting for a dev slot" : queued ? "Waiting for the lead to pick it up" : null;
-          const pending = ticket.assignee !== "dev" || ticket.paused_at || status === "review" ? null
-            : waiting ? "external" : queueTip ? "queued" : status === "doing" ? (board.starting(ticket) ? "starting" : "stopped")
-            : status === "blocked" ? "stopped" : null;
-          if (!pending && !["doing", "blocked", "review"].includes(status)) continue;
-          const at = Date.parse(progress_at);
-          cards.tasks.push({ id, title, dev, dev_number, dev_instance, status, progress, at: Number.isFinite(at) ? at : null, waiting, queueTip, pending, member });
-        }
-        cards.numbers = Object.create(null);
-        // Older terminals have no number label. Reuse the board that already supplies progress.
-        if (!files.tickets?.error) for (const { dev, dev_instance, dev_number } of files.tickets?.open || []) {
-          const number = TicketsPart.devNumber(dev_number);
-          if (typeof dev === "string" && dev && number) cards.numbers[dev] ??= { dev, dev_instance, number };
-        }
-      } catch { cards = null; } // Clear stale ticket data and retry on the next poll.
-      finally { this.readingCards = false; }
-      if (this.reviewState() !== state) return;
-      if (cards && team !== state.team) { state.team = team; redraw(); } // the lead's header shows a name too
-      if (count === state.count && decisions === state.decisions && JSON.stringify(cards) === JSON.stringify(state.cards)) return;
-      state.count = count;
-      state.decisions = decisions;
-      state.cards = cards;
-      cx.notify();
-    });
-  }
-  pickReview(branch) {
-    const state = this.reviewState();
-    if (state) state.branch = branch;
-  }
-
-  // The header requests a pick. Only main changes the pane and publishes what it actually shows.
-  pickDev(terminal) {
-    setShared("director.pick", { space: this.space()?.id, terminal, at: Date.now() });
-  }
-  shownDev() {
-    const shown = live.get(this.space()?.id)?.shown;
-    return shown && this.inTab().some((p) => p.pane === shown.pane && p.terminal === shown.terminal)
-      ? shown.address : null;
-  }
+  renderInbox(t) { return renderInbox(this, t); }
+  pollDevCards(cx) { return pollDevCards(this, cx); }
+  shownDev() { return shownDev(this); }
   chosen(devs) {
     // Files visibility belongs to the main copy's localStorage. Files itself consumes the branch.
     if (this.live?.review?.branch && !this.filesWanted()) this.setFilesWanted(true);
@@ -4539,444 +4274,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return root.child(controls);
   }
 
-  // Match the exact instance just like the Board. Keep a report with its own ticket,
-  // even when a dev has several assignments or the slug was reused.
-  devWork(dev, cards, running) {
-    const slug = running ? dev.labels?.["director.slug"] : devSlug(dev);
-    const matches = item => TicketsPart.matchDev(item, running)?.address === dev.address;
-    const report = cards?.progress?.[slug];
-    const progress = report && (!running || matches(report)) ? report : null;
-    const tasks = cards?.tasks?.filter(matches) || [];
-    const ticket = (progress && tasks.find(item => ["doing", "blocked"].includes(item.status)
-      && item.progress === progress.pct && item.at === progress.at))
-      || tasks.find(item => item.status !== "review") || tasks[0];
-    return { ticket, progress: progress || (ticket?.status === "review" && ticketProgress(ticket)) };
-  }
-
-  renderDevs(t, devs, status, team, roles, cx) {
-    const root = v_flex().id("director-devs").size_full().min_h(0).overflow_hidden()
-      .bg(t.panel).text_color(t.text).text_size(12).child(team);
-    const addr = this.shownDev();
-    const cards = this.reviewState()?.cards;
-    const running = cards?.root && TicketsPart.liveDevs(cards.root, devs, d => status?.[d.address]);
-    const draw = (dev, opened, taken) => this.devBanner(t, dev, status?.[dev.address], roles, opened,
-      this.devWork(dev, cards, running), cx, taken);
-    if (addr) {
-      // Keep Back available until the feed detaches, even if the terminal just exited.
-      const dev = devs.find(d => d.address === addr) || { address: addr, state: "exited" };
-      return root.child(v_flex().p(8).child(draw(dev, true)));
-    }
-    const reviews = (cards?.reviews || []).filter(item => item.kind === "investigation" || item.ci
-      || !TicketsPart.matchDev(item, running));
-    const pending = (cards?.tasks || []).filter(item => item.pending && !TicketsPart.matchDev(item, running));
-    // A disconnected local session is display-only. Never add it to the live count or attach its terminal.
-    const disconnected = terminals().filter(d => d.state === "disconnected" && !d.machine && d.address && !d.address.includes("/")
-      && d.labels?.[ROLE] === "dev" && d.labels[PROJECT] && d.labels[PROJECT] === cards?.root && d.labels["director.slug"]);
-    const m = live.get(this.spaceId)?.away;
-    const showReturn = m && !awayActive(m) && !m.returned_at;
-    const filter = this.teamFilter;
-    const visible = filter ? devs.filter(dev => devEngine(dev, status?.[dev.address]) === filter) : devs;
-    const attached = new Set(panes().map(p => p.terminal));
-    const list = v_flex().id("director-dev-list").flex_1().min_h(0).overflow_y_scrollbar()
-      .p(this.denseTeam ? 8 : 12).gap(8)
-      .on_size_change(({ height }, cx) => {
-        const dense = height / (settings().zoom || 1) < 590;
-        if (this.denseTeam !== dense) { this.denseTeam = dense; cx.notify(); }
-      });
-    if (showReturn) list.child(returnCard(this, t, m));
-    if (!visible.length && (filter || (!showReturn && !reviews.length && !pending.length))) {
-      list.child(filter ? emptyState(t, "No live dev on " + this.engineName(filter), "Choose another engine or clear the filter.",
-        this.btn(t, "director-all-devs", "Show all", "Clear the engine filter", cx => { this.teamFilter = null; cx.notify(); }))
-        : emptyState(t, "No dev running.", "Enter a first goal in the Tech lead terminal to get started."));
-    }
-    for (const dev of visible) list.child(draw(dev, false, attached.has(dev.address)));
-    if (!filter) {
-      for (const review of reviews) list.child(this.ticketCard(t, review, TicketsPart.matchDev(review, running),
-        cards.tasks?.find(task => task.id === review.id)));
-      for (const task of pending) {
-        const lost = disconnected.find(d => d.labels["director.slug"] === task.dev
-          && (!task.dev_instance || task.dev_instance === d.labels["director.instance"]));
-        list.child(this.ticketCard(t, task, null, lost ? { ...task, pending: "disconnected", engine: devEngine(lost) } : task));
-      }
-    }
-    return root.child(list);
-  }
-
-  ticketCard(t, review, terminal, task) {
-    const { id, title, branch, dev_number, dev } = review;
-    const number = terminal?.number ?? TicketsPart.devNumber(dev_number);
-    const history = !terminal && number;
-    const last = history && `last: Dev #${number}${dev ? " · " + dev : ""}`;
-    const state = task?.pending || "review";
-    const key = `director-review-${id}`;
-    const selected = branch && this.reviewState()?.cards?.selectedBranch === branch;
-    const root = card(t, selected).id(key).flex_none().gap(4).px(12).py(8);
-    if (branch) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickReview(branch),
-      `${id} · ${title}. Show in Files`, radius.card)
-      .tooltip([`${id} · ${title}`, last, `Show ${branch} in Files`].filter(Boolean).join("\n"));
-    const engine = terminal?.engine || task?.engine;
-    const caption = engine ? this.paneEngine(engine) : branch || dev || "Dev";
-    const member = teammate(this.reviewState()?.cards?.root, terminal ? terminal.member : task?.member);
-    root.child(bannerLine().child(agentTile(t, number, 32, { engine, caption, history, member }).when(last, el => el.tooltip(last)))
-      .child(div().flex_1()).child(statusPill(t, state).bg(t.panel).when(task?.waiting || task?.queueTip, el => el.tooltip(task.waiting || task.queueTip))))
-      .child(this.taskLine(t, id, title, this.project, dev, id, (history ? "Last " : "") + numberedTitle(number, id)));
-    const progress = ["doing", "blocked", "review"].includes(task?.status) && ticketProgress(task);
-    if (progress) root.child(this.devProgress(t, progress, state));
-    if (review.kind === "investigation") root.child(TicketsPart.reportActions(t, this, this.folder(), review, cx => this.pollDevCards(cx)));
-    else if (review.ci) root.child(TicketsPart.ciBadge(t, review, "dev"));
-    return root;
-  }
-
-  taskLine(t, id, title, project, slug, key, label) {
-    return bannerLine().when(id, el => el.child(data(t, id).flex_none().text_color(t.muted)))
-      .child(div().flex_1().min_w(0).truncate().text_size(t.type.control).font_semibold().tooltip(title).child(title))
-      .when(project && validDevSlug(slug), el => el.child(this.notesButton(t, project, slug, key, label)));
-  }
-
-  paneEngine(engine, reported) {
-    const name = this.engineName(engine, reported);
-    return engine === "claude" && name === "Claude" ? "Claude Code" : name;
-  }
-
   // ── Dev Team header: every agent the lead may start devs on ──
   teamMulti(roles) { return fullEngine(roles.dev.engine) && roles.dev.multi_account?.enabled === true; } // roles() requires a non-blank ack_at
-  // The default first, then the other allowed agents in Settings order (installed first, then the catalog's
-  // order), like director-dev resolves them. Agents that still run a dev after leaving the list come last.
-  teamEngines(roles, devs = [], status = {}) {
-    const { lead, dev } = roles, custom = this.config?.engines || {};
-    const keys = Array.isArray(dev.engines) ? dev.engines
-      : dev.multi_account?.enabled === true ? LEAD_ENGINES : dev.lead_as_dev !== false ? [lead.engine] : [];
-    // Before Herdr's catalog loads, trust the saved list.
-    const known = (key) => fullEngine(key) || (acpEngine(key) ? acpAgents.has(key) : !programs.size) || programs.has(key) || Object.hasOwn(custom, key);
-    const catalog = [...FULL_ENGINES, ...keys.filter(acpEngine), ...programs.keys(), ...Object.keys(custom)];
-    const present = key => acpEngine(key) ? acpAgents.get(key)?.state !== "missing" : programs.get(key)?.installed !== false;
-    const rank = (key) => (present(key) ? 0 : 1e4) + (catalog.indexOf(key) + 1 || 1e3);
-    const others = [...new Set(keys)].filter((key) => key !== dev.engine && validKey(key) && known(key))
-      .sort((a, b) => rank(a) - rank(b));
-    const counts = new Map(), members = new Map();
-    for (const d of devs) {
-      const key = devEngine(d, status?.[d.address]);
-      if (!key) continue;
-      counts.set(key, (counts.get(key) || 0) + 1);
-      members.set(key, [...(members.get(key) || []), d]);
-    }
-    const rows = [dev.engine, ...others].map((key) => ({ key, allowed: true, default: key === dev.engine }));
-    for (const key of counts.keys()) if (!rows.some((r) => r.key === key)) rows.push({ key, allowed: false, default: false });
-    return rows.map((r) => ({ ...r, count: counts.get(r.key) || 0, members: members.get(r.key) || [],
-      installed: present(r.key) }));
-  }
-  leadAccountDir(lead) {
-    const prepared = this.leadAccount ?? live.get(this.spaceId)?.leadAccount;
-    if (this.part !== "settings" && prepared?.engine === lead.engine && prepared.selected === lead.account)
-      return prepared.dir;
-    const selected = validText(lead.account) ? lead.account : this.engines?.find(e => e.key === lead.engine)?.command_account;
-    if (!selected || selected === "default") return "";
-    return selected.startsWith("/") || selected.startsWith("~") ? selected : `${this.project}/${selected}`;
-  }
-  teamAccount(key, roles) {
-    const { lead, dev } = roles;
-    const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-    const account = dev.agents?.[key]?.account ?? (key === dev.engine ? dev.account : saved?.agents?.[key]?.account) ?? "";
-    if (key === lead.engine && (!dev.multi_account?.enabled || !validText(account))) return this.leadAccountDir(lead);
-    if (devAccountBlocked(this, key, account, roles)) return "";
-    if (account && account !== "default" && !account.startsWith("/") && !account.startsWith("~") && this.project)
-      return `${this.project}/${account}`;
-    return account;
-  }
-  // Preview the settings a new dev on this engine starts with.
-  teamModel(key, roles, account, cx) {
-    const agent = roles.dev.agents?.[key] || {};
-    const model = concrete(agent.model), effort = variantLevel(key, model) || concrete(agent.effort);
-    const defaults = !model || !effort ? accountDefaults(this, cx, key, account) : {};
-    if (acpEngine(key) && !effort && !defaults.effort) return `Model: ${model || defaultChoice(defaults.model)}`;
-    const tag = modelTag(key, model || defaultChoice(defaults.model), effort || defaultChoice(defaults.effort));
-    return `Model and ${this.termsFor(key).effort.toLowerCase()}: ${tag}`;
-  }
-  // Everything about one agent on hover, from what the header already polls: no process is started for it.
-  teamTip(a) {
-    const name = this.engineName(a.key);
-    const lines = [`${name} · ${a.default ? "Default for new devs" : a.allowed ? "Allowed for new devs" : "No longer allowed for new devs"}`];
-    if (!a.installed) lines.push("Not installed");
-    const cards = this.reviewState()?.cards;
-    lines.push(a.count ? `Running now: ${a.count} dev${a.count === 1 ? "" : "s"} (${(a.members || []).map((d) => devShort(d, cards)).join(", ")})`
-      : "No dev running on it");
-    if (a.account) lines.push(`Account: ${a.account.label}${a.account.default ? " (default account)" : ` (${a.account.dir})`}`);
-    else if (a.allowed && !a.multi && (fullEngine(a.key) || a.accountSetting)) lines.push(`Account: ${a.accountSetting ? a.accountSetting : "default account"}`);
-    if (a.model) lines.push(a.model);
-    if (a.access) lines.push(a.access);
-    const limits = usageLimits(a.limits);
-    lines.push("", "Plan usage");
-    if (limits.length) lines.push(...limits.map((l) => usageLine(l)), usageVerdict(limits));
-    else lines.push(a.why || "No usage report yet");
-    return lines.join("\n");
-  }
-  teamBadge(t, a) {
-    const active = this.teamFilter === a.key;
-    const id = "director-filter-" + a.key;
-    return pressable(t, this, chip(t, this.engineName(a.key), active).id(id), id,
-      (_event, cx) => { this.teamFilter = active ? null : a.key; cx.notify(); },
-      active ? "Show all devs" : `Show ${this.engineName(a.key)} devs only`).h(20).py(0).px(6).flex().items_center()
-      .text_size(11).max_w(160).hover(s => s.bg(t.hover))
-      .child(engineIcon(t, a.key, 14))
-      .when(!active && a.default, el => el.border_color(t.muted))
-      .when(!a.installed, el => el.opacity(0.45))
-      .when(a.count > 0, el => el.child(data(t, a.count, 11).pl(4)))
-      .tooltip(this.teamTip(a) + (active ? "\nShow all devs" : ""));
-  }
-  teamHead(t, root, roles, devs, pub, cx) {
-    const counts = devCounts(devs, awayLimit(roles?.dev.max_concurrent, live.get(this.spaceId)?.away));
-    const row = panelHeader(t, HEAD.feed, { compact: true, icon: paneIcon(t, "team") })
-      .w_full().child(countPill(t, counts.label).py(1).whitespace_nowrap().tooltip(counts.tip));
-    if (!roles) return root.child(row.child(this.pill(t, "—")));
-    const multi = this.teamMulti(roles);
-    if (multi) this.addMultiAccount(t, row);
-    const agents = this.teamEngines(roles, devs, pub.status).map((a) => {
-      // Any engine the poll reports a profile for, so a new engine with usage data shows without changes here.
-      const setting = a.allowed ? this.teamAccount(a.key, roles) : "";
-      const entry = !multi && a.allowed ? pub.profiles?.[a.key] : null;
-      const prof = entry && entry.account === setting && entry.profile?.engine === a.key ? entry.profile : null;
-      // Basic agents outside roles() read their saved mode, as the dev cards do.
-      const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-      const mode = roles.dev.agents?.[a.key]?.mode ?? saved?.agents?.[a.key]?.mode ?? saved?.mode ?? "yolo";
-      const access = hasModel(a.key) ? this.accessOf({ engine: a.key, mode })?.label : BASIC_MODES[mode] ?? mode;
-      const why = multi ? "Multiple account devs: each dev's header shows its own usage"
-        : acpEngine(a.key) ? "This agent reports no plan usage"
-        : !fullEngine(a.key) && !prof?.limits ? "Basic agent: no usage data"
-        : !a.allowed ? "No usage report: not allowed for new devs"
-        : prof ? "No usage report yet for this account: it shows after its first session" : "No usage report yet";
-      return { ...a, account: prof?.account, limits: prof?.limits || [], why, multi,
-        accountSetting: setting && setting !== "default" ? setting : "",
-        model: hasModel(a.key) ? this.teamModel(a.key, roles, setting, cx) : "",
-        access: access && `${hasModel(a.key) ? "Mode" : "Configured mode"}: ${access}` };
-    });
-    if (!agents.some(a => a.key === this.teamFilter)) this.teamFilter = null;
-    const width = this.headW ?? Infinity, stacked = this.stacked !== false, gap = 6;
-    const chars = (text) => Math.ceil(String(text).length * 6.5);
-    const badgeW = (a) => Math.min(160, 28 + chars(this.engineName(a.key)) + (a.count ? 4 + chars(a.count) : 0));
-    const accountW = (a) => a.account ? Math.min(210, Math.max(52, 14 + chars(a.account.label))) + gap : 0;
-    // Padding, then on one line also Devs, the counts, the MULTI badge and pill, and the Settings control.
-    const used = stacked ? 16 : 16 + 108 + chars(counts.label) + 24 + 3 * gap + (multi ? 140 : 0);
-    const showAccounts = width >= 320 && agents.reduce((sum, a) => sum + badgeW(a) + accountW(a) + 10, -10) <= width - used;
-    const groups = h_flex().id("director-engine-filters").min_w(0).overflow_x_scroll().gap(8).items_center()
-      .children(agents.map((a) => h_flex().flex_none().gap(4).items_center()
-        .child(this.teamBadge(t, a))
-        .when(Boolean(showAccounts && a.account), (el) => el.child(this.accountPill(t, a.account)))));
-    if (stacked) return root.child(row.child(div().flex_1()).child(gear(this, t, "feed")))
-      .child(metricsLine().child(groups));
-    return root.child(row.child(groups.flex_1()).child(gear(this, t, "feed")));
-  }
-
-  addMultiAccount(t, row) {
-    const tip = "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings → Dev team.";
-    row.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).text_size(11).font_semibold()
-      .bg(t.ansi1).text_color(t.background).tooltip(tip).child("⚠ MULTI"))
-      .child(this.pill(t, "multi user", t.ansi1, tip).flex_none());
-  }
-
-  devProgress(t, { pct, at }, state) {
-    const age = ago(at), color = statusPillColor(t, state);
-    return h_flex().flex_1().min_w(68).items_center().gap(8)
-      .when(Boolean(age), el => el.tooltip(age === "now" ? "Reported <1 min ago" : `Reported ${age}`))
-      .child(div().flex_1().child(progressBar(t, pct, color)))
-      .child(data(t, pct + "%").flex_none().text_color(color));
-  }
-
-  // Live fields win. Before the first report, preview this role's settings for the terminal's engine.
-  sessionLabels(cx, engine, st, settings) {
-    const preview = st?.account ? null : settings;
-    const reported = concrete(st?.model_label) || concrete(st?.model);
-    const model = reported || concrete(st?.model_default) || concrete(preview?.model);
-    const variant = variantLevel(engine, model);
-    const effort = concrete(st?.effort) || variant || concrete(preview?.effort);
-    const account = st?.account?.default ? "" : st?.account?.dir ?? preview?.account;
-    const defaults = (!model || !effort) && account != null ? accountDefaults(this, cx, engine, account) : {};
-    const origin = source => ({ config: "Account config", settings: "Account settings",
-      last_session: "Last session" })[source] || "Engine default";
-    const modelSource = concrete(st?.model) || (reported && reported !== st?.model_default) ? "Session status"
-      : concrete(st?.model_default) ? "Account default" : model ? "Director settings" : origin(defaults.modelSource);
-    const effortSource = concrete(st?.effort) ? "Session status" : variant ? "Model variant"
-      : effort ? "Director settings" : origin(defaults.effortSource);
-    return { ...(st ?? { limits: [] }), engine, model_label: model || defaults.model || "Default",
-      effort: effort || defaults.effort || (acpEngine(engine) ? "" : "Default"), modelSource, effortSource };
-  }
-
-  devBanner(t, dev, st, roles, opened, { ticket, progress } = {}, cx, taken = false) {
-    const width = Math.min((this.headW ?? Infinity) - (opened ? 40 : 48), CARD_W);
-    const engine = devEngine(dev, st);
-    const cards = this.reviewState()?.cards, number = devNumber(dev, cards);
-    const title = devLabel(dev, cards), slug = devSlug(dev);
-    const member = teammate(cards?.root || dev.labels?.[PROJECT], dev.labels?.["director.member"]);
-    const state = paneStatus(stateOf(dev) || st?.state, st, ticket, dev.state);
-    const key = `director-dev-${dev.address}`;
-    const selected = opened || (slug && cards?.selectedBranch === "director/" + slug);
-    const dense = this.denseTeam && !opened;
-    const root = card(t, selected).id(key).flex_none().px(12).py(8).gap(4).text_size(12)
-      .when(dense, el => el.py(4).gap(2).line_height("16px"));
-    const age = devAge(dev);
-    const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
-    if (!opened && !taken) pressable(t, this, hover(t, root, this, key, t.hover, 12), key, () => this.pickDev(dev.address),
-      `${member ? member.name + ". " : ""}${numberedTitle(number, title)}. Show terminal`, radius.card);
-    if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
-    let caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
-    let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
-    if (engine && !hasModel(engine)) {
-      const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-      const mode = st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo";
-      caption += " · " + (BASIC_MODES[mode] ?? mode);
-      engineTip += "\n" + (st?.mode ? "Reported mode" : "Configured mode. A launch override may differ.");
-    }
-    const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption, member }).when(engineTip, el => el.tooltip(engineTip));
-    root.child(bannerLine().child(identity).child(div().flex_1())
-      .child(statusPill(t, state).bg(t.panel).when(ticket?.waiting, el => el.tooltip(ticket.waiting))));
-    root.child(this.taskLine(t, ticket?.id, ticket?.title || dev.labels?.[TASK] || dev.name || dev.address,
-      dev.labels?.[PROJECT], dev.labels?.["director.slug"], dev.address, title));
-    const row = bannerLine();
-    if (opened) row.child(this.btn(t, "director-back", "← Devs", "Back to all devs", () => this.pickDev(null)));
-    else row.child(div().min_w(0).truncate().text_color(t.secondary).font_semibold()
-      .child(taken ? "Terminal open" : number ? "Terminal ↗" : "Show terminal ↗"));
-    if (slug) row.child(data(t, slug, 11).min_w(0).truncate().text_color(t.muted).tooltip(st?.place?.cwd || dev.cwd || slug));
-    if (progress) row.child(this.devProgress(t, progress, state));
-    if (age) row.child(data(t, age, 11).flex_none().text_color(t.muted).tooltip("Time since start"));
-    if (hasModel(engine)) {
-      const agent = roles?.dev.agents?.[engine];
-      const settings = agent && { ...agent, account: this.teamAccount(engine, roles) };
-      this.finishBanner(t, root, row, "dev", this.sessionLabels(cx, engine, st && { ...st, state }, settings), width);
-    } else root.child(row);
-    return root;
-  }
-
-  renderHead(t, cx) {
-    const slot = props()?.slot === "feed" ? "feed" : "lead", team = slot === "feed";
-    const pub = live.get(this.space()?.id)?.batch || {};
-    const roles = this.ready && !this.settingsError ? this.roles() : null;
-    const devs = team ? this.devs(terminals()) : null;
-    let st = team ? null : pub.status?.[pub.lead];
-    const root = paneBanner(t, `director-head-${slot}`, this.stacked !== false)
-      .on_size_change((size, cx) => {
-        // GPUI measures in window pixels, but sizes the contents in logical pixels.
-        const zoom = settings().zoom || 1;
-        const width = size.width / zoom, two = size.height / zoom >= 45;
-        if (Math.abs((this.headW ?? -100) - width) > 8 || two !== this.stacked) {
-          this.headW = width; this.stacked = two; cx.notify();
-        }
-      });
-    if (team) return this.renderDevs(t, devs, pub.status, this.teamHead(t, root, roles, devs, pub, cx), roles, cx);
-    const engine = st?.engine || roles?.lead.engine;
-    const name = engine && this.paneEngine(engine, st?.engine_name);
-    const place = this.project && st?.place?.repo !== this.project && live.get(this.spaceId)?.folder
-      ? { cwd: this.project } : st?.place;
-    // Below 450 px the state, the Brief switch and the gear leave the name and the place no room but a few letters.
-    // The tooltip has them.
-    const narrow = (this.headW ?? Infinity) < 450, tip = [engine && this.badgeTip(engine, st?.account, st?.engine_name)];
-    if (narrow && place?.cwd) {
-      const text = this.placeText(place);
-      tip.push(text.label + (place.worktree ? " · worktree" : ""), text.tip);
-    }
-    const face = teamOf(live.get(this.spaceId)?.review?.cards?.root)?.lead;
-    const row = panelHeader(t, face?.name && !narrow ? `${face.name} · ${HEAD.lead}` : HEAD.lead, { compact: true,
-      icon: face?.avatar ? avatar(t, { id: "lead", ...face }, 18) : paneIcon(t, "lead"),
-      subtitle: name && !narrow && "· " + name }).w_full()
-      .when(tip.some(Boolean), el => el.tooltip(tip.filter(Boolean).join("\n")));
-    if (st) {
-      const session = terminals().find(term => term.address === pub.lead);
-      const state = paneStatus(stateOf(session) || st.state, st, null, session?.state);
-      st = { ...st, state };
-      row.child(statusPill(t, state, state === "blocked" ? "Needs you" : null).py(1).gap(4));
-    } else if (this.ready) row.child(div().text_color(t.muted).truncate().child("Waiting for the lead's first status…"));
-    if (st?.account && this.headW >= 700) row.child(this.accountPill(t, st.account));
-    if (place?.cwd && !narrow) row.child(this.placeLabel(t, place).flex_1());
-    else row.child(div().flex_1()); // keeps the controls at the right edge
-    if (fullEngine(engine)) st = this.sessionLabels(cx, engine, st, roles?.lead.engine === engine
-      ? { ...roles.lead, account: this.leadAccountDir(roles.lead) } : null);
-    const header = this.finishBanner(t, root, row, slot, st);
-    const data = live.get(this.spaceId), brief = data?.brief;
-    if (!brief) return header;
-    const navigate = (id, mode, revision) => {
-      if (data.brief !== brief) return;
-      this.openItem({ folder: this.folder(), id, mode, revision });
-    };
-    const cards = data.review?.cards, teamDevs = this.devs(terminals());
-    const running = cards?.root && TicketsPart.liveDevs(cards.root, teamDevs);
-    const teamStates = teamDevs.map(dev => {
-      const { ticket } = this.devWork(dev, cards, running), status = pub.status?.[dev.address];
-      const number = devNumber(dev, cards), engine = devEngine(dev, status);
-      const member = teammate(cards?.root, dev.labels?.["director.member"]);
-      const label = [member?.name, number ? `Dev ${String(number).padStart(2, "0")}` : devShort(dev, cards)].filter(Boolean).join(" · ");
-      return { label, engine, name: engine && this.paneEngine(engine, status?.engine_name),
-        state: paneStatus(stateOf(dev) || status?.state, status, ticket, dev.state) };
-    });
-    return v_flex().size_full().bg(t.panel).text_color(t.text).font_family(t.type.ui)
-      .child(header)
-      .child(renderBrief(t, this, brief, teamStates, data.message, navigate, commitDate));
-  }
-
-  // On one line the identity can shrink, but the limits and controls must stay in view.
-  finishBanner(t, root, row, slot, st, width = this.headW ?? Infinity) {
-    const controls = line => line.when(slot === "lead", el => el.child(this.leadTabs(t))).child(gear(this, t, slot));
-    if (!st) return root.child(controls(row));
-    const stacked = slot === "dev" || this.stacked !== false;
-    if (st.dropped_args) {
-      const message = launcherWarning(st.dropped_args);
-      const warning = div().min_w(0).flex_1().truncate().text_color(t.attention).tooltip(message).child(message);
-      if (!stacked) return root.child(controls(bannerLine().child(warning)));
-      if (slot === "lead") return root.child(controls(row)).child(metricsLine().child(warning));
-      root.child(bannerLine().child(warning));
-    }
-    const line = stacked ? row : bannerLine().child(row.overflow_hidden());
-    const figures = slot === "dev" ? bannerLine() : stacked ? metricsLine() : line;
-    const engine = st.engine;
-    const codex = engine === "codex";
-    const ctx = st.context || {};
-    const pct = ctx.percent ?? (ctx.used && ctx.window ? (100 * ctx.used) / ctx.window : null);
-    const access = this.accessOf(st);
-    // Reserve only padding and the Settings control before fitting
-    // compact limits. Each needs up to 48px for "wk 100%" plus the row gap.
-    const gap = 6, compactWidth = 48 + gap;
-    const room = width - 16 - (stacked ? 0 : 36);
-    const limits = usageLimits(st.limits).filter((l, i, all) => all.findIndex(x => x.label === l.label) === i)
-      .slice(0, Math.max(0, Math.min(2, Math.floor((room + gap) / compactWidth))));
-    // Leave room for a readable identity before adding optional details.
-    const budget = stacked ? width : width - 310;
-    const compact = budget < 540;
-    const limitWidth = limits.length * (compact ? compactWidth : 70 + gap);
-    const w = budget - limitWidth;
-    const tk = st.tokens, claude = engine === "claude";
-    const meter = pct != null && w >= 150, cost = (claude || acpEngine(engine)) && st.cost_usd != null && budget >= 440;
-    const unknown = st.limits == null && w >= 440 && claude, tokens = codex && Boolean(tk?.total) && budget >= 640;
-    const model = st.model_label || st.model, effort = hasModel(engine) && st.effort;
-    const accessLabel = access && w >= 240 && cut(access.label, 34);
-    // A tag that does not fit is dropped, never cut: first the skill, then the effort (the model's tooltip has it), then
-    // the access. A character takes about 5.3 px in a tag, 7 in a compact limit and 6 elsewhere, and the context meter 74 px.
-    const tag = text => text ? String(text).length * 5.3 + 14 + gap : 0, figure = text => text.length * 6 + gap;
-    const full = model && modelTag(engine, model, effort), short = model && modelTag(engine, model, effort, true);
-    const limitsWidth = limits.reduce((sum, l) => sum + (compact ? limitTag(l).length * 7 : 70) + gap, 0);
-    const left = budget - limitsWidth + gap - (stacked && slot !== "dev" ? 2 * paneHeader.inset : 0) - (meter ? 74 + gap : 0)
-      - (cost ? figure(money(st.cost_usd)) : 0) - (unknown ? figure("limits: n/a") : 0) - (tokens ? figure(`${tok(tk.total)} tok`) : 0);
-    const shownAccess = accessLabel && (!model || tag(short) + tag(accessLabel) <= left) ? accessLabel : null;
-    const label = w < 150 || tag(full) + tag(shownAccess) > left ? short : full;
-    // The skill is semibold and has a gear while it works.
-    const skill = claude && st.skill && budget >= 640
-      && tag(label) + tag(shownAccess) + cut(st.skill, 24).length * 6 + 77 <= left;
-    if (model && w >= 80) {
-      const tip = [`Model: ${model} · ${st.modelSource}`];
-      if (effort) tip.push(`${this.termsFor(engine).effort}: ${effort} · ${st.effortSource}`);
-      figures.child(this.pill(t, label, t.secondary, tip.join("\n")));
-    }
-    figures.when(Boolean(shownAccess), (el) => el.child(this.pill(t, shownAccess, access.danger ? t.ansi1 : null, access.tip)))
-      .when(meter, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(contextTip(engine, ctx))
-        .child(this.meter(t, pct)).child(div().text_color(t.dim).child(`${Math.round(pct)}%`))))
-      .when(cost, (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip(`Session cost, as ${this.paneEngine(engine)} reports it`).child(money(st.cost_usd))))
-      .children(limits.map((l) => this.limitChip(t, l, compact)))
-      .when(unknown, (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip(slot === "dev" ? "No usage limits reported for this dev yet"
-          : "Restart the lead from Director to see its usage limits").child("limits: n/a")))
-      .when(tokens, (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip(`Session tokens: input ${tok(tk.input)} (cached ${tok(tk.cached)}), output ${tok(tk.output)}`).child(`${tok(tk.total)} tok`)))
-      .when(skill, (el) => el.child(this.skillPill(t, st.skill, st.state === "working")));
-    if (slot !== "dev") controls(line);
-    return root.child(line).when(stacked, (el) => el.child(figures));
-  }
+  teamEngines(roles, devs, status) { return teamEngines(this, roles, devs, status); }
+  leadAccountDir(lead) { return leadAccountDir(this, lead); }
+  teamAccount(key, roles) { return teamAccount(this, key, roles); }
+  devBanner(...args) { return devBanner(this, ...args); }
+  renderHead(t, cx) { return renderHead(this, t, cx); }
   refreshIssues(cx, check, periodic) { return refreshIssues(this, cx, check, periodic); }
   chooseEngine(role, engine) { return chooseEngine(this, role, engine); }
   agentList(t, dev, stacked) { return agentList(this, t, dev, stacked); }

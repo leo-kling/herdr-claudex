@@ -1,7 +1,8 @@
 // What the cockpit's files share: names, settings values, small formatters, and calls to the bundled commands.
 // Never import main.js or a screen (shell.js, overview.js, settings.js, dialogs.js) here.
+import { usageLimits } from "./terms.js";
 import { exec, home, appHome, readTextFile, shared, setShared } from "herdr";
-import { lostJob } from "./director.js";
+import { lostJob, validDevSlug } from "./director.js";
 import { TicketsPart } from "./tickets.js";
 import { acpDefaults } from "./agents.js";
 import { READ, parseWorktrees } from "./gitstat.js";
@@ -15,6 +16,9 @@ export const redraw = () => setShared("director.rev", (Number(shared("director.r
 export const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
 export const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)
 export const isFiles = (p) => p?.mod === MOD && [FILES_NAME, "Director files"].includes(p.name);
+export const decisionCount = tickets => tickets?.error ? "!"
+  : tickets?.items ? TicketsPart.decisionCount(tickets.items.flatMap(t => t.decisions || [])) : null;
+export const openCount = tickets => tickets?.error ? "!" : tickets?.open?.length ?? "…";
 
 // Match Files' main checkout, including spaces opened inside a linked worktree.
 export async function projectWorktrees(folder) {
@@ -25,6 +29,7 @@ export async function projectWorktrees(folder) {
   return list;
 }
 export const ROLE = "director.role", TASK = "director.task", PROJECT = "director.project", ENGINE = "director.engine";
+export const CARD_W = 640, CARD_H = 148;
 export const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
 // In order of autonomy: the index is the permission rank.
 export const INTEGRATIONS = [
@@ -45,9 +50,11 @@ export const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repos
 
 export const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
 export const validText = (value) => typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");
+export const validKey = (key) => validText(key) && key !== MOD;
 export const fullEngine = (key) => FULL_ENGINES.includes(key);
 export const leadEngine = (key) => LEAD_ENGINES.includes(key);
 export const acpEngine = (key) => String(key).startsWith("acp:"); // an agent added with director-agents
+export const hasModel = (key) => fullEngine(key) || acpEngine(key); // Director sets its model, effort and permissions
 export let programs = new Map();
 export function setPrograms(next) { programs = next; }
 export const modDir = () => `${appHome()}/mods/director`;
@@ -62,6 +69,14 @@ export async function issuePrefs(root) {
   const entry = prefs.projects?.[root];
   const enabled = entry?.enabled === true && typeof entry.generation === "string" && !!entry.generation;
   return { enabled, status: enabled ? prefs.status : "Off" };
+}
+export async function modFault(root, site, error, engine) {
+  // Operational errors (including cancellation, timeout and refusal) aren't programming faults.
+  try {
+    if (!["TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError"].includes(error?.name)
+        || !root || !(await issuePrefs(root)).enabled) return;
+    await issueTool("_mod", "--root", root, site, error.name, ...(["claude", "codex", "agy"].includes(engine) ? [engine] : []));
+  } catch {} // Reporting is always best effort, and never reports itself.
 }
 
 const REPO_URL = "https://github.com/leo-kling/herdr-director";
@@ -101,6 +116,7 @@ export const object = (v) => v !== null && typeof v === "object" && !Array.isArr
 
 export const norm = (p) => (p ?? "").replace(/\/+$/, "");
 export const tilde = (p) => (p === "~" || p?.startsWith("~/") ? `${home()}${p.slice(1)}` : p);
+export const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 export const base = (f) => norm(f).split("/").pop() || f;
 export const stateOf = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
 export const devSlug = (d) => d.labels?.["director.slug"];
@@ -112,6 +128,7 @@ export const devNumber = (t, cards) => {
   if (number || !saved) return number;
   return TicketsPart.matchDev(saved, TicketsPart.liveDevs(cards.root, [t])) ? saved.number : null;
 };
+export const devLabel = (t, cards) => numberedTitle(devNumber(t, cards), t.labels?.[TASK] || t.name || t.address || "?");
 
 export const concrete = value => validText(value) && !/^default( model)?$/i.test(value.trim()) ? value : "";
 export const defaultChoice = value => value ? `Default (${value})` : "Default";
@@ -165,8 +182,41 @@ export function modelNote(engine, catalog, selected) {
   return agy ? "Models from agy models." : "Models from this account’s local catalog.";
 }
 
+export async function noteCommand(root, cmd, ...args) {
+  const r = await tool("director-dev", [cmd, "--root", root, "--data", settingsDir(), ...args], 12000);
+  if (r.code !== 0) throw new Error(r.stderr?.trim() || "Cannot access dev notes.");
+  return r.stdout.trim();
+}
+
+export async function readNotes(directory, root, slug) {
+  if (!validDevSlug(slug)) throw new Error("Invalid dev slug.");
+  const text = await readTextFile(`${directory}/${slug}.json`);
+  if (text === null) return [];
+  const box = JSON.parse(text);
+  if (box?.root !== root || box.slug !== slug || box.version !== 1 || !Array.isArray(box.notes)
+      || box.notes.some((n, i) => n?.id !== i + 1 || !validText(n.text)
+        || !["pending", "read", "done", "cancelled"].includes(n.state)))
+    throw new Error("Cannot read dev notes.");
+  return box.notes;
+}
+
+// A warning or a projected overrun is not a stopped session. A live report
+// of work wins over old usage figures and over a ticket still marked review.
+export function paneStatus(reported, st, ticket, terminal) {
+  if (terminal === "disconnected" || reported === "disconnected") return "disconnected";
+  if (terminal === "exited" || reported === "exited" || reported === "stopped") return "stopped";
+  if (reported === "working") return "working";
+  if (reported === "quota" || usageLimits(st?.limits).some(l => l.percent >= 100 && (!l.resets_at || l.resets_at * 1000 > Date.now()))) return "quota";
+  if (["error", "starting", "queued"].includes(reported)) return reported;
+  if (ticket?.waiting) return "external";
+  if (reported === "blocked") return "blocked";
+  if (ticket?.status === "review") return "review";
+  return ["idle", "done"].includes(reported) ? "idle" : "unknown";
+}
+
 export const projectTags = { none: "None", work: "Work", personal: "Personal" };
 export const validDevLimit = n => Number.isSafeInteger(n) && n > 0;
+export const limitTag = l => `${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`;
 export const launcherWarning = name => `⚠ ${name} drops arguments. Forward "$@".`;
 
 // An agent runs in the pane (not its shell): Claude Code or Codex.
