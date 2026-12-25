@@ -4,13 +4,13 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, Popover, Popup, Select } from "gpui-base";
 import { engineReview, modelPicker } from "./terms.js";
 import { props, settings, shared, setShared, closeOverlay } from "herdr";
-import { acpAgents, badge, button, card, chip, data, directorIcon, directorMark, effortSlider, engineIcon, iconButton, menuList, navTab, popoverTrigger, pressable, sectionLabel, smallButton, toggle } from "./components.js";
+import { acpAgents, badge, button, card, chip, data, directorIcon, directorMark, effortSlider, engineIcon, iconButton, line, menuList, navTab, popoverTrigger, pressable, sectionLabel, segmented, smallButton, text, toggle, uiIcon, viewport } from "./components.js";
 import { buttonSize, radius } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
 import { layoutAction } from "./layout.js";
 import { acpCatalog } from "./agents.js";
-import { BASIC_MODES, CHANGELOG_LINKS, DECISIONS_HINT, INTEGRATIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, commitDate, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
+import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, DECISIONS_HINT, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, commitDate, decisionEnabled, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
 
 let nextIssueCheck = 0;
 const LONG_MENU = 40; // beyond this a menu gets a search field and draws only its first matches
@@ -21,6 +21,63 @@ const releaseDate = text => {
   const label = year && commitDate(new Date(year, month - 1, day)).split(",")[0];
   return !label ? text : Number(year) === new Date(Date.now()).getFullYear() ? label : `${label}, ${year}`;
 };
+
+// ── Autonomy: how much the lead does alone. The bar's popover and Settings → Autonomy draw the same controls ──
+// lead holds the saved values. change(cx, edit) saves a part of them: { integration } or { decisions: { product: true } }.
+const presetOf = lead => DECISION_PRESETS.find(preset => LEAD_DECISIONS.every(d => preset.enabled(d.key) === decisionEnabled(lead, d.key)));
+const BRANCH_OPTIONS = [
+  { key: "branches", id: "branches", label: "Branches",
+    tip: "Reviewed work goes to a feature branch per ticket. The lead never commits to, merges into or pushes the base branch." },
+  { key: "merge_requests", id: "merge-requests", label: "Open PR/MR", needs: "branches",
+    tip: "When the branch is pushed, also open its pull or merge request. The lead never merges it on its own." },
+];
+const integrationChoice = (t, view, lead, change) => segmented(t, view, "autonomy-integration", { label: "Integration", value: lead.integration,
+  options: INTEGRATIONS.map(({ value, label }) => ({ value, label })), onChange: (integration, cx) => change(cx, { integration }) });
+const integrationHint = lead => integrationTip(INTEGRATIONS.find(level => level.value === lead.integration) || INTEGRATIONS[1], lead);
+const branchToggle = (t, lead, { key, id, label, needs }, change) => toggle(t, "autonomy-" + id, label, lead[key] === true && (!needs || lead[needs] === true),
+  (on, cx) => change(cx, { [key]: on || undefined }), Boolean(needs) && !lead[needs], true);
+const branchHint = (lead, { tip, needs }) => needs && !lead[needs] ? "Turn on Branches first." : tip;
+// Custom only shows when it is what the switches make.
+const presetChoice = (t, view, lead, change) => segmented(t, view, "autonomy-preset", { label: "The lead decides", value: presetOf(lead)?.label || "Custom",
+  options: [...DECISION_PRESETS.map(({ label }) => ({ value: label, label })), ...presetOf(lead) ? [] : [{ value: "Custom", label: "Custom" }]],
+  onChange: (name, cx) => {
+    const preset = DECISION_PRESETS.find(p => p.label === name);
+    if (preset) change(cx, { decisions: Object.fromEntries(LEAD_DECISIONS.map(d => [d.key, preset.enabled(d.key)])) });
+  } });
+const presetHint = lead => {
+  const on = LEAD_DECISIONS.filter(d => decisionEnabled(lead, d.key));
+  return presetOf(lead)?.tip || `${on.length} of ${LEAD_DECISIONS.length} decisions${on.some(d => d.sensitive) ? ", some of them sensitive" : ""}.`;
+};
+const decisionToggle = (t, lead, d, change) => toggle(t, "autonomy-" + d.key, d.label, decisionEnabled(lead, d.key),
+  (on, cx) => change(cx, { decisions: { [d.key]: on } }), false, true);
+const sensitiveOn = lead => LEAD_DECISIONS.some(d => d.sensitive && decisionEnabled(lead, d.key));
+// Herdr draws a tooltip on one line per line of text.
+const wrapTip = (words, columns = 48) => words.replace(new RegExp(`(.{1,${columns}})(?:\\s+|$)`, "gu"), "$1\n").trim();
+
+// Everything in one narrow column, for a popover of 320 px. The state of Customize is on the view.
+export function autonomyFields(t, view, { lead, change }) {
+  const title = words => text(t, words, "control", t.text).font_medium();
+  const note = (words, caution) => text(t, words, "small", caution ? t.attention : t.muted).whitespace_normal();
+  const choice = (id, label, tip, control) => line(12).id(`autonomy-${id}-row`).w_full().min_h(28).tooltip(wrapTip(tip))
+    .child(text(t, label, "control", t.text).flex_1().min_w(0).whitespace_normal()).child(control);
+  const open = Boolean(view.autonomyOpen);
+  const list = v_flex().id("autonomy-decisions").w_full().max_h(Math.max(140, viewport().height - 420)).overflow_y_scroll().pr(4).gap(2);
+  if (open) for (const sensitive of [false, true]) {
+    list.child(text(t, sensitive ? "Sensitive" : "On its own", "small", sensitive ? t.attention : t.muted).pt(sensitive ? 8 : 0).pb(2));
+    for (const d of LEAD_DECISIONS) if (Boolean(d.sensitive) === sensitive) list.child(choice(d.key, d.label, d.tip, decisionToggle(t, lead, d, change)));
+  }
+  return v_flex().w_full().min_w(0).gap(16)
+    .child(v_flex().w_full().gap(8).child(title("Integration")).child(line(0).child(integrationChoice(t, view, lead, change)))
+      .child(note(integrationHint(lead), lead.integration === "push"))
+      .child(v_flex().w_full().children(BRANCH_OPTIONS.map(option =>
+        choice(option.id, option.label, branchHint(lead, option), branchToggle(t, lead, option, change))))))
+    .child(div().w_full().h(1).flex_none().bg(t.divider))
+    .child(v_flex().w_full().gap(8).child(title("The lead decides")).child(line(0).child(presetChoice(t, view, lead, change)))
+      .child(note(presetHint(lead), sensitiveOn(lead)))
+      .child(line(0).child(smallButton(t, view, "autonomy-customize", "Customize", (_, cx) => { view.autonomyOpen = !open; cx.notify(); }, "ghost")
+        .ml(-8).accessibility_label(`Customize, ${open ? "open" : "closed"}`).child(uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted))))
+      .when(open, el => el.child(list)));
+}
 
 export function gear(view, t, slot) {
   const id = `director-gear-${slot}`;
