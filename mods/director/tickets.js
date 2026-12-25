@@ -22,7 +22,7 @@ import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
-import { closePage, commitEdit, currentTicket, editTicket, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
+import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
 import { closeDraft, draftDirty, draftForm, draftKeys, keepDraft, openDraft } from "./new-ticket.js";
 import { dateTime } from "./terms.js";
 const POLL_MS = 2000;
@@ -193,6 +193,7 @@ export class TicketsPart {
 
   close() {
     keepDraft(this);
+    leaveTexts(this);
     this.drag = this.move = null;
     this.current = this.draft = this.pageScroll = null;
     if (this.directorFocus) releaseControls(this);
@@ -341,7 +342,8 @@ export class TicketsPart {
   render(t, live, cx) {
     this.reducedMotion = t.reducedMotion;
     this.nextDevDeadline = Infinity;
-    if (this.items?.some(ticket => ticket.ci)) this.nextDevDeadline = Date.now() + 60000;
+    // "5 min ago" is on the List, on an open ticket and beside a CI result.
+    if (this.current || this.view.layout === "list" || this.items?.some(ticket => ticket.ci)) this.nextDevDeadline = Date.now() + 60000;
     for (const ticket of this.open || []) {
       if (matchDev(ticket, live)) this.binding(ticket).seen = true;
     }

@@ -6,7 +6,7 @@ import { size } from "./director.js";
 import { avatar, button, closePopover, createInput, crumbs, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
 import { teammate } from "./team.js";
 import { viewHeader } from "./shell.js";
-import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue } from "./ticket-model.js";
+import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, typedSince } from "./ticket-model.js";
 import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
 import { ownerKey } from "./ticket-filters.js";
 import { boardOrder, boardStrips, ticketNotes } from "./ticket-board.js";
@@ -48,7 +48,25 @@ export function closePage(view, cx) {
   keysOf(view)?.focus();
   cx.notify();
 }
-const keptOf = (view, id) => { view.kept ??= new Map(); if (!view.kept.has(id)) view.kept.set(id, { unsaved: {} }); return view.kept.get(id); };
+// The texts of a view that closed, by project and ticket, until another view opens that ticket.
+const leftTexts = new Map(), leftKey = (view, id) => view.root + "\n" + id;
+function keptOf(view, id) {
+  view.kept ??= new Map();
+  if (!view.kept.has(id)) {
+    view.kept.set(id, leftTexts.get(leftKey(view, id)) ?? { unsaved: {} });
+    leftTexts.delete(leftKey(view, id));
+  }
+  return view.kept.get(id);
+}
+// The view closes: a command started now would lose its answer, so an open edit is offered again instead of saved.
+export function leaveTexts(view) {
+  const { current } = view, key = current?.editing;
+  if (key) {
+    const typed = view.directorInputs.get(FIELD[key]).value();
+    if (typed.trim() && typed !== (current.seen[key] ?? "")) keptOf(view, current.id).unsaved[key] = typed;
+  }
+  for (const [id, kept] of view.kept ?? []) if (kept.comment || Object.keys(kept.unsaved).length) leftTexts.set(leftKey(view, id), kept);
+}
 function stepPage(view, by, cx) {
   const { order, id } = view.current, next = order[order.indexOf(id) + by];
   if (order.includes(id) && next) openPage(view, next, cx);
@@ -138,15 +156,15 @@ function unsavedTexts(view, ticket) {
 }
 
 function postComment(view, cx) {
-  const { current } = view, field = view.directorInputs?.get(COMMENT), words = field?.value().trim();
+  const { current } = view, typed = view.directorInputs?.get(COMMENT)?.value(), words = typed?.trim();
   if (!current || view.error || !words || view.posting || commentError(words)) return;
   view.posting = current.id;
   cx.notify();
   cx.spawn(async cx => {
     try {
       await ticketCommand(["comment", current.id, "--root", view.root, "--by", "user", "--json", "--queue", ticketQueue(), "--", words]);
-      keptOf(view, current.id).comment = "";
-      if (view.current === current) { field.set_value(""); current.toEnd = true; }
+      const kept = keptOf(view, current.id), rest = kept.comment = typedSince(kept.comment ?? "", typed);
+      if (view.current?.id === current.id) { view.directorInputs.get(COMMENT).set_value(rest); view.current.toEnd = true; }
     } catch (e) { view.tell({ text: `Not sent: ${message(e)}`, failed: true }, cx); }
     view.posting = null;
     view.refresh(cx);

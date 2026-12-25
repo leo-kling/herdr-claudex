@@ -338,7 +338,8 @@ export function boardStrips(t, view) {
 }
 function content(t, view, live) {
   if (!view.items) return view.error ? div() : outlines(t, view);
-  const middle = el => v_flex().size_full().justify_center().pb(64).child(el);
+  // Nothing is on screen: the keys and the selection bar must not act on the tickets drawn before.
+  const middle = el => { view.list.set([[]]); return v_flex().size_full().justify_center().pb(64).child(el); };
   if (!view.file.length) return middle(emptyState(t, { icon: "board", title: "No tickets yet", text: "Tell your lead what to build, or write a ticket.", action: smallButton(t, view, "tickets-first", "New ticket", (_, cx) => view.newTicket(cx), "secondary", uiIcon(t, "plus", 14)), keys: "c" }));
   if ((view.view.filters.length || view.search) && !boardGroups(view).some(group => group.tickets.length))
     return middle(emptyState(t, { icon: "filter", title: "No ticket matches", action: smallButton(t, view, "tickets-clear", "Clear filters", (_, cx) => clearFilters(view, cx), "secondary"), keys: "shift-f" }));

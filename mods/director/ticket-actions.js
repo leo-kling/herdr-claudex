@@ -1,7 +1,7 @@
 // What the user does to one ticket or several, wherever they are shown: the menus of the properties, the menu of actions, the
 // reason a status asks for and the message that follows. view is the TicketsPart, and it saves with changeTickets().
 import { v_flex } from "gpui-base";
-import { avatar, avatarColor, button, createInput, input, labelDot, line, menu, openMenu, openPopover, closePopover, popover, popoverOpen, priorityIcon, showToast, statusIcon, text, uiIcon } from "./components.js";
+import { avatar, avatarColor, button, createInput, input, labelDot, line, menu, menuOpen, openMenu, openPopover, closePopover, popover, popoverOpen, priorityIcon, showToast, statusIcon, text, uiIcon } from "./components.js";
 import { teamOf } from "./team.js";
 import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, changeRefused, changeTickets, closed, commentError, commentRequired, keepsRunning, shownTicket } from "./ticket-model.js";
 import { labelList, ownerKey, ownerPatch } from "./ticket-filters.js";
@@ -164,12 +164,14 @@ function openFor(view, id, cx) {
   const ids = view.targetIds();
   if (!ids.length) return false;
   if (view.list && !view.list.place(view.list.cursor)) view.list.focus(ids[0], cx, { ring: false });
+  view.acting = ids;
   openMenu(view, id, cx, { back: keysOf(view)?.handle });
 }
 
-// The menus without a trigger, to draw where the cursor is.
+// The menus without a trigger, to draw where the cursor is. An open one stays on the tickets it was opened for: a read, or its own
+// choice, can take them out of the view and move the cursor to another ticket.
 export function ticketMenus(t, view) {
-  const ids = view.targetIds();
+  const ids = menuOpen(view) && view.acting || view.targetIds();
   const property = name => menu(t, view, SET + name, { label: `${PROPERTY_LABEL[name]} of ${actedOn(ids)}`, search: SEARCHED.includes(name), multi: MULTI.includes(name), empty: NOTHING[name], items: () => choicesFor(view, name, ids), onPick: (item, cx) => requestChange(view, ids, item.patch, cx) });
   return [...Object.keys(PROPERTY_KEY).map(property), menu(t, view, MORE, { label: `Actions on ${actedOn(ids)}`, search: false, width: 240, items: () => ticketActions(view, ids) }), reasonPopover(t, view)];
 }

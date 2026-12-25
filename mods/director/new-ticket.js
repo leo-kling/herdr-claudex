@@ -1,10 +1,11 @@
 // A new ticket: a dialog over the page, or the whole side panel. view is the TicketsPart. view.draft is what is being written:
-// { values, more, offer, error, saving }. What was typed is kept for the project until it is created or discarded.
+// { values, more, offer, error, saving }. What was typed is kept for the project until it is created or discarded. offer is the one
+// kept before, and its older the one kept before that.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { radius, size } from "./director.js";
 import { button, createInput, iconButton, keyText, line, menu, removeInput, smallButton, text, textarea, toggle, uiIcon } from "./components.js";
-import { commentError, message, needsReason, saveTicket } from "./ticket-model.js";
+import { commentError, message, needsReason, saveTicket, typedSince } from "./ticket-model.js";
 import { PROPERTY_LABEL, keysOf, propertyMenu } from "./ticket-actions.js";
 import { MENU_WIDTH, propertyValue } from "./ticket-page.js";
 
@@ -33,7 +34,8 @@ export function closeDraft(view, cx) {
   endDraft(view, cx);
 }
 // The view closes with the dialog still open, such as on Herdr's own Esc.
-export const keepDraft = view => { if (draftDirty(view)) keep(view, { ...typed(view), values: view.draft.values }); };
+export const keepDraft = view => { if (draftDirty(view)) keep(view, keptNow(view, view.draft.offer)); };
+const keptNow = (view, older) => ({ ...typed(view), values: view.draft.values, ...(older && { older }) });
 // id: the ticket that was created, if one was.
 function endDraft(view, cx, id) {
   view.draft = null;
@@ -43,16 +45,16 @@ function endDraft(view, cx, id) {
   cx.notify();
 }
 function takeKept(view, cx) {
-  const { offer } = view.draft;
-  Object.assign(view.draft, { offer: null, values: { ...START, ...offer.values } });
+  const { offer } = view.draft, older = offer.older ?? null;
+  // What is already typed changes places with it.
+  Object.assign(view.draft, { offer: draftDirty(view) ? keptNow(view, older) : older, values: { ...START, ...offer.values } });
   view.directorInputs.get(NEW_TITLE).set_value(offer.title);
   view.directorInputs.get(NEW_DETAIL).set_value(offer.detail || "");
   view.directorInputs.get(NEW_TITLE).focus();
   cx.notify();
 }
 function dropKept(view, cx) {
-  keep(view, null);
-  view.draft.offer = null;
+  keep(view, view.draft.offer = view.draft.offer.older ?? null);
   view.directorInputs.get(NEW_TITLE).focus();
   cx.notify();
 }
@@ -84,13 +86,13 @@ function createTicket(view, cx) {
   cx.spawn(async cx => {
     try {
       await saveTicket(view.root, null, changes, null, { onSaved: out => { view.created = out.id; } });
-      keep(view, null);
+      keep(view, draft.offer);
       draft.saving = false;
-      if (view.draft === draft && !draft.more) endDraft(view, cx, view.created);
-      else if (view.draft === draft) {
-        for (const id of [NEW_TITLE, NEW_DETAIL]) view.directorInputs.get(id).set_value("");
-        draft.offer = null;
-        view.directorInputs.get(NEW_TITLE).focus();
+      if (view.draft === draft) {
+        // The start of the next one can be typed already.
+        for (const [id, sent] of [[NEW_TITLE, title], [NEW_DETAIL, detail]]) view.directorInputs.get(id).set_value(typedSince(view.directorInputs.get(id).value(), sent));
+        if (draft.more) view.directorInputs.get(NEW_TITLE).focus();
+        else { keepDraft(view); endDraft(view, cx, view.created); }
       }
     } catch (e) { Object.assign(draft, { saving: false, error: message(e) }); }
     view.refresh(cx);

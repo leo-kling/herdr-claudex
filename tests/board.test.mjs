@@ -402,3 +402,56 @@ test("300 tickets draw in one pass", async () => {
     assert.equal((layout === "board" ? h.cards() : h.listed()).length, 300);
   }
 });
+
+test("an open menu keeps the ticket it was opened for when that ticket leaves the view", async () => {
+  const bug = { name: "bug", color: "#E5484D" }, ops = { name: "ops", color: "#5B8DEF" };
+  const h = await board([ticket(1, "todo", { labels: [bug] }), ticket(2, "todo", { labels: [bug, ops] })]);
+  h.part.setView({ filters: [{ field: "label", values: ["bug"] }] }, h.cx);
+  await h.render();
+  h.beforeSet = () => { h.items = [ticket(1, "todo"), h.items[1]]; };
+  await h.key("down", "l");
+  await h.pick("tickets-set-labels", "bug");
+  assert.deepEqual(h.cards(), ["T-2"], "the filter no longer shows T-1");
+  await h.pick("tickets-set-labels", "ops");
+  assert.deepEqual(h.writes(), [["T-1", "--label", "none"], ["T-1", "--label=ops:#5B8DEF"]]);
+  // A read does the same: someone else closes the ticket while its menu is open.
+  const read = await board([ticket(1, "todo"), ticket(2, "todo")]);
+  await read.key("down", "p");
+  read.items = [ticket(1, "done"), ticket(2, "todo")];
+  read.part.refresh(read.cx);
+  await read.render();
+  await read.pick("tickets-set-priority", "High");
+  assert.deepEqual(read.writes(), [["T-1", "--priority", "high"]]);
+});
+
+test("when no ticket matches, no letter opens a menu that cannot be seen", async () => {
+  for (const layout of ["board", "list"]) {
+    const h = await board(some, { version: 3, layout, boardView: layout });
+    await h.key("down", "x");
+    h.part.directorInputs.get("tickets-search").set_value("zzz");
+    await h.render();
+    assert.ok(h.has("No ticket matches") && !h.has("1 selected"), layout);
+    await h.key("s");
+    assert.equal(h.part.directorMenu?.open ?? null, null, layout);
+    await h.key("escape", "escape");
+    assert.ok(!h.has("No ticket matches"), "Esc still answers");
+  }
+});
+
+test("the ages of the List move on once a minute, and an idle Board is not drawn again", async () => {
+  for (const [layout, least, most] of [["list", 2, 3], ["board", 0, 0]]) {
+    const h = await board(some, { version: 3, layout, boardView: layout });
+    let draws = 0;
+    const notify = h.cx.notify;
+    h.cx.notify = () => { draws++; };
+    for (let i = 0; i < 360; i++) {
+      h.now += 500;
+      const before = draws;
+      h.part.poll(h.cx);
+      await new Promise(setImmediate);
+      if (draws > before) await h.render();
+    }
+    h.cx.notify = notify;
+    assert.ok(draws >= least && draws <= most, `${layout}: ${draws} in 3 minutes`);
+  }
+});

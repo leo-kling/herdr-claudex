@@ -25,6 +25,8 @@ export const termState = (t) => (typeof t?.status === "string" ? t.status : t?.s
 
 export const overEstimate = ({ estimate_min, spent_min }) => estimate_min > 0 && spent_min > estimate_min;
 export const commentRequired = (before, after) => before !== after && needsReason(after);
+// What was typed in a field after sent left it, while the command ran.
+export const typedSince = (now, sent) => now.startsWith(sent) ? now.slice(sent.length) : now;
 export function commentError(text, before, after) {
   const comment = text.trim();
   if (!comment && commentRequired(before, after)) return `Add a comment to mark this ticket ${after}`;

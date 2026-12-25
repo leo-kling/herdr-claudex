@@ -377,3 +377,62 @@ test("a refused creation keeps the text, and Create more starts the next one wit
   assert.equal(h.field("ticket-new-title").value(), "");
   assert.equal(h.part.draft.values.priority, "high");
 });
+
+test("what is typed while a comment or a ticket is on its way stays", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.type("ticket-comment", "First");
+  h.clicks.get("ticket-send")({}, h.cx);
+  h.field("ticket-comment").set_value("First and more");
+  await h.render();
+  assert.equal(sent(h, "comment")[0].at(-1), "First");
+  assert.equal(h.field("ticket-comment").value(), " and more");
+  // Sent, then away and back before the answer: the words sent are not offered again.
+  await h.type("ticket-comment", "Second");
+  h.clicks.get("ticket-send")({}, h.cx);
+  h.part.openTicket("T-2", h.cx);
+  h.part.openTicket("T-1", h.cx);
+  await h.render();
+  assert.equal(h.field("ticket-comment").value(), "");
+  const n = await compose();
+  n.added = "T-9";
+  n.part.draft.more = true;
+  await n.type("ticket-new-title", "One");
+  n.clicks.get("ticket-new-create")({}, n.cx);
+  n.field("ticket-new-title").set_value("OneTwo");
+  await n.render();
+  assert.equal(n.field("ticket-new-title").value(), "Two");
+});
+
+test("closing the view keeps a comment and an edit for the next one", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.type("ticket-comment", "Half a thought");
+  await h.tap("ticket-edit-detail");
+  h.field("ticket-detail").set_value("Better words");
+  h.part.close();
+  await h.open("board", "T-1");
+  assert.equal(h.field("ticket-comment").value(), "Half a thought");
+  assert.ok(h.has("Your description was not saved"));
+  await h.tap("ticket-unsaved-detail-edit");
+  assert.equal(h.field("ticket-detail").value(), "Better words");
+});
+
+test("a kept ticket outlives another one that is created, kept or typed before Continue", async () => {
+  const h = await compose(), again = async () => { h.part.newTicket(h.cx); await h.render(); };
+  await h.type("ticket-new-title", "Idea");
+  await h.key("escape");
+  await again();
+  await h.type("ticket-new-title", "Quick one");
+  await h.tap("ticket-new-create");
+  await again();
+  assert.ok(h.has("Not created yet: Idea"), "creating another one does not drop it");
+  await h.type("ticket-new-title", "Second idea");
+  await h.key("escape");
+  await again();
+  assert.ok(h.has("Not created yet: Second idea"));
+  await h.type("ticket-new-title", "Third");
+  await h.tap("ticket-new-continue");
+  assert.equal(h.field("ticket-new-title").value(), "Second idea");
+  assert.ok(h.has("Not created yet: Third"), "what was typed changes places with it");
+  await h.tap("ticket-new-discard");
+  assert.ok(h.has("Not created yet: Idea"));
+});
