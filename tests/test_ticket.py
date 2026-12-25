@@ -632,6 +632,21 @@ def test_text_changes_update_time_without_history(tmp_path):
     assert updated["history"] == []
 
 
+@pytest.mark.parametrize("empty", [{}, {"history": None, "comments": None}])
+def test_a_hand_edited_ticket_can_still_be_changed(tmp_path, empty):
+    ticket(tmp_path, "add", "Edited")
+    data = json.loads((tmp_path / FILE).read_text())
+    for field in ("history", "comments"):
+        data["tickets"][0].pop(field, None)
+    data["tickets"][0].update(empty)
+    (tmp_path / FILE).write_text(json.dumps(data))
+    ticket(tmp_path, "show", "T-1")
+    ticket(tmp_path, "set", "T-1", "--status", "doing")
+    ticket(tmp_path, "comment", "T-1", "Started")
+    saved = json.loads((tmp_path / FILE).read_text())["tickets"][0]
+    assert [h["to"] for h in saved["history"]] == ["doing"] and [c["text"] for c in saved["comments"]] == ["Started"]
+
+
 def test_worktree_and_root_share_main_checkout(tmp_path):
     main = tmp_path / "main checkout"
     work = main / ".director/worktrees/dev"

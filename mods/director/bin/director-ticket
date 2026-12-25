@@ -517,7 +517,7 @@ def append_comment(ticket: dict, args: argparse.Namespace, stamp: str) -> None:
         if args.by == "lead" and args.comment.startswith("Flagged:"):
             # A mandate may start or stop within this same second.
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-        ticket.setdefault("comments", []).append({"at": stamp, "by": args.by, "text": args.comment})
+        ticket["comments"] = [*(ticket.get("comments") or []), {"at": stamp, "by": args.by, "text": args.comment}]
     elif args.status in REASON_KINDS and (args.cmd == "add" or args.status != ticket.get("status")):
         raise ValueError(f"--status {args.status} requires --comment TEXT")
 
@@ -636,6 +636,7 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
             and previous_status == "review"):
         raise Refused("Use Implement to approve this investigation")
     append_comment(ticket, args, stamp)
+    ticket["history"] = ticket.get("history") or []  # a hand edit may have removed it
     if previous_status in CLOSED and (force or paused == "yes" or (user and paused is not None)):
         raise Refused("Only open tickets can be forced now, paused or resumed")
     if user and force:
@@ -830,7 +831,7 @@ def show(ticket: dict, index: TicketIndex, names: dict[str, str]) -> None:
     for d in decisions(list(index.by_id.values())):
         if ticket["id"] in d["linked_tickets"]:
             print(decision_summary(current_decision(d)))
-    for comment in ticket.get("comments", []):
+    for comment in ticket.get("comments") or []:
         print(f'{comment["at"]}  {comment["by"]}  comment: {comment["text"]}')
 
 
@@ -2175,7 +2176,6 @@ def main(argv: list[str]) -> int:
             home = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app"))
             entry = json.loads((home / "data/director/leads.json").read_text(encoding="utf-8")).get(terminal)
             if isinstance(entry, dict):
-                import runpy
                 runpy.run_path(str(Path(__file__).resolve().with_name("director-dev")))["warn_lead"](entry)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, ImportError):
             pass  # A warning must never change command output or exit status.
