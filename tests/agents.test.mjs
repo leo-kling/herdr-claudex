@@ -10,8 +10,6 @@ function element(...args) {
   const proxy = strict(node, { get(_, key) {
     if (key in node || typeof key === "symbol" || key === "then") return node[key];
     return (...values) => {
-      // GPUI refuses a child that is nothing, and the whole view becomes an error line.
-      if ((key === "child" ? values : key === "children" ? values[0] : []).some(kid => kid == null || typeof kid === "boolean")) throw new TypeError("no child: " + key);
       if (key === "child") node.kids.push(values[0]);
       else if (key === "children") node.kids.push(...values[0]);
       else node.calls[key] = values;
