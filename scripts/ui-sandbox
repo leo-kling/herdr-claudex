@@ -502,15 +502,26 @@ set_view() { # files|list|board [--done] [--columns a,b] [--owners a,b] [--only-
   [[ -f $sb/space.id ]] || die "not started"
   quit_app
   python3 - "$home/data/director" "$(cat "$sb/space.id")" "$project" "$@" <<'PY'
-import glob, json, os, sys
+import json, os, sys
 folder, space, root, mode, *rest = sys.argv[1:]
 if mode not in ("files", "list", "board"):
     sys.exit("view: files, list or board")
-stores = glob.glob(os.path.join(folder, "store-*.json"))
-if len(stores) != 1:
-    sys.exit("view: expected one Director store in data/director")
-data = json.load(open(stores[0]))
-data[f"director.files.tab.{space}"] = "files" if mode == "files" else "tickets"
+def store(part): # Herdr keeps one store per props: the file is named after their JSON, hashed as Rust does (SipHash-1-3)
+    props = json.dumps({"folder": root, "part": part, "space": space}, separators=(",", ":"), ensure_ascii=False).encode() + b"\xff"
+    full = (1 << 64) - 1
+    turn = lambda x, n: (x << n | x >> (64 - n)) & full
+    a, b, c, d = 0x736f6d6570736575, 0x646f72616e646f6d, 0x6c7967656e657261, 0x7465646279746573
+    def mix():
+        nonlocal a, b, c, d
+        a = (a + b) & full; b = turn(b, 13) ^ a; a = turn(a, 32); c = (c + d) & full; d = turn(d, 16) ^ c
+        a = (a + d) & full; d = turn(d, 21) ^ a; c = (c + b) & full; b = turn(b, 17) ^ c; c = turn(c, 32)
+    last = len(props) // 8 * 8
+    words = [int.from_bytes(props[i:i + 8], "little") for i in range(0, last, 8)]
+    for word in words + [int.from_bytes(props[last:], "little") | (len(props) & 255) << 56]:
+        d ^= word; mix(); a ^= word
+    c ^= 255
+    for _ in range(3): mix()
+    return os.path.join(folder, f"store-{a ^ b ^ c ^ d:016x}.json")
 view = {"board": mode == "board", "showDone": False, "columnsVersion": 2,
         "columns": ["backlog", "todo", "doing", "blocked", "review"], "owners": ["lead", "dev", "user"],
         "onlyNow": False, "hidePaused": False, "hideWaiting": False}
@@ -527,9 +538,12 @@ while rest:
     elif flag == "--uncommitted": files["base"] = "head"
     elif flag == "--all-files": files["filter"] = "all"
     else: sys.exit(f"view: unknown option {flag}")
-data[f"director.tickets.view.{root}"] = json.dumps(view)
-data["director.files.view"] = json.dumps({root: files})
-open(stores[0], "w").write(json.dumps(data))
+saved = {f"director.tickets.view.{root}": json.dumps(view)}
+panel = {f"director.files.tab.{space}": "files" if mode == "files" else "tickets", "director.files.view": json.dumps({root: files})}
+for path, values in ((store("files"), {**saved, **panel}), (store("board"), saved)): # the side panel, and the Board tab
+    data = json.load(open(path)) if os.path.exists(path) else {}
+    with open(path, "w") as file:
+        json.dump({**data, **values}, file)
 PY
   launch_app
 }

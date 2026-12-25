@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -116,5 +117,42 @@ def test_sandbox_offers_the_newer_release(tmp_path):
         members = json.loads(team)["members"]
         assert [m["active"] for m in members] == [True, True, True, False]
         assert [[a["engine"] for a in m["agents"]] for m in members] == [["claude", "acp:opencode", "codex"], ["claude"], [], ["agy"]]
+    finally:
+        assert sandbox("stop").returncode == 0
+
+
+def test_view_reaches_the_side_panel_and_the_board(tmp_path):
+    folder, sandbox, _ = start_without_herdr(tmp_path, "exit 0")
+    try:
+        root, stores = str(folder.resolve() / "acme-shop"), folder.resolve() / "home/data/director"
+        (folder / "space.id").write_text("sp1")
+        bar = stores / "store-0000000000000001.json"  # another copy's: view leaves it alone
+        bar.write_text('{"director.layout": "x"}')
+
+        def saved():
+            found = {path.stem: json.loads(path.read_text()) for path in stores.glob("store-*.json") if path != bar}
+            panel = [name for name, data in found.items() if "director.files.view" in data]
+            assert len(found) == 2 and len(panel) == 1
+            return found, panel[0]
+
+        sandbox("view", "files", "--worktree", "auth", "--uncommitted", "--all-files")
+        found, panel = saved()
+        assert found[panel]["director.files.tab.sp1"] == "files"
+        assert json.loads(found[panel]["director.files.view"]) == {
+            root: {"sel": f"{root}/.director/worktrees/auth", "filter": "all", "base": "head"}}
+        if sys.version_info >= (3, 11):  # without a seed, Python hashes bytes the way Herdr names its stores
+            props = [json.dumps({"folder": root, "part": part, "space": "sp1"}, separators=(",", ":"), ensure_ascii=False)
+                     for part in ("files", "board")]
+            out = subprocess.check_output([sys.executable, "-c", "import sys\nfor p in sys.argv[1:]:"
+                                           "print(f'store-{hash(p.encode() + bytes([255])) % 2 ** 64:016x}')", *props],
+                                          env=dict(os.environ, PYTHONHASHSEED="0"), text=True).split()
+            assert out[0] == panel and set(out) == set(found)
+        sandbox("view", "list", "--done")
+        found, panel = saved()
+        assert found[panel]["director.files.tab.sp1"] == "tickets"
+        for data in found.values():
+            view = json.loads(data[f"director.tickets.view.{root}"])
+            assert view["showDone"] and not view["board"] and "done" in view["columns"]
+        assert json.loads(bar.read_text()) == {"director.layout": "x"}
     finally:
         assert sandbox("stop").returncode == 0
