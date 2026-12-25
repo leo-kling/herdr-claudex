@@ -19,7 +19,7 @@ import { exec, props, run, terminals, watchFolder } from "herdr";
 import { READ, EMPTY_TREE, EMPTY_TREE_SHA256, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart } from "./tickets.js";
-import { listTickets, readBoard } from "./ticket-model.js";
+import { listTickets } from "./ticket-model.js";
 import { NotesPart } from "./notes.js";
 import { teammate } from "./team.js";
 import { limitName, usageBars, usageLimits, usageLine, usageStatus, usageTone } from "./terms.js";
@@ -48,25 +48,32 @@ const plural = (n, word) => `${thousands(n)} ${word}${n === 1 ? "" : "s"}`;
 // A changed file by what happened to it. A folder takes the color of its most severe child.
 const gitColor = (state, t) => t[{ conflict: "danger", deleted: "danger", renamed: "doing", added: "working", modified: "attention" }[state]] ?? null;
 
-// One folder's entries (no .git), at most 501: [{ name, dir }]. This machine only.
-async function directory(path) {
-  const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
-  const r = await exec("sh", ["-c", script, "files", path], { timeout: 10000 });
+// The entries of folders of root, all in one command (no .git, at most 501 each): Map path → [{ name, kind }], null for a
+// folder that is gone. kind: "d" a folder, "l" a link to a folder, "f" the rest. This machine only.
+const LIST = 'cd "$1" || exit; shift; for d do if [ ! -d "./$d" ]; then printf "!\\0%s\\0" "$d"; continue; fi; printf "=\\0%s\\0" "$d"; n=0; '
+  + 'for p in "./$d"/* "./$d"/.[!.]* "./$d"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; '
+  + 'if [ ! -d "$p" ]; then k=f; elif [ -L "$p" ]; then k=l; else k=d; fi; printf "%s\\0%s\\0" "$k" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; done; true';
+async function directories(root, paths) {
+  const r = await exec("sh", ["-c", LIST, "files", root, ...paths], { timeout: 10000 });
   if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
-  const fields = r.stdout.split("\0"), out = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d" });
-  return out;
+  const fields = r.stdout.split("\0"), found = new Map();
+  let entries;
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [kind, name] = [fields[i], fields[i + 1]];
+    if (kind === "=" || kind === "!") found.set(name, entries = kind === "=" ? [] : null);
+    else entries.push({ name, dir: kind !== "f", link: kind === "l" });
+  }
+  return found;
 }
 
-async function ignoredNames(root, path, entries, above) {
-  if (!entries.length) return new Set();
-  if (above && (await above.ready).has(base(path))) return new Set(entries.map(e => e.name));
-  // Herdr's exec has no stdin option. Pass names as arguments and feed Git NUL-separated
+// What Git ignores in folders [{ path, entries }], in one command: a Set of paths.
+async function ignoredPaths(root, folders) {
+  // Herdr's exec has no stdin option. Pass each folder as "/path" then its names, and feed Git NUL-separated
   // worktree paths. The ./ also protects names beginning with a pathspec magic colon.
-  const prefix = path ? `./${path}/` : "./";
-  const script = `prefix=$1; shift; for name do printf '%s%s\\0' "$prefix" "$name"; done | git ${READ.join(" ")} check-ignore --stdin -z`;
-  const r = await exec("sh", ["-c", script, "files", prefix, ...entries.map(e => e.name)], { cwd: root, timeout: 5000 });
-  return new Set(r.code === 0 ? r.stdout.split("\0").filter(Boolean).map(p => p.slice(prefix.length)) : []);
+  const script = `for a do case $a in /) at=./ ;; /*) at=.$a/ ;; *) printf '%s%s\\0' "$at" "$a" ;; esac; done | git ${READ.join(" ")} check-ignore --stdin -z`;
+  const names = folders.flatMap(({ path, entries }) => ["/" + path, ...entries.map(e => e.name)]);
+  const r = await exec("sh", ["-c", script, "files", ...names], { cwd: root, timeout: 5000 });
+  return new Set(r.code === 0 ? r.stdout.split("\0").filter(Boolean).map(path => path.slice(2)) : []);
 }
 
 // Walk one directory at a time without following links out of the selected worktree.
@@ -104,10 +111,9 @@ async function worktreeList(folder) {
 }
 
 export class FilesPart {
-  // Use the column's existing polls. With Files hidden, read only the board and, for reviews, the Git list.
-  static async devCards(files, folder, view, cx) {
-    const tickets = files ? (files.tickets?.error ? [] : files.tickets?.open || [])
-      : JSON.parse(await readBoard(folder, { done: 0 }, view, cx)).tickets;
+  // The progress and the reviews of the devs, from the tickets and worktrees Files (or pollDevCards) has read.
+  static devCards(files) {
+    const tickets = files.tickets?.error ? [] : files.tickets?.open || [];
     const progress = Object.create(null);
     for (const { status, dev, dev_instance, progress: pct, progress_at } of tickets) {
       if ((status !== "doing" && status !== "blocked") || typeof dev !== "string" || !dev
@@ -120,8 +126,7 @@ export class FilesPart {
     const reviews = tickets.filter((t) => t.status === "review" && typeof t.dev === "string" && t.dev
       && typeof t.title === "string" && /^T-\d+$/.test(t.id));
     if (!reviews.length) return { progress, reviews: [] };
-    const list = files ? files.worktrees : (await worktreeList(folder)).list;
-    const branches = new Set(list.slice(1).map((w) => w.branch));
+    const branches = new Set(files.worktrees.slice(1).map((w) => w.branch));
     const cards = reviews.map(({ id, title, dev, dev_instance, dev_number }) =>
       ({ id, title, dev, dev_instance, dev_number, branch: `director/${dev}` }))
       .filter((card) => branches.has(card.branch));
@@ -454,7 +459,8 @@ export class FilesPart {
       }
     }
     const sum = totals(list);
-    return { root, label, isMain, items: list, byRel: new Map(list.map((it) => [it.rel, it])), dirLines, dirStates, sum, partial,
+    const unread = us.code === 0 ? null : cut(us.stderr?.trim(), 200) || "git status failed";
+    return { root, label, isMain, unread, items: list, byRel: new Map(list.map((it) => [it.rel, it])), dirLines, dirStates, sum, partial,
       uncounted: Math.max(0, untracked.length - counted.length) };
   }
 
@@ -469,10 +475,7 @@ export class FilesPart {
   async loadTree(root, cx) {
     this.resetTree(root);
     this.limited = false;
-    for (const path of ["", ...this.folders]) {
-      if (this.closed || this.tab !== "files" || this.treeRoot !== root) return;
-      await this.loadFolder(path, root, cx);
-    }
+    await this.loadFolders(["", ...this.folders], root, cx);
     if (this.reveal && !this.closed && this.treeRoot === root) {
       this.treeRowsCache = this.treeRows("", 0, []);
       const index = this.treeRowsCache.findIndex(row => row.path === this.reveal);
@@ -484,35 +487,54 @@ export class FilesPart {
       }
     }
   }
-  async loadFolder(path, root, cx) {
-    let entries;
-    try { entries = await directory(path ? `${root}/${path}` : root); }
-    catch (e) {
-      if (this.treeRoot !== root) return;
-      if (!path) throw e;
-      this.treeRowsCache = null;
-      this.folders.delete(path); this.entries.delete(path); this.ignored.delete(path); return;
-    }
-    if (this.treeRoot !== root || (path && !this.folders.has(path))) return;
-    const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
+  async loadFolders(paths, root, cx) {
+    const found = await directories(root, paths);
+    if (this.closed || this.tab !== "files" || this.treeRoot !== root) return;
     this.treeRowsCache = null;
-    this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used)))
-      .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
-    if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
-    if (!this.local) this.checkIgnored(path, root, this.entries.get(path), cx);
+    const read = [];
+    for (const path of paths) {
+      const all = found.get(path);
+      if (path && !this.folders.has(path)) continue; // closed meanwhile
+      if (!all) {
+        if (!path) throw new Error("Cannot list this folder");
+        this.folders.delete(path); this.entries.delete(path); this.ignored.delete(path);
+        continue;
+      }
+      let used = 0;
+      for (const [other, { length }] of this.entries) if (other !== path) used += length;
+      const entries = all.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used)))
+        .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+      this.entries.set(path, entries);
+      if (all.length > entries.length) this.limited = true;
+      read.push({ path, entries });
+    }
+    if (!this.local) this.checkIgnored(read, root, cx);
   }
-  checkIgnored(path, root, entries, cx) {
-    // Keep the last result visible through a refresh. Only the Git checks wait for parents.
-    const above = path && this.ignored.get(parent(path));
-    const previous = this.ignored.get(path)?.names ?? new Set();
-    const batch = { names: previous, ready: ignoredNames(root, path, entries, above).catch(() => new Set()) };
-    this.ignored.set(path, batch);
-    cx.spawn(async cx => {
-      const names = await batch.ready;
-      if (this.closed || this.ignored.get(path) !== batch) return;
-      batch.names = names;
-      if (entries.some(e => previous.has(e.name) !== names.has(e.name))) cx.notify();
-    });
+  // Git refuses a path that goes through a link.
+  throughLink(path) {
+    for (; path; path = parent(path)) if (this.entries.get(parent(path))?.some(e => e.link && e.name === base(path))) return true;
+    return false;
+  }
+  checkIgnored(folders, root, cx) {
+    // Keep the last result visible through a refresh. Only the Git check waits for parents.
+    let asked;
+    const ask = () => asked ??= ignoredPaths(root, folders.filter(({ path, entries }) => entries.length && !this.throughLink(path))).catch(() => new Set());
+    for (const { path, entries } of folders) {
+      const above = path && this.ignored.get(parent(path)), previous = this.ignored.get(path)?.names ?? new Set();
+      const batch = { names: previous, ready: (async () => {
+        if (above && (await above.ready).has(base(path))) return new Set(entries.map(e => e.name));
+        if (!entries.length) return new Set();
+        const paths = await ask(), at = path ? path + "/" : "";
+        return new Set(entries.map(e => e.name).filter(name => paths.has(at + name)));
+      })() };
+      this.ignored.set(path, batch);
+      cx.spawn(async cx => {
+        const names = await batch.ready;
+        if (this.closed || this.ignored.get(path) !== batch) return;
+        batch.names = names;
+        if (entries.some(e => previous.has(e.name) !== names.has(e.name))) cx.notify();
+      });
+    }
   }
   toggleFolder(path, cx) {
     this.treeRowsCache = null;
@@ -526,7 +548,7 @@ export class FilesPart {
       this.folders.add(path);
       const root = this.treeRoot;
       cx.spawn(async (cx) => {
-        try { await this.loadFolder(path, root, cx); } catch (e) { this.error = cut(String(e?.message ?? e), 200); }
+        try { await this.loadFolders([path], root, cx); } catch (e) { this.error = cut(String(e?.message ?? e), 200); }
         cx.notify();
       });
     }
@@ -720,7 +742,7 @@ export class FilesPart {
       line(6).flex_1().min_w(0).overflow_hidden().tooltip(tip)
         .child(text(t, base(it.rel), "control", deleted ? t.muted : t.text).min_w(0).truncate().when(deleted, el => el.line_through()))
         .when(folder, el => el.child(rowText(t, folder).flex_1().min_w(24).text_ellipsis_middle())),
-      nums, cell(10, "center").child(rowText(t, MARK[it.code] || it.code, color))];
+      nums, cell(14, "center").child(rowText(t, MARK[it.code] || it.code, color))];
   }
 
   // Cache the flattened paths until a folder changes, then build only the visible rows with the current theme and Git snapshot.
@@ -744,7 +766,7 @@ export class FilesPart {
       cell(16, "center").child(entry.dir ? uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted) : uiIcon(t, "file", 14, t.muted)),
       text(t, entry.name, "control", color).flex_1().min_w(0).truncate().when(ignored, el => el.opacity(0.7).tooltip("Ignored by Git")),
       nums && line(0).flex_none().when(entry.dir, el => el.opacity(0.7)).child(nums),
-      it && cell(10, "center").child(rowText(t, MARK[it.code] || it.code, color))];
+      it && cell(14, "center").child(rowText(t, MARK[it.code] || it.code, color))];
   }
 
   fileList(t, tree, S, items) {
@@ -870,7 +892,7 @@ export class FilesPart {
       const most = Math.max(...usageLimits(limits).map(l => l.percent));
       if (!(engines.get(engine)?.most >= most)) engines.set(engine, { name, most });
     }
-    // The fullest first: a narrow panel cuts the others.
+    // The fullest first. The ones that do not fit wrap to a line that is not shown, so no name is cut.
     const sums = [...engines.values()].sort((a, b) => b.most - a.most).map(({ name, most }) => {
       const tone = usageTone(most);
       return line(4).flex_none().child(rowText(t, name)).child(rowText(t, `${Math.round(most)}%`, tone ? t[tone] : t.text));
@@ -878,7 +900,7 @@ export class FilesPart {
     const said = rows?.length ? [...engines.values()].map(({ name, most }) => `${name} ${Math.round(most)}%`).join(", ") : "not reported yet";
     const head = row(t, this, "director-files-usage-line", { height: size.compactRow, onOpen: (_, cx) => this.showUsage(!open, cx), label: `Plan usage: ${said}` })
       .tooltip(rows?.length ? "The highest limit of each agent. Click for every limit" : "It shows after the first session of an agent")
-      .child(line(12).flex_1().min_w(0).overflow_hidden().children(sums.length ? sums : [rowText(t, "Plan usage: not reported yet")]))
+      .child(line(12).flex_1().min_w(0).h(16).flex_wrap().overflow_hidden().children(sums.length ? sums : [rowText(t, "Plan usage: not reported yet")]))
       .child(uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted));
     return v_flex().id("director-files-usage").flex_none().border_t_1().border_color(t.divider).child(head)
       .when(open && rows?.length, el => el.child(v_flex().id("director-files-usage-rows").max_h(this.newFile ? 96 : 176).overflow_y_scrollbar().pb(4)
@@ -917,6 +939,7 @@ export class FilesPart {
     else if (unborn) list.child(emptyState(t, { icon: "file", title: "No files yet", text: "This project has no commit. Its files show here." }));
     else list.child(emptyState(t, { icon: "check", title: "No changes", text: S.isMain || this.baseMode === "head" ? "Everything is committed." : S.label?.startsWith("Since") ? `Nothing changed since ${cut(this.worktrees[0]?.branch || "main", 24)}.` : "" }));
     return body.child(list
+      .when(Boolean(S.unread), (el) => el.child(note(`New files cannot be listed: ${S.unread}`, t.attention)))
       .when(Boolean(S.partial), (el) => el.child(note("Too many files for Git to list here: some are missing", t.attention)))
       .when(S.items.length > MAX_ROWS, (el) => el.child(note(`Showing ${thousands(MAX_ROWS)} of ${thousands(S.items.length)} files`)))
       .when(S.uncounted > 0, (el) => el.child(note(`Lines not counted for ${plural(S.uncounted, "untracked file")} (over ${MAX_UNTRACKED})`))));

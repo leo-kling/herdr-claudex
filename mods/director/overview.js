@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { ago, tok, usageLimits, usageLine, usageTone, usageVerdict, dateTime } from "./terms.js";
-import { panes, terminals, props, settings, setShared, openOverlay, closeOverlay, notify } from "herdr";
+import { panes, terminals, props, readTextFile, settings, setShared, openOverlay, closeOverlay, notify } from "herdr";
 import { acpAgents, avatar, cell, emptyState, engineIcon, gaugeIcon, groupHeader, iconButton, line, menu, menuOpen, row, rowTitle, segmented, smallButton, statusIcon, statusName, text, uiIcon } from "./components.js";
 import { buttonSize, devEngine, size, validDevSlug } from "./director.js";
 import { renderBrief } from "./brief.js";
@@ -78,6 +78,25 @@ export function initNewTicket(view, cx) {
   cx.timer.every(500, cx => part.poll(cx));
 }
 
+// Whether a linked worktree is still there, on the branch Git listed. Two file reads, no process.
+async function onBranch({ path, branch }) {
+  try {
+    const dir = (await readTextFile(path + "/.git")).replace(/^gitdir: /, "").trim();
+    return await readTextFile(`${dir[0] === "/" ? dir : path + "/" + dir}/HEAD`) === `ref: refs/heads/${branch}\n`;
+  } catch { return false; }
+}
+// The worktrees behind the reviews. Git lists them again when the reviews change, when one of these worktrees went or
+// changed branch, and every 10 s, as in Files, for one that came.
+async function reviewTrees(state, folder, reviews) {
+  if (!reviews.length) return [];
+  const last = state.trees, key = JSON.stringify([folder, ...reviews.map(t => t.dev)]), wanted = new Set(reviews.map(t => `director/${t.dev}`));
+  if (last?.key === key && Date.now() - last.at < 10000
+      && (await Promise.all(last.list.slice(1).filter(w => wanted.has(w.branch)).map(onBranch))).every(Boolean)) return last.list;
+  const list = await projectWorktrees(folder).catch(() => []);
+  state.trees = { key, at: Date.now(), list };
+  return list;
+}
+
 export function pollDevCards(view, cx) {
   if (view.readingCards || !view.onScreen()) return;
   const state = view.reviewState();
@@ -93,8 +112,7 @@ export function pollDevCards(view, cx) {
         const done = live.get(view.spaceId)?.brief ? "10" : "0";
         const { tickets, root } = JSON.parse(await readBoard(folder, { done }, view, cx));
         const open = tickets.filter(t => t.status !== "done" && t.status !== "canceled");
-        const worktrees = open.some(t => t.status === "review" && t.dev && t.kind !== "investigation")
-          ? await projectWorktrees(folder).catch(() => []) : [];
+        const worktrees = await reviewTrees(state, folder, open.filter(t => t.status === "review" && t.dev && t.kind !== "investigation"));
         files = { tickets: { root, open, items: tickets }, worktrees };
       }
       const brief = live.get(view.spaceId)?.brief;
@@ -105,7 +123,7 @@ export function pollDevCards(view, cx) {
       }
       count = openCount(files.tickets);
       decisions = decisionCount(files.tickets);
-      cards = await FilesPart.devCards(files, folder, view, cx);
+      cards = FilesPart.devCards(files);
       if (!files.tickets?.error) TicketsPart.addInvestigations(cards, files.tickets?.open || []);
       if (!files.tickets?.error) for (const ticket of files.tickets?.open || []) {
         if (ticket.status !== "review" || !ticket.ci || !/^T-\d+$/.test(ticket.id)) continue;

@@ -275,6 +275,35 @@ test("only review tickets with a checked-out dev branch survive refresh", async 
   assert.ok(h.render().includes("No dev running"));
 });
 
+test("a review does not list the worktrees again while they stay, and one that goes or changes branch shows at once", async () => {
+  const h = host(), dir = "/repo/.git/worktrees/linked", head = `ref: refs/heads/${branch}\n`;
+  const lists = () => h.commands.filter(command => command.includes("worktree")).length;
+  for (const link of [dir, "../../repo/.git/worktrees/linked"]) {
+    h.git = main + linked;
+    h.files = { [path + "/.git"]: `gitdir: ${link}\n`, [(link === dir ? "" : path + "/") + link + "/HEAD"]: head };
+    await h.tick(2000);
+    h.commands.length = 0;
+    for (let i = 0; i < 3; i++) await h.tick(2000);
+    assert.equal(lists(), 0);
+    h.render();
+    assert.ok(h.shows("In review"));
+  }
+  h.files = { [path + "/.git"]: `gitdir: ${dir}\n`, [dir + "/HEAD"]: "ref: refs/heads/other\n" };
+  h.git = main + linked.replace(branch, "other");
+  await h.tick(2000);
+  assert.ok(h.render().includes("No dev running"), "another branch");
+  h.git = main + linked;
+  h.tickets = [{ ...ticket, dev: "missing" }, ticket];
+  h.files[dir + "/HEAD"] = head;
+  await h.tick(2000);
+  h.render();
+  assert.ok(h.shows("In review"), "the reviews changed");
+  h.files = {};
+  h.git = main;
+  await h.tick(2000);
+  assert.ok(h.render().includes("No dev running"), "removed");
+});
+
 function liveDev(slug, project = "/repo") {
   return { address: "t1", state: "live", status: "working", name: "dr-short",
     labels: { "director.role": "dev", "director.project": project, "director.task": "Test task", "director.slug": slug } };

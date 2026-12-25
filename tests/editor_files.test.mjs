@@ -996,22 +996,16 @@ test("Files keeps the ticket's dev number for review cards after exit", async ()
   const { part } = files();
   part.worktrees.push({ branch: "director/auth" });
   part.tickets.open = [{ id: "T-1", status: "review", dev: "auth", dev_number: 3, title: "Check sessions" }];
-  const { reviews } = await part.constructor.devCards(part, "/repo");
+  const { reviews } = part.constructor.devCards(part);
   assert.equal(reviews[0].dev_number, 3);
 });
 
-test("dev cards read the shared board, limited to open tickets, when Files is closed", async () => {
-  const reads = [];
-  const { part } = files(async () => assert.fail("no command of its own"), new Map(), {
-    readBoard: async (root, options) => {
-      reads.push([root, options]);
-      return JSON.stringify({ tickets: [{ id: "T-1", status: "doing", dev: "fix", progress: 40, progress_at: "2026-01-01T00:00:00Z" }] });
-    },
-  });
-  const { progress, reviews } = await part.constructor.devCards(null, "/repo");
-  assert.deepEqual(reads, [["/repo", { done: 0 }]]);
+test("dev cards read a dev's progress from the open tickets", () => {
+  const { part } = files();
+  const open = [{ id: "T-1", status: "doing", dev: "fix", progress: 40, progress_at: "2026-01-01T00:00:00Z" }];
+  const { progress, reviews } = part.constructor.devCards({ tickets: { open }, worktrees: [] });
   assert.equal(progress.fix.pct, 40);
-  assert.deepEqual(reviews, []);
+  assert.equal(reviews.length, 0);
 });
 
 test("Files closes its ticket view when it closes, changes project or loses the project, but keeps an open edit", async () => {
@@ -1322,6 +1316,38 @@ test("a scan asks Git for the fork of a dev only when a commit moved it, and not
   assert.match(shown(), /^No commits yet: every file is new\|a\|b$/);
 });
 
+test("Changed says when Git cannot list the new files, and still shows the rest", async () => {
+  const { part, labels, imports } = files(async (_, args) => args.includes("status") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n" }
+    : { code: 0, stderr: "", stdout: args.includes("--numstat") ? "1\t0\ta\0" : "" });
+  part.worktrees = [{ path: "/repo", head: "abc" }];
+  part.stats = await part.measure("/repo", part.worktrees[0]);
+  assert.deepEqual(part.stats.items.map(item => item.rel), ["a"]);
+  part.render(imports.directorTheme());
+  assert.ok(labels.includes("New files cannot be listed: fatal: index file corrupt"));
+});
+
+test("All reads every open folder with two commands, and tells ignored files through links too", async t => {
+  const { part, root, home, calls, run, tooltips, lists, imports } = repository(t, "-b", "main"), cx = { notify() {}, spawn(fn) { jobs.push(fn(cx)); } }, jobs = [];
+  const names = Array.from({ length: 10 }, (_, i) => "d" + i);
+  for (const name of names) { mkdirSync(`${root}/${name}/in`, { recursive: true }); writeFileSync(`${root}/${name}/in/a.log`, ""); writeFileSync(`${root}/${name}/b.js`, ""); }
+  mkdirSync(home + "/outside");
+  writeFileSync(home + "/outside/c.log", "");
+  symlinkSync(home + "/outside", root + "/link");
+  symlinkSync(".", root + "/loop");
+  writeFileSync(root + "/.gitignore", "*.log\nd9/\n");
+  Object.assign(part, { sel: root, filter: "all", worktrees: [{ path: root }] });
+  part.resetTree(root);
+  part.folders = new Set([...names.flatMap(name => [name, name + "/in"]), "link", "gone"]);
+  const load = async () => { calls.length = 0; await part.loadTree(root, cx); while (jobs.length) await jobs.shift(); };
+  await load();
+  assert.deepEqual(calls.map(([command]) => command), ["sh", "sh"]);
+  assert.ok(!part.folders.has("gone"), "a folder that is gone closes");
+  const ignored = [...part.ignored].flatMap(([path, { names }]) => [...names].map(name => path + "/" + name)).sort();
+  assert.deepEqual(ignored, ["/d9", ...names.map(name => name + "/in/a.log"), "d9/b.js", "d9/in"].sort());
+  assert.deepEqual(part.entries.get("link").map(entry => entry.name), ["c.log"]);
+  assert.deepEqual(part.entries.get("").slice(-3).map(entry => [entry.name, entry.dir]), [["link", true], ["loop", true], [".gitignore", false]]);
+});
+
 test("Changed draws only visible rows, ignores deleted and stale clicks", () => {
   const { part, opened, clicks, lists, labels } = files(), cx = { notify() {} };
   const items = Array.from({ length: 2100 }, (_, i) => ({ rel: "file" + i, a: 1, code: i ? "M" : "D" }));
@@ -1345,7 +1371,7 @@ test("Changed draws only visible rows, ignores deleted and stale clicks", () => 
 });
 
 test("All reuses flattened paths across redraws and refreshes on folder toggles and loaded entries", async () => {
-  const { part, opened, clicks, lists } = files(async () => ({ code: 0, stdout: "f\0new\0" })), cx = { notify() {} };
+  const { part, opened, clicks, lists } = files(async () => ({ code: 0, stdout: "=\0d1\0f\0new\0" })), cx = { notify() {} };
   part.local = true;
   part.treeRoot = part.sel;
   const dirs = Array.from({ length: 10 }, (_, i) => ({ name: "d" + i, dir: true }));
@@ -1366,7 +1392,7 @@ test("All reuses flattened paths across redraws and refreshes on folder toggles 
   click(lists[1].key(0), cx);
   part.render();
   assert.equal(lists[2].count, 4501);
-  await part.loadFolder("d1", part.sel);
+  await part.loadFolders(["d1"], part.sel, cx);
   part.render();
   assert.equal(lists[3].count, 4003);
   assert.equal(lists[3].key(2), "rfd1/new");
