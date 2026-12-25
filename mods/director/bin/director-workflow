@@ -591,8 +591,20 @@ def example_rows() -> list[dict]:
 MARKS = {"success": "ok", "error": "FAILED", "running": "running", "waiting": "waiting", "queued": "queued", "canceled": "canceled"}
 
 
+def plain(value: object, key: str = "") -> object:
+    """Names and settings come from files found online: none can pass for another line, or give the terminal an order."""
+    if isinstance(value, dict):
+        return {k: plain(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v, key) for v in value]
+    if not isinstance(value, str):
+        return value
+    return "\n".join(graph.one_line(x, 4000) for x in value.splitlines()) if key == "error" else graph.one_line(value, 4000)
+
+
 def lines_of(cmd: str, out: object) -> str:
     """The same answer for a person or a lead reading a terminal."""
+    out = plain(out)
     if cmd == "status" or cmd in ("setup", "start", "stop", "remove", "use"):
         text = f"n8n: {out['state']}" + (f" · {out['url']}" if out["url"] else "") + (f" · {out['version']}" if out["version"] else "")
         return "\n".join(filter(None, [text, out["progress"], out["problem"], out["bridge"]["problem"]]))

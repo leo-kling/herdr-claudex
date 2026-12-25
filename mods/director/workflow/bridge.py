@@ -236,7 +236,7 @@ def text_of(body: dict, key: str, limit: int, need: bool = True) -> str:
         return ""
     if not isinstance(value, str):  # n8n sends numbers and objects as they are
         value = json.dumps(value, ensure_ascii=False)
-    value = "".join(c for c in value if c in "\n\t" or c >= " ").strip()
+    value = graph.visible(value.replace("\r\n", "\n")).strip()
     if need and not value:
         raise graph.Invalid(f"“{key}” is empty.")
     return value if len(value) <= limit else value[:limit - 1] + "…"
@@ -657,7 +657,7 @@ class Bridge:
     def add_ticket(self, call: dict) -> None:
         args = ["--status", call["status"], f"--member={call['member']}" if call["member"] else f"--assignee={call['assignee']}"]
         try:
-            self.open_ticket(call, call["title"], call["detail"], *args)
+            self.open_ticket(call, call["title"], quoted(call["detail"]) if call["detail"] and call["assignee"] != "user" else call["detail"], *args)
         except graph.Failure:
             (self.store.calls / f"{call['id']}.json").unlink(missing_ok=True)  # nothing was added: a repeat may try again
             raise

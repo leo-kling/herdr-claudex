@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 
@@ -104,8 +105,13 @@ class Down(Failure):
 # ---------------------------------------------------------------- reading
 
 
+def visible(text: str) -> str:
+    """Without what a terminal obeys, what hides or turns text around, and half an emoji, which no file can hold."""
+    return "".join(c for c in text if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+
+
 def one_line(value: object, limit: int = 90) -> str:
-    text = " ".join(str(value).split())
+    text = " ".join(visible(str(value)).split())
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
