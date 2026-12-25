@@ -85,7 +85,7 @@ function host(list = [], servers = []) {
     return out(added);
   };
   h.write = async (path, text, expected) => { assert.equal(h.files[path], expected); h.files[path] = text; };
-  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { InputState: State, exec: (...args) => h.exec(...args),
+  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { ui: { InputState: State }, exec: (...args) => h.exec(...args),
     writeTextFile: (...args) => h.write(...args) }));
   h.t = { ...palette("dark"), ...h.directorTheme() };
   h.owner = { sw: 900, folder: () => "/work/acme-shop" };
@@ -129,7 +129,8 @@ test("a check runs beside the page, one per connection, and can be repeated", as
   h.wait = verb => verb === "check" ? new Promise(resolve => answers.push(resolve)) : null;
   byId(h.draw(), "connections-check-all").calls.on_click[0]({}, cx);
   while (answers.length < 2) await new Promise(setImmediate);
-  assert.equal(h.said().filter(text => text === "Checking…").length, 3, "both rows and the button");
+  assert.equal(h.said().filter(text => text === "Checking…").length, 2, "both rows");
+  assert.ok(h.said().includes("Checking") && !byId(h.draw(), "connections-check-all").calls.on_click, "and the button");
   assert.ok(!byId(h.draw(), "connection-one-check").calls.on_click);
   await h.part.read(); // the list still answers meanwhile
   byId(h.draw(), "connection-one").calls.on_click[0]({}, cx);
@@ -189,7 +190,7 @@ test("a new connection sends its fields, passes the secret in a private file onl
   assert.deepEqual(h.writes(), []);
   input.port.type("5433");
   input.password.type("hunter2 secret");
-  await h.press("connections-ssl-off");
+  await h.press("connections-ssl-1");
   await h.press("connections-save");
   assert.deepEqual(h.writes(), [["add", "postgres", "--name=Postgres", `--config=${JSON.stringify({ host: "db.example.com", port: 5433, ssl: "off", writes: false })}`,
     "--secrets-file", "/app/data/director/drafts/connection.x"], ["check", "new"]]);
@@ -320,7 +321,7 @@ test("removing asks once", async () => {
 test("servers already on this computer are copied on request and never started", async () => {
   const h = host([], [server("files"), server("odd", { problem: "Its type is not supported." })]);
   let root = await h.open();
-  assert.ok(texts(root).some(text => /The originals are not changed/.test(text)));
+  assert.ok(texts(root).some(text => /The original does not change/.test(text)));
   assert.ok(texts(root).includes("Its type is not supported.") && !byId(root, "connections-copy-odd").calls.on_click);
   assert.deepEqual(h.calls.find(([verb]) => verb === "found"), ["found", "--root", "/work/acme-shop"]);
   root = await h.press("connections-copy-files");

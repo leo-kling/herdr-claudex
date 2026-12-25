@@ -83,7 +83,7 @@ Run `./install.sh --help` for the options.
 In your project's Herdr space, choose **New tab → Director**. Keep the tab on screen while it sets up.
 
 - Claude Code leads and Codex runs the devs by default. **Only have one?** Open **Settings**, choose it for
-  both roles and click **Save**.
+  the **Tech lead** and as the default of **Agents**.
 - On first launch, Claude Code may ask whether you trust the folder. Choose **Yes, I trust this folder** only
   if you trust the project. If the lead exits or you see a shell prompt on the left, click **Start lead** in the bar.
 - If the space is not a Git project, the bar says so. Open a space in your project folder, or click
@@ -279,8 +279,8 @@ These reminders grant no permissions. Your own ticket actions still arrive separ
 
 #### Follow GitHub CI
 
-Open **Settings → Tech lead**, leave **Wake on events** on and select **Follow GitHub CI**.
-Click **Save**. This option starts off for each project. It needs GitHub CLI (`gh`) signed in
+Open **Settings → Automation**, leave **Wake on events** on and turn on **Follow GitHub CI**.
+This option starts off for each project. It needs GitHub CLI (`gh`) signed in
 to github.com and a GitHub remote. Without a PR, Director uses GitHub `origin` or the only
 GitHub repository in the remotes.
 
@@ -416,7 +416,7 @@ this team when it hands out work. The team is optional: without one, devs work a
   - **Lead decides**: the lead picks the agents itself, and your teammates get no new ticket.
 - **Runs on** is **Any agent**, or up to six agents, best first, each with its own model and effort. A new task goes to one that
   can run and has plan left. Use the arrows to change the order. **Same as Settings** follows the value set there.
-  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team**, where you can also [add agents](#add-agents).
+  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team** and **Agents**, where you can also [add agents](#add-agents).
 - **Tickets at once**: a **Unique** teammate takes one ticket at a time. A **Reusable** one takes several, with one dev for each,
   within **Max concurrent devs**. Their card then lists every dev with its ticket. Changing this never stops a dev.
 - **Picture**: choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
@@ -489,98 +489,98 @@ to resume it with the same engine and account. A failed resume starts a new conv
 
 ### Settings
 
-Open **Settings** from the project menu, with **G** then **S**, or from the lead header. Agent settings and
-[Auto issue](#auto-issue) apply to the current project. **Accent color** and **Director icon in tabs** apply to all projects.
+Open **Settings** from the project menu, with **G** then **S**, or from the lead header. A list on the left names every
+section. **Every change is saved at once**: its row says
+**Saved**. If a save fails, the row keeps the old value, says why and offers **Retry**. Two windows can stay open: each
+change writes its own field only.
 
-**Project tag** adds a **Work** or **Personal** label to the project, shown in its menu. Choose **None** (the default)
-to hide it. Save stores the label locally for this project and its Git worktrees. It has no effect on
-accounts or Auto issue.
+![Director Settings with the list of sections and the settings of the tech lead](docs/screenshots/settings.png)
 
-**Accent color** applies to all projects, even if you cancel other edits. Open **Pick color** and
-click or drag along the rainbow to choose a hue. In the box, move right for more saturation or up
-for more brightness. The swatch and hex field preview the color as you drag. Release to apply it.
-Choosing a shade closes the picker. Changing the hue keeps it open. You can also Tab between the
-controls and use the arrow keys. Hold Shift for larger steps and press Enter to finish.
+**This project**
 
-Choose a preset or type a six-digit hex value such as `#539BFF` to apply it immediately. An invalid
-entry keeps the last valid color. Director remembers your choice across restarts and adjusts the
-displayed shades for light and dark themes. Choose **Default** to restore orange. Engine and status
-colors stay the same.
+- **General**: a **Project tag** (**Work** or **Personal**, none by default) next to the project name, and [Auto issue](#auto-issue).
+- **Tech lead**: its engine (Claude Code or Codex), model, effort, permissions and account.
+- **Autonomy**: what the lead does without asking you. **Integration** says what happens after a review, and
+  [Decisions](#decisions) what the lead may decide alone. Both apply without a restart, and the bar changes the same values.
+- **Automation**: **Wake on events** (on by default) and [Follow GitHub CI](#follow-github-ci). Each wake can use your plan.
 
-**Director icon in tabs** is cosmetic: it shows the Director logo on Herdr tabs, the overflow list and pane
-headers instead of the agent icon.
-Herdr switches all spaces to a copy of your current layout, including its options and clicks.
-Choose **Turn on**, check the name of your current layout, then **Confirm switch**. **Turn off**
-restores the original. If it was deleted, choose **Turn off to main**. If another layout is active,
-turning off removes the unused copy without switching layouts.
+**Devs**
 
-This option is off by default and survives a restart. It supports Herdr 0.1.21 and compatible personal
-layouts. Settings shows **Tabs only** for an incompatible pane header. An incompatible tab renderer
-keeps the option off. Exiting a project releases its pane associations. Status indicators stay in place.
+- **Dev team**: the rules every dev follows. **Max concurrent devs** is one limit across all agents and worktrees of the
+  project, empty for no limit. Each live dev holds a slot until it exits, even while idle or paused. Lowering the limit
+  keeps current devs running. **Spread load across providers** (on by default) starts each new dev on the allowed agent with
+  the most plan left, unless the lead names an engine. It switches providers, never accounts.
+- **Agents**: the agents the lead may start here, and the default one. Click an agent for its own settings. Claude Code,
+  Codex and Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
+  account). Other agents Herdr knows have **basic support** (permissions and an optional command). Gemini CLI is hidden:
+  Antigravity replaces it (add `"engines": {"gemini": {}}` to `config.json` to keep it). **Add agent** brings in more: see
+  [Add agents](#add-agents). Named teammates live in the [**Team**](#team) tab.
 
-Settings flags an outdated copy after a renderer change or Herdr update. Choose **Refresh** and
-confirm to pick up changes to the original or enable accent colors on an older copy. Custom icon
-builders may keep the orange mark. Turning off or uninstalling Director removes only unchanged
-copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layout picker and review your edits.
+**App**, for every project
 
-![Director Settings in light mode with lead and dev engines, permissions and integration controls](docs/screenshots/settings.png)
+- **Appearance**: the accent color and the Director icon in tabs.
+- **Connections**: the outside tools Director can use. See [Connections](#connections).
+- **Keyboard**: every shortcut.
+- **Changelog**: what each release changed, with the same **Update** button as the bar. At the bottom, **GitHub** opens the
+  repository, **MIT license** the license, and **Report a problem** a blank GitHub issue form.
 
-- Under **Tech lead**, choose Claude Code or Codex and set the account, model, effort and permissions.
-- For the lead and fully supported devs, **Model** opens a list for the selected account.
-  Director refreshes it in the background when Settings opens and when you switch engines or accounts.
-  **Default** shows the engine’s choice when known. Click or drag the **Effort** slider (**Reasoning** in
-  Codex), or focus it and use the arrow keys. Home selects **Default** and End selects the highest level.
-  Switching models keeps a supported level and resets an incompatible one. A saved model stays selected
-  if it disappears. Hover over the **Model · effort** tag in a lead or dev header to see each value’s source.
-- Claude Code and Codex use their local catalogs. When a Claude alias like `opus` points to a specific
-  version, Settings lists the alias and hides the matching full ID. If you saved that ID for the role
-  or pinned it in `config.json`, it also appears as **(fixed version)**. Other versions stay available.
-- Antigravity runs `agy models` again, which contacts Google.
-  Antigravity lists each model once. Choosing a level selects its matching variant. When the CLI offers
-  only variants, **Default** on the slider restores both the engine’s model and its effort.
-- The note below **Model** tells you when Director is using fallback choices. To pin IDs after **Default**,
-  add them to `models` in `config.json`.
-- **Tech lead → Wake on events** is on by default for each project. Each wake can use your agent plan.
-  Untick it and click **Save** to suspend automatic reminders without restarting the lead.
-- **Branches** and **Open PR/MR**, under the Integration levels, are for projects whose base branch only
-  changes through pull requests (GitHub) or merge requests (GitLab). With **Branches**, the lead puts each
-  ticket's reviewed work on its own feature branch and never commits to, merges into or pushes the base
-  branch. **Local** keeps the branch on your machine, **Ask** asks before pushing it and **Auto push** pushes
-  it. **Open PR/MR** also opens the request with `gh` or `glab` when signed in, else gives you the link to
-  create it. The lead never merges it unless you ask. The ticket stays in **review** until the branch is
-  merged. These are instructions to the lead, not a protection: protect the branch on the host too.
-- **Tech lead → Integration** controls what happens after review. Every level merges reviewed work locally when
-  checks pass. **Local** reports what remains unpushed: the lead never asks to push at this level and pushes
-  only on explicit request. **Ask** (default) asks before pushing. **Auto push** pushes the branch. Any level works with any [Decisions](#decisions) preset.
-  Click **Save** to apply the choice. **Autonomy** in the bar changes the same setting immediately.
-  The lead reads it before each integration without restarting.
-- Under **Dev team**, tick the agents the lead may start for this project and pick a default. Claude Code, Codex and
-  Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
-  account and shows its weekly limit). Other agents Herdr knows have **basic support** (mode and an optional
-  command). Gemini CLI is hidden: Antigravity replaces it (add `"engines": {"gemini": {}}` to `config.json` to keep it).
-  **Add agent** brings in more: see [Add agents](#add-agents).
-- **Dev team → Spread load across providers** (on by default) starts each new dev on the allowed agent with the
-  most plan left, unless the lead names an engine. It switches providers, never accounts. With one allowed
-  agent it changes nothing. Untick it to always start on the default.
-- **Dev team → Max concurrent devs** sets one limit across all agents and worktrees of this project.
-  Enter a positive whole number or leave it empty for no limit (default). Each live dev holds a slot
-  until it exits, even while idle or paused. Lowering the limit keeps current devs running.
-- **Auto-approve** lets an agent act without asking. **Ask first** keeps the tool's own approval prompts.
-  The lead answers the devs' prompts within the scope of their task.
-- **Named teammates** live in the [**Team**](#team) tab. Settings still decide what every dev may do.
-- **Engine review** is a third choice under **Dev team**. Select Claude Code or Codex, choose **Engine review**
-  and click **Save**. Claude Code reviews tool requests in auto mode. Codex reviews approval requests
-  for the initial conversation in its workspace-write sandbox. Paths outside the project, including
-  a report in another folder, may still need approval. The lead handles remaining prompts.
-  Integration stays separate. **Swap lead and devs** is disabled while the default dev uses Engine review.
-- **Save** keeps the lead running. **Save and restart lead** restarts it once it is idle and resumes the conversation
-  when the engine and account are unchanged. Devs pick up new settings at their next start.
-- **Changelog** lists the releases and has the same **Update** button as the bar.
-  At the bottom, **GitHub** opens the repository and **MIT license** opens the license in your browser.
-  **Report a problem** opens a blank GitHub issue form. You choose what to write and when to submit it.
+#### Models, effort and permissions
+
+- **Model** lists what the selected account offers. Director refreshes it in the background when Settings opens and when you
+  switch engine or account. **Default** shows the engine's own choice when known. A saved model stays selected if it disappears.
+- Claude Code and Codex use their local catalogs. When a Claude alias like `opus` points to a specific version, Settings lists
+  the alias and hides the matching full ID. If you saved that ID or pinned it in `config.json`, it also shows as
+  **(fixed version)**.
+- Antigravity runs `agy models` again, which contacts Google. It lists each model once: choosing a level selects its variant.
+- **Effort** (**Reasoning** in Codex) follows the model. Switching models keeps a supported level and resets another one.
+- A note below **Model** tells you when Director uses fallback choices. To pin IDs, add them to `models` in `config.json`.
+- **Auto-approve** lets an agent act without asking. **Ask first** keeps the tool's own approval prompts. The lead answers the
+  devs' prompts within the scope of their task.
+- **Engine review** is a third choice for Claude Code and Codex devs. Claude Code reviews tool requests in auto mode. Codex
+  reviews approval requests for the initial conversation in its workspace-write sandbox. Paths outside the project, including a
+  report in another folder, may still need approval. The lead handles remaining prompts. Swap is disabled while the default dev
+  uses Engine review.
+
+A dev takes new settings at its next start. When the running lead differs from its settings, a line at the bottom of **Tech lead**
+says so: **Restart lead** restarts it once it is idle and resumes the conversation when the engine and account are unchanged.
+
+#### Integration
+
+Every level merges reviewed work locally when checks pass, with any [Decisions](#decisions) preset.
+
+- **Local** reports what remains unpushed. The lead never asks to push and pushes only when you request it.
+- **Ask** (default) asks before pushing.
+- **Auto push** pushes the branch.
+
+**Branches** and **Open PR/MR** are for projects whose base branch only changes through pull requests (GitHub) or merge requests
+(GitLab). With **Branches**, the lead puts each ticket's reviewed work on its own feature branch and never commits to, merges into
+or pushes the base branch. **Local** keeps the branch on your machine, **Ask** asks before pushing it and **Auto push** pushes it.
+**Open PR/MR** also opens the request with `gh` or `glab` when signed in, else gives you the link to create it. The lead never
+merges it unless you ask. The ticket stays in **review** until the branch is merged. These are instructions to the lead, not a
+protection: protect the branch on the host too.
+
+#### Appearance
+
+**Accent color** applies to all projects. Choose a preset, type a hex value such as `#539BFF`, or open the color picker: click or
+drag along the rainbow to choose a hue, then move right in the box for more saturation or up for more brightness. Release to apply.
+You can also Tab between the controls and use the arrow keys, with Shift for larger steps. An invalid value keeps the last valid
+color. Director adjusts the shades for light and dark themes. Engine and status colors stay the same.
+
+**Director icon in tabs** is cosmetic: it shows the Director logo on Herdr tabs, the overflow list and pane headers instead of the
+agent icon. Herdr switches all spaces to a copy of your current layout, including its options and clicks. Choose **Turn on**, check
+the name of your current layout, then **Confirm switch**. **Turn off** restores the original. If it was deleted, choose **Turn off to
+main**. If another layout is active, turning off removes the unused copy without switching layouts.
+
+This option is off by default and survives a restart. It supports Herdr 0.1.21 and compatible personal layouts. Settings shows
+**Tabs only** for an incompatible pane header. An incompatible tab renderer keeps the option off. Exiting a project releases its pane
+associations. Status indicators stay in place. Settings flags an outdated copy after a renderer change or Herdr update: choose
+**Refresh** and confirm to pick up changes to the original. Turning off or uninstalling Director removes only unchanged copies. If you
+edited the copy, Director keeps it. Switch back in Herdr’s layout picker and review your edits.
+
+#### Launchers and restarts
 
 If a launcher drops Director's arguments, look for a warning in the **Tech lead** header or on the
-dev card, and in **Settings** beside **Save and restart lead**. A shell script or mise file task
+dev card, and in **Settings** under **Tech lead** or **Dev team**. A shell script or mise file task
 must forward the arguments to the engine, for example `exec codex "$@"` or `exec claude "$@"`.
 Otherwise the engine can miss the selected model, effort, settings, resume request or lead prompt.
 After fixing the launcher, restart the lead or start a new dev. Changing the model or effort inside
@@ -596,13 +596,13 @@ Outside Git, click **Start anyway** to allow recovery.
 Your devs can also run on agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), such as
 OpenCode, goose or Cursor. Director reads their public registry, so new agents and versions appear without updating Director.
 
-1. In **Settings → Dev team**, click **Add agent** and search by name, description or publisher. An agent that cannot run on
+1. In **Settings → Agents**, click **Add agent** and search by name, description or publisher. An agent that cannot run on
    this computer says why. Some need Node.js (`npx`) or uv (`uvx`). Claude Code, Codex and Antigravity are already built in.
 2. Check the publisher and the exact command, then confirm. **Adding an agent runs its publisher's code with your rights, now
    and at each update.** Director then starts it once, without a task, to read its models and efforts.
-3. Tick **Allowed** and click **Save** to let the devs of this project use it.
+3. Turn on **Allowed** to let the devs of this project use it.
 
-**Use a custom command…** adds any other ACP program. The command runs exactly as written, without a shell.
+**Use a custom command** adds any other ACP program. The command runs exactly as written, without a shell.
 
 An agent is added for all your projects, and these choices apply at once:
 
@@ -612,7 +612,7 @@ An agent is added for all your projects, and these choices apply at once:
   choose **Accept update**.
 - **Update failed**: the new version did not start, so new devs keep the one that worked. Choose **Retry** to try it again.
 - **Sign-in needed**: start a dev on this agent. Its terminal shows how to sign in.
-- **Remove…** deletes the agent and its downloads. Choose another default agent first if it is this project's default.
+- **Remove** deletes the agent and its downloads. Choose another default agent first if it is this project's default.
 
 Added agents work as devs, not as the lead. They have no account choice or plan usage in Director, and each one decides
 which model, context and cost it reports and which actions it asks about. From a terminal, use `director-agents --help`.
@@ -646,7 +646,7 @@ echo '{"query": "select count(*) from orders where day > $1", "params": ["2026-1
 ### Auto issue
 
 **Off by default for each project**, even if you previously enabled it globally. Select
-**Settings → Auto issue** and **Save** in a project to let Director
+**Settings → General → Auto issue** in a project to let Director
 file **public issues from your GitHub account** in
 [Director’s issue tracker](https://github.com/leo-kling/herdr-director/issues). Anyone can see your
 GitHub identity and the report. Director uses your existing GitHub CLI (`gh`) login for github.com.
@@ -668,7 +668,7 @@ delivery for projects you haven't enabled or that it can't identify.
 - Each report includes a fingerprint. Director searches open and closed issues, skips duplicates
   without commenting and opens at most three issues per installation in 24 hours.
 
-If access stops working, Settings keeps the box checked and shows the reason. Run `gh auth login`
+If access stops working, Settings keeps it on and shows the reason. Run `gh auth login`
 yourself if prompted. When GitHub does not expose token scopes, issue write access stays unverified
 until an actual submission. A network failure is temporary. Director retries when Settings opens,
 before delivery and every 15 minutes while running. Up to 20 filtered reports wait in a private local
@@ -721,7 +721,7 @@ If your provider resets a window early, the lower percent shows after the next r
   Codex's sandbox checks a symlink's real target and may ask again when a command retries outside the sandbox,
   so a dev that works through symlinked shared folders can get more prompts than you expect.
 - **One account per engine.** Devs on the lead’s engine follow the lead’s account, including a folder set by
-  the launch command. **Settings → Dev team** shows **Same as lead**. Changing the lead’s account applies to the
+  the launch command. **Settings → Agents** shows **Same as lead**. Changing the lead’s account applies to the
   next dev launch. If the lead folder is missing, Director warns and uses the engine default for both roles.
   **Multiple account devs** is off by default. If enabled, a saved or explicit dev account
   takes precedence. An empty choice still follows the lead. Running devs on several accounts can breach
@@ -826,7 +826,7 @@ Search for **Director** in Herdr's command palette. If you installed Director fr
 `./install.sh` from a clone of this repository. It adds the menu entry, the editor shortcuts and the Claude Code skills.
 
 **The installer says Claude Code or Codex is missing.**
-One tool is enough. Select it for both roles in **Settings** and click **Save**. With Codex alone, the first
+One tool is enough. Select it in **Settings** for the **Tech lead** and as the default of **Agents**. With Codex alone, the first
 Claude launch may leave a shell prompt in the lead pane: click **Start lead** after saving.
 
 **Engine review is missing or unavailable.**

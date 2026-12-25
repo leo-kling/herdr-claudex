@@ -51,7 +51,7 @@ function host(agents = [entry("opencode", { name: "OpenCode" })], added = []) {
     if (verb === "rm") h.added = h.added.filter(a => a.id !== id);
     return { code: 0, stdout: JSON.stringify(h.added.find(a => a.id === id) || { id }) };
   };
-  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { InputState: State, exec: (...args) => h.exec(...args) }));
+  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { ui: { InputState: State }, exec: (...args) => h.exec(...args) }));
   h.t = { ...palette("dark"), ...h.directorTheme() };
   h.owner = { changes: [], async agentsChanged(_cx, key) { this.changes.push(key); }, showAgent(key) { this.shown = key; } };
   h.part = new h.AgentsPart(h.owner);
@@ -59,8 +59,7 @@ function host(agents = [entry("opencode", { name: "OpenCode" })], added = []) {
   h.draw = () => h.part.render(h.t, cx);
   h.press = async (root, id) => { byId(root, id).calls.on_click[0]({}, cx); await settle(); };
   h.open = async () => { h.part.open(cx); await settle(); return h.draw(); };
-  h.line = (label, items) => element().child(label).children(items);
-  h.about = (key = "acp:opencode", isDefault = false) => h.part.about(h.t, key, "OpenCode", {}, h.line, isDefault);
+  h.about = (key = "acp:opencode", isDefault = false) => h.part.about(h.t, key, "OpenCode", {}, false, isDefault);
   h.writes = () => h.calls.filter(([verb]) => verb !== "list");
   return h;
 }
@@ -80,7 +79,7 @@ test("the saved list shows at once and the registry is asked only when that copy
   h.part.open(cx);
   while (!answer) await new Promise(setImmediate);
   root = h.draw();
-  assert.ok(texts(root).includes("OpenCode") && texts(root).includes("Updating the list…"), "a slow registry never hides the copy");
+  assert.ok(texts(root).includes("OpenCode") && texts(root).includes("Updating the list"), "a slow registry never hides the copy");
   answer();
   await settle();
   assert.deepEqual(h.calls, [["list", "--json"], ["list", "--refresh", "--json"]]);
@@ -91,7 +90,7 @@ test("rows are grouped, searchable by any word and say why an agent cannot run",
     entry("goose", { name: "goose", authors: ["Block"] }), entry("kimi", { name: "Kimi", added: true })]);
   const root = await h.open();
   assert.deepEqual(h.part.rows.map(item => item.title || item.id), ["goose", "kimi", "Already built in (1)", "claude-acp", "Cannot run on this machine (1)", "devin"]);
-  for (const text of ["Add", "Added", "Built in", "It needs uvx, which comes with uv."]) assert.ok(texts(root).includes(text), text);
+  for (const text of ["1.0.0", "Added", "Built in", "It needs uvx, which comes with uv."]) assert.ok(texts(root).includes(text), text);
   h.part.input.search.type("block goo");
   assert.deepEqual(h.part.rows.map(item => item.id), ["goose"]);
   h.part.input.search.type("nothing like this");
@@ -130,7 +129,7 @@ test("the copy on this machine is a choice, never the default", async () => {
   const h = host([entry("opencode", { name: "OpenCode", local: "/opt/tools/opencode" })]);
   await h.open();
   h.part.pick(h.part.rows[0], cx);
-  await h.press(h.draw(), "agents-local");
+  await h.press(h.draw(), "agents-use-1");
   assert.ok(texts(h.draw()).includes("/opt/tools/opencode"));
   await h.press(h.draw(), "agents-add");
   assert.deepEqual(h.writes()[0], ["add", "opencode", "--local", "--json"]);

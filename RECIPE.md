@@ -326,7 +326,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      Hover over the state for the account, access, folder, tokens, cost, skill and every limit.
      In a narrow pane the words go first, then the state's name, then the context. The shield, the switch and the menu always stay.
 3. **Dev team** (right half, balanced with the lead in terminal columns). The `Dev team` header
-   shows the live count and how many wait, a filter by agent and the way to Settings → Dev team. The filter lists each agent allowed
+   shows the live count and how many wait, a filter by agent and the way to Settings → Agents. The filter lists each agent allowed
    for new devs with its count and account; an agent that is not installed is dimmed, and a dev still running on an agent removed
    from the list keeps its line. Hover over an agent for its stats, from data already polled (no process per hover): the devs running
    on it (`Running now: 2 devs (Dev #3, Dev #5)`), the account, model and effort defaults, the mode, then
@@ -494,86 +494,41 @@ instructions on hover. **Show done** includes done and canceled tickets with str
 Board filters also let you select these two statuses separately. The side panel and Director Board remember their
 settings independently for each project.
 
-**Settings** opens a dialog covering 90% of the window width up to 1100px and 86% of its height. The
-header shows the installed version and highlights the active tab in the accent color. **Changelog** lists
-releases newest first. Expand **Older releases** for versions before the installed one.
+**Settings** is a dialog of 960×680 (at most 90% by 86% of the window) with a 200 px list of sections: **General**,
+**Tech lead**, **Autonomy**, **Automation** · **Dev team**, **Agents** · **Appearance**, **Connections**, **Keyboard**,
+**Changelog**. Under 720 px wide the list becomes a menu in the header. Every page is one 640 px column, so its left edge never
+moves, and starts with its title and one line at most. `view.openSettings(section, target)` opens any of them. `target` is an
+agent's key.
 
-**Project tag** is saved with the project. Its Work or Personal badge follows the project name in
-Overview and Board. Compact bars show the initial and the narrowest move the label into the title tooltip.
-**Accent color** applies immediately across projects. Invalid hex keeps the last valid swatch.
+- **A row** (`settingRow`) has its label and hint on the left and its control on the right. Under 560 px the control goes below.
+  Hints are always visible: a tooltip only repeats a cut text.
+- **Every change is saved at once.** `saveSetting(view, cx, id, apply, how)` queues it, shows it, writes that field alone and marks
+  the row **Saved** for 1.5 s. A failure puts the old value back, and says why on the row with **Retry**. A text field saves on
+  Enter and when the keyboard leaves it. Closing the dialog waits for the saves on their way. A reload never touches the field
+  being typed in. If a reload fails, the page stays with a line on top and Director retries.
+- **Tech lead**: Claude Code or Codex (not Antigravity), then model, effort, permissions and account. Going back to an engine
+  restores what it had while the dialog is open. When the running lead really differs from its settings, a strip at the bottom
+  says with what it runs and offers **Restart lead**. An unknown value is never a difference.
+- **Autonomy** has the same controls as the bar's popover (`autonomyFields`): the integration level, **Branches** and
+  **Open PR/MR** (off while Branches is off), then a preset and one switch per decision, the sensitive ones apart in the
+  attention color. See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values.
+- **Dev team** says that running devs keep their settings. **I have read and understood** comes before
+  **Allow multiple account devs**.
+- **Agents** is a list: icon, name, state, **Default**, a switch, and **Not installed** folded below. A row opens the agent's page.
+  The default agent cannot be turned off. The first change records the explicit list of allowed agents.
+  - **Full support**: model, effort, permissions, account. On the lead's engine, Account reads **Same as lead · <label>** while
+    multiple accounts are off. A model list that is a fallback says so under **Model**. An effort list that is empty reads
+    **Not adjustable**. Saved IDs stay selectable.
+  - **Antigravity** (`agy`, devs only): its models are the labels of `agy models`. ID and label variants share one entry. Its
+    account is one read-only line.
+  - **Basic support**: permissions and an optional command. A basic default disables **⇄ Swap**.
+  - **ACP agents** show their state above the usual settings, with the button that helps, and **In every project** below.
+- **Add agent** (`agents.js`): search by name, description and publisher. What can be added comes first, then **Already built in**,
+  then **Cannot run on this machine** with the reason. ↑, ↓ and Enter work from the search field and **Esc** goes back. The next
+  page shows the publisher, license, checksum and exact command before **Add**.
+- **Connections** (`connections.js`) keeps **Save** and **Cancel** on its form: a half-typed connection is not a setting.
+- **Auto issue** defaults off for each project. A paused status keeps it on and explains the remedy.
 
-**Auto issue** sits above both panels and defaults off for each project. Hover for the project
-scope, public destination, posting identity and report contents. **Save** applies the checkbox
-to this project and its worktrees. Turning it off clears only this project's pending reports.
-A paused status keeps its checkmark and explains the remedy. Temporary network failures retry
-automatically. Opening Settings for an enabled project refreshes shared GitHub access in the background.
-
-At 1040px wide or more, **Tech lead** and **Dev team** sit side by side. In narrower dialogs Dev team comes first.
-The lead can use Claude Code or Codex (not Antigravity). Opening Settings refreshes `agents.json` from Herdr's local
-`knownAgents()`. Both roles offer **Auto-approve** and **Ask first**. Hover for the engine's own terms.
-
-In **Tech lead**, **Integration** sits below Account. Its levels, in order of autonomy, all merge reviewed
-work locally when checks pass. **Local** reports what remains unpushed and never prompts for a push. An
-explicit push request still applies. **Ask** (default) asks before pushing. **Auto push** (waiting color)
-also pushes the branch after merging. Hover for each description. Show the selected description
-below the choices. The hint and **I'm away** point to **Decisions** for delegated actions.
-Below the levels, the **Branches** and **Open PR/MR** checkboxes deliver reviewed work on feature branches
-instead of merging it. **Open PR/MR** is disabled until **Branches** is ticked. **Autonomy**
-in the bar has the same two checkboxes.
-**Save** records `merge`, `ask` or `push` in `state.json` under `projects[<root>].lead.integration`.
-See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
-each integration without restarting. **Swap lead and devs** keeps it with the lead.
-
-In **Dev team**, click an agent's name for its project settings. The list scrolls independently on the left
-and moves above the detail below 680px. Expand **Not installed** to see unavailable agents. Each row has
-an icon and an **Allowed** checkbox. **Use by default** also allows the agent. The **Default** pill marks
-the current choice. Choose another default before disallowing it. The first save records the explicit list
-of allowed agents and copies the original default's settings to its entry in `dev.agents`.
-
-- **Full support** includes Model, Effort/Reasoning, Permissions/Approvals and Account. Model and Account
-  use the same dropdown, at most 360px wide. Opening Settings or switching engines or accounts
-  refreshes models in the background. The note below Model identifies the catalog or fallback.
-  Configured IDs come after Default and before the remaining models. Saved IDs stay selectable.
-  Effort follows the selected model, with the engine’s choices as a fallback. The slider starts at
-  **Default** and fills through the named level. Click a step, drag, or use the arrow keys, Home and End.
-  A single level appears beside **Default**. An empty list reads **Not adjustable**. Model and effort
-  show the selected account's defaults, for example
-  **Default (Opus 5.5)** and **Default (high)**. They read **Default** while loading or when unknown.
-  On the lead’s engine, Account reads **Same as lead · <label>** and is read-only while multiple accounts
-  are off. The label, model and effort defaults, Dev Team tooltip and Plan usage follow the lead’s effective
-  folder. With multiple accounts on, **Same as lead** and the engine default are separate choices.
-  On other engines, a note names a restricted saved account and explains the fallback.
-  Expand **Multiple account devs** below Account to read the warning. Tick **I have read and understood**
-  before enabling the switch.
-- **Antigravity** (`agy`, devs only) is a full agent too. Its Model choices are the labels of `agy models`
-  (from **Loading agy models…** to **Models from agy models.**). Matching ID and label variants share
-  one entry. The slider shows their levels in `agy --help` order and selects the exact model ID.
-  Hovering **Auto-approve** / **Ask first** shows **Skip permissions** / **Agent mode**. Account is
-  a read-only line, the signed-in account and **· one account**, plus a **Sign-in** line (e.g. **Signed in with
-  Google**) when Director can verify it. No Multiple account devs section. It cannot lead.
-- **Basic support** offers Mode and an optional Command. An empty field uses the configured or catalog
-  command. The hint shows which flags **Auto-approve** (`yolo`) adds or when to supply your own. **Ask first**
-  (`safe`) adds no flags. A basic default disables **Swap lead and devs**.
-- **Add agent** replaces the form with the list of ACP agents, whose edits wait behind it. Search filters by name,
-  description and publisher. What can be added comes first, then **Already built in**, then **Cannot run on this machine**
-  with the reason. ↑, ↓ and Enter work from the search field and **Esc** goes back. The next page shows the publisher,
-  license, checksum and exact command before **Add**. **Use a custom command…** asks for a name and a command.
-  An added agent shows its state above the usual settings (ready, not checked, sign-in needed, update to review, update
-  failed, cannot run) with the button that helps. **In every project** holds its version, **Update automatically**, the
-  command and **Remove…**, which apply at once, without **Save**.
-- **Gemini CLI** is not listed: Antigravity replaces it. A saved Gemini default or allowed entry is ignored (the
-  default falls back to `roles.dev`, else Codex) unless `config.json`'s `engines` has a `gemini` entry.
-
-The lead settings, project tag and accent are usable while the agent list loads. If the list fails, only the
-**Dev team** panel shows the error, with **Retry**, and Save leaves the dev settings alone. One exception: when the
-lead's engine changes and no allowed list is saved yet, Save records the agents devs could already use, so this
-permission does not change unseen. If a reload of the saved settings fails while the dialog is open, the form
-and its edits stay, the footer shows the reason and Director retries.
-
-The footer explains restart behavior beside **Cancel**, **Save** and **Save and restart lead** (`ansi3`).
-While a save runs, **Save** reads **Saving…** and the three buttons are disabled. If only Auto issue fails, the
-footer says that the other settings were saved. The next save then compares with those saved values, so going
-back to an earlier choice is written too.
 The **editor** is a 1100×760 window: the file, a
 status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and **Save  Ctrl+S** when edited.
 
@@ -604,14 +559,14 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   **Cancel** leaves everything running. **Exit Director** (`ansi3`) stops this project's devs and lead,
   ends polling and closes its panes. A warning toast lists failures. After reopening the same space
   and folder, **Start lead** tries the saved session with the same engine and account.
-- **Settings**: **Save** keeps the lead running; **Save and restart lead** restarts it once it has been idle for
-  1.5 s, resuming its conversation (`claude --resume` / `codex resume`) when the engine and account folder are
-  unchanged, else starting a new one. Devs take new settings at their next start.
+- **Settings**: a change never restarts the lead. **Restart lead** restarts it once it has been idle for 1.5 s, resuming its
+  conversation (`claude --resume` / `codex resume`) when the engine and account folder are unchanged, else starting a new one.
+  Devs take new settings at their next start.
 - **Director icon in tabs** in Settings starts off. Choose **Turn on**, check the active layout’s name and
   **Confirm switch** to use a copy across the window. It keeps your options and clicks and adds the D
   to Director and Board tabs, including overflow, and Director pane strips. **Tabs only** keeps a
   customised pane header. An incompatible tab renderer blocks the switch. This change is independent
-  of **Save** and **Reset the layout**. Use **Refresh** and confirm to pick up later edits to the original.
+  of **Reset the layout**. Use **Refresh** and confirm to pick up later edits to the original.
   **Turn off** switches back. If the original is gone, **Turn off to main** returns to Herdr’s default.
   Director keeps edited copies and stops automatic replacement.
 - **Side panel** toggles the right column (remembered per project). Closing its pane by hand also hides it.
@@ -701,7 +656,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   reads, sorts and saves. A screen's functions take the view first (`renderBar(view, t, cx)`) and never import
   `main.js`. The class keeps a one-line method only when a test or another part calls it. A page of the Board tab needs
   its name in `boardPages` (`director.js`), a line in `appPages` (`commands.js`) and its content in `renderBoard()`
-  (`main.js`). A section of Settings goes in `renderSettings()` (`settings.js`).
+  (`main.js`). A section of Settings goes in `SECTIONS` and `PAGES` (`settings.js`).
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
   `readTextFile`, `writeTextFile` (expected-text guarded), `watchFolder`, `shared` / `setShared`,

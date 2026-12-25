@@ -615,16 +615,16 @@ test("bar and Settings follow linked VERSION even after an update check", async 
   assert.ok(h.render().includes("Update to v0.1.5"));
   const popup = await h.settings();
   h.render(popup);
-  h.click("s-changelog");
-  assert.ok(h.render(popup).includes("new"));
+  h.click("s-section-changelog");
+  assert.ok(h.render(popup).includes("New"));
   h.files[path] = "0.1.5\n";
   h.check = { current: "0.1.5", latest: "0.1.5", available: false };
   await h.poll(4000);
   assertRelease(h, "v0.1.5");
   assert.ok(h.render(popup).includes("v0.1.5"));
   await h.poll(4000);
-  assert.ok(h.render(popup).includes("installed"));
-  assert.ok(!h.labels.includes("new"));
+  assert.ok(h.render(popup).includes("Installed"));
+  assert.ok(!h.labels.includes("New"));
   h.read = name => { if (name === path) throw Error("unreadable"); };
   await h.view.loadSettings();
   assertRelease(h, "v0.1.1");
@@ -685,7 +685,7 @@ test("a found release turns Check for updates into Update to vX in the bar and t
   await h.poll(4000);
   const popup = await h.settings();
   h.render(popup);
-  h.click("s-changelog");
+  h.click("s-section-changelog");
   await h.drain();
   assert.ok(h.render(popup).includes("Check for updates"));
   h.check = { current: "0.1.3", latest: "0.1.5", checked_at: 2, available: true, error: null };
@@ -709,10 +709,9 @@ test("Autonomy saves only this project's level and refreshes open dialogs withou
   view.restartLead = () => assert.fail("Autonomy restarted the lead");
   h.exec = (_, args) => args[3] === "away"
     ? { code: 0, stdout: JSON.stringify({ ready: [], mandates: [] }) } : undefined;
-  const settings = h.init({ ...space, part: "settings" });
+  const settings = h.init({ ...space, part: "settings", section: "autonomy" });
   const away = h.init({ ...space, part: "away" });
   await h.drain();
-  settings.draft.lead.model = "sonnet";
   away.awayFields.note.type("Keep this note");
   const levels = { merge: "Local", ask: "Ask", push: "Auto push" }, order = Object.keys(levels);
   for (const value of ["merge", "push", "ask"]) {
@@ -732,8 +731,7 @@ test("Autonomy saves only this project's level and refreshes open dialogs withou
     h.tick(500, 3); // I'm away
     await h.drain();
     settings.renderSettings(ui);
-    assert.equal(h.controls["s-lead-integration-" + value].aria_selected, true);
-    assert.equal(settings.draft.lead.model, "sonnet");
+    assert.equal(h.controls["autonomy-integration-" + Object.keys(levels).indexOf(value)].aria_selected, true);
     h.labels.length = 0;
     away.renderAway(ui);
     assert.ok(h.labels.includes("Integration · " + levels[value]));
@@ -802,7 +800,7 @@ test("Autonomy saves quick switches and presets without touching other project s
   lead.integration = "push";
   Object.assign(lead.decisions, { product: true, repo_changes: true, conflicts: true, git_history: true });
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().some(label => /^5 of 14 decisions, some of them sensitive\.$/.test(label)));
+  assert.ok(render().some(label => /^5 of 14 decisions, some of them sensitive without asking you\.$/.test(label)));
   toggle("product", false);
   await h.drain();
   lead.decisions.product = false;

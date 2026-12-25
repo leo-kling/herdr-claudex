@@ -39,11 +39,11 @@
 // missing panes are split off their neighbour and swapped into place; nothing is done to a tab that is not on screen.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
-import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, usageLimits, usagePaceText, usageStatus } from "./terms.js";
+import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, directorMark, effortSlider, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
+import { acpAgents, acpName, badge, button, directorMark, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
 import { buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
-import { accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
+import { accentHSV, accentKey, defaultAccent, parseAccent } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
 import { FilesPart } from "./files.js";
@@ -56,9 +56,9 @@ import { DecisionsPart } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, CHANGELOG_LINKS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
-import { agentList, applyAccent, chooseEngine, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
+import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { boardFrame, branchChoices, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
 import { CHECK_SHOWN_MS, appKeys, appPages, releaseNotes, updateResult } from "./commands.js";
@@ -98,7 +98,6 @@ const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
 // lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
-const DELIVERY_KEYS = ["integration", "branches", "merge_requests"];
 const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
 const SUPERSEDED = { gemini: "agy" };
@@ -331,12 +330,6 @@ function feedCommand(view, revision = view.activityRevision, reset = null) {
     + (revision ? ` # director-activity-${revision}` : "");
 }
 const oneLine = (s) => String(s).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ");
-function selectMenu(cx) {
-  const menu = { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new(), search: InputState.new({ placeholder: "Search", value: "" }) };
-  menu.search.on("change", (_e, cx) => { menu.value = null; menu.scroll.scroll_to_item(0); cx.notify(); });
-  menu.search.on("submit", (_e, cx) => menu.confirm(cx));
-  return menu;
-}
 
 // Who still has an unread mention. director-chat writes it, and the file holds no message.
 // What the chat waits for: turns to wake, and the conversations that wait for the user.
@@ -484,10 +477,7 @@ export default class Director extends View {
     if (cx.focus_handle && !checking()) {
       const ids = {
         head: P.slot === "lead" ? ["lead-brief", "lead-terminal", "lead-open", "lead-send", "lead-restore"] : null,
-        settings: [...presets.map(([name]) => "s-accent-" + name), "s-accent-picker", "s-accent-field", "s-accent-hue",
-          ...Object.keys(projectTags).map(key => "s-tag-" + key),
-          "s-lead-effort", "s-dev-effort", "s-settings", "s-connections", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply", "s-retry",
-          ...CHANGELOG_LINKS.map(link => link.id), "director-check", "director-update"],
+        settings: ["s-section", "s-close", "s-accent-field", "s-accent-hue"],
         away: ["close", "start", "stop", "resume", "new", "1h", "4h", "tomorrow", "custom"].map(key => "away-" + key),
         exit: ["exit-cancel", "exit-confirm"],
       };
@@ -625,7 +615,8 @@ export default class Director extends View {
       let folder = this.folder();
       cx.timer.every(500, cx => {
         this.retryProject(cx);
-        if (!this.ready || this.closed || (this.part === "settings" && !this.draft)) return;
+        // In Settings a save on its way reads the file itself.
+        if (!this.ready || this.closed || (this.part === "settings" && (!this.draft || this.settingEdits?.length))) return;
         const rev = shared("director.settings.rev") || 0;
         const retry = this.reloadError && !this.loadingSettings && Date.now() >= this.reloadAt;
         if (rev === this.settingsRev && folder === this.folder() && !retry) return;
@@ -636,19 +627,12 @@ export default class Director extends View {
         }
         this.settingsRev = rev;
         cx.spawn(async cx => {
-          // Keep unsaved edits and their original conflict checks in an open Settings dialog.
-          const loaded = await this.loadSettings(cx);
-          if (this.draft && (loaded || this.settingsError)) {
-            // A failed reload must not hide the form. Save reads the file again anyway.
-            this.reloadError = this.settingsError;
-            this.reloadAt = Date.now() + 2000;
-            this.settingsError = null;
-          }
-          if (loaded && this.draft) {
-            const { lead } = this.roles();
-            for (const k of DELIVERY_KEYS)
-              if (this.draft.lead[k] === this.draftBase.lead[k]) this.draft.lead[k] = this.draftBase.lead[k] = lead[k];
-          }
+          if (this.part === "settings") {
+            const before = this.draft.dev.engines?.join();
+            await reloadSettings(this, cx);
+            // Which agents are allowed changed elsewhere: ask the CLI again.
+            if (this.engines && before !== this.draft.dev.engines?.join()) await this.loadEngines(cx);
+          } else await this.loadSettings(cx);
           cx.notify();
         });
       });
@@ -681,7 +665,8 @@ export default class Director extends View {
       this.agentsPart.init(cx);
       this.connections = new ConnectionsPart(this);
       this.connections.init(cx);
-      if (P.connections) this.connections.open(cx);
+      this.pageScroll = ScrollHandle.new();
+      initSettings(this, cx);
       return;
     }
     if (this.part === "head") {
@@ -825,6 +810,7 @@ export default class Director extends View {
   gone() { return Boolean(this.closed) || Date.now() - this.seen > GONE_MS; }
   // Herdr calls close() when a pane or overlay closes: bounded cleanup per part.
   async close(cx) {
+    if (this.part === "settings") await finishSettings(this, cx);
     this.closed = true;
     this.releasePicture?.();
     this.notesPart?.close();
@@ -847,8 +833,7 @@ export default class Director extends View {
     this.workflows?.close();
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
-    this.devLimitInput?.release();
-    for (const input of this.commandInputs?.values() || []) input.release();
+    this.pageScroll?.release();
     this.closeLoader();
     await this.sub?.close?.(cx);
   }
@@ -904,10 +889,9 @@ export default class Director extends View {
   async loadEngines(cx) {
     this.enginesError = null;
     if (!this.draft) {
-      // The lead, project tag and accent stay editable while the list loads and without it.
-      this.tagBase = this.tagDraft = projectTag(this);
-      this.draftBase = this.roles();
-      this.draft = JSON.parse(JSON.stringify(this.draftBase));
+      // The lead, the project tag and the accent stay editable while the list loads and without it.
+      takeSettings(this);
+      showSettings(this);
       this.ready = true;
       cx.notify();
     }
@@ -916,27 +900,11 @@ export default class Director extends View {
       if (this.closed) return;
       this.engines = rows;
       if (rows.some(e => acpEngine(e.key))) cx.spawn(async cx => { await this.agentsPart?.read(); cx.notify(); });
-      // The list resolves the dev settings. Unsaved lead edits stay.
-      this.draftBase.dev = this.roles().dev;
-      const dev = this.draft.dev = JSON.parse(JSON.stringify(this.draftBase.dev));
-      this.devLimitInput = InputState.new({ placeholder: "No limit", value: String(dev.max_concurrent ?? "") });
-      this.devLimitInput.on("change", (_e, cx) => {
-        if (this.error) { this.error = null; cx.notify(); }
-      });
-      this.selectedAgent = dev.engine = rows.find(e => e.default).key;
-      // The CLI resolves legacy lead_as_dev and multi_account permissions until the first explicit save.
-      dev.engines ??= rows.filter(e => e.allowed).map(e => e.key);
-      if (!dev.engines.includes(dev.engine)) dev.engines.push(dev.engine);
-      this.commandInputs = new Map();
-      for (const { key, command, settings } of rows) {
-        if (hasModel(key)) continue;
-        const agent = dev.agents[key], preview = command || settings?.command || key;
-        const placeholder = Array.isArray(preview)
-          ? preview.map(arg => /^[\w./:@=+-]+$/.test(arg) ? arg : quote(arg)).join(" ") : preview;
-        const input = InputState.new({ placeholder, value: agent.command });
-        input.on("change", () => { agent.command = input.value().trim(); });
-        this.commandInputs.set(key, input);
-      }
+      // The list resolves the dev settings.
+      takeSettings(this);
+      showSettings(this);
+      if (!rows.some(e => e.key === this.selectedAgent)) this.selectedAgent = this.draft.dev.engine;
+      if (this.agentPage) showAgent(this, cx, this.selectedAgent);
     } catch {
       this.engines = null;
       this.enginesError = "Cannot list dev engines. Retry, or check director-dev engines --json.";
@@ -950,25 +918,22 @@ export default class Director extends View {
     learnAcp(rows.filter(e => acpEngine(e.key)).map(e => ({ id: e.key.slice(4), name: e.name, ...e.acp })));
     return rows.sort((a, b) => Number(b.installed) - Number(a.installed));
   }
-  // An agent was added, checked, changed or removed. Unsaved choices about the others stay.
+  // An agent was added, checked, changed or removed.
   async agentsChanged(cx, selected) {
     let rows;
     try { rows = await this.engineRows(); } catch (e) { this.error = String(e?.message ?? e); }
     if (!rows || this.closed || !this.engines) return;
     this.engines = rows;
-    const { dev } = this.draft, gone = key => acpEngine(key) && !rows.some(e => e.key === key);
-    dev.engines = dev.engines.filter(key => !gone(key));
-    for (const { agents } of [this.draftBase.dev, dev]) {
-      for (const key of Object.keys(agents)) if (gone(key)) delete agents[key];
-      for (const row of rows) agents[row.key] ??= this.agentSettings(row.key, this.roles().dev, row.settings);
-    }
-    if (selected) this.selectedAgent = selected;
-    if (!rows.some(e => e.key === this.selectedAgent)) this.selectedAgent = dev.engine;
+    takeSettings(this);
+    showSettings(this);
+    if (selected) showAgent(this, cx, selected);
+    else if (this.agentPage && !rows.some(e => e.key === this.agentPage)) this.agentPage = null;
+    if (!rows.some(e => e.key === this.selectedAgent)) this.selectedAgent = this.draft.dev.engine;
     // The Team page and the other views read their rules again.
     setShared("director.settings.rev", this.settingsRev = Math.max(Date.now(), (shared("director.settings.rev") || 0) + 1));
     cx.notify();
   }
-  showAgent(key) { this.openSelect = null; this.selectedAgent = key; }
+  showAgent(key, cx) { showAgent(this, cx, key); }
   retrySettings(cx) {
     if (this.retrying) return;
     this.retrying = true;
@@ -1213,45 +1178,33 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     for (const [key, base] of Object.entries(before.agents)) {
       const target = swap ? (key === edit.engine ? edit : base) : edit.agents[key];
       const saved = Object.hasOwn(next.agents || {}, key) ? next.agents[key] : null;
-      // Seed the original default even when the first save also changes it. A new default
-      // needs its own entry too, so it cannot inherit another engine's legacy fields.
-      const seed = !saved && (key === before.engine || key === edit.engine);
+      // Another default: record the settings of both, so the new one cannot inherit the legacy fields of the old one.
+      const seed = !saved && (swap || edit.engine !== before.engine) && (key === before.engine || key === edit.engine);
       const changed = Object.keys(base).filter(k => target[k] !== base[k]);
       if (!seed && !changed.length) continue;
       const current = now.agents[key];
-      if (!current) throw new Error("Dev engines changed elsewhere. Reopen Settings.");
+      if (!current) throw new Error("Dev engines changed elsewhere. Check it and try again.");
       const agent = { ...(saved || current) };
       for (const k of changed) {
         if (current[k] !== base[k] && current[k] !== target[k])
-          throw new Error(`Dev team · ${this.engineName(key)} · ${this.fieldName(k, key)} changed elsewhere. Reopen Settings.`);
+          throw new Error(`Dev team · ${this.engineName(key)} · ${this.fieldName(k, key)} changed elsewhere. Check it and try again.`);
         agent[k] = target[k];
       }
       next.agents = { ...next.agents, [key]: agent };
     }
   }
-  // What an open dialog compares its next save with: the file's new values for the fields just saved. The others keep
-  // the value the user saw, so a change made elsewhere is still noticed.
-  settleDraft(sent, snapshot) {
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const settle = (before, edit, saved) => Object.fromEntries(Object.keys({ ...before, ...edit }).map(k =>
-      [k, same(edit[k], before[k]) ? before[k] : k === "agents" ? settle(before[k], edit[k], saved[k]) : saved?.[k]]));
-    const saved = this.roles(snapshot);
-    for (const name of Object.keys(sent)) this.draftBase[name] = settle(this.draftBase[name], sent[name], saved[name]);
-  }
   async saveRoles(roles, original = this.draftBase || this.roles(), retried = false) {
-    // The bar edits only the chosen lead settings. Skip dev defaults and legacy agent migration.
+    // The bar and each row of Settings edit only the chosen lead settings. Skip dev defaults and legacy agent migration.
     const barEdit = !roles.dev && this.part !== "settings";
     const folder = this.folder();
     const latest = await this.readSettings(), current = this.roles(latest);
     const { stateFile, stateText, stateKey } = latest;
     const project = { ...stateFile.projects?.[stateKey] };
-    // The dialog stays usable during the write. Only what is merged here counts as saved.
     const tag = this.tagDraft;
-    if (this.part === "settings") roles = JSON.parse(JSON.stringify(roles));
     if (this.part === "settings" && tag !== this.tagBase) {
       const currentTag = projectTag(latest);
       if (currentTag !== this.tagBase && currentTag !== tag)
-        throw new Error("Project tag changed elsewhere. Reopen Settings.");
+        throw new Error("Project tag changed elsewhere. Check it and try again.");
       if (tag === "none") delete project.tag;
       else project.tag = tag;
     }
@@ -1259,10 +1212,8 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     for (const name of Object.keys(roles)) {
       const before = original[name], now = current[name], edit = roles[name];
       const next = { ...project[name] };
-      const fields = barEdit ? Object.keys(edit)
+      const fields = name === "lead" && (barEdit || this.part === "settings") ? Object.keys(edit)
         : name === "dev" ? ["engine"] : ["engine", "model", "effort", "account", "mode"];
-      // Integration and branches stay with the project's lead when Swap exchanges the engines.
-      if (name === "lead" && this.part === "settings") fields.push(...DELIVERY_KEYS, "watch", "follow_ci");
       const devSettings = name === "dev" && this.part === "settings";
       if (devSettings) fields.push("engines", "multi_account", "max_concurrent", "spread_load");
       for (const k of fields) {
@@ -1272,7 +1223,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
           for (const [key, value] of Object.entries(edit.decisions)) {
             const enabled = decisionEnabled(now, key);
             if (enabled !== decisionEnabled(before, key) && enabled !== value)
-              throw new Error(`Decisions · ${LEAD_DECISIONS.find(d => d.key === key)?.label ?? key} changed elsewhere. Reopen Decisions.`);
+              throw new Error(`Decisions · ${LEAD_DECISIONS.find(d => d.key === key)?.label ?? key} changed elsewhere. Check it and try again.`);
             decisions[key] = value;
           }
           next.decisions = decisions;
@@ -1286,7 +1237,7 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
         if (!changed && !(paired && edit.engine !== before.engine)) continue;
         if ((paired && now.engine !== before.engine && now.engine !== edit.engine)
             || (!same(now[k], before[k]) && !same(now[k], edit[k])))
-          throw new Error(`${this.settingName(name, k, edit.engine)} changed elsewhere. Reopen Settings.`);
+          throw new Error(`${this.settingName(name, k, edit.engine)} changed elsewhere. Check it and try again.`);
         next[k] = edit[k];
       }
       if (name === "dev") this.mergeAgents(next, before, now, edit);
@@ -1312,11 +1263,10 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       if (now === stateText || entry(now) !== entry(stateText)) throw error;
       return this.saveRoles(roles, original, true);
     }
-    // The dialog stays open when a later step fails. Without this, going back to an earlier value looks unchanged.
+    // The dialog stays open: its next change is compared with what this one has written.
     if (this.part === "settings" && this.draftBase) {
-      this.settleDraft(roles, { ...latest, stateFile: next });
+      this.draftBase = this.roles({ ...latest, stateFile: next });
       this.tagBase = tag;
-      if (kept) this.draftBase.dev.engines ??= kept; // the agent list can arrive during the write
     }
     // Both Settings and the bar save here. Compare the net change across quick edits.
     const data = live.get(this.spaceId);
@@ -1426,17 +1376,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       entry.loading = false;
       cx.notify();
     });
-  }
-  modelSelect(t, role, picker, defaults, pinned, first = { value: "", label: defaultChoice(defaults.model), tip: "Use the engine default" }) {
-    const choices = [first];
-    for (const value of picker.ids) {
-      const m = picker.rows.get(value);
-      const name = validText(m?.label) ? m.label : value;
-      const label = m?.target ? `${value} · ${name}` : picker.fixedIds.has(value) ? `${name} (fixed version)` : name;
-      const tip = m?.variants ? m.efforts.join(" · ") : m?.target || value;
-      choices.push({ value, label, tip: pinned.includes(value) ? `${tip} · config.json` : tip });
-    }
-    return settingsSelect(this, t, role, "model", { model: picker.current }, choices, picker.chooseModel);
   }
   // withAccount has removed the env prefix. Follow known launchers only in command position:
   // an opaque script can take "claude" or "codex" as data and owns its own permission flags.
@@ -1672,8 +1611,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   loadAccounts(cx) {
     this.catalogs = new Map();
-    this.menus = {};
-    for (const id of ["s-lead-account", "s-dev-account", "s-lead-model", "s-dev-model"]) this.menus[id] = selectMenu(cx);
     cx.spawn(async (cx) => {
       try { const r = await tool("director-accounts", [], 5000); this.accounts = JSON.parse(r.stdout || "{}"); } catch { this.accounts = null; }
       cx.notify();
@@ -2976,11 +2913,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.restartLead(cx, "Roles swapped");
     });
   }
-  openSettings(more) {
-    const s = this.space();
+  // section and target: see SECTIONS in settings.js. A size up to 1 is a share of the window.
+  openSettings(section, target) {
     this.measureWindow();
-    const width = this.viewport?.width * 0.9 > 1100 ? 1100 : 0.9;
-    openOverlay({ mod: MOD, kind: "dialog", width, height: 0.86, props: { part: "settings", space: s?.id, folder: this.folder(), ...more } });
+    const { width, height } = this.viewport || {}, fit = (size, most, share) => size * share > most ? most : share;
+    openOverlay({ mod: MOD, kind: "dialog", width: fit(width, 960, 0.9), height: fit(height, 680, 0.86),
+      props: { part: "settings", space: this.space()?.id, folder: this.folder(), section, target } });
   }
 
   // ── Away mandates. Only the CLI writes private state. Keep notes out of shared storage. ──
@@ -3535,9 +3473,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.chat?.close();
     this.decisions?.close();
     this.chat = this.decisions = null;
-    // An opened menu also holds its highlighted value and its confirm action.
-    for (const { trigger, list, scroll, search } of Object.values(this.teamRules?.view?.menus || {}))
-      for (const handle of [trigger, list, scroll, search]) handle.release();
     this.team = this.teamRules = this.teamRulesRev = null;
   }
   // The rules of the Team page, and what the sidebar says and changes about the lead.
@@ -3553,9 +3488,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         const saved = await this.readSettings(root);
         const rows = await this.engineRows(root);
         // The Settings pickers read their own view. Give them one with this project's rules and leave the Board's alone.
-        const view = Object.assign(Object.create(this), saved, { project: root, projectFolder: this.panelFolder(), engines: rows, openSelect: null,
-          catalogs: this.teamRules?.view?.catalogs || new Map(), menus: this.teamRules?.view?.menus
-            || { "s-teammate-model": selectMenu(cx) } });
+        const view = Object.assign(Object.create(this), saved, { project: root, projectFolder: this.panelFolder(), engines: rows,
+          catalogs: this.teamRules?.view?.catalogs || new Map() });
         rules = { view, roles: view.roles(), engines: rows };
       } catch (e) { rules = { error: String(e?.message ?? e) }; }
       this.loadingRules = false;
@@ -3565,7 +3499,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       cx.notify();
     });
   }
-  closeTeamPicker() { if (this.teamRules?.view) this.teamRules.view.openSelect = null; }
   // The values the page shows for each empty choice, and Settings' own model and effort pickers.
   teamPageRules(cx) {
     const { view, roles, engines, error } = this.teamRules || {};
@@ -3593,23 +3526,19 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         const label = accountDefaults(view, cx, key, account).accountLabel || (account && account !== "default" ? base(account) : "default");
         return `From Settings: ${approvals(key)} · account ${label} · ${limit}.`;
       },
-      pickers: (t, cx, run, width, can) => {
+      // The rows of one agent of a teammate: { label, control }. An empty choice follows Settings.
+      pickers: (t, cx, id, run, can, change) => {
         const key = run.engine, account = view.teamAccount(key, roles), rule = agent(key), catalog = rows(key);
         const found = accountDefaults(view, cx, key, account);
         // Empty means the Settings value, and only then the account's own default.
         const row = catalog.models.find(m => m.id === rule.model);
         const defaults = { ...found, ...(rule.model ? { modelId: rule.model, model: row?.label || rule.model } : {}),
           ...(rule.effort ? { effort: rule.effort, effortSource: "config" } : {}) };
-        const picker = modelPicker(key, run, catalog, defaults, (view.config.models?.[key] || []).filter(validText), run.model);
-        const same = value => value ? `Same as Settings (${value})` : "Same as Settings";
-        const terms = this.termsFor(key), { selected, levels } = picker;
-        view.sw = width * (settings().zoom || 1);
-        const line = (label, el) => v_flex().gap(4).child(div().text_size(12).text_color(t.secondary).child(label)).child(el);
-        return v_flex().gap(8)
-          .child(!can.model ? div().text_size(12).text_color(t.muted).child("Uses its own model.") : line("Model", view.modelSelect(t, "teammate", picker, defaults, [], { value: "", label: same(defaults.model), tip: "Follows Settings → Dev team" })))
-          .when(catalog.loading || catalog.failed, el => el.child(div().text_size(12).text_color(t.muted).child(modelNote(key, catalog, selected))))
-          .when(can.effort, el => el.child(line(terms.effort, effortSlider(t, this.team, "teammate", terms.effort, levels, picker.level,
-            selected && !levels.length ? "Not adjustable" : same(picker.fallback), picker.chooseEffort, "Follows Settings → Dev team", true))));
+        const { effort: name } = this.termsFor(key);
+        const { picker, model, effort } = modelControls(t, this.team, id, { engine: key, value: run, catalog, defaults, name, width: 200, change,
+          pinned: (view.config.models?.[key] || []).filter(validText), savedId: run.model, first: value => value ? `Settings (${value})` : "Same as Settings" });
+        return { rows: [can.model && { label: "Model", control: model }, can.effort && { label: name, control: effort }].filter(Boolean),
+          note: !can.model ? "Uses its own model." : catalog.loading || catalog.failed ? modelNote(key, catalog, picker.selected) : "" };
       } };
   }
   // The live devs that run as each teammate, with their tickets.
@@ -3672,7 +3601,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           this.chat = new ChatPart(root, this);
           this.decisions = new DecisionsPart(this.board, this);
           const open = (id, cx) => { live.get(this.spaceId).awayTarget = { folder: this.boardFolder, id }; this.syncBoard(cx); };
-          this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings({ connections: true }),
+          this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings("connections"),
             openDecision: (id, cx) => this.showDecision(id, cx), pages: t => pagesButton(t, this) });
           this.workflows.init(cx); // it reads nothing before its page is shown
           this.takePage(cx);
@@ -3860,7 +3789,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     syncControls(this, cx);
     // The agent's own buttons in Settings belong to its part, which only syncs the pages it draws itself.
     if (this.agentsPart && !this.agentsPart.view) syncControls(this.agentsPart, cx);
-    if (this.connections && (!this.connections.shown || this.showChangelog)) syncControls(this.connections, cx);
+    if (this.connections && !this.connections.shown) syncControls(this.connections, cx);
     this.drawing = false;
     this.cuts = 0;
     return view;
@@ -3929,8 +3858,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   devBanner(...args) { return devBanner(this, ...args); }
   renderHead(t, cx) { return renderHead(this, t, cx); }
   refreshIssues(cx, check, periodic) { return refreshIssues(this, cx, check, periodic); }
-  chooseEngine(role, engine) { return chooseEngine(this, role, engine); }
-  agentList(t, dev, stacked) { return agentList(this, t, dev, stacked); }
   applyAccent(value, cx, position) { return applyAccent(this, value, cx, position); }
   renderSettings(t, cx) { return renderSettings(this, t, cx); }
 }

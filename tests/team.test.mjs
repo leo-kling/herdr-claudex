@@ -76,14 +76,14 @@ function host(members = [], extra = {}) {
   };
   Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { InputState: State, TextareaState: State,
     exec: (...args) => h.exec(...args), readTextFile: async path => h.files[path] ?? null }));
-  h.owner = { openSettings() { h.settings = true; }, closeTeamPicker() {} };
+  h.owner = { openSettings() { h.settings = true; } };
   h.part = new h.TeamPart(h.file.root, h.owner);
   h.t = { ...palette("dark"), ...h.directorTheme?.(palette("dark")) };
   h.rules = { any: "Codex by default", name: key => ({ codex: "Codex", claude: "Claude Code", "acp:opencode": "OpenCode" })[key] || key, lead: { engine: "claude", label: "Claude Code · opus" }, facts: () => "From Settings: asks before acting.", model: (engine, id) => ({ opus: "Opus 5.6" })[id] || id,
     engines: [{ key: "codex", name: "Codex", installed: true, allowed: true, support: "full" },
       { key: "claude", name: "Claude Code", installed: true, allowed: false, support: "full" },
       { key: "acp:opencode", name: "OpenCode", installed: true, allowed: true, support: "acp", supports: { model: true, effort: false }, acp: {} }],
-    pickers: (...args) => { h.pickers = args; return element().child("pickers"); } };
+    pickers: (...args) => { h.pickers = args; return { rows: [{ label: "pickers", control: element() }], note: "" }; } };
   h.draw = (options = {}) => h.part.render(h.t, cx, { rules: h.rules, ...options });
   h.open = async () => { h.part.lastAt = null; h.part.poll(cx); await settle(); return h.draw(); };
   h.click = async id => { const run = byId(h.draw(), id).calls.on_click[0]; run({}, cx); await settle(); return h.draw(); };
@@ -242,8 +242,8 @@ test("agents are added, ordered and removed, and saved as one list", async () =>
   assert.ok(!texts(root).includes("pickers"), "with two, one opens at a time");
   assert.equal(byId(root, "team-agent-codex-up").calls.on_click, undefined);
   await h.click("team-agent-acp:opencode");
-  h.pickers[2].model = "local/qwen";
-  assert.deepEqual(h.pickers.at(-1), { model: true, effort: false });
+  h.pickers.at(-1)(cx, { model: "local/qwen", effort: "" });
+  assert.deepEqual(h.pickers.at(-2), { model: true, effort: false });
   await h.click("team-agent-acp:opencode-up");
   await h.click("team-save");
   assert.deepEqual(h.writes(), [["set", "mia", '--agents=[{"engine":"acp:opencode","model":"local/qwen","effort":""},{"engine":"codex","model":"","effort":""}]',
@@ -360,7 +360,7 @@ test("agents Settings does not allow are named with the reason and cannot be add
   await h.click("team-facts-settings");
   assert.ok(h.settings);
   await h.click("team-engine-codex");
-  assert.deepEqual(h.pickers.at(-1), { model: true, effort: true }); // an older director-dev says no "supports"
+  assert.deepEqual(h.pickers.at(-2), { model: true, effort: true }); // an older director-dev says no "supports"
   h.rules.engines[0].supports = { model: false, effort: false, account: true };
   assert.ok(texts(h.draw()).includes("Uses its own model"));
   h.rules.engines[0].allowed = false;

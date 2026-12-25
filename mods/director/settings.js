@@ -1,25 +1,37 @@
-// Settings: Tech lead, Developers, agents, accounts, appearance and the Changelog.
+// Settings: one dialog of short sections. Every change is saved at once, one field at a time.
 // view is the main class's instance. Never import main.js.
 import { div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, Checkbox, Input, Popover, Popup, Select } from "gpui-base";
+import { h_flex, v_flex, Checkbox, Input } from "gpui-base";
 import { engineReview, modelPicker } from "./terms.js";
 import { props, settings, shared, setShared, closeOverlay } from "herdr";
-import { acpAgents, badge, button, card, chip, data, directorIcon, directorMark, effortSlider, engineIcon, iconButton, line, menuList, navTab, popoverTrigger, pressable, sectionLabel, segmented, smallButton, text, toggle, uiIcon, viewport } from "./components.js";
+import { acpAgents, button, checkMark, createInput, data, engineIcon, focusKey, groupHeader, iconButton, input, keycap, keyRouter, line, popover, pressable, row, rowText, rowTitle, segmented, select, settingGroup, settingRow, smallButton, text, toggle, typing, uiIcon, viewport } from "./components.js";
 import { buttonSize, radius } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
 import { layoutAction } from "./layout.js";
 import { acpCatalog } from "./agents.js";
-import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, DECISIONS_HINT, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, commitDate, decisionEnabled, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
+import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, commitDate, concrete, decisionEnabled, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTag, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
 
 let nextIssueCheck = 0;
-const LONG_MENU = 40; // beyond this a menu gets a search field and draws only its first matches
+const SAVED_MS = 1500;        // how long "Saved" stays
+const RESTART_MS = 60000;     // how long the strip waits for a restart it asked for
+const NARROW = 720, NAV = 200, PAGE = 640;
+const copy = value => JSON.parse(JSON.stringify(value));
+
+// The sections, in the order of the list. openSettings(section, target) takes these names, and an agent's key as the target.
+export const SECTIONS = [
+  ["This project", [["general", "General"], ["lead", "Tech lead"], ["autonomy", "Autonomy"], ["automation", "Automation"]]],
+  ["Devs", [["dev", "Dev team"], ["agents", "Agents"]]],
+  ["App", [["appearance", "Appearance"], ["connections", "Connections"], ["keyboard", "Keyboard"], ["changelog", "Changelog"]]],
+];
+const sectionKeys = SECTIONS.flatMap(([, items]) => items.map(([key]) => key));
+const sectionName = Object.fromEntries(SECTIONS.flatMap(([, items]) => items));
 
 // Release notes carry a day without a time. Read its parts: Date would take it as UTC and could show the day before.
-const releaseDate = text => {
-  const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text) || [];
+const releaseDate = words => {
+  const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(words) || [];
   const label = year && commitDate(new Date(year, month - 1, day)).split(",")[0];
-  return !label ? text : Number(year) === new Date(Date.now()).getFullYear() ? label : `${label}, ${year}`;
+  return !label ? words : Number(year) === new Date(Date.now()).getFullYear() ? label : `${label}, ${year}`;
 };
 
 // ── Autonomy: how much the lead does alone. The bar's popover and Settings → Autonomy draw the same controls ──
@@ -44,9 +56,11 @@ const presetChoice = (t, view, lead, change) => segmented(t, view, "autonomy-pre
     const preset = DECISION_PRESETS.find(p => p.label === name);
     if (preset) change(cx, { decisions: Object.fromEntries(LEAD_DECISIONS.map(d => [d.key, preset.enabled(d.key)])) });
   } });
+const PRESET_HINTS = { Cautious: "The lead asks you about all of these.", Product: "The lead makes the product choices and asks you about the rest.",
+  Free: "The lead decides everything, sensitive actions included." };
 const presetHint = lead => {
   const on = LEAD_DECISIONS.filter(d => decisionEnabled(lead, d.key));
-  return presetOf(lead)?.tip || `${on.length} of ${LEAD_DECISIONS.length} decisions${on.some(d => d.sensitive) ? ", some of them sensitive" : ""}.`;
+  return PRESET_HINTS[presetOf(lead)?.label] || `${on.length} of ${LEAD_DECISIONS.length} decisions${on.some(d => d.sensitive) ? ", some of them sensitive" : ""} without asking you.`;
 };
 const decisionToggle = (t, lead, d, change) => toggle(t, "autonomy-" + d.key, d.label, decisionEnabled(lead, d.key),
   (on, cx) => change(cx, { decisions: { [d.key]: on } }), false, true);
@@ -95,104 +109,15 @@ export function devAccountBlocked(view, engine, account, { lead, dev }) {
     || account !== view.stateFile?.projects?.[view.stateKey]?.dev?.account;
 }
 
-function accountSelect(view, t, role, R, engine, defaults) {
-  const { lead, dev } = view.draft, shared = role === "dev" && engine === lead.engine;
-  if (shared && !dev.multi_account?.enabled) {
-    const folder = defaults.accountDir || view.leadAccountDir(lead);
-    const match = view.accounts?.[engine]?.find(a => !folder || folder === "default" ? a.default : a.dir === tilde(folder));
-    const label = match?.label || defaults.accountLabel || (folder && folder !== "default" ? base(folder) : "default");
-    return div().id("s-dev-account-field").min_w(0).max_w(360).truncate()
-      .tooltip(`Same as lead · ${match?.dir || folder || "default account"}. Turn on Allow multiple account devs to change it.`)
-      .child(`Same as lead · ${label}`);
-  }
-  const choices = view.accountChoices(role, { engine, account: R.account });
-  const blocked = a => role === "dev" && devAccountBlocked(view, engine, a.value, view.draft);
-  const tip = "Turn on Allow multiple account devs in Settings → Dev team to choose another account.";
-  const disabled = role === "dev" && !view.draft.dev.multi_account?.enabled && !R.account
-    && !choices.some(a => a.value && !blocked(a));
-  return settingsSelect(view, t, role, "account", R, choices, value => { R.account = value; }, disabled, blocked, tip);
+export function devCheckbox(view, t, id, label, checked, change, disabled = false, compact = false) {
+  return Checkbox.new(id).accessibility_label(label).checked(checked).disabled(disabled)
+    .on_change((value, cx) => { if (!disabled) change(value, cx); cx.notify(); })
+    .child(h_flex().gap(8).items_center().when(!disabled, el => el.cursor_pointer())
+      .child(h_flex().flex_none().size(16).rounded(4).border_1().border_color(checked ? t.action : t.muted)
+        .items_center().justify_center().when(checked, (el) => el.bg(t.primary).text_color(t.ink).child("✓")))
+      .when(!compact, el => el.child(div().min_w(0).child(label))));
 }
 
-export function settingsSelect(view, t, role, field, R, all, change, disabled = false, blocked = () => false, tip = "") {
-  const id = `s-${role}-${field}`, menu = view.menus[id], open = !disabled && view.openSelect === id;
-  const current = all.find(a => a.value === (R[field] || "")) || all[0], long = all.length > LONG_MENU;
-  let choices = all, more = 0;
-  if (long && open) {
-    const words = menu.search.value().toLowerCase().split(/\s+/).filter(Boolean);
-    // The default and the current choice come first, so they show without a search.
-    const found = [...new Set([all[0], current, ...all])].filter(a => words.every(word => `${a.label} ${a.tip}`.toLowerCase().includes(word)));
-    choices = found.slice(0, LONG_MENU);
-    more = found.length - choices.length;
-  }
-  const selected = choices.indexOf(current), highlighted = choices.findIndex(a => a.value === menu.value);
-  const active = highlighted < 0 ? Math.max(0, selected) : highlighted;
-  const toggle = (show, cx) => {
-    if (disabled) return;
-    view.openSelect = show ? id : null;
-    if (show) {
-      menu.value = current.value;
-      menu.search.set_value("");
-      menu.scroll.scroll_to_item(long ? 0 : selected);
-      (long ? menu.search : menu.list).focus();
-    } else menu.trigger.focus();
-    cx.notify();
-  };
-  const choose = (a, cx) => { if (a && !disabled && !blocked(a)) { change(a.value); toggle(false, cx); } };
-  menu.confirm = cx => choose(choices[active], cx);
-  const restricted = blocked(current);
-  const trigger = h_flex().id(`${id}-trigger`).track_focus(menu.trigger).tab_stop(!disabled)
-    .w_full().min_w(0).h(buttonSize.height).px(buttonSize.padding).gap(buttonSize.gap).items_center().rounded(radius.action).border_1()
-    .border_color(open || menu.trigger.is_focused() ? t.accent : t.border)
-    .when(disabled, el => el.opacity(0.55))
-    .when(!disabled, el => el.cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { cx.stop_propagation(); toggle(!open, cx); }))
-    .tooltip(disabled || restricted ? tip : `${current.label} · ${current.tip}`)
-    .child(div().flex_1().min_w(0).truncate().child(restricted ? all[0].label : current.label))
-    .child(div().flex_none().text_color(t.dim).child("▾"));
-  const popup = Popup.new(`${id}-popup`, trigger).w_full().min_w(0).anchor("bottom_left");
-  if (open) {
-    const rowHeight = 50;
-    const list = menuList(`${id}-list`, Math.min(choices.length, 4), rowHeight)
-      .w_full().role("list_box").track_focus(menu.list).track_scroll(menu.scroll);
-    const keys = (e, cx) => {
-      if ((e.key !== "up" && e.key !== "down") || !choices.length) return;
-      cx.stop_propagation();
-      const step = e.key === "up" ? -1 : 1;
-      let index = active;
-      // The engine default is always selectable.
-      do { index = (index + step + choices.length) % choices.length; }
-      while (index !== active && blocked(choices[index]));
-      menu.value = choices[index].value;
-      menu.scroll.scroll_to_item(index);
-      cx.notify();
-    };
-    if (!long) list.on_key_down(keys);
-    choices.forEach((a, i) => list.child(v_flex().id(`${id}-${i}`).role("list_box_option").aria_selected(i === selected)
-      .flex_none().h(rowHeight).px(8).justify_center().rounded(5).disabled(blocked(a)).tooltip(blocked(a) ? tip : `${a.label} · ${a.tip}`)
-      .when(i === active, (el) => el.aria_active_descendant().bg(t.selected))
-      .when(blocked(a), el => el.opacity(0.5))
-      .when(!blocked(a), el => el.cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { cx.stop_propagation(); choose(a, cx); }))
-      .child(div().truncate().text_color(i === selected ? t.accent : t.foreground).child(a.label))
-      .child(div().truncate().text_size(11).text_color(t.dim).child(a.tip))));
-    const width = (view.sw || 372) / (settings().zoom || 1);
-    popup.content(v_flex().w(Math.min(340, width - 32)).p(8).rounded(radius.panel).shadow_md()
-      .bg(t.popover ?? t.background).border_1().border_color(t.border)
-      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-      .on_mouse_down_out((_e, cx) => toggle(false, cx))
-      .when(long, el => el.gap(4).on_key_down(keys).child(h_flex().h(32).px(8).flex_none().rounded(radius.action).border_1().border_color(t.input).bg(t.tile)
-        .child(Input.new(menu.search).h_full().w_full().text_size(13).text_color(t.text))))
-      .when(choices.length > 0, el => el.child(list))
-      .when(more > 0 || !choices.length, el => el.child(div().px(8).text_size(12).text_color(t.dim)
-        .child(choices.length ? `${more} more. Type to narrow the list.` : "Nothing matches."))));
-  }
-  const select = Select.new(id).accessibility_label(`${role} ${field}`).disabled(disabled).open(open)
-    .track_focus(menu.trigger).content_focus_handle(menu.list)
-    .on_open_change(toggle).on_confirm((_e, cx) => menu.confirm(cx)).child(popup);
-  return v_flex().id(`${id}-field`).w_full().min_w(0).max_w(360).gap(4).child(select)
-    .when(restricted, el => el.child(div().text_size(11.5).text_color(t.dim).tooltip(`${current.tip} · ${tip}`)
-      .child(`Saved account ${current.label} needs Multiple account devs. Using the default.`)));
-}
 
 export function refreshIssues(view, cx, check, periodic = false) {
   const root = view.project;
@@ -216,205 +141,439 @@ export function refreshIssues(view, cx, check, periodic = false) {
   });
 }
 
-function autoIssue(view, t) {
-  const checked = view.issueDraft ?? view.issueSaved ?? false;
-  const status = checked !== view.issueSaved && view.issueSaved != null
-    ? checked ? "Enable on save" : "Clear queue on save"
-    : view.issueStatus || (checked ? "Checking GitHub…" : "Off");
-  const tip = "For this project only. Posts public issues to leo-kling/herdr-director from your GitHub account. "
-    + "Includes versions, OS, engine, command, error type and Director stack frames or a filtered lead description. "
-    + "Turning off clears this project’s pending reports.";
-  return h_flex().id("s-issue-row").items_center().gap(10).flex_wrap().tooltip(tip)
-    .child(devCheckbox(view, t, "s-auto-issue", "Auto issue", checked, value => { view.issueDraft = value; }, view.issueSaved == null))
-    .child(div().text_size(13).text_color(status.startsWith("Active") ? t.working :
-      /^(Paused|Temporary)/.test(status) ? t.attention : t.muted).child(status));
+// ── What the dialog shows, and saving it ──
+// draftBase: what the file says. draft: the same with the changes still on their way. Nothing else is kept.
+const allowedEngines = (view, dev) => {
+  const list = dev.engines ? [...dev.engines] : (view.engines || []).filter(row => row.allowed).map(row => row.key);
+  return list.includes(dev.engine) ? list : [...list, dev.engine];
+};
+export function showSettings(view) {
+  const draft = { ...copy(view.draftBase), tag: view.tagBase, issue: view.issueSaved };
+  if (view.engines) {
+    if (!view.engines.some(row => row.key === draft.dev.engine)) draft.dev.engine = view.engines.find(row => row.default).key;
+    draft.dev.engines = allowedEngines(view, draft.dev);
+  }
+  for (const edit of view.settingEdits || []) edit.apply(draft);
+  view.draft = draft;
+  // A field the user is typing in keeps what they type.
+  const show = (id, value) => {
+    const field = view.directorInputs?.get(id);
+    if (field && view.directorTyping !== id && !view.settingState?.get(id)?.error && field.value() !== value) field.set_value(value);
+  };
+  show("s-dev-max", String(draft.dev.max_concurrent ?? ""));
+  if (view.commandKey) show("s-dev-command", draft.dev.agents[view.commandKey]?.command || "");
+}
+// Reads what is saved now, after a change made elsewhere or a save that failed.
+export async function reloadSettings(view, cx) {
+  const loaded = await view.loadSettings(cx);
+  if (!view.draft) return;
+  // A failed reload must not hide the form. The next save reads the file again anyway.
+  if (loaded || view.settingsError) Object.assign(view, { reloadError: view.settingsError, reloadAt: Date.now() + 2000, settingsError: null });
+  if (!loaded) return;
+  takeSettings(view);
+  showSettings(view);
+}
+export function takeSettings(view) {
+  view.draftBase = view.roles();
+  view.tagBase = projectTag(view);
+  if (!view.settingEdits?.length) view.tagDraft = view.tagBase;
 }
 
-export function devCheckbox(view, t, id, label, checked, change, disabled = false, compact = false) {
-  return Checkbox.new(id).accessibility_label(label).checked(checked).disabled(disabled)
-    .on_change((value, cx) => { if (!disabled) change(value, cx); cx.notify(); })
-    .child(h_flex().gap(8).items_center().when(!disabled, el => el.cursor_pointer())
-      .child(h_flex().flex_none().size(16).rounded(4).border_1().border_color(checked ? t.action : t.muted)
-        .items_center().justify_center().when(checked, (el) => el.bg(t.primary).text_color(t.ink).child("✓")))
-      .when(!compact, el => el.child(div().min_w(0).child(label))));
+function markSetting(view, id, state) {
+  view.settingState ??= new Map();
+  if (state) view.settingState.set(id, state);
+  else view.settingState.delete(id);
+  return state;
+}
+/* Saves one field. id: the row that says "Saved" or what went wrong. apply(draft) makes the change on { lead, dev, tag, issue }.
+ * lead: the fields of the lead to write. write: another way to save. Without both, the dev settings are written.
+ * One at a time, in order: each one merges into what the one before has written. */
+export function saveSetting(view, cx, id, apply, { lead, write } = {}) {
+  const edits = view.settingEdits ??= [];
+  edits.push({ id, apply, lead, write });
+  markSetting(view, id, null);
+  showSettings(view);
+  cx.notify();
+  if (edits.length > 1) return;
+  view.settingsSaved = new Promise(done => cx.spawn(async cx => {
+    while (edits.length) {
+      const edit = edits[0];
+      let problem = null;
+      try {
+        if (edit.write) await edit.write();
+        else if (edit.lead) await view.saveRoles({ lead: edit.lead });
+        else {
+          const { dev } = copy({ dev: view.draftBase.dev });
+          edit.apply({ dev });
+          await view.saveRoles({ dev });
+        }
+      } catch (e) { problem = String(e?.message ?? e); }
+      if (problem) await reloadSettings(view, cx);
+      edits.shift();
+      // Another change of the same row is on its way: it will speak for both.
+      if (!edits.some(other => other.id === edit.id)) {
+        const said = markSetting(view, edit.id, problem ? { error: problem, retry: cx => saveSetting(view, cx, edit.id, edit.apply, edit) } : { saved: true });
+        if (!problem) cx.timer.after(SAVED_MS, cx => {
+          if (view.settingState.get(edit.id) !== said) return;
+          view.settingState.delete(edit.id);
+          cx.notify();
+        });
+      }
+      showSettings(view);
+      cx.notify();
+    }
+    done();
+  }));
+}
+const saveLeadField = (view, cx, id, edit) => saveSetting(view, cx, id, draft => Object.assign(draft.lead, edit,
+  edit.decisions && { decisions: { ...draft.lead.decisions, ...edit.decisions } }), { lead: edit });
+const saveAgent = (view, cx, id, key, edit) => saveSetting(view, cx, id, ({ dev }) => {
+  Object.assign(dev.agents[key], edit);
+  if (dev.engine === key) Object.assign(dev, edit);
+});
+
+// Fields save on Enter and when the keyboard leaves them.
+function saveLimit(view, cx) {
+  const id = "s-dev-max", words = view.directorInputs.get(id).value().trim(), value = words ? Number(words) : undefined;
+  if (words && (!/^\d+$/.test(words) || !validDevLimit(value))) { markSetting(view, id, { error: "Type a whole number from 1, or nothing for no limit." }); cx.notify(); return; }
+  markSetting(view, id, null);
+  if (value !== view.draft.dev.max_concurrent) saveSetting(view, cx, id, ({ dev }) => { dev.max_concurrent = value; });
+}
+function saveCommand(view, cx) {
+  const key = view.commandKey, command = view.directorInputs.get("s-dev-command")?.value().trim();
+  if (key && command != null && command !== (view.draft.dev.agents[key]?.command || "")) saveAgent(view, cx, "s-dev-command", key, { command });
+}
+// Before the dialog goes: what is typed counts, and a save on its way ends first. Herdr drops the answers of a closed view.
+export async function finishSettings(view, cx) {
+  if (view.draft && !view.settingsError) {
+    if (view.directorTyping === "s-dev-max") saveLimit(view, cx);
+    if (view.directorTyping === "s-dev-command") saveCommand(view, cx);
+  }
+  if (view.settingEdits?.length) await view.settingsSaved;
 }
 
-function disclosure(view, t, id, label, open, toggle) {
-  return pressable(t, view, div().id(id).role("button").flex_none().py(3).rounded(4)
-    .text_size(12).text_color(t.dim), id, (_e, cx) => { toggle(!open); cx.notify(); }, `${label}, ${open ? "open" : "closed"}`, 4)
-    .hover(s => s.bg(t.hover).text_color(t.foreground)).child(`${label} ${open ? "▾" : "▸"}`);
+// ── Going from section to section ──
+export function initSettings(view, cx) {
+  const P = props() || {};
+  view.keys = keyRouter(view, cx, { page: { escape: cx => leaveAgent(view, cx) } });
+  createInput(view, "s-dev-max", { placeholder: "No limit", onSubmit: (_, cx) => saveLimit(view, cx), onBlur: (_, cx) => { if (!view.closed) saveLimit(view, cx); } });
+  view.section = null;
+  openSection(view, cx, P.section, P.target);
+  cx.timer.after(0, () => { if (!view.closed) view.keys.focus(); });
+}
+// target: an agent's key. Called from an event, never from a render: a page can make the fields it needs.
+export function openSection(view, cx, section, target) {
+  const key = sectionKeys.includes(section) ? section : "general";
+  if (view.section === "agents" && !target && !view.agentsPart?.busy && view.agentsPart?.view) view.agentsPart.view = null;
+  view.section = key;
+  view.agentPage = null;
+  if (view.connections) {
+    if (key === "connections" && !view.connections.shown) view.connections.open(cx);
+    view.connections.shown = key === "connections";
+  }
+  if (key === "changelog" && !updates.loading && !updates.releases?.length) cx.spawn(() => loadChangelog(view));
+  if (key === "agents" && target) showAgent(view, cx, target);
+  view.pageScroll?.scroll_to_item(0);
+  cx.notify();
+}
+export function showAgent(view, cx, key) {
+  view.section = "agents";
+  view.selectedAgent = view.agentPage = key;
+  view.commandKey = key && !fullEngine(key) && !acpEngine(key) ? key : null;
+  if (view.commandKey) {
+    const { command, settings } = view.engines?.find(row => row.key === key) || {}, preview = command || settings?.command || key;
+    createInput(view, "s-dev-command", { value: view.draft?.dev.agents[key]?.command || "",
+      placeholder: Array.isArray(preview) ? preview.map(arg => /^[\w./:@=+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`).join(" ") : preview,
+      onSubmit: (_, cx) => saveCommand(view, cx), onBlur: (_, cx) => { if (!view.closed) saveCommand(view, cx); } });
+  }
+  view.pageScroll?.scroll_to_item(0);
+  cx.notify();
+}
+// Back to the list. False when there is nothing to go back from, so Esc closes the dialog.
+function leaveAgent(view, cx) {
+  if (view.section !== "agents" || view.agentsPart?.view || !view.agentPage) return false;
+  view.agentPage = null;
+  cx.notify();
 }
 
-function multiAccountSettings(view, t, dev) {
-  const acknowledged = Boolean(dev.multi_account?.ack_at), enabled = acknowledged && dev.multi_account.enabled === true;
-  const label = `Multiple account devs${enabled ? " · On" : ""} (not recommended)`;
-  const section = v_flex().gap(8).child(disclosure(view, t, "s-dev-multi", label, view.showMulti,
-    value => { view.showMulti = value; }).when(enabled, el => el.text_color(t.ansi1)));
-  if (!view.showMulti) return section;
-  const ackLabel = "I have read and understood", allowLabel = "Allow multiple account devs";
-  const warning = [
-    "Running devs on several accounts can breach Anthropic's and OpenAI's terms. Both forbid getting around usage",
-    "limits or restrictions, and a personal Claude plan is for non-commercial use. Accounts can be limited or closed.",
-    "Only use this for a one-off task that needs another account's own setup, such as its browser. You use it at your",
-    "own risk: Director and its authors are not responsible.",
-  ].join(" ");
-  const check = devCheckbox(view, t, "s-dev-multi-ack", ackLabel, acknowledged, (checked) => {
-    dev.multi_account = checked ? { enabled: false, ack_at: new Date().toISOString() } : { enabled: false };
-  });
-  const allow = toggle(t, "s-dev-multi-allow", allowLabel, enabled, checked => {
-    if (dev.multi_account?.ack_at) dev.multi_account.enabled = checked;
-  }, !acknowledged);
-  return section
-    .child(card(t).gap(8).p(12).border_color(t.danger)
-      .when(/^#[0-9a-f]{6}$/i.test(t.ansi1), (el) => el.bg(t.ansi1 + "14"))
-      .child(div().text_size(12).child(warning)))
-    .child(check)
-    .child(div().id("s-dev-multi-row")
-      .when(!acknowledged, (el) => el.tooltip("Tick 'I have read and understood' first"))
-      .child(allow));
+// ── Model, effort and account ──
+/* The model and effort menus of one engine, here and in the Team page. value: { model, effort }. change(cx, { model, effort }).
+ * first: the words of the empty choice. defaults, catalog and pinned: see modelPicker. */
+export function modelControls(t, view, id, { value, engine, catalog, defaults, pinned = [], savedId, first = defaultChoice, width = 240, change, name = "Effort" }) {
+  const run = { model: value.model || "", effort: value.effort || "" }, picker = modelPicker(engine, run, catalog, defaults, pinned, savedId);
+  const pick = act => (item, cx) => { act(item.id); change(cx, { ...run }); };
+  const models = [{ id: "", label: first(defaults.model) }, ...[...picker.ids].map(model => {
+    const known = picker.rows.get(model), said = validText(known?.label) ? known.label : model;
+    return { id: model, label: known?.target ? `${model} · ${said}` : picker.fixedIds.has(model) ? `${said} (fixed version)` : said, keywords: model,
+      tip: [known?.target || model, pinned.includes(model) && "config.json"].filter(Boolean).join(" · ") };
+  })];
+  const { levels, level, fallback } = picker, lost = level && !levels.includes(level);
+  const efforts = [{ id: "", label: picker.selected && !levels.length ? "Not adjustable" : first(fallback) }, ...levels.map(effort => ({ id: effort, label: effort })),
+    ...lost ? [{ id: level, label: `${level} (not offered)`, disabled: true }] : []];
+  return { picker, model: select(t, view, id + "-model", { label: "Model", value: picker.current || "", items: models, width, onPick: pick(picker.chooseModel) }),
+    effort: select(t, view, id + "-effort", { label: name, value: level || "", items: efforts, width, disabled: !levels.length && !level, onPick: pick(picker.chooseEffort) }) };
 }
 
-// The settings popup for the lead and the devs of this project.
-// Header and footer stay put; the body scrolls, with the two role blocks side by side when the dialog is wide enough.
-export function chooseEngine(view, role, engine) {
-  if (role.engine === engine) return;
-  role.engine = engine;
-  view.openSelect = null;
-  // Coming back to the saved engine restores what it had. Nothing migrates to another engine.
-  const saved = view.draftBase?.lead.engine === engine ? view.draftBase.lead : {};
-  for (const k of ["model", "account", "effort"]) role[k] = saved[k] ?? "";
+const accountTip = "Turn on Allow multiple account devs in Settings → Dev team to choose another account.";
+function accountControl(view, t, role, R, engine, defaults, change) {
+  const { lead, dev } = view.draft, id = `s-${role}-account`, still = words => text(t, words, "control", t.secondary).max_w(240).truncate();
+  // Antigravity signs in through the system keychain, not a config folder: one account, nothing to choose.
+  if (engine === "agy") return still(defaults.accountLabel || "Signed-in account").id(id + "-field").tooltip("Antigravity keeps its sign-in in the system keychain. Devs use the account agy is signed in with.");
+  if (role === "dev" && engine === lead.engine && !dev.multi_account?.enabled) {
+    const folder = defaults.accountDir || view.leadAccountDir(lead);
+    const match = view.accounts?.[engine]?.find(a => !folder || folder === "default" ? a.default : a.dir === tilde(folder));
+    const label = match?.label || defaults.accountLabel || (folder && folder !== "default" ? base(folder) : "default");
+    return still(`Same as lead · ${label}`).id(id + "-field").tooltip(`${match?.dir || folder || "default account"}. Turn on Allow multiple account devs to change it.`);
+  }
+  const blocked = a => role === "dev" && devAccountBlocked(view, engine, a.value, view.draft);
+  const all = view.accountChoices(role, { engine, account: R.account });
+  const alone = role === "dev" && !dev.multi_account?.enabled && !R.account && !all.some(a => a.value && !blocked(a));
+  const now = all.find(a => a.value === (R.account || "")) || all[0], refused = blocked(now);
+  return select(t, view, id, { label: "Account", value: refused ? all[0].value : now.value, width: 240, disabled: alone,
+    items: all.map(a => ({ id: a.value, label: a.label, disabled: blocked(a), tip: blocked(a) ? accountTip : a.tip })), onPick: (item, cx) => change(cx, { account: item.id }) });
 }
 
+// ── The running lead ──
+// What it runs with that the settings no longer say. Only what its status really reports: an unknown is no difference.
+const plainModel = id => String(id || "").toLowerCase().replace(/\[1m\]$/, "").replace(/-\d{8}$/, "");
+export function leadDrift(view, lead, { catalog, defaults } = {}) {
+  const batch = live.get(view.spaceId)?.batch, now = batch?.status?.[batch.lead];
+  if (!now?.engine) return [];
+  if (now.engine !== lead.engine) return [view.engineName(now.engine)];
+  const drift = [], chosen = concrete(lead.model), target = chosen ? catalog?.models?.find(m => m.id === chosen)?.target || chosen : defaults?.modelId;
+  // An alias such as opus names a family: the version it stands for is only known from the catalog.
+  const wanted = plainModel(target), runs = plainModel(now.model);
+  if (wanted && runs && wanted !== runs && !(!/\d/.test(wanted) && runs.includes(wanted))) drift.push(now.model_label || now.model);
+  const effort = concrete(lead.effort) || (defaults?.effortSource === "config" ? defaults.effort : "");
+  if (effort && now.effort && now.effort !== effort) drift.push(`${now.effort} effort`);
+  if (now.mode && (now.mode === "yolo") !== (lead.mode === "yolo")) drift.push(now.mode === "yolo" ? "auto-approve" : "approvals on");
+  const folder = view.leadAccountDir(lead), dir = now.account?.dir;
+  if (dir && (!folder || folder === "default" ? now.account.default === false : tilde(folder) !== tilde(dir))) drift.push(`the account ${now.account.label || base(dir)}`);
+  return drift;
+}
+function restartStrip(view, t, drift) {
+  if (!drift.length) return null;
+  const waits = view.restartAsked && Date.now() - view.restartAsked < RESTART_MS, list = drift.length > 1 ? `${drift.slice(0, -1).join(", ")} and ${drift.at(-1)}` : drift[0];
+  return line(12).id("s-restart").flex_none().w_full().min_h(44).px(24).py(6).border_t_1().border_color(t.divider).bg(t.tile).role("status")
+    .child(text(t, waits ? "The lead restarts as soon as it is idle." : `The lead still runs with ${list}.`, "control", t.text).flex_1().min_w(0).whitespace_normal())
+    .when(!waits, el => el.child(smallButton(t, view, "s-restart-lead", "Restart lead", (_, cx) => {
+      view.restartAsked = Date.now();
+      setShared("director.restart", { space: (props() || {}).space, folder: view.folder(), at: Date.now() });
+      cx.timer.after(RESTART_MS, cx => cx.notify());
+      cx.notify();
+    }, "secondary", null, { tip: "Resumes its conversation when the engine and the account stay the same." })));
+}
+const warningsOf = (view, forLead) => {
+  const batch = live.get(view.spaceId)?.batch;
+  return [...new Set(Object.entries(batch?.status || {}).filter(([address, st]) => st?.dropped_args && (address === batch.lead) === forLead)
+    .map(([, st]) => launcherWarning(st.dropped_args).replace(/^⚠ /, "")))];
+};
+
+// ── Sections. Each returns { title, about, action, parts, foot } ──
+const note = (t, words, color = t.muted) => text(t, words, "small", color).whitespace_normal();
+const caution = (t, words) => note(t, words, t.attention);
+const group = (t, title, rows, { about, color = t.text } = {}) => v_flex().w_full()
+  .when(title, el => el.child(v_flex().gap(2).pb(4).child(text(t, title, "section", color).font_semibold()).when(about, el => el.child(note(t, about)))))
+  .child(settingGroup(t, null, rows));
+// A row that saves by itself. says: a line under the hint that is not an error.
+function field(view, t, id, label, hint, control, says) {
+  const state = view.settingState?.get(id);
+  const problem = state?.error && line(8).id(id + "-error").role("alert").items_start().child(note(t, state.error, t.danger).flex_1().min_w(0))
+    .when(state.retry, el => el.child(smallButton(t, view, id + "-retry", "Retry", (_, cx) => state.retry(cx))));
+  return settingRow(t, { label, hint, control, narrow: view.pageNarrow, saved: state?.saved, error: problem && says ? v_flex().gap(4).child(says).child(problem) : problem || says });
+}
+const problemRow = (view, t, words) => v_flex().gap(12).child(note(t, words.replace(/^Lead paused\. /, ""), t.danger))
+  .child(line(0).child(button(t, view, "s-retry", "Retry", (_, cx) => view.retrySettings(cx), "secondary", null, { loading: Boolean(view.retrying) })));
+
+function general(view, t) {
+  const { tag, issue } = view.draft, status = issue !== view.issueSaved ? "" : issue ? view.issueStatus || "Checking GitHub…" : "";
+  const saveTag = (key, cx) => saveSetting(view, cx, "s-tag", draft => { draft.tag = key; }, { write: async () => {
+    view.tagDraft = key;
+    try { await view.saveRoles({}); } catch (e) { view.tagDraft = view.tagBase; throw e; }
+  } });
+  const saveIssue = (on, cx) => saveSetting(view, cx, "s-auto-issue", draft => { draft.issue = on; }, { write: async () => {
+    const result = await issueTool("_set", on ? "on" : "off", "--root", view.project).catch(() => null);
+    if (result?.code !== 0) throw new Error("Could not save Auto issue.");
+    view.issueSaved = on;
+    view.issueStatus = null;
+    refreshIssues(view, cx, true);
+  } });
+  return { parts: [group(t, null, [
+    field(view, t, "s-tag", "Project tag", "Shown next to the project name.", segmented(t, view, "s-tag", { label: "Project tag", value: tag,
+      options: Object.entries(projectTags).map(([value, label]) => ({ value, label })), onChange: saveTag })),
+    field(view, t, "s-auto-issue", "Auto issue", "Posts public issues to leo-kling/herdr-director from your GitHub account, with versions, OS, engine, command, error type and Director stack frames or a filtered lead description. Turning it off clears the pending reports of this project.",
+      toggle(t, "s-auto-issue", "Auto issue", Boolean(issue), saveIssue, view.issueSaved == null, true),
+      status && note(t, status, status.startsWith("Active") ? t.secondary : /^(Paused|Temporary)/.test(status) ? t.attention : t.muted)),
+  ])] };
+}
+
+// The rows both roles share: model, effort, permissions and account.
+function engineRows(view, t, cx, role, R, engine, change) {
+  const terms = view.termsFor(engine), acp = acpEngine(engine), id = "s-" + role;
+  const account = role === "dev" ? view.teamAccount(engine, view.draft) : view.leadAccountDir(R);
+  const defaults = accountDefaults(view, cx, engine, account);
+  const catalog = acp ? acpCatalog(engine) : view.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
+  const saved = role === "dev" ? view.draftBase.dev.agents[engine] : view.draftBase.lead;
+  const { picker, model, effort } = modelControls(t, view, id, { engine, value: R, catalog, defaults, pinned: (view.config.models?.[engine] || []).filter(validText),
+    savedId: saved?.model, name: terms.effort, change: (cx, run) => change(cx, id + (run.model === (R.model || "") ? "-effort" : "-model"), run) });
+  const rows = [], row = view.engines?.find(e => e.key === engine), offered = !acp || catalog.models.length > 0 || R.model, levels = !acp || picker.levels.length > 0 || R.effort;
+  const known = !catalog.loading && !["cached", "fallback"].includes(catalog.source) && catalog.models.length && !(catalog.effortFallback && !Array.isArray(picker.selected?.efforts));
+  // An agent offers what it said at its last start. A saved choice it has dropped since stays, so it can be changed.
+  const lost = acp ? [R.model && !picker.rows.has(R.model) && R.model, R.effort && !picker.levels.includes(R.effort) && R.effort].filter(Boolean) : [];
+  if (offered) rows.push(field(view, t, id + "-model", "Model", acp || known ? "" : modelNote(engine, catalog, picker.selected), model,
+    lost.length && caution(t, `Not offered by this agent now: ${lost.join(", ")}. Devs use its default instead.`)));
+  if (levels) rows.push(field(view, t, id + "-effort", terms.effort, "", effort));
+  if (acp && !offered && !levels) rows.push(line(0).py(12).child(note(t, acpAgents.get(engine)?.state === "sign_in" ? "Its models and efforts show here once you sign in and check again."
+    : acpAgents.get(engine)?.options?.checked_at ? "This agent offers no choice of model or effort." : "Its models and efforts show here after the first check.")));
+  rows.push(modeRow(view, t, role, R, engine, terms.mode, picker.selected, row, change));
+  if (!acp) {
+    const refused = role === "dev" && engine !== "agy" && R.account && devAccountBlocked(view, engine, R.account, view.draft) && engine !== view.draft.lead.engine;
+    rows.push(field(view, t, id + "-account", "Account", engine === "agy" && defaults.auth ? defaults.auth : "", accountControl(view, t, role, R, engine, defaults, (cx, edit) => change(cx, id + "-account", edit)),
+      refused && caution(t, `Saved account ${base(R.account)} needs Multiple account devs. Using the default.`)));
+  }
+  return { rows, catalog, defaults };
+}
+function modeRow(view, t, role, R, engine, label, model, row, change) {
+  const id = `s-${role}-mode`, modes = view.modeChoices(engine);
+  const options = modes.map(m => ({ value: m.value, label: BASIC_MODES[m.value], tip: m.label }));
+  const review = engineReview(engine), reviewed = role === "dev" && leadEngine(engine) && !model?.auto_unavailable && row?.installed && row.auto_flags?.length;
+  if (reviewed) options.push({ value: "auto", label: review.label, tip: `${engine} ${row.auto_flags.join(" ")}` });
+  const now = modes.find(m => m.value === R.mode), words = (now ? now.tip : review.tip).replace(/^(--[\w-]+): (\w)(.*)$/, (_, flag, first, rest) => `${first.toUpperCase()}${rest} (${flag}).`);
+  const missing = role === "dev" && R.mode === "auto" && !reviewed
+    && (model?.auto_unavailable ? "Engine review unavailable for this model." : `Engine review unavailable. ${row?.auto_error || "Choose another mode before launching."}`);
+  return field(view, t, id, label, R.mode === "yolo" || missing ? "" : words,
+    segmented(t, view, id, { label, value: R.mode, options, onChange: (mode, cx) => change(cx, id, { mode }) }),
+    missing ? caution(t, missing) : R.mode === "yolo" && caution(t, words));
+}
+
+// Coming back to an engine restores what it had. Nothing migrates to another engine.
+export function engineEdit(view, engine) {
+  const { lead } = view.draft, kept = view.leadChoices ??= new Map();
+  kept.set(lead.engine, { model: lead.model, account: lead.account, effort: lead.effort });
+  return { engine, model: "", account: "", effort: "", ...kept.get(engine) };
+}
+function techLead(view, t, cx) {
+  const { lead } = view.draft, change = (cx, id, edit) => saveLeadField(view, cx, id, edit);
+  const { rows, catalog, defaults } = engineRows(view, t, cx, "lead", lead, lead.engine, change);
+  const engine = field(view, t, "s-lead-engine", "Engine", "The only agent you talk to.", segmented(t, view, "s-lead-engine", { label: "Engine", value: lead.engine,
+    options: LEAD_ENGINES.map(key => ({ value: key, label: view.engineName(key) })), onChange: (key, cx) => change(cx, "s-lead-engine", engineEdit(view, key)) }));
+  return { about: "It splits the work, briefs the devs and reviews what they do.", parts: [group(t, null, [engine, ...rows]), ...warningsOf(view, true).map(words => caution(t, words))],
+    foot: restartStrip(view, t, leadDrift(view, lead, { catalog, defaults })) };
+}
+
+function autonomy(view, t) {
+  const { lead } = view.draft, save = id => (cx, edit) => saveLeadField(view, cx, id, edit);
+  const decision = d => field(view, t, "autonomy-" + d.key, d.label, d.tip, decisionToggle(t, lead, d, save("autonomy-" + d.key)));
+  const push = lead.integration === "push", bold = sensitiveOn(lead);
+  return { about: "What the lead does without asking you. The commands it may run are set in Tech lead.", parts: [
+    group(t, "Integration", [
+      field(view, t, "autonomy-integration", "When work is reviewed", push ? "" : integrationHint(lead), integrationChoice(t, view, lead, save("autonomy-integration")), push && caution(t, integrationHint(lead))),
+      ...BRANCH_OPTIONS.map(option => field(view, t, "autonomy-" + option.id, option.label, branchHint(lead, option), branchToggle(t, lead, option, save("autonomy-" + option.id)))),
+    ]),
+    group(t, "The lead decides", [
+      field(view, t, "autonomy-preset", "Start from", bold ? "" : presetHint(lead), presetChoice(t, view, lead, save("autonomy-preset")), bold && caution(t, presetHint(lead))),
+      ...LEAD_DECISIONS.filter(d => !d.sensitive).map(decision),
+    ]),
+    group(t, "Sensitive", LEAD_DECISIONS.filter(d => d.sensitive).map(decision), { color: t.attention }),
+  ] };
+}
+
+function automation(view, t) {
+  const { lead } = view.draft, watch = lead.watch !== false;
+  return { parts: [group(t, null, [
+    field(view, t, "s-lead-watch", "Wake on events", "When idle, the lead checks dev updates and ready tickets, even if this tab is hidden. Each wake uses your plan.",
+      toggle(t, "s-lead-watch", "Wake on events", watch, (on, cx) => saveLeadField(view, cx, "s-lead-watch", { watch: on }), false, true)),
+    field(view, t, "s-lead-ci", "Follow GitHub CI", watch ? "Uses your signed-in gh to check pushed commits every 2 min, for up to 24 h. A failure wakes the lead." : "Turn on Wake on events first.",
+      toggle(t, "s-lead-ci", "Follow GitHub CI", watch && lead.follow_ci === true, (on, cx) => saveLeadField(view, cx, "s-lead-ci", { follow_ci: on }), !watch, true)),
+  ])] };
+}
+
+const NEXT_DEV = "Applies to the next dev. Running devs keep their settings.";
+function devTeam(view, t) {
+  const { dev } = view.draft, multi = dev.multi_account, read = Boolean(multi?.ack_at), on = read && multi.enabled === true;
+  const saveMulti = (id, next) => (value, cx) => saveSetting(view, cx, id, ({ dev }) => { dev.multi_account = next(value, dev.multi_account); });
+  return { about: NEXT_DEV, parts: [
+    group(t, null, [
+      field(view, t, "s-dev-max", "Max concurrent devs", "Across all agents. Each live dev uses one slot until it exits. Leave it empty for no limit.",
+        div().w(96).child(input(t, view, "s-dev-max", { label: "Max concurrent devs", error: Boolean(view.settingState?.get("s-dev-max")?.error) }))),
+      field(view, t, "s-dev-spread-load", "Spread load across providers", "Each new dev goes to the allowed agent with the most plan left. It switches providers, never accounts.",
+        toggle(t, "s-dev-spread-load", "Spread load across providers", dev.spread_load !== false, (value, cx) => saveSetting(view, cx, "s-dev-spread-load", ({ dev }) => { dev.spread_load = value ? undefined : false; }), false, true)),
+    ]),
+    group(t, "Several accounts", [
+      field(view, t, "s-dev-multi-ack", "I have read and understood", "", toggle(t, "s-dev-multi-ack", "I have read and understood", read,
+        saveMulti("s-dev-multi-ack", value => value ? { enabled: false, ack_at: new Date().toISOString() } : { enabled: false }), false, true),
+        note(t, "Running devs on several accounts can breach the terms of Anthropic and OpenAI. Both forbid getting around usage limits or restrictions, and a personal Claude plan is for non-commercial use. Accounts can be limited or closed. Use it only for a one-off task that needs another account’s own setup, such as its browser. You use it at your own risk: Director and its authors are not responsible.", t.attention)),
+      field(view, t, "s-dev-multi-allow", "Allow multiple account devs", read ? "Then choose an account on the page of each agent." : "Turn on “I have read and understood” first.",
+        toggle(t, "s-dev-multi-allow", "Allow multiple account devs", on, saveMulti("s-dev-multi-allow", (value, before) => before?.ack_at ? { ...before, enabled: value } : before), !read, true)),
+    ], { about: "Not recommended." }),
+    ...warningsOf(view, false).map(words => caution(t, words)),
+  ] };
+}
+
+// ── Agents ──
 function agentIcon(view, t, { key, name }, size) {
   const agent = programs.get(key);
   if (acpEngine(key)) return engineIcon(t, key, size);
-  if (agent?.icon) return (agent.tint ? svg(agent.icon).text_color(t.foreground) : image(agent.icon)).size(size).flex_none();
-  return h_flex().flex_none().size(size).items_center().justify_center().rounded(4).bg(t.selected)
-    .text_color(view.engineTint(t, key)).font_semibold().child(name.slice(0, 1).toUpperCase());
+  if (agent?.icon) return (agent.tint ? svg(agent.icon).text_color(t.text) : image(agent.icon)).size(size).flex_none();
+  return line(0).flex_none().size(size).justify_center().rounded(radius.mark).bg(t.selected)
+    .child(text(t, name.slice(0, 1).toUpperCase(), "micro", view.engineTint(t, key)).font_medium());
+}
+const ACP_STATES = { held: ["Update to review", "attention"], failed: ["Update failed", "danger"], sign_in: ["Sign-in needed", "attention"], missing: ["Cannot run", "danger"], new: ["Not checked", "muted"] };
+const support = key => acpEngine(key) ? ["Agent Client Protocol", "Runs over the Agent Client Protocol, in Director’s own terminal view."]
+  : fullEngine(key) ? ["Full support", key === "agy" ? "Model, effort, permissions, session status and usage. One account." : "Model, effort, account, session status and usage."]
+  : ["Basic support", "Activity only. No model, effort, detailed session status or usage."];
+// The default is always allowed.
+function allowAgent(view, t, id, { key, name, installed }) {
+  const { dev } = view.draft, allowed = dev.engines.includes(key);
+  return toggle(t, id, `Allow ${name}`, allowed, (value, cx) => saveSetting(view, cx, id, ({ dev }) => {
+    const list = allowedEngines(view, dev);
+    dev.engines = value ? [...new Set([...list, key])] : list.filter(other => other !== key || other === dev.engine);
+  }), dev.engine === key || (!installed && !allowed), true);
+}
+function agentRow(view, t, about, last) {
+  const { key, name, installed } = about, { dev } = view.draft, id = "s-dev-allow-" + key, said = view.settingState?.get(id);
+  const [words, tone] = said?.error ? [said.error, "danger"] : said?.saved ? ["Saved", "muted"] : acpEngine(key) && ACP_STATES[about.acp?.state] || ["", "muted"];
+  const el = row(t, view, "s-agent-" + key, { height: 44, label: `Settings for ${name}`, onOpen: (_, cx) => showAgent(view, cx, key) })
+    .child(line(0).flex_none().size(20).justify_center().child(agentIcon(view, t, about, 18)).when(!installed, el => el.opacity(0.6)))
+    .child(rowTitle(t, name, installed ? t.text : t.secondary)).when(words, el => el.child(rowText(t, words, t[tone]).max_w(260)))
+    .when(dev.engine === key, el => el.child(rowText(t, "Default", t.secondary).flex_none()))
+    .child(div().flex_none().on_click((_, cx) => cx.stop_propagation()).child(allowAgent(view, t, id, about)))
+    .child(uiIcon(t, "chevron-right", 12, t.muted));
+  return last ? el : el.border_b_1().border_color(t.divider);
+}
+function agentsList(view, t) {
+  const here = view.engines.filter(about => about.installed), missing = view.engines.filter(about => !about.installed);
+  const list = rows => v_flex().w_full().rounded(radius.card).border_1().border_color(t.divider).overflow_hidden().children(rows.map((about, i) => agentRow(view, t, about, i === rows.length - 1)));
+  return { about: "The agents the lead may start devs on. Changes apply to the next dev.",
+    action: button(t, view, "s-dev-add", "Add agent", (_, cx) => view.agentsPart.open(cx), "secondary", uiIcon(t, "plus", buttonSize.smallIcon), { tip: "An agent that speaks the Agent Client Protocol" }),
+    parts: [list(here), ...missing.length ? [v_flex().w_full().gap(8)
+      .child(groupHeader(t, view, "s-dev-missing", { label: "Not installed", count: missing.length, open: Boolean(view.showMissing), onToggle: (_, cx) => { view.showMissing = !view.showMissing; cx.notify(); } }))
+      .when(view.showMissing, el => el.child(list(missing)))] : []] };
+}
+function agentPage(view, t, cx, about) {
+  const { key, name, installed, yolo_flags } = about, { dev } = view.draft, agent = dev.agents[key], acp = acpEngine(key), [kind, tip] = support(key);
+  const isDefault = dev.engine === key, allowed = dev.engines.includes(key), change = (cx, id, edit) => saveAgent(view, cx, id, key, edit);
+  const rows = [
+    field(view, t, "s-dev-allowed", "Allowed", isDefault ? "The default agent is always allowed." : installed || allowed ? "The lead may start devs on it, in this project." : "Install it first.", allowAgent(view, t, "s-dev-allowed", about)),
+    field(view, t, "s-dev-default", "Default agent", isDefault ? "New devs run on it unless the lead chooses another." : "",
+      isDefault ? text(t, "Default", "control", t.secondary) : button(t, view, "s-dev-default", "Use by default", !installed ? null : (_, cx) => saveSetting(view, cx, "s-dev-default", ({ dev }) => {
+        dev.engines = [...new Set([...allowedEngines(view, dev), key])];
+        Object.assign(dev, { engine: key }, dev.agents[key]);
+      }))),
+  ];
+  if (fullEngine(key) || acp) rows.push(...engineRows(view, t, cx, "dev", agent, key, change).rows);
+  else rows.push(modeRow(view, t, "dev", agent, key, "Mode", null, about, change),
+    field(view, t, "s-dev-command", "Command", `Leave it empty for the usual command. ${yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}.` : `${BASIC_MODES.yolo} has no effect until you add the agent’s own flag here.`}`,
+      div().w(view.pageNarrow ? "100%" : 280).child(input(t, view, "s-dev-command", { label: "Command", mono: true }))));
+  return { back: ["Agents", cx => leaveAgent(view, cx)], icon: agentIcon(view, t, about, 24), title: name, about: `${kind}${acp ? "" : installed ? " · installed" : " · not installed"}`, tip,
+    parts: [...acp ? [view.agentsPart.status(t, key, name, about.acp)] : [], group(t, null, rows), ...acp ? [view.agentsPart.about(t, key, name, about.acp, view.pageNarrow, isDefault)] : []] };
+}
+function agents(view, t, cx) {
+  const about = view.agentPage && view.engines.find(row => row.key === view.agentPage);
+  return about ? agentPage(view, t, cx, about) : agentsList(view, t);
 }
 
-function allowAgent(view, t, dev, { key, name, installed }, compact) {
-  const allowed = dev.engines.includes(key), locked = dev.engine === key || (!installed && !allowed);
-  return devCheckbox(view, t, compact ? `s-dev-allow-${key}` : "s-dev-allowed", compact ? `Allow ${name}` : "Allowed",
-    allowed, value => {
-      if (value) dev.engines = [...new Set([...dev.engines, key])];
-      else if (dev.engine !== key) dev.engines = dev.engines.filter(k => k !== key);
-    }, locked, compact);
-}
-
-function supportPill(view, t, key, acp) {
-  if (acpEngine(key)) {
-    const [label, color] = { held: ["Update to review", t.attention], failed: ["Update failed", t.danger], sign_in: ["Sign-in needed", t.attention],
-      missing: ["Cannot run", t.danger], new: ["Not checked", t.doing] }[acp?.state] || [];
-    return view.pill(t, label || "ACP", color || t.dim, acp?.problem || "Runs over the Agent Client Protocol, in Director’s own terminal view");
-  }
-  return fullEngine(key)
-    ? view.pill(t, "Full support", t.dim, key === "agy" ? "Model, effort, permissions, session status and usage (one account)"
-      : "Model, effort, account, session status and usage")
-    : view.pill(t, "Basic support", t.dim, "Activity only. No model, effort, detailed session status or usage.");
-}
-
-export function agentList(view, t, dev, stacked) {
-  const height = (view.sh || 600) / (settings().zoom || 1);
-  const missing = view.engines.filter(row => !row.installed).length;
-  const list = v_flex().id("s-dev-list").gap(4).overflow_y_scroll()
-    .max_h(stacked ? Math.max(112, height * 0.3) : Math.max(160, height - 220));
-  // loadEngines sorts installed agents first.
-  for (const [i, row] of view.engines.entries()) {
-    if (i === view.engines.length - missing) {
-      list.child(disclosure(view, t, "s-dev-missing", `Not installed (${missing})`, view.showMissing,
-        value => { view.showMissing = value; }).px(6));
-      if (!view.showMissing) break;
-    }
-    const { key, name, installed } = row, selected = key === view.selectedAgent;
-    list.child(h_flex().flex_none().items_center().gap(8).px(8).rounded(radius.action)
-      .when(selected, el => el.bg(t.selected)).when(!installed, el => el.opacity(0.6).text_color(t.dim))
-      .child(allowAgent(view, t, dev, row, true))
-      .child(pressable(t, view, h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height), `s-dev-agent-${key}`,
-      (_e, cx) => { view.openSelect = null; view.selectedAgent = key; cx.notify(); }, `Settings for ${name}`, 4)
-        .hover(s => s.bg(t.hover)).tooltip(acpEngine(key) ? `${name} · ACP` : `${name} (${key})`)
-        .child(agentIcon(view, t, row, 16))
-        .child(v_flex().flex_1().min_w(0).py(3).gap(2)
-          .child(div().truncate().when(selected, el => el.font_semibold().text_color(t.accent)).child(name))
-          .when(!fullEngine(key) && row.acp?.state !== "ready", el => el.child(h_flex().child(supportPill(view, t, key, row.acp)))))
-        .when(dev.engine === key, el => el.child(badge(t, "Default", t.action)))));
-  }
-  return v_flex().p(4).gap(4).rounded(radius.card).bg(t.panel).border_1().border_color(t.stroke)
-    .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-    .when(!stacked, el => el.w(216).flex_none()).child(list)
-    .child(button(t, view, "s-dev-add", "Add agent", (_e, cx) => { view.openSelect = null; view.agentsPart.open(cx); }, "ghost", directorIcon(t, "plus", t.action))
-      .text_color(t.action).tooltip("Add an agent that speaks the Agent Client Protocol"));
-}
-
-function agentDetail(view, t, dev, row, stacked, modeLine, line, fullSettings) {
-  const { key, name, installed, yolo_flags } = row, agent = dev.agents[key];
-  const makeDefault = installed && dev.engine !== key ? cx => {
-    if (!dev.engines.includes(key)) dev.engines.push(key);
-    dev.engine = key;
-    cx.notify();
-  } : null;
-  const detail = v_flex().id("s-dev-detail").min_w(0).gap(8).when(!stacked, el => el.flex_1())
-    .child(h_flex().gap(6).items_center()
-      .child(agentIcon(view, t, row, 20))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(name).child(name))
-      .child(supportPill(view, t, key).flex_none())
-      .when(!acpEngine(key), el => el.child(div().text_size(11.5).text_color(t.dim).child(installed ? "installed" : "not installed"))))
-    .child(h_flex().gap(12).items_center().flex_wrap()
-      .child(allowAgent(view, t, dev, row, false))
-      .child(dev.engine === key ? badge(t, "Default", t.action).tooltip("The default is always allowed.")
-        : view.actionButton(t, `s-dev-default-${key}`, "Use by default",
-          installed ? `Allow ${name} and use it by default` : "Not installed", makeDefault)));
-  if (acpEngine(key)) return fullSettings(detail.child(view.agentsPart.status(t, key, name, row.acp))
-    .when(installed && !dev.engines.includes(key), el => el.child(div().text_size(12).text_color(t.muted).whitespace_normal()
-      .child("Tick Allowed, then Save, so the devs of this project can use it."))), "dev", agent, key)
-    .child(view.agentsPart.about(t, key, name, row.acp, line, dev.engine === key));
-  if (key === "agy") return fullSettings(detail, "dev", agent, key);
-  if (fullEngine(key)) return fullSettings(detail, "dev", agent, key).child(multiAccountSettings(view, t, dev));
-  const hint = yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}` : `${BASIC_MODES.yolo} has no effect here until you add the agent's flag in Command.`;
-  return detail
-    .child(modeLine("dev", agent, key, "Mode"))
-    .child(div().text_size(11.5).text_color(t.dim).child(hint))
-    .child(line("Command", [div().id("s-dev-command").w_full().min_w(0).h(32).px(8).flex().items_center()
-      .rounded(radius.action).border_1().border_color(t.input).bg(t.background).cursor_text()
-      .tooltip("Leave empty to use the configured or catalog command.")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(Input.new(view.commandInputs.get(key)).h_full().w_full().text_size(12.5).text_color(t.foreground))]));
-}
-
-function renderChangelog(view, t, root) {
-  const list = v_flex().p(16).gap(8);
-  if (!updates.releases?.length) list.child(div().text_color(t.dim)
-    .child(updates.loading ? "Loading…" : updates.releasesFailed ? "Cannot load release notes. Check for updates to retry."
-      : "No release notes available."));
-  const releases = updates.releases || [];
-  const installed = releases.findIndex(release => release.installed);
-  for (const [i, release] of releases.entries()) {
-    if (installed >= 0 && i === installed + 1) {
-      list.child(disclosure(view, t, "s-older", `Older releases (${releases.length - i})`, view.showOlder,
-        value => { view.showOlder = value; }));
-      if (!view.showOlder) break;
-    }
-    const heading = h_flex().gap(8).items_center()
-      .child(div().font_semibold().child(`v${release.version}`))
-      .child(div().text_color(t.dim).child(releaseDate(release.date)));
-    if (release.installed) heading.child(badge(t, "installed", t.action));
-    if (release.new) heading.child(badge(t, "new", t.working));
-    const block = card(t).gap(8).child(heading);
-    for (const entry of release.entries) block.child(div().child(`• ${entry}`));
-    list.child(block);
-  }
-  root.child(div().id("s-releases").flex_1().min_h(0).overflow_y_scrollbar().child(list));
-  const notice = updates.space === view.spaceId && updates.notice;
-  root.child(h_flex().id("s-changelog-foot").flex_none().px(16).py(10).gap(8).items_center().flex_wrap()
-    .border_t_1().border_color(t.border)
-    .children(CHANGELOG_LINKS.map(({ id, label, url }) =>
-      smallButton(t, view, id, label, (_e, cx) => cx.open_url(url), "ghost").text_color(t.secondary).tooltip(url)))
-    .child(div().flex_1().min_w(notice ? 120 : 0).truncate().text_color(updates.failed ? t.ansi1 : t.ansi2)
-      .when(Boolean(notice), (el) => el.tooltip(notice).child(notice)))
-    .child(view.updateButton(t)));
-  return root;
-}
-
+// ── Appearance ──
 export function applyAccent(view, value, cx, position) {
   const color = position ? accentHex(position) : parseAccent(value);
   view.invalidAccent = !color;
@@ -428,281 +587,143 @@ export function applyAccent(view, value, cx, position) {
   cx.notify();
 }
 
-function accentPopup(view, t) {
-  const open = Boolean(view.pickerOpen);
-  const toggle = (show, cx) => {
-    if (view.accentDrag) return;
-    view.pickerOpen = show;
-    view.directorFocus.get(show ? "s-accent-field" : "s-accent-picker").focus();
-    cx.notify();
-  };
-  const trigger = popoverTrigger(t, view, "s-accent-picker", "Pick color, current accent " + view.accentColor,
-    (_e, cx) => toggle(!open, cx), div().size(18).rounded(5).bg(view.accentColor).border_1().border_color(t.muted), "Pick color")
-    .bg(t.tile).border_color(open ? t.action : t.input);
-  const menu = Popover.new("s-accent-popup").anchor("top_left").trigger(trigger).open(open)
-    .track_focus(view.directorFocus.get("s-accent-field")).on_open_change(toggle);
-  if (!open) return menu;
-  const zoom = settings().zoom || 1;
-  return menu.content(accentPicker(t, view, cx => toggle(false, cx),
-    (view.sw || 400) / zoom, (view.sh || 280) / zoom));
-}
-
 function accentRow(view, t) {
   const swatches = presets.map(([name, color]) => {
-    const selected = color === view.accentColor, first = color === defaultAccent;
-    const label = name + (first ? " (default)" : "");
-    const dot = div().size(16).rounded_full().bg(color).flex_none();
-    return button(t, view, "s-accent-" + name, first ? "Default" : "", (_e, cx) => {
-      view.applyAccent(color, cx, accentHSV(color));
-    }, "ghost", dot).px(5).gap(first ? 5 : 0).aria_selected(selected).accessibility_label(label)
-      .tooltip(label + " · " + color).when(selected, el => el.bg(t.selected).border_color(t.action));
+    const on = color === view.accentColor, label = name + (color === defaultAccent ? " (default)" : "");
+    return iconButton(t, view, "s-accent-" + name, div().size(14).rounded_full().bg(color).flex_none(), `${label} · ${color}`, (_, cx) => view.applyAccent(color, cx, accentHSV(color)), { small: true, active: on })
+      .aria_selected(on).accessibility_label(label);
   });
-  return h_flex().flex_wrap().items_center().gap(8)
-    .child(div().child("Accent color"))
-    .child(h_flex().items_center().flex_wrap().gap(4).children(swatches))
-    .child(accentPopup(view, t))
-    .child(h_flex().id("s-accent-hex").w(92).h(32).px(8).items_center().gap(6).rounded(radius.action)
-      .border_1().border_color(view.invalidAccent ? t.danger : t.input).bg(t.tile).cursor_text()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(Input.new(view.accentInput).h_full().flex_1().min_w(0).font_family(t.type.data)
-        .text_size(13).text_color(t.text).accessibility_label("Custom accent hex color")))
-    .child(div().text_size(12).text_color(view.invalidAccent ? t.danger : t.muted)
-      .child(view.invalidAccent ? "Use #RRGGBB. Kept " + view.accentColor + "." : "Applies immediately to all projects."));
+  const picker = popover(t, view, "s-accent-picker", { label: "Accent color", width: 300, anchor: "right",
+    trigger: (toggle, open) => iconButton(t, view, "s-accent-picker", div().size(14).rounded(radius.mark).bg(view.accentColor).flex_none(), "Pick a color", toggle, { active: open })
+      .border_color(t.stroke).accessibility_label("Pick color, current accent " + view.accentColor),
+    content: close => accentPicker(t, view, cx => { if (!view.accentDrag) close(cx); }, 276, viewport().height - 40) });
+  const hex = typing(view, line(0).id("s-accent-hex").w(92).h(28).px(8).rounded(radius.action).border_1().border_color(view.invalidAccent ? t.danger : t.control).bg(t.tile).cursor_text()
+    .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+    .child(Input.new(view.accentInput).h_full().flex_1().min_w(0).font_family(t.type.data).text_size(12).text_color(t.text).accessibility_label("Accent color in hex")));
+  return settingRow(t, { label: "Accent color", hint: "For every project, at once.", narrow: true, error: view.invalidAccent && `Use #RRGGBB. Kept ${view.accentColor}.`,
+    control: line(12).flex_wrap().child(line(2).ml(-6).children(swatches)).child(line(6).child(picker).child(hex)) });
 }
-
-export function renderSettings(view, t, cx) {
-  const P = props() || {}, version = view.versionInfo(), connecting = Boolean(view.connections?.shown);
-  const root = v_flex().id("director-settings").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).text_size(t.type.control)
-    .on_size_change((s, cx) => {
-      if (Math.abs((view.sw || 0) - s.width) > 4 || Math.abs((view.sh || 0) - s.height) > 4) {
-        view.sw = s.width; view.sh = s.height; cx.notify();
-      }
-    });
-  root.child(h_flex().id("s-head").flex_none().h(56).px(16).gap(8).items_center().border_b_1().border_color(t.divider)
-    .child(directorMark(t))
-    .child(h_flex().role("tab_list").flex_none().gap(4)
-      .child(navTab(t, view, "s-settings", "Settings", !view.showChangelog && !connecting, (_e, cx) => {
-        if (!view.showChangelog && !connecting && !view.agentsPart?.busy && view.agentsPart?.view) view.agentsPart.view = null;
-        view.showChangelog = false;
-        if (view.connections) view.connections.shown = false;
-        cx.notify();
-      }).tooltip("Lead and dev settings"))
-      .child(navTab(t, view, "s-connections", "Connections", !view.showChangelog && connecting, (_e, cx) => {
-        view.showChangelog = false;
-        if (!view.connections.shown) view.connections.open(cx);
-        cx.notify();
-      }).tooltip("Outside tools, for every project"))
-      .child(navTab(t, view, "s-changelog", "Changelog", Boolean(view.showChangelog), (_e, cx) => {
-        view.showChangelog = true;
-        if (!updates.loading && !updates.releases?.length) cx.spawn(() => loadChangelog(view));
-        cx.notify();
-      }).tooltip("Director releases and updates")))
-    .when(Boolean(version) && !(view.sw && view.sw / (settings().zoom || 1) < 520), el => el.child(data(t, version.label, 12).min_w(0).truncate().text_color(t.muted).tooltip(version.tip)))
-    .child(connecting && !view.showChangelog ? div().flex_1() // for every project
-      : div().flex_1().min_w(0).truncate().text_color(t.secondary).tooltip(view.folder()).child(`· ${base(view.folder())}`))
-    .child(iconButton(t, view, "s-close", directorIcon(t, "close"), "Close without saving", () => closeOverlay(P.overlay))));
-  if (view.showChangelog) return renderChangelog(view, t, root);
-  if (connecting) return root.child(view.connections.render(t, cx));
-  if (view.agentsPart?.view) return root.child(view.agentsPart.render(t, cx));
-  if (!view.ready) return root.child(div().p(16).text_color(t.dim).child("Loading…"));
-  const loadError = text => div().text_color(t.ansi1).child(text.replace(/^Lead paused\. /, ""));
-  const retry = () => h_flex().child(view.actionButton(t, "s-retry", view.retrying ? "Retrying…" : "Retry", "Try again",
-    view.retrying ? null : cx => view.retrySettings(cx)));
-  if (view.settingsError) return root.child(v_flex().p(16).gap(12).child(loadError(view.settingsError)).child(retry()));
-  const accentLine = accentRow(view, t);
-  // The dialog reports window pixels, like the headers. The columns need logical ones.
-  const width = (view.sw || 0) / (settings().zoom || 1), wide = width >= 1040, stacked = width < 680;
-  const D = view.draft, { dev, lead } = D;
-  view.syncModelChoices(cx, D);
-  const choice = (id, label, on, click, tip, caution = false) =>
-    pressable(t, view, chip(t, label, on).id(id).max_w_full().truncate().px(buttonSize.smallPadding).py(0)
-      .h(buttonSize.height).flex().items_center()
-      .bg(on ? t.action + "14" : t.panel).when(caution, el => el.text_color(t.attention)), id,
-    (_e, cx) => { click(); cx.notify(); }, on ? `${label}, selected` : label)
-      .role("button").aria_selected(on).hover(s => s.bg(t.hover)).tooltip(tip || label);
-  const line = (label, items) => h_flex().gap(8).items_start()
-    .child(h_flex().w(84).h(buttonSize.height).flex_none().items_center().text_color(t.secondary).child(label))
-    .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(items));
-  const note = text => div().text_size(13).text_color(t.muted).whitespace_normal().child(text);
-  const modeLine = (role, R, engine, label, model) => {
-    const items = view.modeChoices(engine).map(m =>
-      choice(`s-${role}-o-${m.value}`, m.value === "yolo" ? "Auto-approve" : "Ask first", R.mode === m.value,
-        () => { R.mode = m.value; }, `${m.label} · ${m.tip}`, m.value === "yolo"));
-    if (role !== "dev") return line(label, items);
-    if (model?.auto_unavailable) {
-      const warning = "Engine review unavailable for this model.";
-      return v_flex().gap(4).child(line(label, items)).child(note(warning).when(R.mode === "auto", el => el.text_color(t.ansi3)));
-    }
-    if (leadEngine(engine) && row.installed && row.auto_flags?.length) {
-      const review = engineReview(engine);
-      items.push(choice("s-dev-o-auto", review.label, R.mode === "auto", () => { R.mode = "auto"; },
-        `${engine} ${row.auto_flags.join(" ")} · ${review.tip}`));
-      return v_flex().gap(4).child(line(label, items)).when(R.mode === "auto", el => el.child(note(review.tip)));
-    }
-    if (R.mode !== "auto") return line(label, items);
-    return v_flex().gap(4).child(line(label, items)).child(note(
-      `Engine review unavailable. ${row.auto_error || "Choose another mode before launching."}`).text_color(t.ansi3));
-  };
-  const fullSettings = (panel, role, R, engine) => {
-    const terms = view.termsFor(engine), agy = engine === "agy";
-    const account = role === "dev" ? view.teamAccount(engine, D) : view.leadAccountDir(R);
-    const defaults = accountDefaults(view, cx, engine, account);
-    const acp = acpEngine(engine);
-    const catalog = acp ? acpCatalog(engine) : view.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
-    const pinned = (view.config.models?.[engine] || []).filter(validText);
-    // Keep the saved version available if the user tries another model before saving.
-    const savedId = role === "dev" ? view.draftBase?.dev.agents[engine]?.model
-      : view.draftBase?.lead.engine === engine ? view.draftBase.lead.model : "";
-    const picker = modelPicker(engine, R, catalog, defaults, pinned, savedId);
-    const { selected, levels, level, fallback, chooseEffort } = picker;
-    const reset = selected?.variants && !selected.bare ? "Use the default Antigravity model and effort" : "Use the engine default";
-    if (acp) {
-      // Only what the agent offers, plus a saved choice it has dropped since, so it can be cleared.
-      const lost = [R.model && !picker.rows.has(R.model) && R.model, R.effort && !levels.includes(R.effort) && R.effort].filter(Boolean);
-      const models = catalog.models.length > 0 || R.model, efforts = levels.length > 0 || R.effort;
-      return panel.when(models, el => el.child(line("Model", [view.modelSelect(t, role, picker, defaults, pinned)])))
-        .when(efforts, el => el.child(line(terms.effort, [effortSlider(t, view, role, terms.effort, levels, level, defaultChoice(fallback), chooseEffort, "Use the agent’s own default")])))
-        .when(lost.length, el => el.child(note(`Not offered by this agent now: ${lost.join(", ")}. Devs use its default instead.`).text_color(t.attention)))
-        .when(!models && !efforts, el => el.child(note(acpAgents.get(engine)?.state === "sign_in" ? "Its models and efforts show here once you sign in and check again."
-          : acpAgents.get(engine)?.options?.checked_at ? "This agent offers no choice of model or effort."
-          : "Its models and efforts show here after the first check.")))
-        .child(modeLine(role, R, engine, terms.mode, selected));
-    }
-    panel
-      .child(line("Model", [view.modelSelect(t, role, picker, defaults, pinned)]))
-      .child(note(modelNote(engine, catalog, selected)))
-      .child(line(terms.effort, [effortSlider(t, view, role, terms.effort, levels, level,
-        selected && !levels.length ? "Not adjustable" : defaultChoice(fallback), chooseEffort, reset)]))
-      .child(modeLine(role, R, engine, terms.mode, selected));
-    // Antigravity signs in through the OS keyring, not a config folder: one account, nothing to choose.
-    if (!agy) return panel.child(line("Account", [accountSelect(view, t, role, R, engine, defaults)]));
-    return panel
-      .child(line("Account", [h_flex().h(24).min_w(0).items_center().gap(6)
-        .tooltip("Antigravity keeps its sign-in in the system keychain: devs use the account agy is signed in with.")
-        .child(div().min_w(0).truncate().child(defaults.accountLabel || "Signed-in account"))
-        .child(div().flex_none().text_color(t.dim).child("· one account"))]))
-      .when(Boolean(defaults.auth), (el) => el.child(line("Sign-in", [h_flex().h(24).items_center()
-        .child(div().min_w(0).truncate().child(defaults.auth))])));
-  };
-  const panel = title => card(t).gap(8)
-    .child(div().text_size(19).font_semibold().child(title));
-  const leadPanel = fullSettings(panel("Tech lead").when(wide, el => el.w(426).flex_none())
-    .child(line("Engine", LEAD_ENGINES.map(e => choice(`s-lead-e-${e}`, view.engineName(e),
-      lead.engine === e, () => view.chooseEngine(lead, e))))), "lead", lead, lead.engine)
-    .child(sectionLabel(t, "Integration").pt(8).border_t_1().border_color(t.stroke))
-    .child(note("Command permissions and integration are independent."))
-    .child(h_flex().flex_wrap().gap(4).children(INTEGRATIONS.map(level =>
-      choice(`s-lead-integration-${level.value}`, level.label, lead.integration === level.value,
-        () => { lead.integration = level.value; }, integrationTip(level, lead), level.value === "push"))))
-    .child(note(integrationTip(INTEGRATIONS.find(i => i.value === lead.integration), lead)))
-    .child(view.branchChoices(t, "s-lead", lead, (_cx, edit) => Object.assign(lead, edit)))
-    .child(note(DECISIONS_HINT).text_color(t.foreground))
-    .child(sectionLabel(t, "Automation").pt(8).border_t_1().border_color(t.stroke))
-    .child(toggle(t, "s-lead-watch", "Wake on events", lead.watch !== false,
-      value => { lead.watch = value; }))
-    .child(note("When idle, the lead checks dev updates and ready tickets even if this tab is hidden. Each wake uses your plan."))
-    .child(toggle(t, "s-lead-ci", "Follow GitHub CI", lead.follow_ci === true,
-      value => { lead.follow_ci = value; }, lead.watch === false))
-    .child(note(lead.watch === false ? "Enable Wake on events to follow GitHub CI."
-      : "Use signed-in gh to check pushed commits every 2 min for up to 24 h. Failures wake the lead."));
-  const row = view.engines?.find(e => e.key === view.selectedAgent);
-  const devPanel = !view.engines ? panel("Dev team").when(wide, el => el.flex_1())
-    .when(!view.enginesError, el => el.child(note("Loading agents…")))
-    .when(view.enginesError, el => el.child(loadError(view.enginesError)).child(retry()))
-    : panel("Dev team").when(wide, el => el.flex_1())
-    .child(note("Devs use these settings at their next start."))
-    .child(h_flex().items_center().gap(8).flex_wrap()
-      .child(div().child("Max concurrent devs"))
-      .child(div().id("s-dev-max-concurrent").w(88).h(32).px(8).flex().items_center()
-        .rounded(radius.action).border_1().border_color(t.input).bg(t.panel).cursor_text()
-        .tooltip("Each live dev uses one slot until it exits. Lowering the limit keeps current devs running.")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(Input.new(view.devLimitInput).h_full().w_full().text_size(12.5).text_color(t.foreground)))
-      .child(note("Across all agents. Leave empty for no limit.")))
-    .child(h_flex().items_center().gap(8).flex_wrap()
-      .child(devCheckbox(view, t, "s-dev-spread-load", "Spread load across providers", dev.spread_load !== false,
-        value => { dev.spread_load = value ? undefined : false; }))
-      .child(note("Each new dev goes to the allowed agent with the most plan left. Switches providers, never accounts.").min_w(0)))
-    .child((stacked ? v_flex() : h_flex().items_start()).gap(12)
-      .child(view.agentList(t, dev, stacked))
-      .child(agentDetail(view, t, dev, row, stacked, modeLine, line, fullSettings)));
-  const saving = view.savingSettings;
-  const save = (restart) => (cx) => {
-    if (view.savingSettings) return;
-    view.savingSettings = true;
-    view.error = null;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        if (view.engines) {
-          const value = view.devLimitInput.value().trim();
-          if (value && (!/^\d+$/.test(value) || !validDevLimit(Number(value))))
-            throw new Error("Max concurrent devs must be a positive whole number or empty.");
-          D.dev.max_concurrent = value ? Number(value) : undefined;
-        }
-        await view.saveRoles(view.engines ? D : { lead });
-        if (view.issueDraft != null && view.issueDraft !== view.issueSaved) {
-          const result = await issueTool("_set", view.issueDraft ? "on" : "off", "--root", view.project).catch(() => null);
-          if (result?.code !== 0) throw new Error("Settings saved. Could not save Auto issue."
-            + (restart ? " The lead was not restarted." : ""));
-        }
-        if (restart) setShared("director.restart", { space: (props() || {}).space, folder: view.folder(), at: Date.now() });
-        closeOverlay((props() || {}).overlay);
-      } catch (e) { view.error = String(e?.message ?? e); }
-      finally { view.savingSettings = false; cx.notify(); }
-    });
-  };
-  const layout = view.chrome || { busy: true };
-  const layoutLabel = layout.confirm ? "Confirm switch" : layout.enabled ? "Refresh" : "Turn on";
-  const source = `“${layout.source}”`;
-  const effect = "Cosmetic only: shows the Director logo on its tab and pane headers instead of the agent icon.";
-  const detail = layout.missing ? `Your original layout ${source} was deleted. Turn off to switch to Herdr’s main layout.`
+function layoutRow(view, t) {
+  const layout = view.chrome || { busy: true }, source = `“${layout.source}”`, effect = "Shows the Director logo on its tab and pane headers instead of the agent icon.";
+  const words = layout.missing ? `Your original layout ${source} was deleted. Turn off to switch to Herdr’s main layout.`
     : layout.message || (layout.busy ? "Checking Herdr layout…"
       : !layout.enabled ? `${effect} To do it, Herdr switches all spaces to a copy of your current layout ${source}. Turn off to restore it.`
       : !layout.selected ? `Another layout is active. Turn off to remove the unused copy of ${source} without switching layouts.`
       : layout.confirm ? `${effect} Herdr switches all spaces to a fresh copy of your original layout ${source}. Turn off to restore it.`
       : `${effect} ${layout.stale ? "The copy is out of date. " : ""}Refresh to copy changes from ${source}. Turn off to restore the original.`);
-  const layoutRow = h_flex().flex_wrap().gap(8).items_center()
-    .child(div().child("Director icon in tabs"))
-    .child(div().flex_1().min_w(210).child(note(detail))
-      .when(layout.tabsOnly, el => el.child(note("Tabs only: your pane header is customised."))))
-    .when(!layout.busy && !layout.missing && (layout.enabled ? layout.selected : !layout.message), el =>
-      el.child(view.actionButton(t, "s-layout", layoutLabel, layoutLabel, cx => {
-        if (layout.confirm) layoutAction(view, cx, layout.enabled ? "refresh" : "enable");
-        else { layout.confirm = true; layout.message = null; cx.notify(); }
-      })))
-    .when(layout.enabled || layout.confirm, el => el.child(view.actionButton(t, "s-layout-off",
-      layout.confirm ? "Cancel" : layout.missing ? "Turn off to main" : "Turn off", "Director icon in tabs", cx => {
-        if (layout.confirm) { layout.confirm = false; cx.notify(); }
-        else layoutAction(view, cx, layout.missing ? "disable-main" : "disable");
-      })));
-  const restartNote = "Restart tries to resume with the same engine and account. A change or a failed resume starts a new conversation.";
-  const batch = live.get(view.spaceId)?.batch;
-  const warnings = new Set();
-  for (const [addr, st] of Object.entries(batch?.status || {})) {
-    if (st?.dropped_args) warnings.add(`${addr === batch.lead ? "Lead" : "Dev"} · ${launcherWarning(st.dropped_args)}`);
+  const label = layout.confirm ? "Confirm switch" : layout.enabled ? "Refresh" : "Turn on";
+  const go = (_, cx) => {
+    if (layout.confirm) layoutAction(view, cx, layout.enabled ? "refresh" : "enable");
+    else { layout.confirm = true; layout.message = null; cx.notify(); }
+  };
+  const off = (_, cx) => {
+    if (layout.confirm) { layout.confirm = false; cx.notify(); }
+    else layoutAction(view, cx, layout.missing ? "disable-main" : "disable");
+  };
+  const actions = line(8).when(layout.enabled || layout.confirm, el => el.child(button(t, view, "s-layout-off", layout.confirm ? "Cancel" : layout.missing ? "Turn off to main" : "Turn off", off, layout.confirm ? "ghost" : "secondary")))
+    .when(!layout.busy && !layout.missing && (layout.enabled ? layout.selected : !layout.message), el => el.child(button(t, view, "s-layout", label, go)));
+  return settingRow(t, { label: "Director icon in tabs", hint: words, control: actions, narrow: view.pageNarrow, error: layout.tabsOnly && note(t, "Tabs only: your pane header is customised.") });
+}
+
+// ── Keyboard. The keys themselves live in each page (keyRouter) ──
+const SHORTCUTS = [
+  ["Everywhere", [["mod-k", "Command menu"], ["?", "These shortcuts"], ["c", "New ticket"], ["escape", "Close, or go back"], ["mod-enter", "Send, create or save"],
+    ["g o", "Go to Overview"], ["g d", "Go to Decisions"], ["g b", "Go to Board"], ["g c", "Go to Chat"], ["g t", "Go to Team"], ["g w", "Go to Workflows"], ["g s", "Go to Settings"]]],
+  ["Lists", [["/", "Search in this view"], ["up", "Move up", "k"], ["down", "Move down", "j"], ["home", "First"], ["end", "Last"], ["enter", "Open"]]],
+  ["Board and List", [["mod-b", "Board or List"], ["left", "Column to the left"], ["right", "Column to the right"], ["space", "Peek"], ["x", "Check a ticket"], ["shift-up", "Extend up"], ["shift-down", "Extend down"],
+    ["mod-a", "Check all that are shown"], ["f", "Add a filter"], ["shift-f", "Clear the filters"], ["shift-v", "Display options"], ["t", "Fold the group"], ["mod-z", "Undo the last change"]]],
+  ["Ticket", [["s", "Status"], ["p", "Priority"], ["a", "Owner"], ["l", "Labels"], ["e", "Edit the title and the description"], ["m", "Comment"], ["j", "Next ticket"], ["k", "Previous ticket"]]],
+  ["Decisions", [["1", "Choose an option, up to 9"], ["h", "Later"]]],
+  ["Editor", [["mod-s", "Save"], ["mod-f", "Find"], ["mod-g", "Go to line"], ["f3", "Next match"], ["shift-f3", "Previous match"]]],
+];
+function keyboard(_view, t) {
+  const caps = chord => chord.split(" ").flatMap((step, i) => [...i ? [text(t, "then", "small", t.muted)] : [], keycap(t, step)]);
+  return { about: "In a terminal, every key goes to the program that runs there.", parts: SHORTCUTS.map(([title, keys]) => group(t, title, keys.map(([chord, label, other]) =>
+    line(16).w_full().h(36).child(text(t, label, "control", t.text).flex_1().min_w(0).truncate())
+      .child(line(6).flex_none().children(caps(chord)).when(other, el => el.child(text(t, "or", "small", t.muted)).children(caps(other)))))) )};
+}
+
+// ── Changelog ──
+function changelog(view, t) {
+  const releases = updates.releases || [], installed = releases.findIndex(release => release.installed), version = view.versionInfo(), parts = [];
+  const notice = updates.space === view.spaceId && updates.notice;
+  const block = release => v_flex().w_full().gap(8).py(16)
+    .child(line(8).child(text(t, `v${release.version}`, "body", t.text).font_medium()).child(text(t, releaseDate(release.date), "small", t.muted))
+      .when(release.installed || release.new, el => el.child(text(t, release.installed ? "Installed" : "New", "small", release.installed ? t.secondary : t.working))))
+    .children(release.entries.map(entry => line(10).items_start().child(line(0).flex_none().h(22).child(div().size(4).rounded_full().bg(t.muted)))
+      .child(text(t, entry, "body", t.text).flex_1().min_w(0).whitespace_normal())));
+  if (notice) parts.push(note(t, notice, updates.failed ? t.danger : t.secondary));
+  if (!releases.length) parts.push(note(t, updates.loading ? "Loading…" : updates.releasesFailed ? "Cannot load release notes. Check for updates to retry." : "No release notes available."));
+  else {
+    const at = installed >= 0 ? installed + 1 : releases.length, recent = releases.slice(0, at), older = releases.slice(at);
+    parts.push(settingGroup(t, null, recent.map(block)));
+    if (older.length) parts.push(v_flex().w_full().child(groupHeader(t, view, "s-older", { label: "Older releases", count: older.length, open: Boolean(view.showOlder), onToggle: (_, cx) => { view.showOlder = !view.showOlder; cx.notify(); } }))
+      .when(view.showOlder, el => el.child(settingGroup(t, null, older.map(block)))));
   }
-  return root
-    .child(div().id("s-body").flex_1().min_h(0).overflow_y_scrollbar()
-      .child(v_flex().p(16).gap(12)
-        .child(h_flex().items_center().gap(8).flex_wrap()
-          .child(div().child("Project tag"))
-          .children(Object.entries(projectTags).map(([key, label]) =>
-            button(t, view, "s-tag-" + key, label, (_e, cx) => { view.tagDraft = key; cx.notify(); }, "ghost")
-              .aria_selected(view.tagDraft === key)
-              .when(view.tagDraft === key, el => el.bg(t.selected).border_color(t.action).text_color(t.action)))))
-        .child(autoIssue(view, t))
-        .child(accentLine)
-        .child(layoutRow)
-        .child(wide ? h_flex().items_start().gap(12).child(leadPanel).child(devPanel)
-          : v_flex().gap(12).child(devPanel).child(leadPanel))))
-    .child(h_flex().id("s-foot").flex_none().px(16).py(10).gap(8).items_center().flex_wrap().border_t_1().border_color(t.border)
-      .child(v_flex().id("s-error").flex_1().min_w(210)
-        .children([...warnings].map(message => note(message).text_color(t.attention)))
-        .child(view.error ? div().text_color(t.ansi1).child(view.error)
-          : view.reloadError ? loadError(view.reloadError.replace(/\.$/, "") + ". Your edits are kept. Retrying…") : note(restartNote)))
-      .child(view.actionButton(t, "s-cancel", "Cancel", "Close without saving", saving ? null : () => closeOverlay(P.overlay)))
-      .child(view.actionButton(t, "s-save", saving ? "Saving…" : "Save", "Save and keep the lead running", saving ? null : save(false), "primary"))
-      .child(view.actionButton(t, "s-apply", "Save and restart lead", "Save, then restart the lead with these settings", saving ? null : save(true))
-        .text_color(t.attention).border_color(t.attention)));
+  parts.push(line(4).flex_wrap().ml(-8).children(CHANGELOG_LINKS.map(({ id, label, url }) => smallButton(t, view, id, label, (_, cx) => cx.open_url(url), "ghost", null, { tip: url }))));
+  return { about: version && div().id("s-version").tooltip(version.tip).child(data(t, version.label.replace(/\b([\da-f]{7})[\da-f]{33}\b/, "$1"), 12).text_color(t.muted).truncate()), action: view.updateButton(t), wide: true, parts };
+}
+
+// ── The dialog ──
+const PAGES = { general, lead: techLead, autonomy, automation, dev: devTeam, agents, keyboard, changelog,
+  appearance: (view, t) => ({ parts: [group(t, null, [accentRow(view, t), layoutRow(view, t)])] }) };
+const NEEDS_FILE = ["general", "lead", "autonomy", "automation", "dev", "agents"], NEEDS_AGENTS = ["dev", "agents"];
+
+function sectionPage(view, t, cx) {
+  const key = view.section, blocked = NEEDS_FILE.includes(key) && (view.settingsError || (!view.draft && "loading"))
+    || (NEEDS_AGENTS.includes(key) && !view.engines && (view.enginesError || "loading"));
+  if (blocked) return { parts: [blocked === "loading" ? note(t, NEEDS_AGENTS.includes(key) && view.draft ? "Loading agents…" : "Loading…") : problemRow(view, t, blocked)] };
+  return PAGES[key](view, t, cx);
+}
+// One tab stop for the whole list, like radio buttons: the arrows change the section.
+function sectionList(view, t) {
+  const go = (key, cx) => openSection(view, cx, key), at = sectionKeys.indexOf(view.section);
+  const keys = (e, cx) => {
+    const next = { up: at - 1, down: at + 1, home: 0, end: sectionKeys.length - 1 }[e.key];
+    if (next == null) return;
+    cx.stop_propagation();
+    if (sectionKeys[next]) go(sectionKeys[next], cx);
+  };
+  return v_flex().id("s-sections").role("tab_list").flex_none().w(NAV).h_full().min_h(0).overflow_y_scroll().bg(t.backdrop).border_r_1().border_color(t.divider).px(8).py(12).gap(16)
+    .children(SECTIONS.map(([title, items]) => v_flex().w_full().gap(1).child(line(0).h(24).px(8).child(text(t, title, "small", t.muted)))
+      .children(items.map(([key, label]) => {
+        const on = key === view.section;
+        return line(0).id("s-section-" + key).relative().w_full().h(28).px(8).rounded(radius.action).cursor_pointer().role("tab").aria_selected(on).accessibility_label(label)
+          .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover))).on_click((_, cx) => go(key, cx))
+          .child(text(t, label, "control", on ? t.text : t.secondary).font_medium())
+          .when(on, el => el.child(focusKey(t, view, "s-section", () => {}, label, { role: "tab", keys })));
+      }))));
+}
+export function renderSettings(view, t, cx) {
+  const zoom = settings().zoom || 1, width = view.sw ? view.sw / zoom : 960, narrow = width < NARROW;
+  Object.assign(view, { pageWidth: width - (narrow ? 0 : NAV), pageNarrow: width - (narrow ? 0 : NAV) < 560 });
+  const head = line(8).id("s-head").flex_none().h(44).pl(16).pr(8).border_b_1().border_color(t.divider)
+    .child(text(t, "Settings", "control", t.text).font_medium().flex_none())
+    .child(text(t, base(view.folder()), "control", t.muted).id("s-project").min_w(0).truncate().tooltip(view.folder())).child(div().flex_1())
+    .when(narrow, el => el.child(select(t, view, "s-section", { label: "Section", value: view.section, width: 160, anchor: "right", search: false,
+      items: SECTIONS.flatMap(([title, items]) => [{ heading: title }, ...items.map(([id, label]) => ({ id, label }))]), onPick: (item, cx) => openSection(view, cx, item.id) })))
+    .child(iconButton(t, view, "s-close", uiIcon(t, "close"), "Close (Esc)", () => closeOverlay((props() || {}).overlay), { small: true }));
+  if (view.draft && !view.settingsError) view.syncModelChoices(cx, view.draft);
+  const content = v_flex().flex_1().min_w(0).min_h(0).bg(t.panel);
+  if (view.section === "connections") content.child(view.connections.render(t, cx));
+  else if (view.section === "agents" && view.agentsPart?.view) content.child(view.agentsPart.render(t, cx));
+  else {
+    const page = sectionPage(view, t, cx), pad = view.pageNarrow ? 16 : 32;
+    const top = v_flex().w_full().gap(12)
+      .when(page.back, el => el.child(line(0).child(smallButton(t, view, "s-back", page.back[0], (_, cx) => page.back[1](cx), "ghost", uiIcon(t, "back", buttonSize.smallIcon), { tip: "Back (Esc)" }).ml(-8))))
+      .child(line(12).w_full().items_start().when(page.icon, el => el.child(line(0).h(28).flex_none().child(page.icon)))
+        .child(v_flex().flex_1().min_w(0).gap(4).child(text(t, page.title || sectionName[view.section], "title", t.text).font_semibold().whitespace_normal())
+          .when(page.about, el => el.child(typeof page.about === "string" ? div().id("s-about").when(page.tip, el => el.tooltip(page.tip)).child(text(t, page.about, "control", t.secondary).whitespace_normal()) : page.about)))
+        .when(page.action, el => el.child(div().flex_none().child(page.action))));
+    content.when(view.reloadError, el => el.child(line(0).id("s-reload").flex_none().px(pad).py(8).border_b_1().border_color(t.divider).role("alert")
+        .child(caution(t, view.reloadError?.replace(/^Lead paused\. /, "").replace(/\.$/, "") + ". Retrying…"))))
+      .child(v_flex().id("s-body").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.pageScroll).items_center().px(pad)
+        .child(v_flex().w_full().max_w(PAGE).flex_none().pt(24).pb(32).gap(24).child(top).children(page.parts)))
+      .when(page.foot, el => el.child(page.foot));
+  }
+  const root = v_flex().id("director-settings").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).text_size(t.type.control)
+    .on_size_change((s, cx) => {
+      if (Math.abs((view.sw || 0) - s.width) > 4 || Math.abs((view.sh || 0) - s.height) > 4) { view.sw = s.width; view.sh = s.height; cx.notify(); }
+    }).child(head).child(h_flex().flex_1().min_h(0).items_stretch().when(!narrow, el => el.child(sectionList(view, t))).child(content));
+  return view.keys.root(root);
 }

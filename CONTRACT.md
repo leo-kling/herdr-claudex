@@ -30,7 +30,7 @@ Use `DIRECTOR_` with `CLAUDE`, `CODEX`, `AGY`, `BIN`, `DEBUG`, `USER_STATUSLINE`
 ## Settings: `$HERDR_APP_HOME/data/director/` (default `~/.config/herdr-app/data/director/`)
 
 Herdr's persistent shared key `director.accent` stores a single `#RRGGBB` string for all projects.
-Settings applies valid colors immediately, independently of project Save and Cancel. Missing or invalid
+Settings applies valid colors immediately. Missing or invalid
 storage uses the original orange (`#FF7952`). Only the displayed shades vary with appearance.
 
 The mod writes `agents.json` from Herdr's local `knownAgents()`. The CLI only reads it.
@@ -103,13 +103,13 @@ working in its repository. When following a different repository, launch in its 
 Outside Git, the folder is the project. Automatic launch and recovery there require an explicit
 **Start anyway** in the bar for this tab. The normal shell verification still applies.
 
-Settings → **Project tag** stores `projects[<root>].tag` in the same local `state.json`.
+Settings → General → **Project tag** stores `projects[<root>].tag` in the same local `state.json`.
 Only `work` and `personal` show a label in the Overview and Board bars. Missing or unknown
 values show no label. Selecting **None** clears the tag. It has no effect on project behavior.
 
 The mod accepts missing settings files. An unreadable file, invalid JSON or invalid role settings pause lead
-launches and restarts and show an error. Start lead retries the read after a repair. Settings merges edited
-fields into the current project and reports conflicting edits. A final expected-text check protects the write.
+launches and restarts and show an error. Start lead retries the read after a repair. Settings saves each change at
+once and alone: it merges that field into the current project, keeps unknown keys and reports a conflicting edit of the same field. A final expected-text check protects the write.
 
 ```json
 {
@@ -141,7 +141,7 @@ fields into the current project and reports conflicting edits. A final expected-
   the permission rank: **Local** (`merge`) reports unpushed work and never asks about pushing or
   pushes unless the user requests it. **Ask** (`ask`, the default) asks before pushing.
   **Auto push** (`push`) pushes the tested branch. Decisions apply independently at every level.
-  The bar saves immediately through the same guarded write as **Settings → Tech lead → Integration**.
+  The bar saves immediately through the same guarded write as **Settings → Autonomy → Integration**.
   Both use the same **Autonomy** form, also in the Board tab's sidebar.
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
@@ -157,8 +157,8 @@ fields into the current project and reports conflicting edits. A final expected-
   keys with a pointer to Settings > Dev team. Without a list the legacy engine selection and refusal
   rules in **Dev engines and accounts** below apply. Multiple accounts then allow both full engines.
 - `dev.agents` stores each engine's settings independently of permission to launch it. Settings writes
-  engine fields only under `dev.agents[<key>]`, preserving unknown fields. On first save, seed a missing
-  default entry from legacy `dev.model`, `dev.effort`, `dev.mode` and `dev.account` where supported.
+  engine fields only under `dev.agents[<key>]`, preserving unknown fields. When the default engine changes, seed a missing
+  entry of the old default from legacy `dev.model`, `dev.effort`, `dev.mode` and `dev.account` where supported.
 - Full engines accept model, effort, mode and account. They ignore an agent's `command`. Basic engines
   accept mode and an optional base command string. They ignore saved model, effort and account.
   An environment override, where supported, wins over the agent command. A nonempty basic command
@@ -179,14 +179,14 @@ fields into the current project and reports conflicting edits. A final expected-
   the CLI keeps its sign-in in the OS keyring and has no config-folder variable or flag (checked on agy 1.6.1: its
   help, subcommands and binary strings), so its `account` is always `""`: a saved one is ignored and
   `director-dev --account` other than `default` exits 2. Settings shows the signed-in account, "one account". Changing the lead engine resets
-  its account to `""` except during Swap. Choosing the saved lead engine again before Save restores its model, effort
+  its account to `""` except during Swap. Choosing an earlier lead engine again while Settings is open restores its model, effort
   and account. Changing the dev engine selects that engine's settings.
   A path that is not a folder is ignored (default used, `director-dev` warns).
-- `dev.lead_as_dev` is the **Lead can also be dev** checkbox in the Lead block of Settings (stored with the dev
-  role, which `director-dev` reads). This boolean defaults to `true` when absent. Without `dev.engines`,
+- `dev.lead_as_dev` (**Lead can also be dev** in messages) has no control in Settings, where the allowed agents replace it.
+  This boolean defaults to `true` when absent. Without `dev.engines`,
   it lets the lead start a dev on its own engine. This permission never changes account selection.
 - `dev.multi_account` is off by default. It requires both `enabled: true` and a nonempty `ack_at` timestamp.
-  Settings → Dev team records `ack_at` when the user ticks “I have read and understood”. Unticking it clears
+  Settings → Dev team records `ack_at` when the user turns on “I have read and understood”. Turning it off clears
   `ack_at` and turns the option off. Swap keeps both permissions on the dev role.
 - For model, effort and account, permitted flags override the selected agent's fields. Even an empty
   agent object disables legacy fallback for these three fields. Without an agent object, use matching
@@ -198,7 +198,7 @@ fields into the current project and reports conflicting edits. A final expected-
 no `config.json` or global default, only `true` enables and both are off by default. Like `integration`
 they stay with the project's lead through Swap. `merge_requests` has no effect without `branches`: its
 checkbox is disabled, though a saved `true` is kept. Both checkboxes sit under the levels in the bar's
-**Autonomy** popover and in **Settings → Tech lead**, save through the same guarded write and remove the key when
+**Autonomy** popover and in **Settings → Autonomy**, save through the same guarded write and remove the key when
 unticked. **I'm away** then reads e.g. `Integration · Auto push + Branches` or
 `Integration · Ask + PR`, and each level's tip describes what it does with branches.
 
@@ -268,7 +268,7 @@ still apply, including `external_data` for operations on shared databases.
 
 ### Team
 
-A team is the project's list of named **teammates**: who does the work. **Settings → Dev team** keeps the rules every
+A team is the project's list of named **teammates**: who does the work. **Settings → Dev team** and **Agents** keep the rules every
 dev follows: allowed agents and the default one, each agent's default model and effort, approvals, accounts,
 command, concurrent limit and load spreading. A teammate never stores or widens any of those rules.
 With no teammate, devs work as before.
@@ -497,7 +497,7 @@ Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed s
 `engines --json` lists each added agent: `key: "acp:<id>"`, `support: "acp"`, `installed` (state is not `missing`), `supports` (`model` and `effort` when the agent offers them, `account` false) and
 `acp: {id, version, latest, state, problem, options}`. Settings, `dev.engines`, `dev.agents[<key>]` (`model`, `effort`, `mode` `yolo` or `safe`), `--model`, `--effort`, spread load, slots and
 teammates treat it like a full engine without accounts. An agent in `sign_in`, or `failed` with nothing to run, is passed over when another can run. Its terminal gets the
-lead's `PATH` through `DIRECTOR_PATH`. A first start may download: readiness waits 90 s, and up to 600 s only while the dev reports `working`. Its plan usage is unknown (50) unless the agent reports it. Allowing it stays a choice in Settings → Dev team.
+lead's `PATH` through `DIRECTOR_PATH`. A first start may download: readiness waits 90 s, and up to 600 s only while the dev reports `working`. Its plan usage is unknown (50) unless the agent reports it. Allowing it stays a choice in Settings → Agents.
 
 ### Workflows
 
@@ -1993,8 +1993,8 @@ pending summaries when starting again. Example entry (times are Unix seconds)
 
 ### Private project events and `director-watch`
 
-`state.json` → `projects[<root>].lead.watch` is a boolean, on when absent. **Settings → Tech lead →
-Wake on events** applies on Save and stays with the project through Swap. Off suspends collection
+`state.json` → `projects[<root>].lead.watch` is a boolean, on when absent. **Settings → Automation →
+Wake on events** applies at once and stays with the project through Swap. Off suspends collection
 and delivery except for away return reminders. Pending work survives and is checked again on enable. User notifications are independent.
 
 Each main checkout has one private file under `<appHome>/data/director/events/<key>.json`.
@@ -2059,7 +2059,7 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
 
 ### Follow GitHub CI after review
 
-**Settings → Tech lead → Follow GitHub CI** saves `projects[<root>].lead.follow_ci` in
+**Settings → Automation → Follow GitHub CI** saves `projects[<root>].lead.follow_ci` in
 `state.json`. Only literal true enables it. It stays with the project through Swap and requires
 **Wake on events**. Neither setting grants permission to push, merge or run external instructions.
 
@@ -2335,8 +2335,8 @@ Without this flag leave the calling tab open. An unreachable Herdr returns 1.
 
 ## `director-restart-lead [TERMINAL]`
 
-Asks the Director mod to restart a lead on its session with the saved settings, like Settings > "Save and restart
-lead". TERMINAL defaults to `$HC_TERMINAL_ID`, so a lead can restart itself. Writes
+Asks the Director mod to restart a lead on its session with the saved settings, like Settings > Tech lead >
+"Restart lead". TERMINAL defaults to `$HC_TERMINAL_ID`, so a lead can restart itself. Writes
 `$HERDR_APP_HOME/data/director/restart-<terminal>.json` `{"terminal", "at"}` (epoch ms) via atomic replacement
 of a unique, private JSON file. Each terminal has its own file, so the requests of two leads never replace each
 other. TERMINAL must be a local address (1–64 letters, digits, `_` or `-`), otherwise nothing is written and the

@@ -298,11 +298,13 @@ test("a resize never repairs missing panes or undoes a manual Files close", () =
   }
 });
 
-test("Settings keeps the narrow window margin and caps a wide dialog at 1100px", () => {
+test("Settings opens at 960 x 680 and never fills a smaller window", () => {
   const h = host();
-  for (const [width, expected] of [[1000, 0.9], [2560, 1100]]) {
-    h.viewport.width = width;
-    h.view.openSettings();
-    assert.equal(h.calls.at(-1).width, expected);
+  for (const [width, height, expected] of [[1000, 700, [0.9, 0.86]], [2560, 1400, [960, 680]], [1300, 760, [960, 0.86]]]) {
+    Object.assign(h.viewport, { width, height });
+    h.view.openSettings("agents", "codex");
+    const { width: w, height: hh, props } = h.calls.at(-1);
+    assert.deepEqual([w, hh], expected);
+    assert.deepEqual([props.part, props.section, props.target], ["settings", "agents", "codex"]);
   }
 });

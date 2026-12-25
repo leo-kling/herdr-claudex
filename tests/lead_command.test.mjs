@@ -271,7 +271,9 @@ test("merge only edited fields, preserve unknowns, reject concurrent conflicts a
   assert.deepEqual(project(), { lead: { ...lead, account: "C" }, dev: { ...dev,
     agents: { codex: { model: "new", account: "B", mode: "yolo", effort: "" } } }, custom: 1 });
   edit.lead.account = "D";
-  await assert.rejects(v.saveRoles(edit), /Tech lead · Account changed/);
+  const seen = v.roles();
+  seen.lead.account = "A";
+  await assert.rejects(v.saveRoles(edit, seen), /Tech lead · Account changed/);
   assert.equal(project().lead.account, "C");
   const main = f.view();
   assert.ok(await main.loadSettings());
@@ -306,19 +308,6 @@ test("partial role defaults, missing accounts, bundled tool errors and legacy pr
   v.poll(f.cx, []);
   await f.cx.task;
   assert.ok(v.statusMissing);
-});
-
-test("choosing an engine twice is a no-op, switching one role leaves the other intact", (t) => {
-  const v = fixture(t).view("settings");
-  const lead = { engine: "claude", account: "A", model: "sonnet", mode: "safe", effort: "max" };
-  const dev = { engine: "codex", account: "B", model: "custom" };
-  v.draft = { lead: { ...lead }, dev: { ...dev } };
-  v.chooseEngine(v.draft.lead, "claude");
-  assert.deepEqual(v.draft, { lead, dev });
-  v.chooseEngine(v.draft.lead, "codex");
-  assert.deepEqual(v.draft, { lead: { engine: "codex", account: "", model: "", mode: "safe", effort: "" }, dev });
-  v.chooseEngine(v.draft.dev, "codex");
-  assert.deepEqual(v.draft.dev, dev);
 });
 
 test("stale final write, concurrent engine change and out-of-order loads cannot restore earlier choices", async (t) => {

@@ -109,20 +109,18 @@ export function host() {
     return el;
   }
   // A field of the shared components: what it holds, and the events a user causes.
-  const Field = { new: ({ value = "" } = {}) => {
-    const on = {}, fire = name => on[name]?.({}, cx);
-    return { on(name, run) { on[name] = scope.bind(run); }, value: () => value, set_value(words) { value = words; fire("change"); }, type(words) { this.set_value(words); },
-      set_auto_grow() {}, set_selected_range() {}, selected_range: () => ({ start: value.length, end: value.length }), focus() { fire("focus"); }, blur() { fire("blur"); }, release() {} };
-  } };
+  const Field = { new: ({ placeholder, value = "" } = {}) => ({
+    placeholder, value: () => value,
+    on(event, handler) { this[["change", "submit"].includes(event) ? event : "on_" + event] = scope.bind(handler); },
+    set_value(text) { value = text; this.change?.({}, cx); }, type(text) { this.set_value(text); },
+    focus() { this.on_focus?.({}, cx); }, blur() { this.on_blur?.({}, cx); }, set_selected_range() {}, selected_range: () => ({ start: value.length, end: value.length }),
+    set_step() {}, set_masked() {}, set_auto_grow() {}, release() { this.released = true; },
+  }) };
   const imports = {
     ...terms,
     svg: element, image: element, div: element, h_flex: element, v_flex: element,
     ...Object.fromEntries(["Checkbox", "NumberInput", "Popover", "Popup", "ScrollHandle", "Select", "Switch"].map(name => [name, { new: element }])),
-    InputState: { new: ({ placeholder, value }) => ({
-      placeholder, value: () => value, on(event, handler) { this[event] = handler; },
-      set_value(text) { value = text; this.change({}, cx); },
-      type(text) { this.set_value(text); }, set_step() {}, focus() {}, blur() {}, release() { this.released = true; },
-    }) },
+    InputState: Field,
     Input: { new(input) { h.input = input; return element(); } },
     get TextareaState() { return imports.InputState; }, Textarea: { new: () => element() },
     notify(n) { (h.notices ??= []).push(n); },
@@ -319,6 +317,50 @@ export async function updateHost() {
     return popup;
   };
   return h;
+}
+
+/* Settings open on one section. A change saves itself: click, set or pick, then done().
+ * project: the saved settings of /project. engines: what director-dev answers. exec: the other commands. prepare(h) runs before it opens. */
+export async function settingsHost({ project = {}, projects = {}, engines, section, target, folder = space.folder, h = host(), exec, prepare } = {}) {
+  if (project) h.files[state] = JSON.stringify({ projects: { "/project": project, ...projects } });
+  if (engines) h.engines = engines;
+  if (exec) h.exec = exec;
+  prepare?.(h);
+  const popup = h.init({ ...space, folder, part: "settings", section, target });
+  await h.drain();
+  const s = { h, popup,
+    // Only what is on screen now can be found, clicked or read.
+    render() {
+      h.labels.length = 0;
+      for (const map of [h.controls, h.clicks, h.tips]) for (const key of Object.keys(map)) delete map[key];
+      popup.render(h.cx);
+      return [...h.labels];
+    },
+    text: () => s.render().join("\n"),
+    go(section, target) {
+      s.click("s-section-" + section);
+      if (target) popup.showAgent(target, h.cx);
+      return s.render();
+    },
+    click(id) { s.render(); assert.ok(h.clicks[id], `${id} is on screen`); h.clicks[id]({}, h.cx); return s.render(); },
+    set(id, value) { s.render(); assert.ok(h.controls[id]?.on_change, `${id} is on screen`); h.controls[id].on_change(value, h.cx); return s.render(); },
+    // A segment, or an item of a menu, by its words.
+    named(id, label) {
+      s.render();
+      const key = Object.keys(h.controls).find(key => key.startsWith(id + "-") && /^\d+$/.test(key.slice(id.length + 1)) && h.controls[key].accessibility_label === label);
+      assert.ok(key, `${id} offers ${label}: ${s.options(id).join(", ")}`);
+      return key;
+    },
+    options: id => Object.keys(h.controls).filter(key => key.startsWith(id + "-") && /^\d+$/.test(key.slice(id.length + 1))).map(key => h.controls[key].accessibility_label),
+    pick(id, label) { if (h.clicks[id] && !s.options(id).length) s.click(id); return s.click(s.named(id, label)); },
+    chosen: id => { s.render(); return Object.keys(h.controls).filter(key => key.startsWith(id + "-") && h.controls[key].aria_selected === true).map(key => h.controls[key].accessibility_label)[0]; },
+    field: id => popup.directorInputs.get(id),
+    async done() { h.now++; await h.drain(); s.render(); return s.saved(); },
+    all: () => JSON.parse(h.files[state]).projects,
+    saved: () => h.files[state] && s.all()["/project"],
+    error: id => popup.settingState?.get(id)?.error };
+  s.render();
+  return s;
 }
 
 export const catalog = "/app/data/director/agents.json", config = "/app/data/director/config.json", state = "/app/data/director/state.json";

@@ -10,7 +10,7 @@ import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle, Textarea, Texta
 import { createHash } from "crypto";
 import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
 import { buttonSize, radius, type } from "./director.js";
-import { activitySignal, avatar, avatarColor, avatarColors, avatarFile, avatarIds, badge, button, card, chip, countPill, directorIcon, emptyState, engineIcon, hover, iconButton, initControls, menuList, pressable, releaseControls, sectionLabel, smallButton, syncControls, titleLines, toggle, transition } from "./components.js";
+import { activitySignal, avatar, avatarColor, avatarColors, avatarFile, avatarIds, badge, button, card, chip, countPill, directorIcon, emptyState, engineIcon, hover, iconButton, initControls, menuList, pressable, releaseControls, sectionLabel, settingRow, smallButton, syncControls, text, titleLines, toggle, transition } from "./components.js";
 
 const POLL_MS = 2000;
 const LIMITS = { name: 24, role: 40, focus: 300, instructions: 4000 };
@@ -72,15 +72,15 @@ export const READY_TEAMS = [
 const teams = new Map();
 const dataDir = () => `${appHome()}/data/director`;
 export const teamPath = root => `${dataDir()}/team/${createHash("sha256").update(root).digest("hex")}.json`;
-const text = value => typeof value === "string" ? value : "";
+const words = value => typeof value === "string" ? value : "";
 
 export function parseTeam(source) {
   const file = JSON.parse(source);
   if (!Array.isArray(file?.members)) throw new Error("invalid team");
-  const known = file.members.filter(m => text(m?.id) && text(m.name));
+  const known = file.members.filter(m => words(m?.id) && words(m.name));
   const gone = Array.isArray(file.retired) ? file.retired : Object.entries(file.retired || {}).map(([id, value]) =>
     ({ id, name: value?.name ?? value }));
-  const byId = new Map(gone.filter(m => text(m?.id) && text(m.name)).map(m => [m.id, { id: m.id, name: m.name, retired: true }]));
+  const byId = new Map(gone.filter(m => words(m?.id) && words(m.name)).map(m => [m.id, { id: m.id, name: m.name, retired: true }]));
   for (const m of known) byId.set(m.id, m);
   return { revision: file.revision, lead: file.lead || {}, members: known, byId };
 }
@@ -128,9 +128,9 @@ export function avatarArg(pic) {
   return "none";
 }
 // The list is saved whole, so the form compares it as one text.
-const agentsJson = agents => JSON.stringify((Array.isArray(agents) ? agents : []).filter(a => text(a?.engine))
-  .map(a => ({ engine: a.engine, model: text(a.model), effort: text(a.effort) })));
-export const memberFields = m => ({ name: text(m?.name), role: text(m?.role), focus: text(m?.focus), instructions: text(m?.instructions),
+const agentsJson = agents => JSON.stringify((Array.isArray(agents) ? agents : []).filter(a => words(a?.engine))
+  .map(a => ({ engine: a.engine, model: words(a.model), effort: words(a.effort) })));
+export const memberFields = m => ({ name: words(m?.name), role: words(m?.role), focus: words(m?.focus), instructions: words(m?.instructions),
   avatar: avatarArg(m?.avatar), agents: agentsJson(m?.agents), active: m?.active !== false, reusable: m?.reusable === true });
 const FIELD_LABEL = { name: "name", role: "role", focus: "what to give them", instructions: "how they work", avatar: "picture",
   agents: "agents", active: "gets work", reusable: "tickets at once" };
@@ -275,7 +275,7 @@ export class TeamPart {
     this.others = [];
     try {
       const found = JSON.parse(await teamCommand(this.root, ["teams", "--json"]));
-      this.others = (Array.isArray(found) ? found : found?.teams || []).filter(team => text(team?.root) && team.root !== this.root && team.members > 0);
+      this.others = (Array.isArray(found) ? found : found?.teams || []).filter(team => words(team?.root) && team.root !== this.root && team.members > 0);
     } catch {} // an offer, never an error
     if (this.others.length) cx.notify();
   }
@@ -343,7 +343,6 @@ export class TeamPart {
     if (!form) return;
     for (const state of Object.values(form.input)) { state.blur(); state.release(); }
     form.scroll.release();
-    this.owner.closeTeamPicker?.();
     this.form = null;
   }
   leave(cx) {
@@ -862,13 +861,17 @@ export class TeamPart {
     ]);
   }
   // One agent of the list. Only one shows its model and effort at a time: with a single agent, always that one.
+  modelRows(t, cx, rules, a, can) {
+    const { rows, note } = rules.pickers(t, cx, "team-agent-" + a.engine, a, can, (cx, run) => { Object.assign(a, run); cx.notify(); });
+    return v_flex().gap(4).pb(8).children(rows.map(({ label, control }) => settingRow(t, { label, control }))).when(note, el => el.child(text(t, note, "small", t.muted)));
+  }
   agentRow(t, cx, rules, a, i, engine, name, width) {
     const form = this.form, { agents } = form, id = "team-agent-" + a.engine, alone = agents.length === 1;
     const can = { model: supports(engine, "model"), effort: supports(engine, "effort") }, choices = can.model || can.effort;
     const open = choices && (alone || form.openAgent === a.engine);
     const problem = !engine ? `${name} is not on this machine any more.` : !engine.installed ? engine.acp?.problem || `${name} is not installed.`
       : !engine.allowed ? `${name} is not allowed in Settings → Dev team.` : "";
-    const edit = run => (_, cx) => { cx.stop_propagation(); this.owner.closeTeamPicker?.(); run(); cx.notify(); };
+    const edit = run => (_, cx) => { cx.stop_propagation(); run(); cx.notify(); };
     const shift = step => edit(() => { agents.splice(i, 1); agents.splice(i + step, 0, a); });
     const small = (slug, glyph, tip, run) => iconButton(t, this, `${id}-${slug}`, glyph, tip, run).size(buttonSize.small);
     const says = [a.model && (rules.model(a.engine, a.model) || a.model), a.effort].filter(Boolean).join(" · ") || (choices ? "Same as Settings" : "Uses its own model");
@@ -882,7 +885,7 @@ export class TeamPart {
         .when(!alone, el => el.child(small("up", "↑", `Move ${name} up`, i ? shift(-1) : null)).child(small("down", "↓", `Move ${name} down`, i < agents.length - 1 ? shift(1) : null)))
         .child(small("remove", directorIcon(t, "close", t.secondary, 12), `Remove ${name}`, edit(() => { agents.splice(i, 1); }))))
       .when(problem, el => el.child(div().whitespace_normal().text_size(12).text_color(t.attention).child(problem)))
-      .when(open, el => el.child(div().pb(4).child(rules.pickers(t, cx, a, width - 18, can))));
+      .when(open, el => el.child(this.modelRows(t, cx, rules, a, can)));
   }
 
   importer(t) {

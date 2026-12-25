@@ -1,7 +1,7 @@
 import { Background, PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { accentHex } from "./accent.js";
-import { radius } from "./director.js";
+import { radius, type } from "./director.js";
 
 const clamp = (x, max = 1) => Math.min(max, Math.max(0, x));
 const percent = n => n * 100 + "%";
@@ -19,9 +19,8 @@ function gradients() {
   };
 }
 
-export function accentPicker(t, view, close, width, height) {
+export function accentPicker(t, view, close, width) {
   paint ??= gradients();
-  const fieldHeight = Math.max(32, Math.min(120, height - 90));
   const layer = bg => window.paint_path(paint.rect, bg).size_full();
   const { h, s, v } = view.accentPosition;
   const fieldLabel = `Saturation ${Math.round(s * 100)}%, brightness ${Math.round(v * 100)}%`;
@@ -44,7 +43,7 @@ export function accentPicker(t, view, close, width, height) {
     };
     const slider = div().id(id).role("slider").track_focus(focus).tab_stop(true)
       .accessibility_label(label + (hue ? ". Left and right adjust hue." : ". Left and right adjust saturation, up and down adjust brightness."))
-      .relative().w_full().h(hue ? 20 : fieldHeight).cursor_crosshair()
+      .relative().w_full().h(hue ? 20 : 120).cursor_crosshair()
       .on_mouse_down("left", (e, cx) => {
         cx.stop_propagation();
         focus.focus();
@@ -84,9 +83,9 @@ export function accentPicker(t, view, close, width, height) {
       .border_color(focus.is_focused() ? t.action : "#00000000").child(slider);
   }
 
-  return v_flex().w(Math.min(360, width)).p(8).rounded(radius.card).shadow_md().bg(t.tile).border_1().border_color(t.stroke)
-    .text_size(13).text_color(t.text).on_scroll_wheel((_e, cx) => cx.stop_propagation())
-    .child(h_flex().px(5).justify_between().text_size(12).text_color(t.secondary)
+  // The popover around it has the frame. The margin keeps the track on the line of the text above it.
+  return v_flex().w(width).mx(-4).text_size(type.control).text_color(t.text).on_scroll_wheel((_e, cx) => cx.stop_propagation())
+    .child(h_flex().px(4).justify_between().text_size(type.small).text_color(t.secondary)
       .child(fieldLabel).child(hueLabel))
     .child(track(false, fieldLabel, div().relative().size_full().bg(pure(h))
       .child(layer(paint.saturation).absolute().inset_0())
