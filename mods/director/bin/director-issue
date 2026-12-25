@@ -39,6 +39,8 @@ COMMANDS = {
     "agents": "list add rm set accept retry check resolve report",
     "acp": "run probe",
     "connect": "providers list show add set rm on off check found call",
+    "workflow": "status setup start stop remove use list show save edit on off rm copy export run runs run-show cancel retry open examples example "
+                "commands bridge",
     "watch": "scan observe ack release ci",
     "status": "defaults models --profile",
     "update": "check changelog apply",

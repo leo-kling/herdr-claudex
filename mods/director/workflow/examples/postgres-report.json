@@ -1,0 +1,189 @@
+{
+  "name": "Weekly database report",
+  "meta": {
+    "director": {
+      "order": 4,
+      "description": "Queries your Postgres database every Monday and puts the result in a ticket.",
+      "needs": [
+        "A Postgres credential in n8n, best with a user that can only read"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "6539191c-2147-52a7-a0e7-c2458884f37b",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -240
+      ],
+      "parameters": {
+        "content": "## Database report\nChoose your Postgres credential in “Query”, then write the question your team asks every week.",
+        "width": 460,
+        "height": 150
+      }
+    },
+    {
+      "id": "97500385-ff05-5ae5-b976-1702383078b1",
+      "name": "Every Monday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b082c6b7-9930-5056-b7e6-9b0e8d992ee7",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "41cc6b70-cf1e-5fae-bc9b-ed973337c047",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select relname as table, n_live_tup as rows\nfrom pg_stat_user_tables\norder by n_live_tup desc\nlimit 10",
+        "options": {}
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "75ec3932-29d0-5300-8083-33006a73e6ba",
+      "name": "Write the report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((item) => item.json).filter((row) => Object.keys(row).length);\nconst lines = rows.map((row) => Object.entries(row).map(([name, value]) => `${name}: ${value}`).join(', '));\nreturn [{ json: { report: lines.join('\\n') || 'The query returned no row.' } }];"
+      }
+    },
+    {
+      "id": "2db9851e-3dea-5252-b3e6-3a60d62fb9f5",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Weekly database report"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $json.report }}"
+            },
+            {
+              "name": "assignee",
+              "value": "user"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-report"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every Monday": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query": {
+      "main": [
+        [
+          {
+            "node": "Write the report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the report": {
+      "main": [
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

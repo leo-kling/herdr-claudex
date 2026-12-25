@@ -1,0 +1,547 @@
+{
+  "name": "New GitHub issues, triaged with you",
+  "meta": {
+    "director": {
+      "order": 3,
+      "description": "Reads new GitHub issues, has your lead look into each one, then asks you what to do.",
+      "needs": [
+        "Your repository in “Which repository”",
+        "A GitHub credential on “Read the issues” if it is private"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "608610b9-2bc3-582e-af14-50c15c874308",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## Issue triage\nSet your repository in “Which repository”.\nAn issue is written by anybody: the lead only reads it, and nothing starts before you answer.",
+        "width": 520,
+        "height": 170
+      }
+    },
+    {
+      "id": "99828c45-6e39-5375-a4ee-8e3cc2969a38",
+      "name": "Every 30 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6d5d1544-dd19-5273-b19c-b069555e8139",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "acc77195-e6b9-5e62-85cc-5eaf130b0d6f",
+      "name": "Which repository",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ae73ab39-25c4-5d10-b2da-ce1ee0ac0512",
+              "name": "repository",
+              "value": "octocat/Hello-World",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ef7f62a0-9eca-5c5c-9023-1eb83f3bfa6b",
+      "name": "Read the issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $json.repository }}/issues",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "state",
+              "value": "open"
+            },
+            {
+              "name": "sort",
+              "value": "created"
+            },
+            {
+              "name": "per_page",
+              "value": "3"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "e94fc2b0-0423-5a30-9311-ff60121f236d",
+      "name": "Only issues",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bdd9efb2-cd81-5bc4-98ed-e51558a034ce",
+              "leftValue": "={{ $json.pull_request }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notExists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "c7b2b84d-d919-54c1-b692-f0871d6883f8",
+      "name": "Only new ones",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.id }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "3ce56823-9679-530e-b649-ea3f3f90d563",
+      "name": "One at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "dcc2569a-0a0d-55e1-8ce7-b4b12a29fcd7",
+      "name": "Ask the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/lead",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "=Look into issue #{{ $json.number }}: {{ $json.title.slice(0, 80) }}"
+            },
+            {
+              "name": "task",
+              "value": "=Read this GitHub issue and the code it is about. Change nothing. Close this ticket with a comment that says whether it is real, how big the work is and what you recommend.\n\n{{ $json.html_url }}\n\n{{ $json.title }}\n\n{{ ($json.body || '').slice(0, 8000) }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b5bd7e5c-59dd-564a-8285-1a1419ee8598",
+      "name": "Wait for the lead",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "254d198e-9ee9-5da4-ac03-5e65893d5105"
+    },
+    {
+      "id": "b58cbfbc-fb41-5ea2-9609-918347906823",
+      "name": "Ask you",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "question",
+              "value": "=What should we do with issue #{{ $('One at a time').item.json.number }}: {{ $('One at a time').item.json.title }}?"
+            },
+            {
+              "name": "options",
+              "value": "Do it, Later, Ignore"
+            },
+            {
+              "name": "recommend",
+              "value": "Later"
+            },
+            {
+              "name": "why",
+              "value": "={{ $json.body.summary || 'The lead left no comment.' }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "35d544ae-9429-5c09-b5fa-ee6457a12482",
+      "name": "Wait for your answer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        200
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "e0acf0a8-4562-5ec2-afcd-72eac9d1b87f"
+    },
+    {
+      "id": "aa779bd0-d336-528d-8973-51f3bf56c48a",
+      "name": "Do it?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e9c536d9-bd9f-5688-9711-1c9bb3f869ca",
+              "leftValue": "={{ $json.body.answer }}",
+              "rightValue": "Do it",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "8c64ac9f-4d93-5201-9458-50258d73da09",
+      "name": "Add the ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "=Issue #{{ $('One at a time').item.json.number }}: {{ $('One at a time').item.json.title }}"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $('One at a time').item.json.html_url }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-{{ $('One at a time').item.json.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every 30 minutes": {
+      "main": [
+        [
+          {
+            "node": "Which repository",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Which repository",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which repository": {
+      "main": [
+        [
+          {
+            "node": "Read the issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the issues": {
+      "main": [
+        [
+          {
+            "node": "Only issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only issues": {
+      "main": [
+        [
+          {
+            "node": "Only new ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new ones": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Ask the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask the lead": {
+      "main": [
+        [
+          {
+            "node": "Wait for the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the lead": {
+      "main": [
+        [
+          {
+            "node": "Ask you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask you": {
+      "main": [
+        [
+          {
+            "node": "Wait for your answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for your answer": {
+      "main": [
+        [
+          {
+            "node": "Do it?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Do it?": {
+      "main": [
+        [
+          {
+            "node": "Add the ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add the ticket": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

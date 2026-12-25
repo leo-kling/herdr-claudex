@@ -1,0 +1,278 @@
+{
+  "name": "Weekly dependency check",
+  "meta": {
+    "director": {
+      "order": 2,
+      "description": "Every Monday, a dev looks for outdated or vulnerable dependencies and updates the safe ones.",
+      "needs": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "9c204b80-4258-5813-8ba6-532aa05df308",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -240
+      ],
+      "parameters": {
+        "content": "## Weekly dependency check\nThe updates stay on their branch until your lead reviews them.\nChange the request to say what you never want updated.",
+        "width": 460,
+        "height": 150
+      }
+    },
+    {
+      "id": "fdc7c934-a664-5d26-b5bc-4ccb651f5f50",
+      "name": "Every Monday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "14c54d72-3ecb-5fff-b216-30e9f9a0f40d",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c29431a6-80a4-5ec1-a818-c320c0a2a408",
+      "name": "Ask a dev to check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Weekly dependency check"
+            },
+            {
+              "name": "task",
+              "value": "List the outdated and vulnerable dependencies of this project. Apply the patch and minor updates that keep every check green, in small commits. Leave major updates alone and list them in your summary, with what each one would change."
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "d0149a6b-92e1-59e9-8366-e33ac6dae5a0",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "fa87c1b6-0167-5e6a-891f-efcd1fc7d909"
+    },
+    {
+      "id": "30be1951-4180-579d-8e1a-0822326d9b5c",
+      "name": "Is it done?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bbf58bb8-afe8-5a2f-b8a2-1430cde6afba",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "a5d724e8-bf73-52a7-b4b0-3670f8fd938a",
+      "name": "Ready for review",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "af6ec330-1c09-546c-8237-8f4955f5cebb",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Dependencies need a decision"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $json.body.summary }}\nThe dev's ticket: {{ $json.body.ticket }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-dependencies"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every Monday": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask a dev to check": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it done?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it done?": {
+      "main": [
+        [
+          {
+            "node": "Ready for review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

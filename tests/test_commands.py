@@ -17,7 +17,7 @@ def run(home, name, *args, python=False, **overrides):
 
 
 TOOLS = ("accounts", "acp", "agents", "chat", "connect", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
-         "team", "ticket", "update", "watch")
+         "team", "ticket", "update", "watch", "workflow")
 
 
 def test_standalone_source_commands_and_skills():

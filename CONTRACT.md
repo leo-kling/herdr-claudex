@@ -512,7 +512,7 @@ one they already have. Say it in one line on the setup screen, with a link to th
 | Command | Effect |
 |---|---|
 | `status` | `{state, connection, url, version, local, bridge, docker, progress, problem}`. `state` is `none` (nothing set up), `stopped`, `starting`, `ready` or `failed` |
-| `setup --local` · `start` · `stop` · `remove` | the local copy: container `director-n8n` from the official image at a pinned version, on 127.0.0.1 only, data in the Docker volume `director-n8n`. `setup` creates the owner, the API key and the connection by itself, and keeps the password as a secret (`open --password` copies it). `remove` keeps the volume unless `--data-too` |
+| `setup --local` · `start` · `stop` · `remove` | the local copy: container `director-n8n` from the official image at a pinned version, on 127.0.0.1 only, data in the Docker volume `director-n8n`. `setup` creates the owner, the API key and the connection by itself, and keeps the password as a secret (`open --password` copies it). It takes a minute or more the first time: `--background` returns at once with `status`, to follow with `progress`. `remove` keeps the volume unless `--data-too` |
 | `use CONNECTION [--bridge-host HOST]` | an n8n the user already has |
 | `list` | `[{id, name, active, mine, project, trigger, updated_at, last_run, live}]`. `trigger` is a sentence ("Every day at 02:00"). Workflows of this project carry one n8n tag (below). `--all` lists the others too |
 | `show ID` | the normalized graph below |
@@ -522,7 +522,7 @@ one they already have. Say it in one line on the setup screen, with a link to th
 | `run ID [--input JSON]` | runs the saved version now, on or off, and prints `{run}` |
 | `runs [ID] [--limit N]` · `run-show RUN` | runs, and one run with the state, duration, output (first 64 KB) and error of each node |
 | `cancel RUN` · `retry RUN` | print `{run}`. A failed run is retried from its failed step with the saved version. A canceled one starts over |
-| `open [ID]` | opens the n8n editor in the browser |
+| `open [ID] [--print\|--password]` | opens the n8n editor in the browser. `--print` only prints `{url, account}`, `--password` copies the local copy's password |
 | `examples` · `example NAME [--save]` | ready-made workflows for Director, in n8n's format with a Director bridge call. `--save` uploads it like `save` |
 | `commands on\|off` | whether workflows may run commands in this project. Only the user decides |
 | `bridge --serve` · `bridge --ensure` | see below |

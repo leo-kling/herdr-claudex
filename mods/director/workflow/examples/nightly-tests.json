@@ -1,0 +1,428 @@
+{
+  "name": "Nightly tests, fixed by a dev",
+  "meta": {
+    "director": {
+      "order": 1,
+      "description": "Runs your tests every night. When they fail, a dev looks for the cause and fixes it on its own branch.",
+      "needs": [
+        "Commands allowed for this project",
+        "Your test command in “Run the tests”"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "3b17cb9c-7567-5b9f-92fc-8e51edaf923b",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -240
+      ],
+      "parameters": {
+        "content": "## Nightly tests\nChange the command to the one of your project.\nThe fix stays on its branch until your lead reviews it.",
+        "width": 460,
+        "height": 150
+      }
+    },
+    {
+      "id": "dd83cb86-d1e1-530c-8d4f-bd70b94e482c",
+      "name": "Every night",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e7cbadf2-1877-5b15-8fae-ad83c37df406",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "45310361-a286-5d52-8138-dd88dde7f8cb",
+      "name": "Run the tests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/command",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "run",
+              "value": "npm test"
+            },
+            {
+              "name": "timeout",
+              "value": "1800"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "812bf9ea-264c-5dc6-9db8-ce8fa267251a",
+      "name": "Wait for the tests",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "6ed0cddc-2578-50de-812e-f802d6245e70"
+    },
+    {
+      "id": "bd8fa197-b6a3-5ab6-920d-640d8b839430",
+      "name": "Did they pass?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6cb7637b-5aac-5cb9-852b-6108cb077d61",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "837c6d67-771a-50c2-8f1b-b77bb4cc428c",
+      "name": "All good",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "832c8fa4-8e86-5aec-873d-8ae0e79dea59",
+      "name": "Ask a dev to fix them",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Fix the nightly test failures"
+            },
+            {
+              "name": "task",
+              "value": "=The project's test command failed (exit code {{ $json.body.code }}). Find the cause, fix it and run the tests again.\n\nThe end of its output:\n{{ $json.body.output.slice(-12000) }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "6ffd1bc7-db07-58af-96cc-3294c6474f7f",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "84ed1330-1ce2-53a8-8a50-74a89387cf06"
+    },
+    {
+      "id": "e273f3d5-f237-5b26-beb9-d76d0ca17c8f",
+      "name": "Is it fixed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0efe90e8-2fd0-52be-bde7-9babf5ee3ad6",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "0b8257f4-2600-559a-9919-9b21d72d7683",
+      "name": "Ready for review",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e2cfcda4-3714-5915-9a41-5ae34c59a91a",
+      "name": "Tell the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "The nightly tests still fail"
+            },
+            {
+              "name": "detail",
+              "value": "=The dev stopped with: {{ $json.body.status }}\n{{ $json.body.summary }}\nIts ticket: {{ $json.body.ticket }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-still-failing"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every night": {
+      "main": [
+        [
+          {
+            "node": "Run the tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Run the tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the tests": {
+      "main": [
+        [
+          {
+            "node": "Wait for the tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the tests": {
+      "main": [
+        [
+          {
+            "node": "Did they pass?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Did they pass?": {
+      "main": [
+        [
+          {
+            "node": "All good",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask a dev to fix them",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask a dev to fix them": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it fixed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it fixed?": {
+      "main": [
+        [
+          {
+            "node": "Ready for review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

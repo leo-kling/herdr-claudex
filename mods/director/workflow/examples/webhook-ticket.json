@@ -1,0 +1,104 @@
+{
+  "name": "A ticket from any tool",
+  "meta": {
+    "director": {
+      "order": 5,
+      "description": "Gives you an address other tools can call. Each call adds a ticket, parked until you look at it.",
+      "needs": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "d6177c34-a023-519b-996e-e6b90e554885",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -240
+      ],
+      "parameters": {
+        "content": "## A ticket from any tool\nSend {\"title\": \"…\", \"detail\": \"…\"} to the address of the first step.\nTickets wait in Backlog: nothing starts by itself.",
+        "width": 460,
+        "height": 150
+      }
+    },
+    {
+      "id": "4d5299c9-6ef7-55ff-9362-946e8aebb4a3",
+      "name": "When it is called",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-ticket",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "bde1c484-f7fe-5c26-85c6-24f8bebf32d5"
+    },
+    {
+      "id": "674fdd87-a636-5a18-81d9-929fcaf568de",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $json.body.title }}"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $json.body.detail }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-ticket"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "When it is called": {
+      "main": [
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

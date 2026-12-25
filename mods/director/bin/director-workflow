@@ -1,0 +1,811 @@
+#!/usr/bin/env python3
+"""director-workflow: workflows that n8n runs and the team takes part in (see CONTRACT.md, "Workflows").
+
+  director-workflow setup --local             start your own copy of n8n in Docker
+  director-workflow example nightly-tests --save
+  director-workflow show ID                   the steps, their settings and problems
+  director-workflow run ID                    then run-show RUN to follow it
+  director-workflow on ID                     let it run by itself
+
+n8n has its own license (https://docs.n8n.io/sustainable-use-license/): Director ships no part of it.
+Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since --if-revision or refused by its
+state, 5 n8n is not set up or not running.
+"""
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import logging
+import os
+import runpy
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+sys.dont_write_bytecode = True  # the installed mod is a link to files Director does not own
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workflow import bridge, graph, n8n, store  # noqa: E402  pylint: disable=wrong-import-position
+
+log = logging.getLogger("director-workflow")
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "workflow/examples"
+FILE_BYTES = 5 * 1024 * 1024
+RECENT = 250
+CREDENTIAL = "httpHeaderAuth"
+BY_HAND = [graph.BASE + "manualTrigger", graph.BASE + "scheduleTrigger"]
+# Triggers that n8n can start with a value of ours.
+WITH_INPUT = {graph.BASE + "webhook": "webhookData", graph.BASE + "formTrigger": "formData",
+              graph.BASE + "executeWorkflowTrigger": "workflowInputs", "@n8n/n8n-nodes-langchain.chatTrigger": "chatInput"}
+
+
+def load(path: str) -> str:
+    with open(path, "rb") as f:
+        raw = f.read(FILE_BYTES + 1)
+    if len(raw) > FILE_BYTES:
+        raise graph.Invalid("This file is larger than 5 MB.")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise graph.Invalid("This file is not UTF-8 text.") from exc
+
+
+class Flows:
+    """The connected n8n, seen from one project."""
+
+    def __init__(self, data: Path, root: str):
+        self.data, self.root, self.store = data, root, store.Store(data)
+        self.settings = self.store.read()
+        self.key, self.tag = store.project_key(root), store.project_tag(root)
+
+    # ---- where n8n is
+
+    @property
+    def local(self) -> dict | None:
+        """The local copy, when it is the n8n in use."""
+        found = self.settings["local"]
+        return found if found and found.get("connection") == self.settings["connection"] else None
+
+    @property
+    def api(self) -> n8n.N8n:
+        if not self.settings["connection"]:
+            raise graph.Down("n8n is not set up. Run director-workflow setup --local, or use a connection you already have.")
+        return n8n.N8n(self.data, self.settings["connection"])
+
+    @property
+    def bridge_url(self) -> str | None:
+        return bridge.address(self.settings)
+
+    @property
+    def project(self) -> dict:
+        return self.settings["projects"].get(self.key) or {}
+
+    def reload(self) -> None:
+        self.settings = self.store.read()
+
+    def status(self) -> dict:
+        s, progress, local = self.settings, self.store.progress(), self.local
+        out = {"state": "none", "connection": s["connection"], "url": None, "version": (s["n8n"] or {}).get("version"), "local": None,
+               "bridge": self.bridge_status(), "docker": None, "progress": None, "problem": None}
+        try:
+            self.look(out, local)
+        except graph.Failure as exc:
+            out["state"], out["problem"] = "failed", str(exc)
+        if out["state"] == "none" or local:
+            out["docker"] = out["docker"] or n8n.docker_state()
+        if progress and progress.get("error"):
+            if out["state"] != "ready":
+                out["state"], out["problem"] = "failed", progress["error"]
+        elif progress:
+            out["state"], out["progress"], out["problem"] = "starting", progress.get("text"), None
+        return out
+
+    def look(self, out: dict, local: dict | None) -> None:
+        if not self.settings["connection"]:
+            return
+        if local:
+            out["url"] = f"http://127.0.0.1:{local['port']}"
+            out["docker"] = n8n.docker_state()
+            running = n8n.container_state(local["container"]) if out["docker"] == "ready" else None
+            out["local"] = {"container": local["container"], "port": local["port"], "running": running == "running"}
+            if running != "running":
+                out["state"] = "stopped"
+                if out["docker"] != "ready":
+                    out["problem"] = "Docker is not running. Start it, then start n8n."
+                elif running is None:
+                    out["problem"] = "The n8n container is gone. Set it up again: your workflows are kept."
+                return
+            if not n8n.healthy(out["url"]):
+                out["state"] = "starting"
+                return
+        row = n8n.connection_row(self.data, self.settings["connection"])
+        if not row:
+            raise graph.Failure("The connection to n8n was removed. Set it up again.")
+        out["url"] = out["url"] or (row.get("config") or {}).get("url")
+        if row.get("enabled") is False:
+            raise graph.Failure("The connection to n8n is off. Turn it on in Settings → Connections.")
+        self.api.api("GET", "/workflows", limit=1)
+        out["state"] = "ready"
+
+    def bridge_status(self) -> dict:
+        port, url = self.settings["bridge"].get("port"), self.bridge_url
+        return {"running": self.store.bridge_running(), "port": port, "url": url, "commands": bool(self.project.get("commands")),
+                "problem": "This n8n runs on another machine, so its workflows cannot ask the team."
+                if self.settings["connection"] and not url else None}
+
+    def claim_setup(self) -> None:
+        now = self.store.progress()
+        if now and not now.get("error") and now.get("pid") not in (os.getpid(), os.getppid()):
+            raise graph.Refused("n8n is already being set up. Follow it with director-workflow status.")
+
+    def setup(self, container: str, port: int | None = None) -> dict:
+        """Start the local copy and connect to it. Running it again repairs or updates what is there."""
+        self.claim_setup()
+        current = self.settings["local"] or {}
+        if current and current["container"] != container:
+            raise graph.Refused(f"n8n is already set up as {current['container']}.")
+        say = self.say
+        try:
+            say("Looking for Docker")
+            if n8n.docker_state() != "ready":
+                raise graph.Down("Docker is not running. Start Docker Desktop, then try again." if n8n.docker_program() else
+                                 "Docker is not installed. Install Docker Desktop, then try again.")
+            here = n8n.Local(self.data, container, say)
+            port = here.ensure_container(current.get("port") or port)
+            with self.store.edit() as s:
+                s["local"] = {**current, "container": container, "port": port, "connection": current.get("connection")}
+            url = here.wait(port)
+            connection = current.get("connection")
+            if not connection or not self.works(connection):
+                connection = n8n.save_connection(self.data, connection, url, here.keys(url))
+            with self.store.edit() as s:
+                s["local"].update(connection=connection, port=port)
+                s.update(connection=connection, n8n={"version": n8n.version_of(url) or n8n.VERSION})
+                s["bridge"] = {"port": s["bridge"].get("port") or n8n.free_port(bridge.PORTS),
+                               "host": "127.0.0.1" if n8n.host_network() else "host.docker.internal"}
+            self.store.say(None)
+        except Exception as exc:
+            self.store.say(None, str(exc) if isinstance(exc, graph.Failure) else f"The setup failed: {graph.one_line(exc, 300)}")
+            raise
+        self.reload()
+        return self.status()
+
+    def works(self, connection: str) -> bool:
+        try:
+            n8n.N8n(self.data, connection).api("GET", "/workflows", limit=1)
+            return True
+        except graph.Failure:
+            return False
+
+    def say(self, text: str) -> None:
+        self.store.say(text)
+        print(text, file=sys.stderr)
+
+    def power(self, verb: str) -> dict:
+        local = self.settings["local"]
+        if not local:
+            raise graph.Down("Director did not start a local n8n here.")
+        if n8n.container_state(local["container"]) is None:
+            raise graph.Refused("The n8n container is gone. Run setup --local again: your workflows are kept.")
+        n8n.Local.check(n8n.docker(verb, local["container"], timeout=90))
+        if verb == "start":
+            n8n.Local(self.data, local["container"], lambda _: None).wait(local["port"])
+            self.wake_bridge()
+        return self.status()
+
+    def remove(self, data_too: bool) -> dict:
+        local = self.settings["local"]
+        if not local:
+            raise graph.Down("Director did not start a local n8n here.")
+        name = local["container"]
+        if n8n.container_state(name) is not None:
+            n8n.Local.check(n8n.docker("rm", "-f", name, timeout=90))
+        if data_too:
+            done = n8n.docker("volume", "rm", name, timeout=60)
+            if done.returncode and "no such volume" not in done.stderr.lower():
+                n8n.Local.check(done)
+            n8n.keep_password(self.data, name, None)
+        if local.get("connection"):
+            n8n.tool("director-connect", "--data", str(self.data), "rm", local["connection"], "--json")
+        with self.store.edit() as s:
+            if s["connection"] == local.get("connection"):
+                s.update(connection=None, n8n=None)
+            s["local"] = None
+            if data_too:  # the tokens lived in that n8n
+                for project in s["projects"].values():
+                    project.pop("credential", None)
+                    project.pop("token_sha256", None)
+        self.store.say(None)
+        self.reload()
+        return self.status()
+
+    def use(self, connection: str, host: str | None) -> dict:
+        row = n8n.connection_row(self.data, connection)
+        if not row:
+            raise graph.Unknown(f"Unknown connection: {connection}")
+        n8n.N8n(self.data, connection).api("GET", "/workflows", limit=1)
+        url = (row.get("config") or {}).get("url") or ""
+        parts = urlsplit(url)
+        if not host and parts.hostname in ("127.0.0.1", "localhost", "::1"):
+            # In a container it sees this machine under another name.
+            port = parts.port or 80
+            boxed = n8n.docker_state() == "ready" and n8n.docker("ps", "-q", "--filter", f"publish={port}").stdout.strip()
+            host = "host.docker.internal" if boxed else "127.0.0.1"
+        with self.store.edit() as s:
+            if s["connection"] != connection:  # each n8n holds its own tokens
+                for project in s["projects"].values():
+                    project.pop("credential", None)
+            s.update(connection=connection, n8n={"version": n8n.version_of(url)})
+            s["bridge"] = {"port": s["bridge"].get("port") or n8n.free_port(bridge.PORTS), "host": host}
+        self.store.say(None)
+        self.reload()
+        return self.status()
+
+    # ---- reading
+
+    def tags(self, workflow: dict) -> list[str]:
+        return [t.get("name", "") for t in workflow.get("tags") or [] if isinstance(t, dict)]
+
+    def owners(self) -> dict[str, str]:
+        roots = [p.get("root") for p in self.settings["projects"].values()] + [self.root]
+        return {store.project_tag(r): os.path.basename(r) or r for r in roots if r}
+
+    def workflows(self, every: bool) -> list[dict]:
+        rows = self.api.pages("/workflows", tags=None if every else self.tag, isArchived="false", excludePinnedData="true")
+        return [w for w in rows if not w.get("isArchived") and (every or self.tag in self.tags(w))]
+
+    def executions(self, workflow: str | None = None, limit: int = RECENT) -> list[dict]:
+        """Newest first. n8n leaves out the running ones unless they are asked for."""
+        with ThreadPoolExecutor(2) as pool:
+            parts = [pool.submit(self.api.pages, "/executions", limit, workflowId=workflow, status=status) for status in (None, "running")]
+            found = {str(e["id"]): e for part in parts for e in part.result()}
+        return sorted(found.values(), key=lambda e: int(e["id"]) if str(e["id"]).isdigit() else 0, reverse=True)
+
+    def list(self, every: bool) -> list[dict]:
+        with ThreadPoolExecutor(2) as pool:
+            flows, runs = pool.submit(self.workflows, every), pool.submit(self.executions)
+            rows, recent = flows.result(), runs.result()
+            last: dict[str, dict] = {}
+            for e in recent:
+                last.setdefault(str(e.get("workflowId")), e)
+            if len(recent) >= RECENT:  # a busy workflow hides the runs of the others
+                quiet = [str(w["id"]) for w in rows if str(w["id"]) not in last][:20]
+                for wid, found in zip(quiet, pool.map(lambda w: self.api.pages("/executions", 1, workflowId=w), quiet)):
+                    if found:
+                        last[wid] = found[0]
+        owners, out = self.owners(), []
+        for w in rows:
+            run = graph.run_row(last[str(w["id"])], {}) if str(w["id"]) in last else None
+            tags = self.tags(w)
+            out.append({"id": w["id"], "name": w.get("name"), "active": bool(w.get("active")), "mine": self.tag in tags,
+                        "project": next((owners[t] for t in tags if t in owners), None), "trigger": graph.trigger_sentence(w),
+                        "updated_at": graph.stamp(w.get("updatedAt")),
+                        "last_run": {k: run[k] for k in ("id", "status", "started_at", "duration")} if run else None,
+                        "live": run["id"] if run and run["status"] in ("queued", "running", "waiting") else None})
+        return sorted(out, key=lambda r: (not r["mine"], str(r["name"]).casefold()))
+
+    def unknown_types(self, workflow: dict) -> set[str]:
+        """Known types are remembered per version, so showing a workflow does not ask again."""
+        path, version = self.store.path / "nodes.json", (self.settings["n8n"] or {}).get("version")
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            known = set(saved["known"]) if saved.get("version") == version and saved.get("connection") == self.settings["connection"] else set()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            known = set()
+        kinds = {n["type"] for n in graph.nodes_of(workflow) if isinstance(n.get("type"), str)} - {graph.NOTE}
+        fresh = kinds - known
+        missing = self.api.unknown_types(fresh)
+        if fresh - missing:
+            folder = self.store.folder()
+            try:
+                folder.write("nodes.json", json.dumps({"version": version, "connection": self.settings["connection"],
+                                                       "known": sorted(known | (fresh - missing))}))
+            finally:
+                folder.close()
+        return missing
+
+    def graph(self, workflow: dict) -> dict:
+        with ThreadPoolExecutor(2) as pool:
+            credentials, unknown = pool.submit(self.api.credentials), pool.submit(self.unknown_types, workflow)
+            return graph.graph(workflow, bridge=self.bridge_url, unknown=unknown.result(), credentials=credentials.result(),
+                               mine=self.tag in self.tags(workflow))
+
+    # ---- writing
+
+    def bridge_credential(self, held: dict[str, dict]) -> dict:
+        """This project's token, kept by n8n alone. A lost one is replaced, and the old one stops working."""
+        with self.store.alone():
+            self.reload()
+            mine = self.project
+            if mine.get("token_sha256") and mine.get("credential") not in held:
+                held.update(self.api.credentials())  # another save may just have made it
+            if mine.get("credential") in held and mine.get("token_sha256"):
+                return {"id": mine["credential"], "name": held[mine["credential"]]["name"]}
+            return self.new_credential()
+
+    def new_credential(self) -> dict:
+        token = secrets.token_urlsafe(32)
+        body = {"name": f"Director · {os.path.basename(self.root)}"[:128], "type": CREDENTIAL,
+                "data": {"name": "Authorization", "value": f"Bearer {token}", "allowedHttpRequestDomains": "domains",
+                         "allowedDomains": self.settings["bridge"]["host"]}}
+        made = self.api.api("POST", "/credentials", body)
+        with self.store.edit() as s:
+            s["projects"].setdefault(self.key, {}).update(root=self.root, credential=str(made["id"]), token_sha256=bridge.digest(token))
+        self.reload()
+        return {"id": str(made["id"]), "name": made["name"]}
+
+    def wire(self, body: dict, held: dict[str, dict]) -> None:
+        """Give the steps that call Director its address and this project's token, and point the others at credentials of this n8n."""
+        ours = {str(p.get("credential")) for p in self.settings["projects"].values()} | {"director-bridge"}
+        for node in body["nodes"]:
+            call = graph.bridge_call(node, self.bridge_url)
+            named = node.get("credentials") if isinstance(node.get("credentials"), dict) else {}
+            if call and self.bridge_url:
+                node["parameters"].update(url=f"{self.bridge_url}/v1/{call}", authentication="genericCredentialType", genericAuthType=CREDENTIAL)
+                node["credentials"] = {CREDENTIAL: self.bridge_credential(held)}
+                continue
+            for kind, ref in list(named.items()):
+                ref = ref if isinstance(ref, dict) else {"name": str(ref)}
+                if str(ref.get("id")) in ours:  # the team's token goes to Director and nowhere else
+                    del named[kind]
+                elif held.get(str(ref.get("id")), {}).get("type") != kind:
+                    same = [c for c in held.values() if c.get("type") == kind and c.get("name") == ref.get("name")]
+                    if len(same) == 1:
+                        named[kind] = {"id": str(same[0]["id"]), "name": same[0]["name"]}
+            if named:
+                node["credentials"] = named
+            else:
+                node.pop("credentials", None)
+
+    def tag_id(self) -> str:
+        with self.store.alone():
+            found = next((t for t in self.api.pages("/tags") if t.get("name") == self.tag), None)
+            return str((found or self.api.api("POST", "/tags", {"name": self.tag}))["id"])
+
+    def create(self, body: dict) -> dict:
+        tag = self.tag_id()  # first: a workflow without it would belong to nobody
+        made = self.api.api("POST", "/workflows", body)
+        path = f"/workflows/{quote(str(made['id']), safe='')}"
+        try:
+            self.api.api("PUT", f"{path}/tags", [{"id": tag}])
+        except graph.Failure:
+            self.api.api("POST", f"{path}/archive", {})
+            raise
+        with self.store.edit() as s:
+            s["projects"].setdefault(self.key, {})["root"] = self.root
+        return made
+
+    def replace(self, workflow: dict, body: dict) -> dict:
+        return self.api.api("PUT", f"/workflows/{quote(str(workflow['id']), safe='')}", body)
+
+    def fetch(self, workflow_id: str, revision: str | None = None) -> dict:
+        try:
+            found = self.api.workflow(workflow_id)
+        except graph.Unknown as exc:
+            raise graph.Unknown(f"Unknown workflow: {graph.one_line(workflow_id, 40)}") from exc
+        if revision is not None and found.get("versionId") != revision:
+            raise graph.Refused("This workflow changed in n8n. Read it again before saving.")
+        return found
+
+    def save(self, text: str, workflow_id: str | None, revision: str | None) -> dict:
+        body, dropped = graph.parse_upload(text)
+        held = self.api.credentials()
+        self.wire(body, held)
+        if workflow_id:
+            old = self.fetch(workflow_id, revision)
+            if old.get("isArchived"):
+                raise graph.Refused("This workflow is archived.")
+            body["settings"] = {**graph.body_of(old)["settings"], **body["settings"]}
+            saved = self.replace(old, body)
+        else:
+            saved = self.create(body)
+        held = self.api.credentials()
+        unknown = self.unknown_types(body)
+        return {"id": saved["id"], "name": saved["name"], "revision": saved.get("versionId"),
+                "missing": [m for n in body["nodes"] for m in graph.missing_credentials(n, held)],
+                "unknown": [{"node": n["name"], "type": n["type"]} for n in body["nodes"] if n["type"] in unknown], "dropped": dropped}
+
+    def edit(self, workflow_id: str, text: str, revision: str) -> dict:
+        try:
+            ops = json.loads(text)
+        except ValueError as exc:
+            raise graph.Invalid(f"The changes are not JSON: {exc}.") from exc
+        old = self.fetch(workflow_id, revision)
+        changed = graph.apply(old, ops, self.bridge_url)
+        saved = self.replace(old, graph.body_of(changed))
+        return self.graph({**saved, "tags": saved.get("tags") or old.get("tags")})
+
+    def turn(self, workflow_id: str, on: bool) -> dict:
+        found = self.fetch(workflow_id)
+        self.api.api("POST", f"/workflows/{quote(workflow_id, safe='')}/{'publish' if on else 'unpublish'}", {})
+        if on and graph.uses_bridge(found, self.bridge_url):
+            self.wake_bridge()
+        return {"id": found["id"], "active": on}
+
+    def copy(self, workflow_id: str) -> dict:
+        body = graph.copied(self.fetch(workflow_id))
+        self.wire(body, self.api.credentials())
+        made = self.create(body)
+        return {"id": made["id"], "name": made["name"], "revision": made.get("versionId")}
+
+    # ---- runs
+
+    def wake_bridge(self) -> None:
+        if self.bridge_url:
+            bridge.ensure(self.store, self.settings)
+
+    def run(self, workflow_id: str, text: str | None) -> dict:
+        try:
+            given = None if text is None else json.loads(text)
+        except ValueError as exc:
+            raise graph.Invalid(f"--input is not JSON: {exc}.") from exc
+        found = self.fetch(workflow_id)
+        triggers = [n for n in graph.nodes_of(found) if graph.is_trigger(n) and not n.get("disabled")]
+        return self.launch(found, *self.trigger(triggers, given))
+
+    @staticmethod
+    def trigger(triggers: list[dict], given: object) -> tuple[str, dict | None]:
+        """The trigger to start from, and what it receives."""
+        kinds = [*WITH_INPUT, *([] if given is not None else BY_HAND)]
+        order = [k for k in ([] if given is not None else BY_HAND) + list(WITH_INPUT) if k in kinds]
+        usable = sorted((n for n in triggers if n.get("type") in order), key=lambda n: order.index(n["type"]))
+        if not usable:
+            if given is not None:
+                raise graph.Invalid("This workflow takes no input. Leave --input out, or start it with a webhook step.")
+            raise graph.Refused("n8n can only start this workflow from its own trigger. Add a “Start by hand” step to run it here."
+                                if triggers else "Nothing starts this workflow. Add a “Start by hand” step.")
+        node = usable[0]
+        name = WITH_INPUT.get(node["type"])
+        if not name:
+            return node["name"], None
+        value = given if given is not None else {}
+        if name == "webhookData":
+            value = {"method": str(graph.params(node).get("httpMethod", "GET")), "query": {}, "headers": {},
+                     "body": value if isinstance(value, dict) else {"value": value}}
+        elif name == "chatInput":
+            value = value if isinstance(value, str) else json.dumps(value) if value else ""
+        elif not isinstance(value, dict):
+            raise graph.Invalid("--input must be a JSON object for this workflow.")
+        return node["name"], {name: value}
+
+    def launch(self, workflow: dict, trigger: str, inputs: dict | None) -> dict:
+        if graph.uses_bridge(workflow, self.bridge_url):
+            self.wake_bridge()
+        return {"run": self.api.start(str(workflow["id"]), trigger, inputs)}
+
+    def runs(self, workflow_id: str | None, limit: int, every: bool) -> list[dict]:
+        if workflow_id:
+            found = self.fetch(workflow_id)
+            return [graph.run_row(e, {str(found["id"]): found["name"]}) for e in self.executions(workflow_id, limit)[:limit]]
+        with ThreadPoolExecutor(2) as pool:
+            flows, recent = pool.submit(self.workflows, every), pool.submit(self.executions)
+            names = {str(w["id"]): w["name"] for w in flows.result()}
+            return [graph.run_row(e, names) for e in recent.result() if every or str(e.get("workflowId")) in names][:limit]
+
+    def execution(self, run: str, data: bool = True) -> dict:
+        try:
+            if run.isdigit():
+                return self.api.api("GET", f"/executions/{run}", includeData=str(data).lower())
+        except graph.Unknown:
+            pass
+        raise graph.Unknown(f"Unknown run: {graph.one_line(run, 40)}")
+
+    def run_show(self, run: str) -> dict:
+        found = self.execution(run)
+        waits = [bridge.waiting(c) for c in self.store.open_calls() if c.get("run") == run and c.get("resume")]
+        return graph.run_view(found, waits)
+
+    def cancel(self, run: str) -> dict:
+        self.execution(run, data=False)
+        self.api.api("POST", f"/executions/{run}/stop")
+        calls = [c for c in self.store.open_calls() if c.get("run") == run]
+        for call in calls:
+            self.store.cancel(call["id"])
+        if calls:
+            self.wake_bridge()
+        return {"run": run}
+
+    def retry(self, run: str) -> dict:
+        found = self.execution(run)
+        status = graph.STATES.get(found.get("status"), "error")
+        if status in ("queued", "running", "waiting"):
+            raise graph.Refused("This run is not over yet.")
+        workflow = self.fetch(str(found.get("workflowId")))
+        if status == "success":
+            raise graph.Refused("This run succeeded. Run the workflow again instead.")
+        if status == "canceled":  # n8n would take the step it was waiting in as answered
+            ran = ((found.get("data") or {}).get("resultData") or {}).get("runData") or {}
+            triggers = [n for n in graph.nodes_of(workflow) if graph.is_trigger(n) and n["name"] in ran]
+            given = None
+            if triggers and triggers[0]["type"] in WITH_INPUT:
+                outs = ((ran[triggers[0]["name"]] or [{}])[0].get("data") or {}).get("main") or [[]]
+                given = (outs[0][0].get("json") if outs[0] else None) or {}
+                given = given.get("body", given) if triggers[0]["type"] == graph.BASE + "webhook" else given
+            triggers = triggers or [n for n in graph.nodes_of(workflow) if graph.is_trigger(n) and not n.get("disabled")]
+            return self.launch(workflow, *self.trigger(triggers, given))
+        if graph.uses_bridge(workflow, self.bridge_url):
+            self.wake_bridge()
+        try:  # n8n answers when the new run ends or waits
+            answer = self.api.send("POST", f"/api/v1/executions/{run}/retry", {"loadWorkflow": True}, timeout=5)
+        except graph.Failure:
+            answer = {"ok": False, "status": None}
+        if answer["ok"] and isinstance(answer.get("json"), dict) and answer["json"].get("id"):
+            return {"run": str(answer["json"]["id"])}
+        again = next((e for e in self.executions(str(workflow["id"]), 20) if str(e.get("retryOf")) == run), None)
+        if again:
+            return {"run": str(again["id"])}
+        said = answer["json"].get("message") if isinstance(answer.get("json"), dict) else answer.get("error")
+        raise graph.Refused(graph.one_line(said or "n8n did not retry this run.", 500))
+
+    def open(self, workflow_id: str | None, password: bool, show_only: bool) -> dict:
+        row = n8n.connection_row(self.data, self.api.connection) or {}
+        base = f"http://127.0.0.1:{self.local['port']}" if self.local else (row.get("config") or {}).get("url") or ""
+        url = base.rstrip("/") + (f"/workflow/{quote(workflow_id, safe='')}" if workflow_id else "")
+        out = {"url": url, "account": n8n.OWNER if self.local else None}
+        if password:
+            secret = n8n.read_password(self.data, self.local["container"]) if self.local else None
+            if not secret:
+                raise graph.Refused("Director does not know the password of this n8n.")
+            program = next((c for c in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(c[0])), None)
+            if not program or subprocess.run(program, input=secret, text=True, timeout=10, check=False).returncode:
+                raise graph.Failure("The password could not be copied.")
+            return {**out, "copied": True}
+        if not show_only:
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            if not shutil.which(opener) or subprocess.run([opener, url], capture_output=True, timeout=20, check=False).returncode:
+                raise graph.Failure(f"No browser could be opened. The address is {url}")
+        return out
+
+
+# ---------------------------------------------------------------- examples
+
+
+def example_files() -> dict[str, dict]:
+    found = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in EXAMPLES.glob("*.json")}
+    return dict(sorted(found.items(), key=lambda kv: kv[1]["meta"]["director"]["order"]))
+
+
+def example_rows() -> list[dict]:
+    return [{"name": name, "title": flow["name"], "description": flow["meta"]["director"]["description"],
+             "needs": flow["meta"]["director"]["needs"], "trigger": graph.trigger_sentence(flow), "steps": len(graph.graph(flow)["nodes"])}
+            for name, flow in example_files().items()]
+
+
+# ---------------------------------------------------------------- the command line
+
+
+MARKS = {"success": "ok", "error": "FAILED", "running": "running", "waiting": "waiting", "queued": "queued", "canceled": "canceled"}
+
+
+def lines_of(cmd: str, out: object) -> str:
+    """The same answer for a person or a lead reading a terminal."""
+    if cmd == "status" or cmd in ("setup", "start", "stop", "remove", "use"):
+        text = f"n8n: {out['state']}" + (f" · {out['url']}" if out["url"] else "") + (f" · {out['version']}" if out["version"] else "")
+        return "\n".join(filter(None, [text, out["progress"], out["problem"], out["bridge"]["problem"]]))
+    if cmd == "list":
+        return "\n".join(f"{w['id']}  {'on ' if w['active'] else 'off'}  {w['name']}  ({w['trigger']})"
+                         + (f"  last run {w['last_run']['id']}: {MARKS[w['last_run']['status']]}" if w["last_run"] else "") for w in out) or "No workflows."
+    if cmd in ("show", "edit"):
+        names = {n["id"]: n["name"] for n in out["nodes"]}
+        rows = [f"{out['id']}  {'on' if out['active'] else 'off'}  {out['name']}  ({out['trigger']})", f"revision {out['revision']}"]
+        for n in out["nodes"]:
+            rows.append(f"  {n['name']}  [{n['label']}]" + ("  OFF" if n["disabled"] else "") + (f"  {n['summary']}" if n["summary"] else ""))
+            if n["problem"]:
+                rows.append(f"      Problem: {n['problem']}")
+            rows += [f"      → {names[e['to']]}" + (f" ({e['label']})" if e["label"] else "") for e in out["edges"] if e["from"] == n["id"]]
+        return "\n".join(rows)
+    if cmd in ("runs", "run-show"):
+        rows = [f"{r['id']}  {MARKS[r['status']]}  {r['name'] or r['workflow']}  {r['started_at'] or ''}"
+                + (f"  {r['duration'] / 1000:.1f} s" if r["duration"] is not None else "") for r in (out if cmd == "runs" else [out])]
+        for n in out["nodes"] if cmd == "run-show" else []:
+            wait = n["waiting"]
+            rows.append(f"  {n['state']:<8} {n['name']}" + (f"  waits for {' '.join(str(v) for v in wait.values() if v)}" if wait else ""))
+            if n["error"]:
+                rows += ["      " + x for x in n["error"].splitlines()]
+        return "\n".join(rows) or "No runs."
+    if cmd == "save":
+        rows = [f"Saved {out['name']} ({out['id']}), revision {out['revision']}"]
+        rows += [f"  {m['node']}: needs the credential {m['name'] or m['type']}. Add it in n8n" for m in out["missing"]]
+        rows += [f"  {u['node']}: this n8n does not have {u['type']}" for u in out["unknown"]]
+        return "\n".join(rows + [f"  Left out: {d}" for d in out["dropped"]])
+    if cmd == "examples":
+        return "\n".join(f"{e['name']}  {e['title']}  ({e['trigger']})\n    {e['description']}" + "".join(f"\n    Needs {x}" for x in e["needs"]) for e in out)
+    if cmd == "open":
+        return "Password copied" if out.get("copied") else out["url"]
+    if "run" in out:
+        return out["run"]
+    if "active" in out:
+        return f"{out['id']} is {'on' if out['active'] else 'off'}"
+    return " ".join(str(v) for v in out.values() if v is not None)
+
+
+def dispatch(flows: Flows, args: argparse.Namespace) -> object:
+    cmd = args.cmd
+    if cmd == "status":
+        return flows.status()
+    if cmd == "setup":
+        if args.background:
+            args = ["setup", "--local", "--container", args.container, "--root", flows.root, "--data", str(flows.data),
+                    *(["--port", str(args.port)] if args.port else [])]
+            flows.claim_setup()
+            flows.store.say("Looking for Docker")
+            process, end = bridge.detach(args, flows.store, "setup.log"), time.monotonic() + 10
+            while time.monotonic() < end and process.poll() is None and (flows.store.progress() or {}).get("pid") == os.getpid():
+                time.sleep(0.05)  # until the setup reports by itself
+            return flows.status()
+        return flows.setup(args.container, args.port)
+    if cmd in ("start", "stop"):
+        return flows.power(cmd)
+    if cmd == "remove":
+        return flows.remove(args.data_too)
+    if cmd == "use":
+        return flows.use(args.connection, args.bridge_host)
+    if cmd == "list":
+        return flows.list(args.all)
+    if cmd == "show":
+        return flows.graph(flows.fetch(args.id))
+    if cmd == "save":
+        return flows.save(load(args.file), args.id, args.if_revision)
+    if cmd == "edit":
+        return flows.edit(args.id, load(args.file), args.if_revision)
+    if cmd in ("on", "off"):
+        return flows.turn(args.id, cmd == "on")
+    if cmd == "rm":
+        flows.api.api("POST", f"/workflows/{quote(flows.fetch(args.id)['id'], safe='')}/archive", {})
+        return {"id": args.id, "archived": True}
+    if cmd == "copy":
+        return flows.copy(args.id)
+    if cmd == "run":
+        return flows.run(args.id, args.input)
+    if cmd == "runs":
+        return flows.runs(args.id, args.limit, args.all)
+    if cmd == "run-show":
+        return flows.run_show(args.run)
+    if cmd == "cancel":
+        return flows.cancel(args.run)
+    if cmd == "retry":
+        return flows.retry(args.run)
+    if cmd == "open":
+        return flows.open(args.id, args.password, args.print)
+    if cmd == "commands":
+        with flows.store.edit() as s:
+            s["projects"].setdefault(flows.key, {}).update(root=flows.root, commands=args.value == "on")
+        return {"commands": args.value == "on"}
+    raise AssertionError(cmd)
+
+
+def positive(value: str) -> int:
+    if not value.isdigit() or not 1 <= int(value) <= RECENT:
+        raise argparse.ArgumentTypeError(f"expected a number from 1 to {RECENT}")
+    return int(value)
+
+
+def parser() -> argparse.ArgumentParser:
+    """Accept the common options both before and after the command."""
+    def common(p, **extra):
+        p.add_argument("--root", type=Path, metavar="DIR", help="a folder of the project (default: this one)", **extra)
+        p.add_argument("--data", type=Path, metavar="DIR", help="Director's private data folder", **extra)
+        p.add_argument("--json", action="store_true", **extra)
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    common(ap)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for cmd, about in (
+            ("status", "whether n8n is ready"), ("setup", "start your own n8n in Docker and connect to it"), ("start", "start the local n8n"),
+            ("stop", "stop the local n8n"), ("remove", "remove the local n8n and keep its data"), ("use", "use an n8n you already have"),
+            ("list", "this project's workflows"), ("show", "one workflow as a graph"), ("save", "upload a workflow file"),
+            ("edit", "apply small changes"), ("on", "let a workflow run by itself"), ("off", "stop it from running by itself"),
+            ("rm", "archive a workflow"), ("copy", "duplicate a workflow"), ("export", "print a workflow in n8n's format"),
+            ("run", "run a workflow now"), ("runs", "past and current runs"), ("run-show", "one run, step by step"),
+            ("cancel", "stop a run"), ("retry", "run a failed one again"), ("open", "open n8n in the browser"),
+            ("examples", "ready-made workflows"), ("example", "print or add one of them"),
+            ("commands", "whether workflows may run commands in this project"), ("bridge", "the server that lets a workflow ask the team")):
+        p = sub.add_parser(cmd, help=about, description=about[0].upper() + about[1:] + ".")
+        common(p, default=argparse.SUPPRESS)
+        if cmd == "setup":
+            p.add_argument("--local", action="store_true", required=True)
+            p.add_argument("--background", action="store_true", help="return at once and follow it with status")
+            p.add_argument("--container", default=n8n.CONTAINER, help=argparse.SUPPRESS)
+            p.add_argument("--port", type=int, help=argparse.SUPPRESS)
+        if cmd == "remove":
+            p.add_argument("--data-too", action="store_true", help="also delete every workflow, credential and run of this n8n")
+        if cmd == "use":
+            p.add_argument("connection", metavar="CONNECTION", help="see director-connect list")
+            p.add_argument("--bridge-host", metavar="HOST", help="this machine's name as n8n sees it")
+        if cmd in ("list", "runs"):
+            p.add_argument("--all", action="store_true", help="also those of other projects")
+        if cmd in ("show", "edit", "on", "off", "rm", "copy", "export", "run"):
+            p.add_argument("id", metavar="ID")
+        if cmd in ("runs", "open"):
+            p.add_argument("id", metavar="ID", nargs="?")
+        if cmd in ("run-show", "cancel", "retry"):
+            p.add_argument("run", metavar="RUN")
+        if cmd in ("save", "edit"):
+            p.add_argument("--file", required=True, metavar="FILE")
+            p.add_argument("--if-revision", metavar="R", required=cmd == "edit", help="refuse if it changed since")
+        if cmd == "save":
+            p.add_argument("--id", metavar="ID", help="replace this workflow instead of adding one")
+        if cmd == "run":
+            p.add_argument("--input", metavar="JSON", help="what a webhook, a form or another workflow would send")
+        if cmd == "runs":
+            p.add_argument("--limit", type=positive, default=20, metavar="N")
+        if cmd == "open":
+            p.add_argument("--password", action="store_true", help="copy the password of the local n8n instead")
+            p.add_argument("--print", action="store_true", help="only print the address")
+        if cmd == "example":
+            p.add_argument("name", metavar="NAME")
+            p.add_argument("--save", action="store_true", help="upload it, turned off")
+        if cmd == "commands":
+            p.add_argument("value", choices=("on", "off"))
+        if cmd == "bridge":
+            how = p.add_mutually_exclusive_group(required=True)
+            how.add_argument("--serve", action="store_true", help="run it here")
+            how.add_argument("--ensure", action="store_true", help="start it if something may need it")
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    logging.basicConfig(level=logging.DEBUG if os.environ.get("DIRECTOR_DEBUG") else logging.WARNING, format="director-workflow: %(message)s")
+    args = parser().parse_args(argv)
+    try:
+        if args.cmd == "examples":
+            rows = example_rows()
+            print(json.dumps(rows, ensure_ascii=False) if args.json else lines_of("examples", rows))
+            return 0
+        if args.cmd == "example" and args.name not in example_files():
+            raise graph.Unknown(f"Unknown example: {graph.one_line(args.name, 40)}. See director-workflow examples.")
+        if args.cmd == "example" and not args.save:
+            print(json.dumps(example_files()[args.name], ensure_ascii=False, indent=2))
+            return 0
+        api = store.ticket_api()
+        data = (args.data or api.data_dir()).absolute()
+        if args.cmd == "bridge" and args.serve:
+            return bridge.serve(store.Store(data))
+        root = api.main_checkout(args.root or Path.cwd())
+        api.gate_project(root, data)
+        root = os.path.realpath(root)
+        if api.inside(root, data):
+            raise graph.Invalid("Workflows require private Herdr data outside the checkout.")
+        flows = Flows(data, root)
+        if args.cmd == "bridge":
+            wanted = bool(flows.bridge_url) and bool(flows.settings["connection"])
+            if wanted:
+                flows.wake_bridge()
+            out = flows.bridge_status()
+            print(json.dumps(out) if args.json else "running" if out["running"] else out["problem"] or "not set up")
+            return 0
+        if args.cmd == "export":
+            print(json.dumps(graph.to_file(flows.fetch(args.id), flows.bridge_url), ensure_ascii=False, indent=2))
+            return 0
+        if args.cmd == "example":
+            args.cmd, out = "save", flows.save(json.dumps(example_files()[args.name]), None, None)
+        else:
+            out = dispatch(flows, args)
+        print(json.dumps(out, ensure_ascii=False) if args.json else lines_of(args.cmd, out))
+        return 0
+    except graph.Failure as exc:
+        log.error("%s", exc)
+        return exc.code
+    except (OSError, ValueError, RuntimeError, http.client.HTTPException) as exc:
+        log.error("%s", exc)
+        return 1
+
+
+def report_crash(error):
+    try:
+        runpy.run_path(str(Path(__file__).resolve().with_name("director-issue")))["crash"](__file__, error)
+    except BaseException:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as exc:
+        report_crash(exc)
+        raise

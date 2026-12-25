@@ -447,6 +447,34 @@ and reuses the idle dev if its worktree is clean and the base unchanged. Otherwi
 from the report. Turn on **Implement investigations** in [Decisions](#decisions) to let the lead
 act on its recommendation within your request.
 
+### Workflows
+
+A workflow repeats a job on a schedule, when something happens or when you ask: run the tests every night and hand the failures to a
+dev, look into each new issue and ask you what to do. Workflows run in [n8n](https://n8n.io), on your own machine. Your lead
+writes them. You look at them, run them and touch them up on the **Workflows** page, or in n8n's own editor.
+
+- **Set up** starts n8n in Docker, on this machine only, and connects Director to it. The first time downloads about 310 MB. You can
+  also use an n8n you already have: add it in **Settings → Connections**, with an API key and its MCP access token.
+- **Five examples** are ready to use: nightly tests fixed by a dev, a weekly dependency check, GitHub issues triaged with you, a
+  database report, and a ticket from any tool.
+- **A step can ask the team**: a dev, your lead, or you in [**To decide**](#to-decide). The workflow waits for the answer and goes on.
+  Your limits, approvals and pauses apply. A dev's work stays on its branch until your lead reviews it.
+- **Commands** in your project folder are off until you allow them for that project.
+- A new workflow is off: it only runs by itself once you turn it on. While n8n or your computer is stopped, nothing runs.
+
+From a terminal, use `director-workflow`:
+
+```sh
+director-workflow setup --local
+director-workflow example nightly-tests --save
+director-workflow run ID
+director-workflow run-show RUN
+```
+
+`director-workflow stop` stops n8n, and `remove` removes it but keeps your workflows (`--data-too` deletes them as well). n8n has its
+[own license](https://docs.n8n.io/sustainable-use-license/), free for personal and internal use. Director ships no part of it, and
+turns off its telemetry. [CONTRACT.md](CONTRACT.md) describes the calls a workflow can make to the team.
+
 ### Exit Director
 
 Choose **⋯ → Exit** in the bar. Check the lead and devs still running and the worktrees with
