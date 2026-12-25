@@ -53,11 +53,9 @@ import { ConnectionsPart } from "./connections.js";
 import { TeamPart, readTeam, teamOf, teammate, teamPath } from "./team.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 import { EditorPart } from "./editor.js";
-
-const MOD = "director";
+import { FILES_NAME, FULL_ENGINES, HEAD, LEAD_ENGINES, MOD, MODULE, PROJECT, REPO_URL, ROLE, TASK, acpEngine, awayActive, concrete, defaultsCache, devNumber, fullEngine, interpreter, issuePrefs, issueTool, modDir, norm, numberedTitle, object, programs, redraw, setPrograms, settingsDir, tilde, tool, toolPath, updateTool, updates, validText } from "./common.js";
 const TAB_NAME = "Director";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
-const HEAD = { lead: "Tech lead", feed: "Dev team" };
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
 const live = new Map();
@@ -74,9 +72,7 @@ const opening = new Map();
 const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
 const localOnly = "Director needs a local space. Remote spaces are not supported.";
 const unverified = "Unverified panes. Wait for reconnection or use Layout to create new panes.";
-const redraw = () => setShared("director.rev", (Number(shared("director.rev")) || 0) + 1);
 const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
-const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)
 const isFiles = (p) => p?.mod === MOD && [FILES_NAME, "Director files"].includes(p.name);
 const BOARD_TITLE = "Director Board";
 const BOARD_EDITING = "Finish editing the current ticket first";
@@ -100,7 +96,6 @@ async function projectWorktrees(folder) {
   if (!list.length) throw new Error(wt.stderr?.trim() || "Cannot find the main checkout");
   return list;
 }
-const ROLE = "director.role", TASK = "director.task", PROJECT = "director.project", ENGINE = "director.engine";
 // The lead and feed terminals also carry their split marker as a core label. Labels, the address and the creation time
 // survive a core restart (the core relaunches a lost terminal as a plain shell); the marker in argv does not.
 const MARKER = "director.marker";
@@ -115,7 +110,6 @@ const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
-const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
 // In order of autonomy: the index is the permission rank.
 const INTEGRATIONS = [
   { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request.",
@@ -158,18 +152,13 @@ const LEAD_DECISIONS = [
   { key: "public", sensitive: true, label: "Public actions", tip: "Publish, deploy to production, post or open issues and pull requests on other repos." },
 ];
 const decisionEnabled = (lead, key) => object(lead.decisions) && lead.decisions[key] === true;
-
-const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
 const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
 const SUPERSEDED = { gemini: "agy" };
 const superseded = (key, config) => Object.hasOwn(SUPERSEDED, key) && !Object.hasOwn(object(config?.engines) ? config.engines : {}, key);
-const validText = (value) => typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");
 const validKey = (key) => validText(key) && key !== MOD;
 const engineKey = (key) => (typeof key === "string" && Object.hasOwn(ENGINE_ALIASES, key) ? ENGINE_ALIASES[key] : key);
-const fullEngine = (key) => FULL_ENGINES.includes(key);
 const leadEngine = (key) => LEAD_ENGINES.includes(key);
-const acpEngine = (key) => String(key).startsWith("acp:"); // an agent added with director-agents
 const hasModel = (key) => fullEngine(key) || acpEngine(key); // Director sets its model, effort and permissions
 // Rows come from director-dev engines, director-agents or its file. Each view reads names and options from acpAgents.
 // The file has no state, which director-agents works out: keep the last one it gave.
@@ -183,24 +172,9 @@ function learnAcp(rows) {
 }
 const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
   ? `this lead read an older copy of the playbook (v${s.version}, changed since)` : "";
-let programs = new Map();
-function setPrograms(next) { programs = next; }
 let nextAgentCheck = 0;
 const lookups = new Map(); // the agents and the hourly update check, see shareWork
-const modDir = () => `${appHome()}/mods/director`;
-const toolPath = (name) => `${modDir()}/bin/${name}`;
 const leadTools = ["director-dev", "director-ticket", "director-restart-lead", "director-issue"];
-const interpreter = () => "python3"; // every bundled tool is a Python script (bin/*: #!/usr/bin/env python3)
-const tool = (name, args, timeout) => exec(interpreter(name), [toolPath(name), ...args], { timeout });
-
-const issueTool = (...args) => exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", "-I",
-  toolPath("director-issue"), ...args], { timeout: args[0] === "_check" ? 90000 : 4000 });
-async function issuePrefs(root) {
-  const prefs = JSON.parse(await readTextFile(settingsDir() + "/auto-issue.json") ?? "{}");
-  const entry = prefs.projects?.[root];
-  const enabled = entry?.enabled === true && typeof entry.generation === "string" && !!entry.generation;
-  return { enabled, status: enabled ? prefs.status : "Off" };
-}
 let nextIssueCheck = 0;
 async function modFault(root, site, error, engine) {
   // Operational errors (including cancellation, timeout and refusal) aren't programming faults.
@@ -220,17 +194,11 @@ async function hcSend(terminal, text) {
   const r = await exec("env", [...hcAnon, ...args], { timeout: 120000 });
   return r.code === 127 ? hc(args) : r; // hc missing from PATH: Herdr's own hc still delivers it
 }
-
-const REPO_URL = "https://github.com/leo-kling/herdr-director";
 const CHANGELOG_LINKS = [
   { id: "s-github", label: "GitHub", url: REPO_URL },
   { id: "s-report", label: "Report a problem", url: REPO_URL + "/issues/new" },
   { id: "s-license", label: "MIT license", url: REPO_URL + "/blob/main/LICENSE" },
 ];
-
-// One installation for all spaces. Keep the in-flight click across popup closes and mod reloads,
-// but never persist an install request. Only the revision used to redraw the views goes to disk.
-const updates = globalThis[Symbol.for("director.updates")] ??= {};
 let nextUpdateCheck = 0;
 let installation;
 const pendingProjects = new Map();
@@ -267,8 +235,6 @@ async function refreshInstall() {
 }
 
 const APPLY_MS = 180000;
-// Each load of this module gets its own token. An apply started by an earlier copy cannot report back.
-const MODULE = {};
 // Herdr drops the answers a view waits for when it closes, and install.sh reloads this mod while `updates` (on
 // globalThis) survives: the work of a closed view or of an earlier copy of the module never reports back.
 const lostUpdate = (job, view) => Boolean(job) && (job.owner !== MODULE || (job.view !== view && Boolean(job.view?.gone())));
@@ -293,12 +259,6 @@ function watchUpdates(view, cx) {
     if (lost.includes(loading)) cx.spawn(() => loadChangelog(view));
   }
   redraw();
-}
-
-async function updateTool(command, args = [], timeout = 60000) {
-  const result = await tool("director-update", [command, ...args], timeout);
-  if (result.code !== 0) throw new Error(result.stderr?.trim() || `director-update ${command} failed`);
-  return JSON.parse(result.stdout);
 }
 
 async function loadChangelog(view) {
@@ -422,8 +382,6 @@ function followUpdate(view, cx) {
     if (done) await loadChangelog(view);
   });
 }
-
-const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const ACCOUNT_ENV = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" }; // how a role's account (a config folder) is applied
 
 // The overview lives in the header. Keep the feed's own terminal blank at minimum height (exiting closes its pane).
@@ -459,30 +417,17 @@ function feedCommand(view, revision = view.activityRevision, reset = null) {
     + `${tail}sleep 5; done`
     + (revision ? ` # director-activity-${revision}` : "");
 }
-
-const norm = (p) => (p ?? "").replace(/\/+$/, "");
-const tilde = (p) => (p === "~" || p?.startsWith("~/") ? `${home()}${p.slice(1)}` : p);
 const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const oneLine = (s) => String(s).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ");
 const base = (f) => norm(f).split("/").pop() || f;
 const stateOf = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
 const devSlug = (d) => d.labels?.["director.slug"];
-const numberedTitle = (number, title) => number ? `Dev #${number} · ${title}` : title;
-const devNumber = (t, cards) => {
-  const label = t.labels?.["director.number"];
-  const number = label && TicketsPart.devNumber(label);
-  const saved = cards?.numbers?.[t.labels?.["director.slug"]];
-  if (number || !saved) return number;
-  return TicketsPart.matchDev(saved, TicketsPart.liveDevs(cards.root, [t])) ? saved.number : null;
-};
 const devLabel = (t, cards) => numberedTitle(devNumber(t, cards), t.labels?.[TASK] || t.name || t.address || "?");
 // "Dev #3", or the dev's task or name before it has a number.
 const devShort = (t, cards) => {
   const number = devNumber(t, cards);
   return number ? `Dev #${number}` : cut(t.labels?.[TASK] || t.name || t.address || "?", 24);
 };
-
-const concrete = value => validText(value) && !/^default( model)?$/i.test(value.trim()) ? value : "";
 const defaultChoice = value => value ? `Default (${value})` : "Default";
 const variantLevel = (engine, model) => engine === "agy" && model?.match(/-(low|medium|high|xhigh)$/)?.[1];
 function modelTag(engine, model, effort, compact = false) {
@@ -493,8 +438,6 @@ function modelTag(engine, model, effort, compact = false) {
   }
   return effort && !compact ? `${model} · ${effort}` : model;
 }
-// Account defaults are shared by the dialog, bar and headers. Publish only a redraw, never account data.
-const defaultsCache = new Map();
 function accountDefaults(view, cx, engine, account, refresh = false) {
   const dir = tilde(account) || "default", key = JSON.stringify([engine, dir]), now = Date.now();
   const cached = defaultsCache.get(key);
@@ -740,7 +683,6 @@ const FIELD_NAMES = { engine: "Engine", model: "Model", account: "Account", inte
   multi_account: "Multiple account devs", max_concurrent: "Max concurrent devs", spread_load: "Spread load across providers",
   command: "Command" };
 const BASIC_MODES = { yolo: "Auto-approve", safe: "Ask first" };
-const settingsDir = () => `${appHome()}/data/director`;
 // Ending the pane's command would close the pane, and the repair would split a new one, forever.
 const missingFolder = `{ [ -t 0 ] || exit 1; printf '%s\\n' 'Director: cannot open this project folder. Restore it, then use Start lead.'; exec "\${SHELL:-bash}" -i; }`;
 // A lead without its prompt file is told to read the playbook itself. Kept short: it stays in process command lines.
@@ -762,7 +704,6 @@ const releaseDate = text => {
   const label = year && commitDate(new Date(year, month - 1, day)).split(",")[0];
   return !label ? text : Number(year) === new Date(Date.now()).getFullYear() ? label : `${label}, ${year}`;
 };
-const awayActive = m => Boolean(m && m.stopped_at == null && m.until * 1000 > Date.now());
 const awayLimit = (limit, m) => awayActive(m) ? Math.min(limit || Infinity, m.max_concurrent) : limit;
 const awayTime = seconds => {
   const ms = seconds * 1000;
