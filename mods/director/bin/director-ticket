@@ -716,6 +716,12 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
             event = notify(ticket, "resume")
         elif pause_changed:
             event = notify(ticket, "pause" if paused == "yes" else "resume")
+        elif pickup and pickup["kind"] == "now" and "priority" in changes and (target == "todo" or not args.comment):
+            # No longer urgent. "now" may have replaced the first notice of a ticket still to do: keep that one.
+            if target == "todo":
+                event = notify(ticket, "new")
+            else:
+                ticket["notify_lead"] = None
         elif pickup and "assignee" in changes:
             event = notify(ticket, pickup["kind"])
         elif args.comment and target != "backlog":
@@ -1649,7 +1655,7 @@ def write_command(meta: Folder, root: str, args: argparse.Namespace) -> int:
     # Check the private request against the pre-edit ticket under both locks. In particular,
     # a checkout carrying notify_lead=implement must never manufacture user approval.
     replacing = (args.by == "user" and ticket.get("notify_lead") in PICKUPS
-                 and (args.status in (*CLOSED, "backlog")
+                 and (args.status in (*CLOSED, "backlog") or getattr(args, "priority", None) not in (None, "now")
                       or (getattr(args, "assignee", None) and args.assignee != ticket.get("assignee"))))
     with queue if queue and args.by == "user" else nullcontext() as q:
         pickup = None

@@ -423,6 +423,17 @@ def test_force_now_and_back_to_the_level_before(tmp_path):
     assert view(tmp_path, queue, "set", "T-1", "--priority", "now")["notify"] == {"kind": "now", "revision": 2}
 
 
+@pytest.mark.parametrize("status, comment, kind", [("todo", None, "new"), ("doing", None, None), ("doing", "Later is fine", "comment")])
+def test_lowering_now_before_the_lead_heard_of_it(tmp_path, status, comment, kind):
+    """It is no longer urgent. A ticket still to do stays announced: "now" may have replaced its first notice."""
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "Job", "--assignee", "lead", "--status", status)
+    assert view(tmp_path, queue, "set", "T-1", "--priority", "now")["notify"]["kind"] == "now"
+    view(tmp_path, queue, "set", "T-1", "--priority", "low", *(["--comment", comment] if comment else []))
+    assert [e["kind"] for e in json.loads(queue.read_text())["events"]] == ([kind] if kind else [])
+    assert saved_ticket(tmp_path)["notify_lead"] == kind
+
+
 @pytest.mark.parametrize("args", [("--status", "backlog"), ("--status", "blocked", "--comment", "Why"),
                                   ("--status", "canceled", "--comment", "Why"), ("--status", "done")])
 def test_leaving_the_queue_clears_only_now(tmp_path, args):
