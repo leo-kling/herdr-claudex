@@ -302,9 +302,11 @@ export class WorkflowsPart {
   }
   run(id, cx) {
     this.write(cx, "run " + id, async () => {
-      if (this.open?.history?.dirty && this.open.id === id && !await this.sendEdits()) return;
+      const o = this.open;
+      if (o?.history?.dirty && o.id === id && !await this.sendEdits()) return;
       const { run } = await this.command(["run", id]);
-      if (this.open?.id !== id) this.openFlow(id);
+      if (this.open !== o) return; // the person went elsewhere meanwhile
+      if (o?.id !== id) this.openFlow(id);
       this.open.pinned = false;
       this.showRun(run);
     });
@@ -523,7 +525,7 @@ export class WorkflowsPart {
     this.redraw(cx);
   }
   cancelRun(cx) { this.write(cx, "cancel", async () => { await this.command(["cancel", this.open.shown]); this.due.run = this.due.runs = 0; }); }
-  retryRun(cx) { this.write(cx, "retry", async () => { const { run } = await this.command(["retry", this.open.shown]); this.showRun(run); }); }
+  retryRun(cx) { this.write(cx, "retry", async () => { const o = this.open, { run } = await this.command(["retry", o.shown]); if (this.open === o) this.showRun(run); }); }
   goto(next, cx) {
     if (next.decision || next.you) this.owner.openDecision?.(next.decision, cx);
     else if (next.ticket) this.owner.openTicket?.(next.ticket, cx);

@@ -490,6 +490,27 @@ test("a failed run shows the step and its error, and can be retried", async t =>
   assert.equal(p.part.open.run.status, "canceled");
 });
 
+test("a run that starts late never shows on another workflow", async t => {
+  const p = open(t);
+  await p.view("wNightly");
+  const { command } = p.part;
+  for (const [verb, start] of [["retry", () => p.part.retryRun(p.cx)], ["run", () => p.part.run("wNightly", p.cx)]]) {
+    let answer;
+    p.part.openFlow("wNightly");
+    await p.read("flow");
+    p.part.showRun("1");
+    p.part.command = args => args[0] === verb ? new Promise(resolve => { answer = resolve; }) : command.call(p.part, args);
+    start();
+    p.part.closeFlow(); // the person went back, and opened another one or nothing
+    if (verb === "run") p.part.openFlow("wOther");
+    answer({ run: "77" });
+    await p.settle();
+    assert.equal(p.part.failed, null, verb);
+    assert.equal(p.part.open?.id, verb === "run" ? "wOther" : undefined);
+    assert.ok(!p.part.open?.shown);
+  }
+});
+
 test("a workflow that runs commands waits for the person to allow them", async t => {
   const p = open(t), asks = () => texts(p.draw()).some(text => /They are off for this project/.test(text));
   await p.read("status");
