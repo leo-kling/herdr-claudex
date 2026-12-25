@@ -120,7 +120,10 @@ def ticket_api() -> SimpleNamespace:
 
 @lru_cache(maxsize=1)
 def net() -> SimpleNamespace:
-    return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().parents[1] / "net.py")))
+    path = Path(__file__).resolve().parents[1] / "net.py"
+    if not path.is_file():  # this is the copy in ~/.local/bin
+        path = ticket_api().data_dir().parents[1] / "mods/director/net.py"
+    return SimpleNamespace(**runpy.run_path(str(path)))
 
 
 def digest(value: object) -> str:

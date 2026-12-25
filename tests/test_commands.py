@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -95,3 +96,21 @@ def test_kept_compiled_code_follows_the_command(tmp_path):
         assert run()[0] == 22
     finally:
         (tmp_path / "cache").chmod(0o700)
+
+
+def test_commands_copied_alone_still_find_the_others(tmp_path):
+    """install.sh also copies the commands to ~/.local/bin, where nothing else of the mod is beside them."""
+    copies, mod = tmp_path / "bin", tmp_path / "app/mods/director"
+    shutil.copytree(BIN, copies, ignore=shutil.ignore_patterns("__pycache__"))
+    mod.mkdir(parents=True)
+    shutil.copy(BIN.parent / "net.py", mod)
+    env = {**os.environ, "HERDR_APP_HOME": str(tmp_path / "app"), "XDG_CACHE_HOME": str(tmp_path / "cache"),
+           "DIRECTOR_ACP_REGISTRY": "http://127.0.0.1:9/registry.json"}
+
+    def run(*args):
+        return subprocess.run([sys.executable, str(copies / args[0]), *args[1:]], env=env, capture_output=True, text=True,
+                              cwd=tmp_path, check=False)
+    ran = run("director-dev", "note", "orders", "hello")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    ran = run("director-agents", "list", "--refresh")
+    assert "could not be read" in ran.stderr and "No such file" not in ran.stderr

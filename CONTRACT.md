@@ -691,6 +691,8 @@ Some Pythons come without root certificates (python.org's on macOS until its ins
 certificates, else the first readable system bundle. On macOS it adds the public roots of the system keychain, because `/etc/ssl/cert.pem` lacks recent ones. It never turns verification off. With no bundle at all, the error names the fix.
 `SSL_CERT_FILE` and `SSL_CERT_DIR` win: when they are set, nothing is added to them or used in their place.
 
+A copy of `director-agents` in `~/.local/bin` has no `net.py` beside it and uses the installed mod's.
+
 Use `build_opener(net.HTTPS(), …)` with `urllib`, which covers redirects, or `net.context()` anywhere else. A missing bundle is a `URLError`.
 
 ### Concurrent devs per project
