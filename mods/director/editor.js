@@ -764,9 +764,9 @@ except FileNotFoundError:
     const tags = [];
     if (isMain) tags.push(this.tag(t, "director-editor-tag-main", "main checkout", null, "The repository's main checkout"));
     for (const d of devs) {
-      const st = stateOf(d);
+      const st = stateOf(d), engine = d.labels?.["director.engine"];
       tags.push(this.tag(t, `director-editor-tag-${d.address}`, cut(d.labels?.["director.task"] || d.name || d.address, 32), st === "working" ? t.working : st === "blocked" ? t.attention : t.muted,
-        `${d.name || d.address} · ${d.labels?.["director.engine"] || "dev"} · ${st || "no status"}`));
+        `${d.name || d.address} · ${engine ? this.view?.engineName?.(engine) || engine : "dev"} · ${st || "no status"}`));
     }
     if (!isMain && !devs.length) {
       const w = list.find((x) => x.path === root);
