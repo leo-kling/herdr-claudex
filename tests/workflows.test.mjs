@@ -9,17 +9,17 @@ import { fileURLToPath } from "node:url";
 import { palette } from "../mods/director/director.js";
 import { nodeById } from "../mods/director/flow.js";
 import { workflowsHost } from "./director-host.js";
+import { entity, strict } from "./helpers/strict.mjs";
 
 const FAKE = fileURLToPath(new URL("../scripts/ui-sandbox-lib/fake-workflow", import.meta.url));
 
 function element(...args) {
   const node = { calls: {}, kids: args.filter(arg => arg?.kids) };
-  const proxy = new Proxy(node, { get(_, key) {
+  const proxy = strict(node, { get(_, key) {
     if (key in node || typeof key === "symbol" || key === "then") return node[key];
     return (...values) => {
       if (key === "child" || key === "content") node.kids.push(values[0]);
       else if (key === "children") node.kids.push(...values[0]);
-      else if (key === "when") { if (values[0]) values[1](proxy); }
       else if (key === "map") return values[0](proxy);
       else (node.calls[key] = values, node.all = [...(node.all || []), [key, ...values]]);
       return proxy;
@@ -66,7 +66,7 @@ function open(t, { fail = () => null } = {}) {
   const cx = { notify() {}, stop_propagation() { cx.stopped = true; }, sleep: async () => {}, open_url: url => went.push(url), timer: { after() {}, every() {} },
     focus_handle: () => ({ focus() { this.focused = true; }, is_focused() { return this.focused; }, release() { this.released = true; } }),
     write_to_clipboard: text => went.push(text), spawn: run => { run(cx); },
-    new(View, props) { const view = new View(); view.init(props, cx); return { view, set_props(next) { view.update(next); page.drawn++; }, release() { view.released = true; } }; } };
+    new(View, props) { const view = new View(); view.init(props, cx); return entity({ view, set_props(next) { view.update(next); page.drawn++; }, release() { view.released = true; } }); } };
   const theme = palette("dark"), owner = { openTicket: id => went.push(id), openDecision: id => went.push(id), openConnections: () => went.push("connections") };
   const part = new host.WorkflowsPart("/work/acme-shop", owner);
   const settle = async () => { do { for (let i = 0; i < 6; i++) await new Promise(setImmediate); } while (pending); };

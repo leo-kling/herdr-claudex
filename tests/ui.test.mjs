@@ -4,14 +4,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { palette, size } from "../mods/director/director.js";
 import { directorHost } from "./director-host.js";
+import { entity, strict } from "./helpers/strict.mjs";
 
 function world({ zoom = 1, height = 800, width = 1300, platform, range, reduced = false } = {}) {
   const w = { focused: null, timers: [], renders: 0, scrolled: [], paths: [], offset: 0, viewport: { height, width, zoom } };
   const handle = () => ({ focus() { w.focused = this; }, is_focused() { return w.focused === this; }, release() { this.released = true; } });
   function element(first) {
     const node = { attrs: {}, kids: [], calls: [] };
-    const el = new Proxy(node, { get: (_, key) => key === "then" ? undefined : node[key] ?? ((...args) => {
-      if (key === "when") { if (args[0]) args[1](el); return el; }
+    const el = strict(node, { get: (_, key) => key === "then" ? undefined : node[key] ?? ((...args) => {
       if (key === "child" || key === "content") node.kids.push(args[0]);
       else if (key === "children") node.kids.push(...args[0]);
       else node.attrs[key] = args.length > 1 ? args : args[0] ?? true;
@@ -442,9 +442,9 @@ test("a quiet page never takes the keyboard on a click", async () => {
 test("a quiet button or menu leaves the keyboard to the terminal beside it", async () => {
   const w = world(), { t, view } = w;
   const draw = () => w.draw(() => w.line().child(w.button(t, view, "note", "Note", () => { w.noted = true; }, "ghost", null, { quiet: true }))
-    .child(w.iconButton(t, view, "close", null, "Close the panel", () => {}, { quiet: true }))
+    .child(w.iconButton(t, view, "close", w.uiIcon(t, "close"), "Close the panel", () => {}, { quiet: true }))
     .child(w.menu(t, view, "more", { quiet: true, items: [{ id: "a", label: "All devs", run: () => { w.picked = true; } }],
-      trigger: toggle => w.iconButton(t, view, "more", null, "Filter", toggle, { quiet: true }) })));
+      trigger: toggle => w.iconButton(t, view, "more", w.uiIcon(t, "filter"), "Filter", toggle, { quiet: true }) })));
   await draw();
   for (const [id, name] of [["note", "Note"], ["close", "Close the panel"], ["more", "Filter"]]) {
     assert.ok(!("track_focus" in find(w.tree, id).attrs), id + " would take the keyboard on a click");
@@ -526,4 +526,17 @@ test("rows, cards and menus keep their height at every zoom", async () => {
     assert.equal(find(w.tree, "list-r-0-0").attrs.h, size.row);
     assert.equal(list.width, 900);
   }
+});
+
+test("the fake elements refuse the children that a real window refuses", () => {
+  const w = world(), div = () => w.line(), row = div();
+  for (const value of [null, undefined, false, true, [], {}, () => div()]) {
+    assert.throws(() => div().child(value), /child/);
+    assert.throws(() => div().children(["a", value]), /children/);
+  }
+  assert.throws(() => div().children(null), /expects a list/);
+  assert.throws(() => div().when(true, () => null), /must return the element/);
+  div().child(row);
+  assert.throws(() => div().child(row), /single-use/);
+  assert.deepEqual(div().child("a").child(0).child(entity({})).children([div(), ""]).when(false, () => null).kids.length, 5);
 });

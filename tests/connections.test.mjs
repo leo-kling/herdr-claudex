@@ -4,15 +4,15 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { palette } from "../mods/director/director.js";
 import { directorHost } from "./director-host.js";
+import { strict } from "./helpers/strict.mjs";
 
 function element(...args) {
   const node = { calls: typeof args[0] === "string" ? { id: [args[0]] } : {}, kids: args.filter(arg => arg?.kids) }; // Switch.new(id)
-  const proxy = new Proxy(node, { get(_, key) {
+  const proxy = strict(node, { get(_, key) {
     if (key in node || typeof key === "symbol" || key === "then") return node[key];
     return (...values) => {
       if (key === "child") node.kids.push(values[0]);
       else if (key === "children") node.kids.push(...values[0]);
-      else if (key === "when") { if (values[0]) values[1](proxy); }
       else node.calls[key] = values;
       return proxy;
     };

@@ -7,6 +7,7 @@ import vm from "node:vm";
 import * as terms from "../../mods/director/terms.js";
 import * as flow from "../../mods/director/flow.js";
 import * as git from "../../mods/director/gitstat.js";
+import { entity, strict } from "./strict.mjs";
 
 export const source = moduleSource("main");
 export const engine = { key: "claude", shell: false }, shell = { key: "shell", shell: true };
@@ -68,7 +69,7 @@ export function host() {
       if (h.rendering) throw new Error("cx.focus_handle() cannot run during render");
       return { is_focused: () => false, focus() {}, release() {} };
     },
-    new: () => ({ set_props() {}, release() {} }),
+    new: () => entity({ set_props() {}, release() {} }),
     // Herdr runs the body at once, even inside a render, up to its first await.
     spawn(fn) { tasks.push(scope.task(async () => fn(cx))); },
     sleep: scope.host(async (ms) => { h.now += ms; await new Promise(setImmediate); }),
@@ -79,7 +80,7 @@ export function host() {
   function element(id) {
     if (typeof id === "string" && id.endsWith(".svg")) (h.icons ??= []).push(id);
     const own = {};
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       own[method] = args[0];
       if (method === "w") h.widths?.push(args[0]);
       if (method === "child") (own.kids ??= []).push(...args.map(child => owns.get(child)).filter(Boolean));
@@ -97,7 +98,6 @@ export function host() {
           if (ids.has(child)) childIds[id].push(ids.get(child));
         }
       }
-      if (method === "when" && args[0]) args[1](el);
       if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
       if (method === "on_click") clicks[id] = scope.bind(args[0]);
       if (["on_mouse_down", "on_window_mouse_up", "on_window_mouse_move"].includes(method))

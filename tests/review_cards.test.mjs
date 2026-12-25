@@ -5,6 +5,7 @@ import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import * as terms from "../mods/director/terms.js";
 import * as git from "../mods/director/gitstat.js";
+import { strict } from "./helpers/strict.mjs";
 
 function load(name, result, imports) {
   return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
@@ -22,11 +23,10 @@ function host() {
   function element(path) {
     if (typeof path === "string" && path.endsWith(".svg")) images.push(path);
     let id;
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       if (method === "id") id = args[0];
       if (method === "tooltip") tips.push(args[0]);
       if (method === "accessibility_label") names.push(String(args[0]));
-      if (method === "when" && args[0]) args[1](el);
       if (method === "child" && ["string", "number"].includes(typeof args[0])) labels.push(String(args[0]));
       if (method === "on_click") clicks.set(id, args[0]);
       return el;

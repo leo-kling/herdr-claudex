@@ -2,6 +2,7 @@ import test from "node:test";
 import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { strict } from "./helpers/strict.mjs";
 
 const source = moduleSource("main");
 
@@ -34,7 +35,7 @@ function host({ files = true, detail = false, zoom, sized } = {}) {
     } },
   };
   function element() {
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       if (method === "on_size_change") onSize = args[0];
       return el;
     } });

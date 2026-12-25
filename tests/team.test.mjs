@@ -4,16 +4,16 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { palette } from "../mods/director/director.js";
 import { directorHost, moduleSource } from "./director-host.js";
+import { strict } from "./helpers/strict.mjs";
 
 // An element records its calls: node.calls.id holds the arguments of .id(...), node.kids the drawn children.
 function element(...args) {
   const node = { calls: {}, kids: args.filter(arg => arg?.kids) }; // a Popup draws its trigger
-  const proxy = new Proxy(node, { get(_, key) {
+  const proxy = strict(node, { get(_, key) {
     if (key in node || typeof key === "symbol" || key === "then") return node[key];
     return (...values) => {
       if (key === "child") node.kids.push(values[0]);
       else if (key === "children") node.kids.push(...values[0]);
-      else if (key === "when") { if (values[0]) values[1](proxy); }
       else if (key === "content") node.kids.push(values[0]);
       else node.calls[key] = values;
       return proxy;

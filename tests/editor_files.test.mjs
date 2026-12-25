@@ -8,6 +8,7 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, 
 import { tmpdir } from "node:os";
 import * as git from "../mods/director/gitstat.js";
 import * as terms from "../mods/director/terms.js";
+import { strict } from "./helpers/strict.mjs";
 
 // Inject Herdr's bare imports without installing packages or touching the live mod.
 function load(name, part, imports) {
@@ -21,7 +22,7 @@ function ui() {
   function element(path) {
     if (typeof path === "string" && path.endsWith(".svg")) icons.push(path);
     let id, color;
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       if (method === "id") id = args[0];
       if (method === "text_color") color = args[0];
       if (method === "bg") fills.push(args[0]);
@@ -30,7 +31,6 @@ function ui() {
       if (method === "max_h") limits.set(id, args[0]);
       if (method === "rounded") rounded.set(id, args[0]);
       if (method === "on_size_change") args[0]({ width: 480, height: 600 }, { notify() {} });
-      if (method === "when" && args[0]) args[1](el);
       if (method === "child" && ["string", "number"].includes(typeof args[0])) { labels.push(String(args[0])); colors.set(args[0], color); }
       if (method === "on_key_down") keys.set(id, args[0]);
       if (method === "tooltip") tooltips.push(args[0]);
@@ -725,7 +725,7 @@ test("Tab inserts a tab character in Makefiles, Go and files already indented wi
 
 test("dev startup expires two minutes from binding even with edits and no further board changes", () => {
   const { imports, labels, tooltips, loops } = ui();
-  const ticket = { id: "T-1", status: "doing", assignee: "dev", dev: "fix", created_at: "2026-12-17T12:00:00Z" };
+  const ticket = { id: "T-1", title: "Fix login", status: "doing", assignee: "dev", dev: "fix", created_at: "2026-12-17T12:00:00Z" };
   let now = Date.parse(ticket.created_at) + 119500;
   const TicketsPart = load("tickets", "TicketsPart", { ...imports, Date: class extends Date { static now() { return now; } } });
   const part = new TicketsPart("/repo"), live = new Map();
@@ -762,7 +762,7 @@ test("queued requests and waits do not mask missing devs", () => {
   const { imports, labels } = ui();
   const TicketsPart = load("tickets", "TicketsPart", imports);
   const part = new TicketsPart("/repo");
-  const ticket = { status: "doing", assignee: "dev", dev: "fix", created_at: "2000-01-01T00:00:00Z" };
+  const ticket = { id: "T-1", title: "Fix login", status: "doing", assignee: "dev", dev: "fix", created_at: "2000-01-01T00:00:00Z" };
   part.byId = new Map();
   const badges = changes => {
     labels.length = 0;
@@ -995,7 +995,7 @@ test("Files tracks live dev numbers in worktree tooltips and the ticket form", (
   part.tab = "tickets";
   part.tickets.form = {};
   let live;
-  part.tickets.render = (_t, _seg, devs) => { live = devs.get("auth"); };
+  part.tickets.render = (_t, _seg, devs) => { live = devs.get("auth"); return ui().imports.div(); };
   part.render();
   assert.equal(live.number, 5);
   assert.equal(live.task, "Fix login");

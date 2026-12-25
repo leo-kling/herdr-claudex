@@ -2,6 +2,7 @@ import test from "node:test";
 import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { strict } from "./helpers/strict.mjs";
 
 const source = moduleSource("main");
 const waiting = "Waiting for this window to be on screen to set up Director…";
@@ -20,9 +21,8 @@ function host() {
     } },
   };
   function element() {
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
-      if (method === "when" && args[0]) args[1](el);
       return el;
     } });
     return el;

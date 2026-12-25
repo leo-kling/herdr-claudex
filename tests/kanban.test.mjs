@@ -4,6 +4,7 @@ import { boardPages, devEngine, devTerminalName, motionMs, validDevSlug } from "
 import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { strict } from "./helpers/strict.mjs";
 
 function load(name, result, imports = {}) {
   return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
@@ -128,7 +129,7 @@ function host() {
       icons.push(state);
       node.icon = state;
     }
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       if (method === "transition") (node.transitions ??= {})[args[0]] = args[1].duration;
       if (method === "gap" || method === "accessibility_label") node[method] = args[0];
       if (method === "flex_wrap") node.flexWrap = true;
@@ -140,7 +141,6 @@ function host() {
       }
       if (method === "children") node.children.push(...args[0].map(child => nodes.get(child)).filter(Boolean));
       if (method === "child" && nodes.has(args[0])) node.children.push(nodes.get(args[0]));
-      if (method === "when" && args[0]) args[1](el);
       if (method === "text_color") { color = node.color = args[0]; if (node.text) styles.push([node.text, color]); }
       if (method === "tooltip") { tips.push(args[0]); node.tooltip = args[0]; }
       if (method === "on_size_change") sizes.set(id, args[0]);

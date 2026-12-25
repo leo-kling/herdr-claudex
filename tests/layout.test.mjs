@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as accent from "../mods/director/accent.js";
 import { palette } from "../mods/director/director.js";
+import { strict } from "./helpers/strict.mjs";
 
 test("the D follows registered owners and pinned terminals only, even after renames or address reuse", async () => {
   const code = readFileSync(new URL("../mods/director/layout.js", import.meta.url), "utf8")
@@ -16,7 +17,7 @@ test("the D follows registered owners and pinned terminals only, even after rena
   const owners = [{ ...bar, space: "s", part: "main" }, { ...board, space: "s", part: "board" }];
   const terms = [lead, feed].map(p => ({ address: p.terminal, created_ms: 10, state: "live", argv: ["pin"] }));
   let color, tint;
-  const element = () => new Proxy({}, { get: (_, method) => value => {
+  const element = () => strict({}, { get: (_, method) => value => {
     if (method === "text_color") tint = value;
     return element();
   } });

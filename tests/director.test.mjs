@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { agentIdentity, buttonSize, dark, light, motionMs, palette, radius, resolveType, size, type } from "../mods/director/director.js";
 import { accentHSV, accentHex, mix, presets } from "../mods/director/accent.js";
 import { directorHost } from "./director-host.js";
+import { strict } from "./helpers/strict.mjs";
 
 function contrast(first, second) {
   function luminance(hex) {
@@ -174,7 +175,7 @@ test("dev marks and accents follow the engine in both appearances", () => {
 test("popup lists keep whole rows and frame margins in short and zoomed windows", () => {
   function element() {
     const attrs = {};
-    const el = new Proxy({ attrs }, { get: (node, key) => node[key] ?? (value => {
+    const el = strict({ attrs }, { get: (node, key) => node[key] ?? (value => {
       attrs[key] = value ?? true;
       return el;
     }) });
@@ -211,10 +212,10 @@ function controlsHost() {
 }
 
 test("a control drawn again before the handles are synced keeps its focus handle", async () => {
-  const el = new Proxy({}, { get: (_, method) => (...args) => { if (method === "when" && args[0]) args[1](el); return el; } });
-  const { initControls, syncControls, pressable } = directorHost(() => el);
+  const element = () => { const el = strict({}, { get: () => () => el }); return el; };
+  const { initControls, syncControls, pressable } = directorHost(element);
   const view = {}, t = palette("dark"), { cx, drain, render, handles } = controlsHost();
-  const draw = (...ids) => render(() => { for (const id of ids) pressable(t, view, el, id, () => {}); syncControls(view, cx); });
+  const draw = (...ids) => render(() => { for (const id of ids) pressable(t, view, element(), id, () => {}); syncControls(view, cx); });
   initControls(view, cx, [], true);
   draw("a", "b");
   await drain();
@@ -237,10 +238,10 @@ test("a control drawn again before the handles are synced keeps its focus handle
 });
 
 test("a view closed before its handles exist creates none and leaves none behind", async () => {
-  const el = new Proxy({}, { get: (_, method) => (...args) => { if (method === "when" && args[0]) args[1](el); return el; } });
-  const { initControls, releaseControls, syncControls, pressable } = directorHost(() => el);
+  const element = () => { const el = strict({}, { get: () => () => el }); return el; };
+  const { initControls, releaseControls, syncControls, pressable } = directorHost(element);
   const view = {}, t = palette("dark"), { cx, drain, render, handles } = controlsHost();
-  const draw = (...ids) => render(() => { for (const id of ids) pressable(t, view, el, id, () => {}); syncControls(view, cx); });
+  const draw = (...ids) => render(() => { for (const id of ids) pressable(t, view, element(), id, () => {}); syncControls(view, cx); });
   initControls(view, cx, ["fixed"], true);
   draw("fixed", "a");
   releaseControls(view);
@@ -257,9 +258,8 @@ test("compact buttons, tabs and popover triggers share desktop sizes and focus r
   assert.deepEqual(buttonSize, { height: 28, small: 24, padding: 10, smallPadding: 6, gap: 6, icon: 16, smallIcon: 14 });
   assert.equal(type.control, 13);
   function element() {
-    const el = new Proxy({ attrs: {} }, { get: (node, key) => node[key] ?? ((value, apply) => {
-      if (key === "when" && value) apply(el);
-      else node.attrs[key] = value ?? true;
+    const el = strict({ attrs: {} }, { get: (node, key) => node[key] ?? (value => {
+      node.attrs[key] = value ?? true;
       return el;
     }) });
     return el;
@@ -268,7 +268,7 @@ test("compact buttons, tabs and popover triggers share desktop sizes and focus r
   const t = palette("dark"), click = () => {}, icon = directorIcon(t, "plus");
   assert.equal(icon.attrs.size, buttonSize.icon);
   for (const control of [button(t, null, "new", "New ticket", click), iconButton(t, null, "add", icon, "Add", click),
-    navTab(t, null, "board", "Board", true, click), popoverTrigger(t, null, "more", "More", click, icon)]) {
+    navTab(t, null, "board", "Board", true, click), popoverTrigger(t, null, "more", "More", click, directorIcon(t, "plus"))]) {
     assert.equal(control.attrs.h, buttonSize.height);
     assert.equal(control.attrs.text_size, type.control);
     assert.equal(typeof control.attrs.focus, "function");
@@ -282,9 +282,8 @@ test("compact buttons, tabs and popover triggers share desktop sizes and focus r
 test("activity and hover use native timing only while enabled, focus stays immediate", () => {
   const calls = [];
   function element() {
-    const el = new Proxy({}, { get: (_, method) => (...args) => {
+    const el = strict({}, { get: (_, method) => (...args) => {
       calls.push([method, ...args]);
-      if (method === "when" && args[0]) args[1](el);
       return el;
     } });
     return el;

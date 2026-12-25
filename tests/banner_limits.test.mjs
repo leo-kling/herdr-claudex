@@ -5,6 +5,7 @@ import { palette, size } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import * as terms from "../mods/director/terms.js";
+import { strict } from "./helpers/strict.mjs";
 
 const source = moduleSource("main");
 const theme = palette("dark");
@@ -16,11 +17,10 @@ const dev = { ...lead, engine: "codex", limits: [week], model: "GPT", tokens: { 
 
 function element(path) {
   const node = { path, kids: [], attrs: {} };
-  const el = new Proxy(node, { get(target, key) {
+  const el = strict(node, { get(target, key) {
     if (key in target) return target[key];
     return (...args) => {
-      if (key === "when") { if (args[0]) args[1](el); }
-      else if (key === "child" || key === "content") node.kids.push(args[0]);
+      if (key === "child" || key === "content") node.kids.push(args[0]);
       else if (key === "children") node.kids.push(...args[0]);
       else node.attrs[key] = args[0] ?? true;
       return el;

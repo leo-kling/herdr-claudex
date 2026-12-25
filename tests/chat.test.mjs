@@ -3,16 +3,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { palette } from "../mods/director/director.js";
 import { directorHost } from "./director-host.js";
+import { strict } from "./helpers/strict.mjs";
 
 // An element records its calls: node.calls.id holds the arguments of .id(...), node.kids the drawn children.
 function element(...args) {
   const node = { calls: {}, keys: [], kids: args.filter(arg => arg?.kids) };
-  const proxy = new Proxy(node, { get(_, key) {
+  const proxy = strict(node, { get(_, key) {
     if (key in node || typeof key === "symbol" || key === "then") return node[key];
     return (...values) => {
       if (key === "child" || key === "content") node.kids.push(values[0]);
       else if (key === "children") node.kids.push(...values[0]);
-      else if (key === "when") { if (values[0]) values[1](proxy); }
       else node.calls[key] = values;
       if (key === "on_key_down") node.keys.push(values[0]);
       return proxy;
