@@ -3567,7 +3567,7 @@ def test_startup_exit_shows_the_last_screen(started, settings, tmp_path, monkeyp
 def test_startup_exit_names_an_engine_missing_here(started, settings, monkeypatch):
     started([None, None])
     monkeypatch.setattr(cd.shutil, "which", lambda *_args, **_kwargs: None)
-    with pytest.raises(cd.StartupGone, match="codex was not found.*Settings > Dev team"):
+    with pytest.raises(cd.StartupGone, match="codex was not found.*Settings > Agents"):
         cd.start("x", settings.root)
 
 

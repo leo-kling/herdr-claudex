@@ -154,7 +154,7 @@ once and alone: it merges that field into the current project, keeps unknown key
 - Optional `dev.engines` lists the allowed dev keys. The default (`dev.engine` > `roles.dev` > `codex`)
   is always allowed, even with an empty list. With a list, only the default and listed known keys
   are allowed, regardless of `lead_as_dev` or `multi_account`. A refusal exits 2 and lists the allowed
-  keys with a pointer to Settings > Dev team. Without a list the legacy engine selection and refusal
+  keys with a pointer to Settings > Agents. Without a list the legacy engine selection and refusal
   rules in **Dev engines and accounts** below apply. Multiple accounts then allow both full engines.
 - `dev.agents` stores each engine's settings independently of permission to launch it. Settings writes
   engine fields only under `dev.agents[<key>]`, preserving unknown fields. When the default engine changes, seed a missing

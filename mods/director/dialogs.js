@@ -20,7 +20,7 @@ const AWAY = 480, EXIT = 440;
 export const dialogBox = (t, el) => el.rounded(radius.dialog).border_1().border_color(t.stroke).shadow_2xl();
 const fitWidth = (view, most) => {
   view.measureWindow();
-  return view.viewport?.width * 0.92 < most ? 0.92 : most;
+  return view.viewport?.width / view.viewport?.zoom * 0.92 < most ? 0.92 : most;
 };
 function dialogFrame(view, t, id, { title, icon, about, close, body, note, error, actions }) {
   const root = dialogBox(t, v_flex().id(id)).w_full().overflow_hidden().bg(t.raised).text_color(t.text).text_size(t.type.control)

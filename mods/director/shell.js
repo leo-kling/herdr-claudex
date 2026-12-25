@@ -8,7 +8,7 @@ import { AUTONOMY, appPages, awayState, commands, goPage, leadRoles, newTicket, 
 import { radius, size, type } from "./director.js";
 import { INTEGRATIONS, base, changedPlaybookCopy, commitDate, engineIn, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
 import { awayTime } from "./dialogs.js";
-import { autonomyFields, devCheckbox } from "./settings.js";
+import { autonomyFields } from "./settings.js";
 
 export function measureBar(view, { width }, cx) {
   view.measureWindow();
@@ -310,18 +310,4 @@ function saveLead(view, cx, roles, lead) {
       cx.notify();
     }
   });
-}
-
-// The Branches and PR/MR checkboxes, in the bar's Integration menu and in Settings.
-export function branchChoices(view, t, prefix, lead, change) {
-  const option = (key, id, label, tip, disabled = false) => div().id(`${prefix}-${id}-row`).tooltip(tip)
-    .when(disabled, el => el.opacity(0.6))
-    .child(devCheckbox(view, t, `${prefix}-${id}`, label, !disabled && lead[key] === true,
-      (value, cx) => change(cx, { [key]: value || undefined }), disabled));
-  return v_flex().gap(8)
-    .child(option("branches", "branches", "Branches",
-      "Reviewed work goes to a feature branch per ticket. The lead never commits to, merges into or pushes the base branch."))
-    .child(option("merge_requests", "merge-requests", "Open PR/MR", lead.branches
-      ? "When the branch is pushed, also open its pull or merge request. The lead never merges it on its own."
-      : "Turn on Branches first.", !lead.branches));
 }

@@ -113,7 +113,7 @@ def test_add_stores_the_contract_format_privately(team):
     assert member["agents"] == [CLAUDE, {"engine": "agy", "model": "", "effort": ""}]
     seen = [{**member["agents"][0], "allowed": True, "problem": None},
             {**member["agents"][1], "allowed": False,
-             "problem": "Antigravity is not allowed in this project. Allow it in Settings > Dev team."}]
+             "problem": "Antigravity is not allowed in this project. Allow it in Settings > Agents."}]
     assert out == {**member, "agents": seen, "allowed": True, "problem": None, "revision": 1}
     assert (member["id"], member["name"], member["active"]) == ("mia", "Mia", True)
     assert member["avatar"] == {"kind": "preset", "id": "owl", "color": "#5B8DEF"}
@@ -455,7 +455,7 @@ def test_text_output(team):
     assert team.raw("list").stdout == (
         "Team only: every new dev is a teammate, launched with --as.\n"
         "mia  Mia · Frontend  (claude · sonnet · high, then agy)  OFF\n    Screens\n"
-        "    Note: Antigravity is not allowed in this project. Allow it in Settings > Dev team.\n")
+        "    Note: Antigravity is not allowed in this project. Allow it in Settings > Agents.\n")
     team("set", "mia", *agents("agy"))
     assert "\n    Problem: Antigravity is not allowed" in team.raw("list").stdout
 

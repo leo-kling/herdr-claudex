@@ -405,3 +405,14 @@ test("a dialog that cannot read its tickets says so and tries again", async () =
   dialog.render();
   assert.ok(h.labels.some(label => label.startsWith("No ticket is ready")) && !dialog.awayError);
 });
+
+test("a dialog never grows past the window, at any zoom", async () => {
+  for (const [zoom, sizes] of [[1, [480, 440, 960, 680]], [1.25, [480, 440, 0.9, 0.86]], [2.5, [0.92, 440, 0.9, 0.86]]]) {
+    const h = host(), { view } = await h.main();
+    view.viewport = { width: 1280, height: 800, zoom };
+    view.measureWindow = () => {};
+    const open = run => { run(); return h.overlay; };
+    const away = open(() => h.command(view, "away")).width, exit = open(() => h.command(view, "exit")).width, { width, height } = open(() => view.openSettings());
+    assert.deepEqual([away, exit, width, height], sizes, String(zoom));
+  }
+});

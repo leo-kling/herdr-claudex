@@ -353,7 +353,7 @@ class Engine:
         """Why an added agent would likely stop before its first brief, or ''. Another agent is preferred to it."""
         acp = self.acp or {}
         if acp.get("state") == "sign_in" or (acp.get("state") == "failed" and not acp.get("version")):
-            return _text(acp.get("problem")) or f"{self.name} needs attention in Settings > Dev team."
+            return _text(acp.get("problem")) or f"{self.name} needs attention in Settings > Agents."
         return ""
 
 
@@ -665,7 +665,7 @@ class DevSettings:
         if "engines" in self.dev or self.multi:
             keys = ", ".join(sorted(self.allowed))
             raise EngineMismatch(f"director-dev: --engine {picked} is not allowed. "
-                                 f"Allowed engines: {keys}. See Settings > Dev team or director-dev engines.")
+                                 f"Allowed engines: {keys}. See Settings > Agents or director-dev engines.")
         extra = f" or {self.lead_engine} (Lead can also be dev)" if len(self.allowed) > 1 else ""
         raise EngineMismatch(f"director-dev: --engine {picked} is not allowed: devs run on {self.default}{extra}. "
                              "See Settings (Tech lead: Lead can also be dev; Dev team).")
@@ -676,7 +676,7 @@ class DevSettings:
         if not entry:
             return f"{key} is not an agent known on this machine."
         if key not in self.allowed:
-            return f"{entry.name} is not allowed in this project. Allow it in Settings > Dev team."
+            return f"{entry.name} is not allowed in this project. Allow it in Settings > Agents."
         agents = self.dev.get("agents")
         agent = agents.get(key) if isinstance(agents, dict) else None
         try:
@@ -729,15 +729,15 @@ class DevSettings:
         if acp and ((model and not can["model"]) or (effort and not can["effort"])):
             raise EngineMismatch(f"director-dev: {self.engines[key].name} offers no choice of "
                                  f"{unsupported(key, {'model': model, 'effort': effort}, self.engines[key])}. "
-                                 "Check the agent in Settings > Dev team if it should.")
+                                 "Check the agent in Settings > Agents if it should.")
         if not acp and ((model is not None and not can["model"]) or (effort is not None and not can["effort"])
                         or (account is not None and key not in FULL_ENGINES)):
             raise EngineMismatch(f"director-dev: basic engine {key} does not support --model, --effort or --account")
         mode = mode or (agent or {}).get("mode", dev.get("mode", "yolo"))
         if mode not in MODES and not listing:
-            raise EngineMismatch(f"director-dev: invalid mode for {key}. Check Settings > Dev team.")
+            raise EngineMismatch(f"director-dev: invalid mode for {key}. Check Settings > Agents.")
         if mode == "auto" and key not in AUTO_FLAGS and not listing:
-            raise EngineMismatch(f"director-dev: --mode auto is not supported by {key}. See Settings > Dev team.")
+            raise EngineMismatch(f"director-dev: --mode auto is not supported by {key}. See Settings > Agents.")
         try:
             base, installed = self.command(key, cwd, _text((agent or {}).get("command")), pin=mode == "auto" and not listing)
         except ValueError as exc:
@@ -800,12 +800,12 @@ def resolve_spec(root: str, engine: str = "", model: str | None = None, effort: 
         agents = settings.dev.get("agents")
         saved = agents.get(configured) if isinstance(agents, dict) and isinstance(configured, str) else None
         if isinstance(saved, dict) and saved.get("mode") == "auto":
-            raise EngineMismatch("director-dev: saved engine for --mode auto is unavailable. Check Settings > Dev team.")
+            raise EngineMismatch("director-dev: saved engine for --mode auto is unavailable. Check Settings > Agents.")
     spec = settings.spec(canon(engine) or settings.default, cwd, model=model, effort=effort, mode=mode, account=account)
     if spec.mode == "auto":
         error = auto_error(spec, cwd or root)
         if error:
-            raise EngineMismatch(f"director-dev: --mode auto unavailable for {spec.engine}. {error} See Settings > Dev team.")
+            raise EngineMismatch(f"director-dev: --mode auto unavailable for {spec.engine}. {error} See Settings > Agents.")
     return spec
 
 
@@ -1764,7 +1764,7 @@ class StartupGone(RuntimeError):
 
     def __init__(self, label: str, dev: DevTerminal, spec: DevSpec):
         missing = "" if spec.installed else (f". {_program(spec.base) or spec.engine} was not found from here: "
-                                             "check its command (Settings > Dev team)")
+                                             "check its command (Settings > Agents)")
         last = screen(dev.address) if dev.address else ""
         super().__init__(f"{label} exited at startup{missing}" + (f":\n{last}" if last else ""))
 

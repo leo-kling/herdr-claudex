@@ -1,7 +1,7 @@
 // Settings: one dialog of short sections. Every change is saved at once, one field at a time.
 // view is the main class's instance. Never import main.js.
 import { div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, Checkbox, Input } from "gpui-base";
+import { h_flex, v_flex, Input } from "gpui-base";
 import { engineReview, modelPicker } from "./terms.js";
 import { props, settings, shared, setShared, closeOverlay } from "herdr";
 import { acpAgents, button, createInput, data, engineIcon, focusKey, groupHeader, iconButton, input, keycap, keyRouter, line, popover, row, rowText, rowTitle, segmented, select, settingGroup, settingRow, smallButton, text, toggle, typing, uiIcon, viewport } from "./components.js";
@@ -101,16 +101,6 @@ export function devAccountBlocked(view, engine, account, { lead, dev }) {
   return engine !== dev.engine || (view.draftBase && engine !== view.draftBase.dev.engine)
     || account !== view.stateFile?.projects?.[view.stateKey]?.dev?.account;
 }
-
-export function devCheckbox(view, t, id, label, checked, change, disabled = false, compact = false) {
-  return Checkbox.new(id).accessibility_label(label).checked(checked).disabled(disabled)
-    .on_change((value, cx) => { if (!disabled) change(value, cx); cx.notify(); })
-    .child(h_flex().gap(8).items_center().when(!disabled, el => el.cursor_pointer())
-      .child(h_flex().flex_none().size(16).rounded(4).border_1().border_color(checked ? t.action : t.muted)
-        .items_center().justify_center().when(checked, (el) => el.bg(t.primary).text_color(t.ink).child("✓")))
-      .when(!compact, el => el.child(div().min_w(0).child(label))));
-}
-
 
 export function refreshIssues(view, cx, check, periodic = false) {
   const root = view.project;

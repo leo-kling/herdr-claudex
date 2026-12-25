@@ -60,7 +60,7 @@ import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS,
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { boardFrame, branchChoices, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
+import { boardFrame, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
 import { CHECK_SHOWN_MS, appKeys, appPages, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
@@ -2916,7 +2916,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // section and target: see SECTIONS in settings.js. A size up to 1 is a share of the window.
   openSettings(section, target) {
     this.measureWindow();
-    const { width, height } = this.viewport || {}, fit = (size, most, share) => size * share > most ? most : share;
+    // An overlay grows with the zoom, the window does not.
+    const { width, height, zoom = 1 } = this.viewport || {}, fit = (size, most, share) => size / zoom * share > most ? most : share;
     openOverlay({ mod: MOD, kind: "dialog", frame: "none", width: fit(width, 960, 0.9), height: fit(height, 680, 0.86),
       props: { part: "settings", space: this.space()?.id, folder: this.folder(), section, target } });
   }
@@ -3844,7 +3845,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return { short: `v${version}`, full: [version, commit].filter(Boolean).join(" "), label, tip: [`Director ${label}`, date, mode && `${mode} install`].filter(Boolean).join(" · ") };
   }
 
-  branchChoices(t, prefix, lead, change) { return branchChoices(this, t, prefix, lead, change); }
   exitDevs(root) { return exitDevs(this, root); }
   exitCurrent(req) { return exitCurrent(this, req); }
   renderExit(t) { return renderExit(this, t); }

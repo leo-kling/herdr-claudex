@@ -39,7 +39,7 @@ export default class UiTest extends Director {
           openOverlay({ mod: "director-uitest", kind: "dialog", frame: "none", width: next.width || (next.view === "away" ? 480 : 440), props: { ...base, part: next.view } });
         } else {
           const section = next.section || (next.agent || next.agents ? "agents" : next.connections ? "connections" : next.changelog ? "changelog" : next.models === "lead" ? "lead" : undefined);
-          openOverlay({ mod: "director-uitest", kind: "dialog", frame: "none", width: next.width || 960, height: next.height || 680, props: { ...base, part: "settings", section, target: next.agent } });
+          openOverlay({ mod: "director-uitest", kind: "dialog", frame: "none", width: next.width || 960, height: next.height || (window.viewport_size().height / (settings().zoom || 1) * 0.86 > 680 ? 680 : 0.86), props: { ...base, part: "settings", section, target: next.agent } });
         }
         if (P.overlay) closeOverlay(P.overlay);
       });

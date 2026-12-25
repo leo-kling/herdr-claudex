@@ -553,7 +553,7 @@ export class ChatPart {
   }
   bar(t, title, before) {
     return line().flex_none().h(size.viewHeader).pl(before ? 8 : 16).border_b_1().border_color(t.divider).when(before, el => el.child(before))
-      .child(text(t, title, "section", t.text).font_semibold().min_w(0).truncate());
+      .child(text(t, title, "control", t.text).font_medium().min_w(0).truncate());
   }
 
   list(t, wide) {
