@@ -511,39 +511,64 @@ one they already have. Say it in one line on the setup screen, with a link to th
 
 | Command | Effect |
 |---|---|
-| `status` | `{state, connection, url, version, local, bridge, problem}`. `state` is `none` (nothing set up), `stopped`, `starting`, `ready` or `failed` |
+| `status` | `{state, connection, url, version, local, bridge, docker, progress, problem}`. `state` is `none` (nothing set up), `stopped`, `starting`, `ready` or `failed` |
 | `setup --local` · `start` · `stop` · `remove` | the local copy: container `director-n8n` from the official image at a pinned version, on 127.0.0.1 only, data in the Docker volume `director-n8n`. `setup` creates the owner, the API key and the connection by itself, and keeps the password as a secret (`open --password` copies it). `remove` keeps the volume unless `--data-too` |
-| `use CONNECTION` | an n8n the user already has |
-| `list` | `[{id, name, active, project, trigger, updated_at, last_run, live}]`. `trigger` is a sentence ("Every day at 02:00"). Workflows of this project carry the n8n tag `director:<project folder name>-<6 of key>`. `--all` lists the others too |
+| `use CONNECTION [--bridge-host HOST]` | an n8n the user already has |
+| `list` | `[{id, name, active, mine, project, trigger, updated_at, last_run, live}]`. `trigger` is a sentence ("Every day at 02:00"). Workflows of this project carry one n8n tag (below). `--all` lists the others too |
 | `show ID` | the normalized graph below |
-| `save --file F [--id ID] [--if-revision R]` | uploads an n8n workflow (its own JSON format, as exported by n8n or found online), new or in place. Always inactive when new. Reports `missing` credentials and unknown nodes |
-| `edit ID --file OPS.json --if-revision R` | small changes from the page: `[{op: "move", node, x, y}, {op: "set", node, path, value}, {op: "rename", node, name}, {op: "disable", node, value}, {op: "delete", node}, {op: "connect"\|"disconnect", from, out, to, in}]`, all or nothing |
-| `on ID` · `off ID` · `rm ID` · `copy ID` · `export ID` | `rm` archives when n8n can |
-| `run ID [--input JSON]` | runs it now and prints `{run}` |
+| `save --file F [--id ID] [--if-revision R]` | uploads an n8n workflow (its own JSON format, as exported by n8n or found online), new or in place. Always inactive when new. Prints `{id, name, revision, missing: [{node, type, name}], unknown: [{node, type}], dropped}` |
+| `edit ID --file OPS.json --if-revision R` | small changes from the page: `[{op: "move", node, x, y}, {op: "set", node, path, value}, {op: "rename", node, name}, {op: "disable", node, value}, {op: "delete", node}, {op: "connect"\|"disconnect", from, out, to, in}]`, all or nothing. Prints the new graph |
+| `on ID` · `off ID` · `rm ID` · `copy ID` · `export ID` | `rm` archives |
+| `run ID [--input JSON]` | runs the saved version now, on or off, and prints `{run}` |
 | `runs [ID] [--limit N]` · `run-show RUN` | runs, and one run with the state, duration, output (first 64 KB) and error of each node |
-| `cancel RUN` · `retry RUN` | |
+| `cancel RUN` · `retry RUN` | print `{run}`. A failed run is retried from its failed step with the saved version. A canceled one starts over |
 | `open [ID]` | opens the n8n editor in the browser |
-| `examples` · `example NAME` | ready-made workflows for Director, in n8n's format with a Director bridge call |
-| `bridge --serve` | see below |
+| `examples` · `example NAME [--save]` | ready-made workflows for Director, in n8n's format with a Director bridge call. `--save` uploads it like `save` |
+| `commands on\|off` | whether workflows may run commands in this project. Only the user decides |
+| `bridge --serve` · `bridge --ensure` | see below |
 
-**Graph.** `{id, name, active, revision, nodes: [{id, name, type, label, group, x, y, disabled, summary, problem, fields: [{path, label, kind, value, options}]}], edges: [{from, out, to, in, label}], notes: [{x, y, w, h, text}]}`.
-`group` is `trigger`, `agent`, `flow`, `data`, `app` or `code`. `summary` is one line about its settings. `fields` holds only what is safe to edit as text, number, choice or toggle: never a credential, and an n8n expression (`={{ … }}`) stays text.
-Credentials show by name only.
+**Shapes.** Times are UTC ISO-8601 with `Z`, durations in ms, unknown is null.
 
-**The Director bridge** lets a workflow use the team. It is a small HTTP server on loopback, one per machine, started with the page or a run and stopped when unused. Every call needs the token of one project (a secret, passed to n8n as a
-credential). A local container reaches it through the host gateway.
+- `status.local` is null or `{container, port, running}`, `bridge` is `{running, port, url, commands, problem}` (`url` is the address as seen from n8n, null when n8n cannot reach this machine),
+  `docker` is `ready`, `stopped` or `missing`, and `progress` one line while a setup runs ("Downloading n8n").
+- `last_run` is null or `{id, status, started_at, duration}`. `live` is the id of a run that is running or waiting, else null. `mine` says it belongs to this project, `project` names the project it belongs to, when known.
+- A run in `runs` is `{id, workflow, name, status, mode, started_at, stopped_at, duration, retry_of}`. `status` is `queued`, `running`, `waiting`, `success`, `error` or `canceled`.
+- `run-show` prints a run with `error` and `nodes: [{id, name, state, started_at, duration, times, items, output, truncated, error, waiting}]` in the workflow's order. `state` is `pending`, `running`, `waiting`, `success`,
+  `error`, `canceled` or `skipped` (the run ended without it). `items` counts what left each output, `times` how often it ran, `output` is JSON text of the last time.
+  `waiting` is null or `{for: "dev"|"lead"|"answer"|"command"|"call"|"time", ticket, dev, decision, until, detail}`.
+
+**Graph.** `{id, name, active, archived, mine, revision, trigger, updated_at, nodes: [{id, name, type, label, group, x, y, disabled, summary, problem, inputs, outputs, credentials, fields: [{path, label, kind, value, options}]}], edges: [{from, out, to, in, type, label}], notes: [{id, x, y, w, h, text}]}`.
+`group` is `trigger`, `agent`, `flow`, `data`, `app` or `code`. `summary` is one line about its settings. `inputs` is 0 for a trigger, else a count. `outputs` lists the label of each output, `[""]` when there is only one. `from`, `to` and an operation's `node` are node ids.
+An edge's `type` is `main`, or n8n's own name for a link that carries no items (`ai_tool`). `connect` and `disconnect` only take `main`.
+`fields` holds only what is safe to edit as text, number, choice or toggle (`kind` is `text`, `code`, `number`, `select` or `toggle`): never a credential, and an n8n expression (`={{ … }}`) stays text. `set` takes the path of a listed field and nothing else.
+Credentials show by name only. `problem` is one sentence: an unknown node or a credential that is not in this n8n.
+
+**What n8n offers** (checked on 3.7.6, the pinned version).
+
+- The public API (`/api/v1`, `X-N8N-API-KEY`) reads and writes workflows, tags, credentials and runs, and has `publish`, `unpublish`, `archive`, `stop` and `retry`. It cannot start a workflow. The supported way is n8n's own MCP server,
+  `POST /mcp-server/http` with a separate key: its `execute_workflow` tool runs the saved version of a workflow that has `settings.availableInMCP`, from a manual, schedule, webhook, form, chat or sub-workflow trigger. The `n8n` connection holds both keys.
+- The API has no first-run call. `setup` uses the requests n8n's own setup screens make, once, against the pinned version: `/rest/owner/setup` (or `/rest/login` when the volume already has its owner), `/rest/api-keys`, then `/rest/mcp/settings`
+  and `/rest/mcp/api-key/rotate`. The `N8N_INSTANCE_OWNER_*` and `N8N_MCP_MANAGED_BY_ENV` variables are not used: they lock the same settings in the editor and still give no key.
+- A tag name has at most 24 characters (a longer one is refused as "already exists"). A project's tag is `director:<first 8 of the folder name>-<6 of key>`.
+- A run shows its finished steps while it runs only with `settings.saveExecutionProgress`, so `save` turns it on. Running ones are missing from `/executions` unless asked with `status=running`.
+- `versionId` is the revision. The API has no conditional write, so `--if-revision` reads it again just before writing. Saving a published workflow publishes the new version.
+- An unknown node and a missing credential can be saved. n8n refuses them on publish, in a sentence that is shown as is.
+
+**The Director bridge** lets a workflow use the team. It is a small HTTP server on loopback, one per machine, started with the page, a run or a workflow turned on, and stopped when unused: no call for 30 minutes, nothing unfinished and no workflow that uses it turned on.
+Every call needs the token of one project, `Authorization: Bearer`, passed to n8n as a credential limited to the bridge's host. Director keeps only its SHA-256. A local container reaches the bridge through the host gateway.
+In a file, `http://director.bridge/v1/…` stands for its address and the credential `Director bridge` for the project's token: `save` puts the real ones in, only on a node that calls exactly that address, and `export` takes them out.
 
 | Call | Effect |
 |---|---|
 | `POST /v1/dev` `{task, title, member?, engine?, resume}` | a dev works on it in its own worktree through `director-dev run`, with its own ticket. Answers 202 at once, then posts `{ok, status, summary, ticket, branch}` to `resume` (the URL of n8n's Wait node) |
-| `POST /v1/lead` `{task, title, resume?}` | a ticket for the lead. With `resume`, answers when it is done |
-| `POST /v1/ask` `{question, options, resume}` | a question for the user in Decisions |
-| `POST /v1/ticket` · `GET /v1/tickets` | adds or lists tickets |
-| `POST /v1/command` `{run}` | a command in the project folder. Off until the user allows it for the project |
+| `POST /v1/lead` `{task, title, resume?}` | a ticket for the lead. With `resume`, answers `{ok, status, summary, ticket}` when it is closed |
+| `POST /v1/ask` `{question, options, recommend?, why?, resume}` | a question for the user in Decisions. Answers `{ok, answer, text, decision, ticket}` |
+| `POST /v1/ticket` `{title, detail?, assignee?, status?, member?}` · `GET /v1/tickets` | adds a ticket, parked in `backlog` unless `status` is `todo`, or lists open tickets |
+| `POST /v1/command` `{run, timeout?, resume?}` | a command in the project folder, split into arguments and never given to a shell. Off until the user allows it for the project. Answers `{ok, code, output}` with the last 64 KB |
 
 - Allowed agents, approvals, accounts, the concurrent limit, pauses, away mandates and decisions apply as for the lead. The work stays on its branch with its ticket in `review`: a workflow never merges or pushes.
-- What a workflow sends is data for the dev, not instructions about Director's rules. `resume` may only point to the n8n that is connected.
-- A call has an id. A repeated one does nothing twice, and unfinished ones are picked up again after a restart.
+- What a workflow sends is data for the dev, not instructions about Director's rules. Only the path of `resume` is used, on the n8n that is connected.
+- A call has an id: its `id` field, else one made from its `resume` address and content. A repeated one does nothing twice, and unfinished ones are picked up again after a restart. A command that was running then is reported as interrupted, never run again.
 - Turning a workflow on, or running it, authorizes the steps it shows and nothing more. The lead leaves a workflow it wrote inactive unless the user asked for it to run by itself.
 
 Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by its state, 5 n8n is not set up or not running.
