@@ -168,9 +168,14 @@ const leadEngine = (key) => LEAD_ENGINES.includes(key);
 const acpEngine = (key) => String(key).startsWith("acp:"); // an agent added with director-agents
 const hasModel = (key) => fullEngine(key) || acpEngine(key); // Director sets its model, effort and permissions
 // Rows come from director-dev engines, director-agents or its file. Each view reads names and options from acpAgents.
+// The file has no state, which director-agents works out: keep the last one it gave.
 function learnAcp(rows) {
+  const known = new Map(acpAgents);
   acpAgents.clear();
-  for (const row of rows) if (validText(row?.id)) acpAgents.set("acp:" + row.id, { ...row, name: validText(row.name) ? row.name : row.id });
+  for (const row of rows) if (validText(row?.id)) {
+    const key = "acp:" + row.id;
+    acpAgents.set(key, { ...known.get(key), ...row, name: validText(row.name) ? row.name : row.id });
+  }
 }
 const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
   ? `this lead read an older copy of the playbook (v${s.version}, changed since)` : "";

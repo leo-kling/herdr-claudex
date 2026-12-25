@@ -586,7 +586,7 @@ delivery for projects you haven't enabled or that it can't identify.
   arguments, environment, terminal output, local paths, account labels or project content are copied.
 - The lead can also describe a Director malfunction in three public lines of up to 240 characters
   each (summary, expected and actual behavior). Director refuses paths, mentions, email addresses,
-  external links, likely secrets and recognized project names, branches, ticket titles and dev names.
+  external links, likely secrets and recognized project names, branches, ticket titles, and dev, teammate and private agent names.
   The local error identifies the rule without echoing your text. Names match whole words even
   when case or separators change. Public Director names and common default branches are allowed.
   This filter cannot recognize every private detail. Use generic wording only.
@@ -742,7 +742,8 @@ Run this in your Director clone:
 ```
 
 It removes the installed files and menu entries that you haven't changed and turns off this clone's update hooks.
-Your settings, tickets, backups and edited files stay.
+Your settings, tickets, backups and edited files stay. So do downloaded [added agents](#add-agents), which can be large: delete
+`~/.config/herdr-app/data/director/acp/bin/` to free the space, or remove each agent in **Settings** before uninstalling.
 
 ## Troubleshooting
 

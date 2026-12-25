@@ -2399,6 +2399,12 @@ test("Settings gives an ACP agent its own model, effort and permissions, and kee
   assert.equal(head.engineName("acp:opencode"), "OpenCode");
   assert.equal(head.accessOf({ engine: "acp:opencode", mode: "safe" }).label, "Ask first");
   assert.deepEqual([...head.teamEngines(head.roles()).map(row => row.key)], ["codex", "acp:opencode"]);
+  // The file read every few minutes has no state: the last one stays.
+  acp.state = "missing";
+  await popup.agentsChanged(h.cx);
+  h.files[state.replace("state.json", "acp/agents.json")] = JSON.stringify({ agents: [{ id: "opencode", name: "OpenCode" }] });
+  await head.syncAgents();
+  assert.equal(head.teamEngines(head.roles()).find(row => row.key === "acp:opencode").installed, false);
   h.engines = h.engines.slice(0, 1);
   popup.closed = false;
   await popup.agentsChanged(h.cx);

@@ -189,6 +189,26 @@ def test_refusal_explains_only_the_rule(app, text, reason):
     assert not app.calls.exists() and not app.queue.exists()
 
 
+@pytest.mark.parametrize(("text", "reason"), [
+    ("Zelda stops", "teammate name"), ("Lead Odette stops", "teammate name"),
+    ("Umbrella Coder stops", "private agent name"), ("The umbrella-bot stops", "private agent name"),
+    ("OpenCode as tester stops", None),
+])
+def test_refuse_names_of_teammates_and_private_agents(app, text, reason):
+    app.opt_in()
+    data = app.config.parent
+    for folder in ("team", "acp"):
+        (data / folder).mkdir()
+    project = hashlib.sha256(str(app.project.resolve()).encode()).hexdigest()
+    (data / "team" / (project + ".json")).write_text(json.dumps(
+        {"lead": {"name": "Odette"}, "members": [{"name": "Zelda"}, {"name": "Tester"}]}))
+    (data / "acp/agents.json").write_text(json.dumps({"agents": [
+        {"id": "umbrella-bot", "name": "Umbrella Coder", "source": "custom"},
+        {"id": "opencode", "name": "OpenCode", "source": "registry"}]}))
+    result = app.report(text, code=2 if reason else 0)
+    assert (reason or "") in result.stderr and text not in result.stderr
+
+
 @pytest.mark.parametrize(("mode", "status"), [
     ("HTTP 401", "expired"), ("gh auth login", "Sign in"), ("scope", "Grant"), ("disabled", "unavailable"),
     ("unknown", "unverified"), ("offline", "Temporary"),

@@ -359,6 +359,11 @@ def identities():
         # A local path has no owner, only the repository's folder.
         parts = (remote[1] or remote[2]).split("/") if remote else [url.rsplit("/", 1)[-1]]
         names.update(part.removesuffix(".git") for part in parts)
+    return specific(names)
+
+
+def specific(names):
+    """Without the names that are public here, too short or too common to point to anyone."""
     public = {"director", "herdr-director", REPO.split("/")[0]}
     return {name for name in names if name.casefold() not in public
             and len("".join(tokens(name))) > 2 and "".join(tokens(name)) not in GENERIC}
@@ -401,10 +406,17 @@ def private_words(root):
     events = read(DATA / "events" / (project + ".json"), {})
     devs = events.get("watch", {}).get("devs", {})
     slugs.update(dev["slug"] for dev in devs.values())
+    team = read(DATA / "team" / (project + ".json"), {})
+    people = {who["name"] for who in (team.get("lead", {}), *team.get("members", [])) if who.get("name")}
+    # Registry agents are public. A custom command can name a private one.
+    agents = {word for agent in read(DATA / "acp/agents.json", {}).get("agents", []) if agent["source"] == "custom"
+              for word in (agent["id"], agent["name"])}
     return {
         "project name": {p for p in projects if p.casefold() not in ("director", "herdr-director")},
         "ticket title": titles,
         "dev name": slugs,
+        "teammate name": specific(people),
+        "private agent name": specific(agents),
         "personal, organization or repository name": identities(),
         "branch": {b for b in branches if b.casefold() not in ("main", "master", "trunk", "develop", "dev")},
     }
