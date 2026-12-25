@@ -7,10 +7,10 @@
 // local edits the file reloads silently. Ctrl+F finds (Enter / Shift+Enter, F3 / Shift+F3, Aa = match case), Ctrl+G
 // goes to a line ("42" or "42:7"), Esc closes the bar (the bar's on_key_down: the Editor keeps its own Esc).
 // Files over 1 MB and binary files are refused: readTextFile stops at 1 MiB and saving a cut file would lose data.
-import { badge, button, smallButton, data, directorMark, initControls, releaseControls } from "./components.js";
+import { button, data, iconButton, initControls, releaseControls, smallButton, text, uiIcon } from "./components.js";
 import { radius } from "./director.js";
 import { directorTheme } from "./theme.js";
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
 import { exec, props, readTextFile, writeTextFile, watchFolder, settings, shared, setShared, terminals, home, appHome, nextCommand, openOverlay, closeOverlay, window } from "herdr";
 import { READ, parseWorktrees, devWorktree } from "./gitstat.js";
@@ -694,8 +694,7 @@ except FileNotFoundError:
 
   chip(t, id, text, action, on, tip) {
     return smallButton(t, this, id, text, (_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); }, "ghost")
-      .text_color(on ? t.action : t.secondary)
-      .when(Boolean(on), el => el.bg(t.tile).border_color(t.action))
+      .text_color(on ? t.text : t.secondary).when(Boolean(on), el => el.bg(t.selected))
       .when(Boolean(tip), el => el.tooltip(tip)).on_mouse_down("left", stop);
   }
 
@@ -782,15 +781,17 @@ except FileNotFoundError:
       .child(div().min_w(0).truncate().child(text));
   }
 
+  // One quiet word: a colour only when something waits.
   saveState(t) {
-    if (this.saving) return badge(t, "Saving…");
-    if (this.saveError) return badge(t, "! Save failed", t.danger);
-    if (this.recovery) return badge(t, "Draft", t.attention);
-    if (this.conflict) return badge(t, "Disk changed", t.attention);
-    if (this.missing) return badge(t, "Deleted on disk", t.attention);
-    if (this.dirty) return badge(t, "● Modified", t.attention);
-    if (this.msg) return badge(t, this.msg);
-    return badge(t, "✓ Saved", t.working);
+    const say = (words, color = t.muted) => text(t, words, "small", color).flex_none().role("status");
+    if (this.saving) return say("Saving…");
+    if (this.saveError) return say("Save failed", t.danger);
+    if (this.recovery) return say("Draft", t.attention);
+    if (this.conflict) return say("Disk changed", t.attention);
+    if (this.missing) return say("Deleted on disk", t.attention);
+    if (this.dirty) return say("Modified", t.attention);
+    if (this.msg) return say(this.msg);
+    return say("Saved");
   }
 
   render(t) {
@@ -807,15 +808,15 @@ except FileNotFoundError:
       .child(div().flex_1().min_w(200).text_size(12).child(text)).children(btns);
     return root
       .on_key_down((e, cx) => { const c = KEYS[e.keystroke]; if (c) { cx.stop_propagation(); this.key(c, cx, "window"); cx.notify(); } })
-      .child(h_flex().flex_none().px(16).py(12).gap(12).items_center().flex_wrap().border_b_1().border_color(t.divider).bg(t.panel)
+      .child(h_flex().flex_none().min_h(44).pl(16).pr(8).py(6).gap(12).items_center().flex_wrap().border_b_1().border_color(t.divider)
         .child(h_flex().flex_1().min_w(160).gap(8).items_center().overflow_hidden()
-          .child(directorMark(t, { size: 20 }))
-          .child(svg("mods/director/brand/file.svg").size(20).flex_none().text_color(t.secondary))
+          .child(uiIcon(t, "file"))
           .child(data(t, path, t.type.control).min_w(80).truncate().text_ellipsis_middle().tooltip(this.file || ""))
           .children(tags))
         .when(Boolean(this.code), el => el.child(this.saveState(t)))
         .when((this.dirty || this.missing) && !this.recovery, el => el.child(this.btn(t, "director-editor-save", this.saving ? "Saving…" : "Save  Ctrl+S", cx => this.save(cx), true)))
-        .child(this.btn(t, "director-editor-close", armed ? "Close without saving?" : "Close", cx => this.closeEditor(cx), armed, true)))
+        .child(armed ? this.btn(t, "director-editor-close", "Close without saving?", cx => this.closeEditor(cx), true, true)
+          : iconButton(t, this, "director-editor-close", uiIcon(t, "close"), "Close", (_e, cx) => { cx.stop_propagation(); this.closeEditor(cx); cx.notify(); }, { small: true }).on_mouse_down("left", stop)))
       .when(working, el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.attention)
         .border_b_1().border_color(t.divider).child("A dev is working in this worktree and may change this file while you edit it.")))
       .children([this.missing && "This file was deleted on disk. Save creates it again.",
