@@ -194,7 +194,7 @@ sees it at its next milestone. Paused tickets, stopped devs and **I'm away** are
 - **They cannot go on forever.** A dev stops after 20 messages without you or the lead, and a conversation after 200 without you.
 - **Private.** Conversations stay in Herdr's data on your computer, outside Git. No account and no server.
 
-**Chat** in the top row shows who talks to whom, about what, and what waits for you.
+**Chat** in the sidebar shows who talks to whom, about what, and what waits for you. A dot marks it when one does.
 
 - **Read along.** Reading never makes you a member. New messages stay marked until you have seen them.
 - **Step in.** Write a message and type `@` to pick who to wake. `Cmd Enter` or `Ctrl Enter` sends. Unsent text is kept for each conversation.

@@ -321,6 +321,29 @@ def test_limits_stop_two_agents_and_wait_for_the_user_or_the_lead(world, monkeyp
     world.ok("t3", "send", "C-1", "thanks")
 
 
+def test_the_app_can_see_which_conversations_wait_for_the_user(world, monkeypatch):
+    def waiting():
+        return json.loads((chat.chat_dir(world.data, str(world.root)) / "wake.json").read_text())["waiting"]
+    monkeypatch.setattr(chat, "IN_A_ROW", 6)
+    world.ok("t2", "open", "One", "--with", "mia", "--text", "Hello")
+    assert waiting() == []
+    world.ok("t2", "send", "C-1", "@user which format?")
+    assert waiting() == ["C-1"]
+    world.ok("user", "read", "C-1")
+    assert waiting() == []
+    # Held until the user or the lead speaks.
+    for _ in range(8):
+        if waiting():
+            break
+        world.run("t2", "send", "C-1", "And then?")
+    assert waiting() == ["C-1"]
+    world.ok("user", "send", "C-1", "Go on")
+    assert waiting() == []
+    world.ok("t2", "send", "C-1", "@user one more")
+    world.ok("user", "close", "C-1")
+    assert waiting() == []
+
+
 def test_opening_and_reopening_are_not_a_way_around_the_limits(world, monkeypatch):
     monkeypatch.setattr(chat, "OPENS", 3)
     monkeypatch.setattr(chat, "IN_A_ROW", 3)

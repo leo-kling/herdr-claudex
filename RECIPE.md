@@ -412,6 +412,8 @@ The narrow stacked layout does not change.
   - The page reads what the Board read and writes through its queue: no process of its own.
 - **Chat** (`chat.js`) opens from the sidebar: a 340 px list on the left, the conversation on the right with its people in the
   header. Under 900 px it shows one part at a time, with an arrow to go back. Text is at most 720 px wide.
+  - Its entry in the sidebar and the bar has a dot while a conversation waits for the user. `director-chat` writes which ones in `wake.json`, which the
+    app already reads for its reminders.
   - The list has **Waiting for you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. It is a `rowList` with rows of 56 px. The open
     conversation keeps its place although it is read by now. A color always comes with a word: **Paused**, **Asks you**, **3 new**.
   - Messages of one person within 5 minutes share one name and time. The user's own sit on the right on a filled surface. A line marks

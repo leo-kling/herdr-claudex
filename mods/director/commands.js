@@ -24,7 +24,10 @@ export const settingsSections = [["general", "General"], ["lead", "Tech lead"], 
 // What a page has to say from outside: its count, and whether it waits for the user. The words go with the color.
 export function pageState(view, { id, tip }) {
   const tickets = view.navTickets(), known = view.reviewState();
-  if (id === "chat") return view.chatWaits ? { waiting: true, tip: "A conversation waits for you" } : { tip };
+  if (id === "chat") {
+    const waits = view.cockpit?.live?.chatWaits;
+    return waits ? { waiting: true, tip: waits === 1 ? "A conversation waits for you" : `${waits} conversations wait for you` } : { tip };
+  }
   if (id !== "board" && id !== "decisions") return { tip };
   const found = id === "board" ? (tickets ? openCount(tickets) : known?.count) : tickets ? decisionCount(tickets) : known?.decisions;
   if (found === "!") return { count: "!", failed: true, tip: "Cannot read tickets" };

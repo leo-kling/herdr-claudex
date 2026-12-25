@@ -2,6 +2,7 @@
 import test from "node:test";
 import { boardPages, palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { host, ui, space, noGit, publishBoard, unreadableBoard, shell, updateHost, assertRelease, drawBar, state, decisionsBar, decisionLabels, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
 
 test("Board opens once per space, tolerates delayed publication and reopens after close", async () => {
@@ -165,6 +166,25 @@ test("the sidebar is full from 1080 px, a rail from 720 px, and one menu button 
   assert.ok(!h.controls["director-sidebar"]);
   assert.ok(h.controls["director-pages"], "a page without its own header still gets the button");
   assert.equal(h.controls["view-header"].h, 44);
+});
+
+test("Chat has a dot while a conversation waits for the user, from the file the app already reads", async () => {
+  const n = await navHost();
+  const path = `/app/data/director/chat/${createHash("sha256").update("/project").digest("hex")}/wake.json`;
+  const box = waiting => JSON.stringify({ version: 1, root: "/project", wakes: [], ...waiting && { waiting } });
+  const tip = async text => {
+    n.files[path] = text;
+    n.now += 2000;
+    n.view.pollAway(n.cx);
+    await n.drain();
+    n.frame();
+    return n.tips["director-chat"];
+  };
+  assert.match(await tip(box(["C-2"])), /^Chat · A conversation waits for you/);
+  assert.equal(n.view.live.chatWaits, 1);
+  assert.match(await tip(box(["C-2", "C-4"])), /2 conversations wait for you/);
+  assert.match(await tip("half a fi"), /2 conversations/, "a file that cannot be read changes nothing");
+  assert.match(await tip(box()), /What your agents say/, "a file from an older version has no such list");
 });
 
 test("folding the sidebar is remembered on this computer", async () => {

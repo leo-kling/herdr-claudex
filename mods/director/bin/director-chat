@@ -243,7 +243,8 @@ def chat_dir(data: Path, root: str) -> Path:
 
 
 class Store:
-    """index.json holds the conversations, C-n.jsonl their messages and wake.json who is still to be woken.
+    """index.json holds the conversations, C-n.jsonl their messages and wake.json who is still to be woken
+    and which conversations wait for the user.
 
     A message counts once the index holds the new size of its log, so a crash never leaves half of one."""
 
@@ -314,15 +315,17 @@ class Store:
         try:
             folder.lock()
             index, wakes = self._index(folder), self._wakes(folder)
-            before = json.dumps(index), json.dumps(wakes)
+            before = json.dumps(index), json.dumps([wakes, waiting(index)])
             self.added = {}
             box = SimpleNamespace(index=index, wakes=wakes)
             yield box
             for id_, messages in self.added.items():
                 self._append(folder, find_chat(index, id_), messages)
             # Wakes first: one without its message is harmless, a message nobody hears of is not.
-            if json.dumps(box.wakes) != before[1]:
-                folder.write("wake.json", json.dumps({"version": 1, "root": self.root, "wakes": box.wakes}) + "\n")
+            waits = waiting(index)
+            if json.dumps([box.wakes, waits]) != before[1]:
+                folder.write("wake.json", json.dumps(
+                    {"version": 1, "root": self.root, "wakes": box.wakes, "waiting": waits}) + "\n")
             if json.dumps(index) != before[0]:
                 folder.write("index.json", json.dumps(index) + "\n", durable=True)
         finally:
@@ -413,6 +416,13 @@ def held(chat: dict) -> dict | None:
         return {"reason": "conversation", "limit": IN_ALL, "ids": []}
     ids = [id_ for id_, count in since.items() if id_ != "total" and count >= IN_A_ROW]
     return {"reason": "agents", "limit": IN_A_ROW, "ids": ids} if ids else None
+
+
+def waiting(index: dict) -> list[str]:
+    """The open conversations that wait for the user: someone asks them, or the devs are held."""
+    return [chat["id"] for chat in index["chats"] if chat["state"] == "open"
+            and (held(chat) or any(id_ == USER and person["asked"] and not person.get("left")
+                                   for id_, person in chat["people"].items()))]
 
 
 class Turn:

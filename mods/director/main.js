@@ -339,10 +339,12 @@ function selectMenu(cx) {
 }
 
 // Who still has an unread mention. director-chat writes it, and the file holds no message.
-async function chatWakes(root) {
+// What the chat waits for: turns to wake, and the conversations that wait for the user.
+async function chatBox(root) {
   const text = await readTextFile(teamPath(root).replace("/team/", "/chat/").replace(/\.json$/, "/wake.json"));
   const box = text === null ? null : JSON.parse(text);
-  return box?.root === root && box.version === 1 && Array.isArray(box.wakes) ? box.wakes : [];
+  const ok = box?.root === root && box.version === 1;
+  return { wakes: ok && Array.isArray(box.wakes) ? box.wakes : [], waits: ok && Array.isArray(box.waiting) ? box.waiting.length : 0 };
 }
 
 function idleDev(dev, root, previous, now) {
@@ -2145,7 +2147,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     cx.spawn(async () => {
       try {
         view.dir ||= await noteCommand(root, "inbox", "--path");
-        const [wakes, ...rows] = await Promise.all([chatWakes(root).catch(() => []), ...[...slugs].map(async slug =>
+        const [{ wakes }, ...rows] = await Promise.all([chatBox(root).catch(() => ({ wakes: [] })), ...[...slugs].map(async slug =>
           [slug, await readNotes(view.dir, root, slug).catch(() => null)])]);
         if (this.project !== root || this.live.inboxes !== view || !this.mine() || this.loadingSettings
             || this.settingsError || this.needsConsent()) return;
@@ -2973,8 +2975,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     cx.spawn(async cx => {
       try {
         const queue = JSON.parse(await readTextFile(`${settingsDir()}/ticket-queue.json`) || "{}");
-        const wakes = await chatWakes(root).catch(() => []);
+        const { wakes, waits } = await chatBox(root).catch(() => ({ wakes: [], waits: this.live.chatWaits || 0 }));
         if (this.closed || root !== this.project) return;
+        if (waits !== (this.live.chatWaits || 0)) {
+          this.live.chatWaits = waits;
+          redraw();
+          cx.notify();
+        }
         const records = queue.away?.[root] || [], m = records[records.length - 1];
         const stamp = JSON.stringify([root, m, awayActive(m)]);
         this.awayPending = queue.events?.some(e => e.root === root && ["away", "back"].includes(e.kind));

@@ -615,7 +615,7 @@ Private storage under `<data>/chat/<key>/` (0700, files 0600), never in the chec
 |---|---|
 | `index.json` | the conversations, their people, limits and the size of each log. Only `director-chat` reads it. The page compares its text, to run the command only after a change |
 | `C-n.jsonl` | messages, one per line. Only the first `size` bytes count, so a killed writer leaves no half message |
-| `wake.json` | `{version: 1, root, wakes: [{to: "dev:auth"\|"lead", chat, n, at, user?, reminded?, attempts?}]}`, read by the mod and `director-watch`. No text |
+| `wake.json` | `{version: 1, root, wakes: [{to: "dev:auth"\|"lead", chat, n, at, user?, reminded?, attempts?}], waiting?: ["C-2"]}`, read by the mod and `director-watch`. No text. `waiting` lists the open conversations with something the user has not read that asks for them, or that are `held`. The app reads it with the wakes for the dot of **Chat**, so it costs no other read |
 
 Writers hold a lock on the folder. Text at most 8000 characters. Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 refused by its state or by who is asking, 75 nothing new yet.
 
