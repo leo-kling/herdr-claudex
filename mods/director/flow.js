@@ -5,11 +5,11 @@ export const NODE = 96, GRID = 16, ZOOM_MIN = 0.15, ZOOM_MAX = 2;
 const REACH = 40; // how far a link leaves a port before it turns
 
 export const nodeById = (graph, id) => graph.nodes.find(n => n.id === id);
-const main = edge => !edge.kind || edge.kind === "main";
+const main = edge => !edge.type || edge.type === "main";
 export const isMain = main;
 export const sameEdge = (a, b) => a.from === b.from && a.to === b.to && (a.out || 0) === (b.out || 0) && (a.in || 0) === (b.in || 0)
-  && (a.kind || "main") === (b.kind || "main");
-export const edgeKey = e => [e.from, e.out || 0, e.to, e.in || 0, e.kind || "main"].join("\u0000");
+  && (a.type || "main") === (b.type || "main");
+export const edgeKey = e => [e.from, e.out || 0, e.to, e.in || 0, e.type || "main"].join("\u0000");
 
 // An n8n that does not say how many ports a node has still shows the ones in use.
 export function ports(graph) {

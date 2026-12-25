@@ -70,7 +70,7 @@ test("the pointer finds outputs, nodes and links at any zoom", () => {
     assert.equal(flow.hit(graph, { x: 160, y: 400 }, z), null);
   }
   // A model attached to an agent is n8n's business: it cannot be picked up here.
-  const attached = { ...graph, edges: [edge("mail", "check", 0, { kind: "ai_tool" })] };
+  const attached = { ...graph, edges: [edge("mail", "check", 0, { type: "ai_tool" })] };
   const [link] = flow.links(attached), middle = flow.curvePoint(link.a, link.curve, 0.5);
   assert.notEqual(flow.hit(attached, middle, 1)?.kind, "edge");
 });

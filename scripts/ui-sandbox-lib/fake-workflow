@@ -21,7 +21,7 @@ def node(id, name, type, label, group, x, y, summary="", fields=(), outputs=("",
 
 
 def edge(source, to, out=0, label="", **extra):
-    return {"from": source, "out": out, "to": to, "in": 0, "label": label, **extra}
+    return {"from": source, "out": out, "to": to, "in": 0, "label": label, "type": "main", **extra}
 
 
 HTTP = "n8n-nodes-base.httpRequest"
@@ -30,19 +30,19 @@ NIGHTLY = {
     "nodes": [
         node("n1", "Every night", "n8n-nodes-base.scheduleTrigger", "Schedule", "trigger", 0, 160, "Every day at 02:00",
              [("rule.hour", "Hour", "number", 2), ("rule.minute", "Minute", "number", 0),
-              ("rule.every", "Repeat", "choice", "day", [{"value": "hour", "label": "Every hour"}, {"value": "day", "label": "Every day"}, {"value": "week", "label": "Every week"}])]),
-        node("n2", "Run the tests", HTTP, "Director command", "agent", 224, 160, "npm test",
+              ("rule.every", "Repeat", "select", "Every day", ["Every hour", "Every day", "Every week"])]),
+        node("n2", "Run the tests", HTTP, "Run a command", "agent", 224, 160, "npm test",
              [("run", "Command", "text", "npm test"), ("timeout", "Stop after (minutes)", "number", 20), ("retry", "Try again on failure", "toggle", True)]),
         node("n3", "All green?", "n8n-nodes-base.if", "If", "flow", 448, 160, "exit code is 0",
              [("left", "Value", "text", "={{ $json.code }}"), ("right", "Equals", "number", 0)], ("true", "false")),
         node("n4", "Tell the team", "n8n-nodes-base.slack", "Slack", "app", 704, 32, "#builds",
              [("channel", "Channel", "text", "#builds"), ("text", "Message", "text", "Tests passed on {{ $json.branch }}")], credentials=["Slack account"]),
-        node("n5", "A dev fixes it", HTTP, "Director dev", "agent", 704, 288, "Sam · a fix for the failing tests",
-             [("member", "Teammate", "choice", "sam", [{"value": "", "label": "Lead decides"}, {"value": "mia", "label": "Mia"}, {"value": "sam", "label": "Sam"}, {"value": "noa", "label": "Noa"}]),
+        node("n5", "A dev fixes it", HTTP, "Ask a dev", "agent", 704, 288, "Sam · a fix for the failing tests",
+             [("member", "Teammate", "select", "Sam", ["Lead decides", "Mia", "Sam", "Noa"]),
               ("title", "Ticket title", "text", "Fix the nightly tests"),
               ("task", "Task", "text", "The nightly tests failed.\nRead the output below, find the cause and fix it.\nAdd a test when one is missing.\n\n{{ $json.output }}")]),
         node("n6", "Wait for the dev", "n8n-nodes-base.wait", "Wait", "flow", 928, 288, "Until the dev answers", [("limit", "Give up after (hours)", "number", 8)]),
-        node("n7", "Good to merge?", HTTP, "Question for you", "agent", 1152, 288, "Asks in Decisions",
+        node("n7", "Good to merge?", HTTP, "Ask you", "agent", 1152, 288, "Asks in Decisions",
              [("question", "Question", "text", "The fix is ready. Merge it?")], ("yes", "no")),
         node("n8", "Record it", "n8n-nodes-base.postgres", "Postgres", "data", 1408, 288, "insert into nightly_runs",
              [("query", "Query", "text", "insert into nightly_runs (day, ok) values (now(), true)")], credentials=["Shop database"]),
@@ -59,26 +59,26 @@ TRIAGE = {
         node("t3", "Model", "@n8n/n8n-nodes-langchain.lmChatOpenAi", "Chat model", "app", 160, 320, "", [("temperature", "Temperature", "number", 0.2)], inputs=0, credentials=["Model account"]),
         node("t4", "Past issues", "n8n-nodes-base.githubTool", "GitHub tool", "app", 320, 320, "Search issues", inputs=0),
         node("t5", "By kind", "n8n-nodes-base.switch", "Switch", "flow", 448, 96, "3 rules", [], ("bug", "question", "idea")),
-        node("t6", "Ticket for the lead", HTTP, "Director ticket", "agent", 704, -64, "A ticket for the lead", [("title", "Title", "text", "={{ $json.title }}")]),
-        node("t7", "Ask me", HTTP, "Question for you", "agent", 704, 96, "Asks in Decisions", [("question", "Question", "text", "How should we answer this?")]),
+        node("t6", "Ticket for the lead", HTTP, "Add a ticket", "agent", 704, -64, "A ticket for the lead", [("title", "Title", "text", "={{ $json.title }}")]),
+        node("t7", "Ask me", HTTP, "Ask you", "agent", 704, 96, "Asks in Decisions", [("question", "Question", "text", "How should we answer this?")]),
         node("t8", "Save the idea", "acme.ideaBox", "Unknown step", "app", 704, 256, "", problem="This n8n does not know the step acme.ideaBox."),
     ],
-    "edges": [edge("t1", "t2"), edge("t3", "t2", kind="ai_languageModel"), edge("t4", "t2", kind="ai_tool"), edge("t2", "t5"),
+    "edges": [edge("t1", "t2"), edge("t3", "t2", type="ai_languageModel"), edge("t4", "t2", type="ai_tool"), edge("t2", "t5"),
               edge("t5", "t6", 0, "bug"), edge("t5", "t7", 1, "question"), edge("t5", "t8", 2, "idea")], "notes": [],
 }
 REPORT = {
     "id": "wReport", "name": "Weekly orders report", "trigger": "Every Monday at 08:00", "active": True,
     "nodes": [node("r1", "Monday morning", "n8n-nodes-base.scheduleTrigger", "Schedule", "trigger", 0, 0, "Every Monday at 08:00", [("rule.hour", "Hour", "number", 8)]),
-              node("r2", "Read orders", "n8n-nodes-base.postgres", "Postgres", "data", 224, 0, "select from orders", [("query", "Query", "text", "select day, sum(total) from orders group by day")]),
-              node("r3", "Make the table", "n8n-nodes-base.code", "Code", "code", 448, 0, "JavaScript, 12 lines", [("code", "Code", "text", "return items.map(row => ({ json: row }));")]),
-              node("r4", "Send it", "n8n-nodes-base.emailSend", "Email", "app", 672, 0, "team@acme.test", [("to", "To", "text", "team@acme.test")])],
+              node("r2", "Read orders", "n8n-nodes-base.postgres", "Postgres", "data", 224, 0, "select from orders", [("query", "Query", "text", "select day, sum(total) from orders group by day")], credentials=["Shop database"]),
+              node("r3", "Make the table", "n8n-nodes-base.code", "Code", "code", 448, 0, "JavaScript, 12 lines", [("code", "Code", "code", "return items.map(row => ({ json: row }));")]),
+              node("r4", "Send it", "n8n-nodes-base.emailSend", "Email", "app", 672, 0, "team@acme.test", [("to", "To", "text", "team@acme.test")], credentials=["Mail account"])],
     "edges": [edge("r1", "r2"), edge("r2", "r3"), edge("r3", "r4")], "notes": [],
 }
 
 
 def big():
     groups = [("app", HTTP, "HTTP request"), ("data", "n8n-nodes-base.postgres", "Postgres"), ("code", "n8n-nodes-base.code", "Code"),
-              ("flow", "n8n-nodes-base.merge", "Merge"), ("agent", HTTP, "Director dev")]
+              ("flow", "n8n-nodes-base.merge", "Merge"), ("agent", HTTP, "Ask a dev")]
     nodes = [node(f"b{i}", f"Step {i + 1}", "n8n-nodes-base.webhook" if not i else groups[i % 5][1], "Webhook" if not i else groups[i % 5][2],
                   "trigger" if not i else groups[i % 5][0], i % 10 * 224, i // 10 * 224, f"Part {i // 10 + 1} of the import",
                   [("url", "Address", "text", f"https://api.acme.test/{i}")]) for i in range(60)]
@@ -110,7 +110,7 @@ class Demo:
         except FileNotFoundError:
             now = time.time()
             flows = {w["id"]: dict(copy.deepcopy(w), rev=1, updated=now - 86400 * i) for i, w in enumerate((NIGHTLY, TRIAGE, REPORT, big()))}
-            self.db = {"state": "ready", "since": 0, "flows": flows, "runs": [], "next": 1040}
+            self.db = {"state": "ready", "since": 0, "flows": flows, "runs": [], "next": 1040, "commands": True}
             for flow, back, fail in (("wReport", 4 * 86400, None), ("wBig", 9 * 86400, "b7"), ("wNightly", 2 * 86400, "n2"), ("wNightly", 10 * 3600, None)):
                 self.start(flow, now - back, "trigger", fail, decided=True)
 
@@ -126,7 +126,9 @@ class Demo:
 
     def graph(self, id):
         w = self.flow(id)
-        return {k: w[k] for k in ("id", "name", "active", "nodes", "edges", "notes")} | {"revision": f"r{w['rev']}"}
+        notes = [dict(n, id=f"note{i}") for i, n in enumerate(w["notes"])]
+        return dict({k: w[k] for k in ("id", "name", "active", "trigger", "nodes", "edges")}, notes=notes, revision=f"r{w['rev']}",
+                    updated_at=iso(w["updated"]), archived=False, mine=True)
 
     def start(self, id, at, mode="manual", fail=None, decided=False):
         w, order, seen = self.flow(id), [], set()
@@ -138,7 +140,7 @@ class Demo:
             seen.add(here)
             order.append(here)
             for e in w["edges"]:
-                if e["from"] == here and not e.get("kind") and e["out"] == (1 if here == "n3" else 0):
+                if e["from"] == here and e["type"] == "main" and e["out"] == (1 if here == "n3" else 0):
                     todo.append(e["to"])
         self.db["next"] += 1
         steps = [[n, 6 if n == "n6" else 0.4 if len(order) > 20 else 1.6] for n in order]
@@ -160,17 +162,16 @@ class Demo:
             if at > now:
                 state = "running"
                 break
-            item = {"node": id, "state": "success", "started_at": iso(at), "duration_ms": int(length * 1000), "items": 1, "output": None,
-                    "truncated": False, "error": None, "waiting": None}
+            item = self.step(id, names, state="success", started_at=iso(at), duration=int(length * 1000), times=1, items=[1])
             nodes.append(item)
             if id == run["fail"]:
                 item.update(state="error", error="The command stopped with code 1.\nFAIL  src/auth/session.test.ts\n  expected 200, received 401")
                 state, error, at = "error", f"{names.get(id, {}).get('name', id)}: the command stopped with code 1.", at + length
                 break
             if at + length > now or (id == "n7" and not run["decided"]):
-                waiting = {"n6": {"for": "dev", "who": "Sam", "ticket": "T-11", "text": "Fix the nightly tests"},
-                           "n7": {"for": "user", "decision": "D-1", "text": "The fix is ready. Merge it?"}}.get(id)
-                item.update(state="waiting" if waiting else "running", waiting=waiting, duration_ms=int((now - at) * 1000))
+                waiting = {"n6": {"for": "dev", "ticket": "T-11", "dev": "nightly-tests"}, "n7": {"for": "answer", "ticket": "T-12", "decision": "D-1"}}.get(id)
+                blank = {"for": "call", "ticket": None, "dev": None, "decision": None, "until": None, "detail": None}
+                item.update(state="waiting" if waiting else "running", waiting=dict(blank, **waiting) if waiting else None, duration=None, items=[])
                 state = item["state"]
                 break
             item["output"] = json.dumps([{"ok": True, "step": names.get(id, {}).get("name", id), "branch": "main", "code": 0}], indent=2)
@@ -180,16 +181,23 @@ class Demo:
             for item in nodes:
                 if item["state"] in ("running", "waiting"):
                     item.update(state="canceled", waiting=None)
+        started = {item["id"]: item for item in nodes}  # the answer holds every step, in the workflow's order
+        nodes = [started.get(id) or self.step(id, names, state="pending" if state in ("running", "waiting") else "skipped") for id in names]
         done = state not in ("running", "waiting")
-        out = {"id": run["id"], "workflow": run["workflow"], "name": w["name"] if w else "Deleted workflow", "state": state, "mode": run["mode"],
+        out = {"id": run["id"], "workflow": run["workflow"], "name": w["name"] if w else "Deleted workflow", "status": state, "mode": run["mode"],
                "started_at": iso(run["at"]), "stopped_at": iso(run["canceled"] or at) if done else None,
-               "duration_ms": int(((run["canceled"] or at if done else now) - run["at"]) * 1000), "error": error}
-        return dict(out, nodes=nodes) if full else out
+               "duration": int(((run["canceled"] or at) - run["at"]) * 1000) if done else None, "retry_of": run.get("of")}
+        return dict(out, error=error, nodes=nodes) if full else out
+
+    @staticmethod
+    def step(id, names, **more):
+        return dict({"id": id, "name": names.get(id, {}).get("name", id), "state": "pending", "started_at": None, "duration": None, "times": 0,
+                     "items": [], "output": None, "truncated": False, "error": None, "waiting": None}, **more)
 
     def add(self, graph, name):
         id = "w" + str(int(time.time() * 1000))
         self.db["flows"][id] = dict(copy.deepcopy(graph), id=id, name=name, active=False, rev=1, updated=time.time())
-        return {"id": id, "name": name, "revision": "r1", "missing": [], "unknown": []}
+        return {"id": id, "name": name, "revision": "r1", "missing": [], "unknown": [], "dropped": []}
 
 
 def edit(w, ops):
@@ -239,23 +247,28 @@ def answer(demo, a):
         state, gone = db["state"], time.time() - db["since"]
         real = {"no-docker": "none"}.get(state, state)
         steps = ["Downloading n8n (212 of 480 MB)", "Starting n8n", "Creating your account and its key"]
-        return {"state": real, "connection": None if real == "none" else "n8n-local", "url": "http://127.0.0.1:5678", "version": "2.1.4", "local": True,
-                "docker": state != "no-docker", "bridge": real == "ready", "step": steps[min(2, int(gone / 3))] if state == "starting" else None,
+        return {"state": real, "connection": None if real == "none" else "n8n-local", "url": "http://127.0.0.1:5678", "version": "3.7.6",
+                "local": None if real == "none" else {"container": "director-n8n", "port": 5678, "running": real == "ready"},
+                "docker": "stopped" if state == "no-docker" else "ready",
+                "bridge": {"running": real == "ready", "port": 5679, "url": "http://127.0.0.1:5679", "commands": db["commands"], "problem": None}, "progress": steps[min(2, int(gone / 3))] if state == "starting" else None,
                 "problem": "Port 5678 is already used by another program. Stop it, then try again." if state == "failed" else None}
     if verb in ("setup", "start"):
         if db["state"] == "no-docker":
             raise Stop("Docker is not running. Start Docker Desktop, then try again.")
         db.update(state="starting", since=time.time())
         return {"state": "starting"}
+    if verb == "commands":
+        db["commands"] = id == "on"
+        return {"commands": db["commands"]}
     if db["state"] != "ready":
         raise Stop("n8n is not running", 5)
     if verb == "list":
         out = []
         for w in db["flows"].values():
             runs = [demo.show_run(r) for r in db["runs"] if r["workflow"] == w["id"]]
-            live = next((r["id"] for r in runs if r["state"] in ("running", "waiting")), None)
-            out.append({"id": w["id"], "name": w["name"], "active": w["active"], "project": "acme-shop", "trigger": w["trigger"], "updated_at": iso(w["updated"]),
-                        "last_run": {k: runs[0][k] for k in ("id", "state", "started_at")} if runs else None, "live": live})
+            live = next((r["id"] for r in runs if r["status"] in ("running", "waiting")), None)
+            out.append({"id": w["id"], "name": w["name"], "active": w["active"], "mine": True, "project": "acme-shop", "trigger": w["trigger"], "updated_at": iso(w["updated"]),
+                        "last_run": {k: runs[0][k] for k in ("id", "status", "started_at", "duration")} if runs else None, "live": live})
         return out
     if verb == "show":
         return demo.graph(id)
@@ -283,12 +296,14 @@ def answer(demo, a):
     elif verb == "cancel":
         demo.run(id)["canceled"] = time.time()
     elif verb == "retry":
-        return {"run": demo.start(demo.run(id)["workflow"], time.time(), "retry")["id"]}
+        run = demo.start(demo.run(id)["workflow"], time.time(), "retry")
+        run["of"] = id
+        return {"run": run["id"]}
     elif verb == "examples":
         return [dict(zip(("name", "title", "description", "needs"), e)) for e in EXAMPLES]
     elif verb == "example":
         _, title, _, needs, graph = next(e for e in EXAMPLES if e[0] == id)
-        return dict(demo.add(graph, title), missing=[f"{n} account" for n in needs])
+        return dict(demo.add(graph, title), missing=[{"node": n["name"], "type": "account", "name": None} for n in graph["nodes"] if needs and n.get("credentials")])
     elif verb == "save":
         try:
             with open(a.file) as f:
@@ -310,7 +325,7 @@ def main():
     p.add_argument("verb")
     p.add_argument("id", nargs="?")
     p.add_argument("more", nargs="?")
-    for flag in ("--json", "--all", "--save", "--local", "--password"):
+    for flag in ("--json", "--all", "--save", "--local", "--background", "--password"):
         p.add_argument(flag, action="store_true")
     for flag in ("--file", "--ops", "--if-revision"):
         p.add_argument(flag)

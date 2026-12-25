@@ -104,8 +104,8 @@ test("words: times, durations, waits and requests", t => {
   assert.equal(host.when("2026-12-08T12:00:00Z", now), "Dec 8");
   assert.equal(host.when(null), "");
   assert.deepEqual([400, 12300, 200000, 3900000, undefined].map(host.took), ["0.4 s", "12 s", "3 min 20 s", "1 h 5 min", ""]);
-  assert.equal(host.waitingFor({ for: "dev", who: "Sam", ticket: "T-4" }).text, "Waiting for Sam · T-4");
-  assert.equal(host.waitingFor({ for: "user", decision: "D-1" }).action, "Answer in Decisions");
+  assert.equal(host.waitingFor({ for: "dev", dev: "fix-tests", ticket: "T-4", detail: "Every slot is used" }).text, "Waiting for a dev · T-4: Every slot is used");
+  assert.equal(host.waitingFor({ for: "answer", decision: "D-1" }).action, "Answer in Decisions");
   assert.equal(host.waitingFor(null), null);
   assert.equal(host.askTicket("Create a workflow that tests every night. Then it mails me.").title, "Create a workflow that tests every night");
   assert.match(host.askTicket("x".repeat(300)).title, /^Create a workflow that x{89}…$/);
@@ -120,7 +120,7 @@ test("without n8n the page offers both ways in, and names what is missing", asyn
   await p.read("status");
   let drawn = p.draw();
   assert.ok(texts(drawn).includes("Start n8n on this computer") && texts(drawn).includes("Use an n8n I already have"));
-  assert.ok(texts(drawn).some(text => /needs Docker/.test(text)));
+  assert.ok(texts(drawn).some(text => /needs Docker, which is not running/.test(text)));
   assert.equal(byId(drawn, "flows-setup").calls.on_click, undefined);
   await p.click("flows-connections");
   await p.click("flows-license");
@@ -128,7 +128,7 @@ test("without n8n the page offers both ways in, and names what is missing", asyn
   await p.demo("none");
   await p.read("status");
   await p.click("flows-setup");
-  assert.deepEqual(last(p.calls, "setup"), ["setup", "--local"]);
+  assert.deepEqual(last(p.calls, "setup"), ["setup", "--local", "--background"]);
   await p.read("status");
   assert.ok(texts(p.draw()).some(text => /Downloading n8n/.test(text)));
   await p.demo("failed");
@@ -157,7 +157,7 @@ test("the list shows each workflow and turns it on, off or runs it", async t => 
   assert.equal(p.part.open.id, "wNightly");
   assert.equal(p.part.open.shown, "1045");
   await p.read("flow", "run");
-  assert.ok(["running", "success"].includes(p.part.open.run.state));
+  assert.ok(["running", "success"].includes(p.part.open.run.status));
 });
 
 test("asking the lead opens a ticket and keeps the text when it fails", async t => {
@@ -196,7 +196,7 @@ test("an example opens turned off and says which accounts it needs", async t => 
   await p.click("flow-example-use-orders-report");
   await p.read("flow", "list");
   assert.equal(p.part.graph.active, false);
-  assert.ok(texts(p.draw()).some(text => /needs an account for Postgres account, an account for Slack/.test(text)));
+  assert.ok(texts(p.draw()).some(text => /^Add an account in n8n for: .+\.$/.test(text)));
 });
 
 test("a setting is edited, saved once, and undo writes it back", async t => {
@@ -331,16 +331,16 @@ test("everything on the drawing works from the keyboard", async t => {
 test("a run says who has the next move and leads there", async t => {
   const p = open(t);
   await p.view("wNightly");
-  const run = waiting => ({ id: "9", workflow: "wNightly", state: "waiting", mode: "manual", started_at: new Date().toISOString(), duration_ms: 5000,
-    nodes: [{ node: "n1", state: "success", duration_ms: 5, output: "[]" }, { node: "n7", state: "waiting", duration_ms: 4000, waiting }] });
-  Object.assign(p.part.open, { shown: "9", run: run({ for: "user", decision: "D-1", text: "Merge it?" }) });
-  assert.ok(texts(p.draw()).includes("Waiting for your answer: Merge it?"));
+  const run = waiting => ({ id: "9", workflow: "wNightly", status: "waiting", mode: "manual", started_at: new Date().toISOString(), duration: null,
+    nodes: [{ id: "n1", state: "success", duration: 5, items: [1], output: "[]" }, { id: "n7", state: "waiting", items: [], waiting }, { id: "n8", state: "pending", items: [], waiting: null }] });
+  Object.assign(p.part.open, { shown: "9", run: run({ for: "answer", decision: "D-1" }) });
+  assert.ok(texts(p.draw()).includes("Waiting for your answer"));
   await p.click("flow-run-next");
-  p.part.open.run = run({ for: "dev", who: "Sam", ticket: "T-11" });
+  p.part.open.run = run({ for: "dev", ticket: "T-11" });
   await p.click("flow-run-next");
   assert.deepEqual(p.went, ["D-1", "T-11"]);
   const labels = walk(p.part.canvasView.render(p.cx)).map(n => n?.calls?.accessibility_label?.[0]).filter(Boolean);
-  assert.ok(labels.includes("Good to merge?, Question for you, waiting"));
+  assert.ok(labels.includes("Good to merge?, Ask you, waiting"));
 });
 
 test("a failed run shows the step and its error, and can be retried", async t => {
@@ -358,7 +358,22 @@ test("a failed run shows the step and its error, and can be retried", async t =>
   await p.read("run");
   await p.click("flow-run-cancel");
   await p.read("run");
-  assert.equal(p.part.open.run.state, "canceled");
+  assert.equal(p.part.open.run.status, "canceled");
+});
+
+test("a workflow that runs commands waits for the person to allow them", async t => {
+  const p = open(t), asks = () => texts(p.draw()).some(text => /They are off for this project/.test(text));
+  await p.read("status");
+  assert.equal(p.part.status.bridge.commands, true);
+  p.part.allowCommands(false, p.cx);
+  await p.settle();
+  await p.view("wReport"); // asks the team for nothing
+  assert.equal(asks(), false);
+  await p.view("wNightly");
+  assert.ok(asks());
+  await p.click("flow-commands-on");
+  assert.deepEqual(last(p.calls, "commands"), ["commands", "on"]);
+  assert.equal(asks(), false);
 });
 
 test("leaving with changes asks first", async t => {

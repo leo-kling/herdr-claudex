@@ -221,7 +221,7 @@ export class FlowCanvas extends View {
     const root = div().id("flow-canvas").relative().size_full().overflow_hidden().bg(t.backdrop).text_color(t.text).font_family(t.type.ui)
       .on_size_change((size, cx) => this.resized(size, cx));
     if (!o?.history || !o.view) return root;
-    const { view, width, height } = o, { graph } = this, { drag } = this, known = ports(graph), run = o.shown && new Map((o.run?.nodes || []).map(n => [n.node, n]));
+    const { view, width, height } = o, { graph } = this, { drag } = this, known = ports(graph), run = o.shown && new Map((o.run?.nodes || []).filter(n => !["pending", "skipped"].includes(n.state)).map(n => [n.id, n]));
     root.track_focus(this.handle).tab_index(0).role("group")
       .accessibility_label("Workflow drawing. Arrow keys choose a step, Enter opens it, Shift and arrows move it, C connects it, D turns it off, Delete removes it.")
       .focus(s => s.border_1().border_color(t.action + "80"))
@@ -305,7 +305,7 @@ export class FlowCanvas extends View {
       box.child(div().absolute().left(size - d / 2 - 1).top(size * (i + 1) / (outputs.length + 1) - d / 2 - 1).size(d).rounded_full()
         .bg(hot ? t.action : t.muted));
     });
-    const wide = Math.max(size, 208 * z), text = Math.max(10, Math.min(14, 13 * z)), note = ran?.waiting ? "Waiting" : ran && state !== "running" ? this.part.took(ran.duration_ms) : n.disabled ? "Off" : n.summary;
+    const wide = Math.max(size, 208 * z), text = Math.max(10, Math.min(14, 13 * z)), note = ran?.waiting ? "Waiting" : ran && state !== "running" ? this.part.took(ran.duration) : n.disabled ? "Off" : n.summary;
     const el = v_flex().id("flow-node-" + n.id).absolute().left(view.x + n.x * z).top(view.y + n.y * z).w(size).items_center().role("button")
       .accessibility_label([n.name, n.label, n.disabled && "off", state].filter(Boolean).join(", ")).child(box);
     if (z >= 0.3) el.child(v_flex().absolute().top(size + 6 * z).left((size - wide) / 2).w(wide).items_center()
