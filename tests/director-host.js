@@ -11,12 +11,15 @@ const PARTS = {
   tickets: ["ticket-model", "decisions", "ticket-page", "tickets"],
   main: ["common", "dialogs", "settings", "overview", "shell", "main"],
 };
+const read = part => readFileSync(new URL("../mods/director/" + part + ".js", import.meta.url), "utf8");
 export const moduleSource = name => (PARTS[name] ?? [name]).map(part =>
-  readFileSync(new URL("../mods/director/" + part + ".js", import.meta.url), "utf8")
-    .replace(/^import {.*$/gm, "").replace(/^export (default )?/gm, "")).join("\n");
+  read(part).replace(/^import {.*$/gm, "").replace(/^export (default )?/gm, "")).join("\n");
 
+// Without a result, all that the module itself exports: a new component needs no change here.
 function load(name, result, imports) {
-  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
+  const own = () => [...read(name).matchAll(/^export (?:async )?(?:const|let|function|class) (\w+)/gm)].map(match => match[1]);
+  // In a block, so a module may use a name that another one exports.
+  return Function(...Object.keys(imports), `{ ${moduleSource(name)}\nreturn ${result || `({ ${own().join(", ")} })`} }`)(...Object.values(imports));
 }
 
 /* Measured in a real window: a command or a sleep belongs to the view it was started from, even in a task without an
@@ -58,9 +61,18 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   const directorTheme = load("theme", "directorTheme", {
     ...tokens, ...accent, shared, fonts: () => ["Helvetica Neue", "Menlo"], settings: () => ({}), theme: () => ({}),
   });
-  const components = load("components", "({ initControls, releaseControls, syncControls, pressable, hover, focusRing, transition, menuList, button, smallButton, navTab, paneBanner, paneIcon, panelHeader, data, badge, iconButton, activitySignal, statusPill, engineIcon, agentTile, effortSlider, progressBar, statusPillColor, countPill, card, emptyState, chip, directorIcon, directorMark, directorMarkPath, popoverTrigger, sectionLabel, toggle, toast, avatar, avatarColor, avatarColors, avatarFile, avatarIds, initials, titleLines, acpAgents, acpName, isAcp, programIcons })",
-    { ...tokens, window: { viewport_size: () => viewport }, settings: () => ({ zoom: viewport.zoom }),
-      Switch: { new: element }, div: element, h_flex: element, v_flex: element, image: element, svg: element });
+  // Rows of a lazy list are drawn at once here: all of them, unless the test says which part is on screen.
+  const lazy = (id, count, sizes, key, render) => element().id(id).children(render(host.range?.(id, count) ?? { start: 0, end: count }));
+  const State = { new: () => ({ on() {}, value: () => "", set_value() {}, set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
+  const path = () => new Proxy({}, { get: (_, method) => (...args) => { if (method === "build") return host.path?.() ?? {}; host.draw?.(method, args); return path(); } });
+  const base = { ...tokens, window: { viewport_size: () => ({ width: 1300, ...viewport }), paint_path: () => element() }, settings: () => ({ zoom: viewport.zoom }),
+    hostWindow: () => ({ platform: host.platform ?? "macos" }), PathBuilder: { fill: path, stroke: path }, v_virtual_list: lazy, Scrollbar: { vertical: () => element() },
+    ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
+    VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }), release() {} }) }, InputState: State, TextareaState: State,
+    ...Object.fromEntries(["Switch", "Input", "Textarea", "Popup"].map(name => [name, { new: element }])),
+    ...Object.fromEntries(["div", "h_flex", "v_flex", "image", "svg"].map(name => [name, element])), ...host.ui };
+  const components = {};
+  for (const name of ["icons", "components"]) Object.assign(components, load(name, null, { ...base, ...components }));
   const team = load("team", "({ TeamPart, readTeam, teamOf, teammate, teamPath, parseTeam, memberArgs, memberFields, memberError, avatarArg, freeName, doing, ROLES, READY_TEAMS })", {
     ...tokens, ...components, div: element, h_flex: element, v_flex: element, createHash, settings: () => ({ zoom: viewport.zoom }),
     ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),

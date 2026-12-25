@@ -3,6 +3,8 @@ import { settings } from "herdr";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Switch } from "gpui-base";
 import { agentIdentity, buttonSize, motionMs, paneHeader, radius, type } from "./director.js";
+import { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
+export { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon };
 
 const row = () => h_flex().items_center().gap(8).min_w(0);
 export const directorMarkPath = "mods/director/brand/Director.svg";
@@ -10,8 +12,6 @@ export function directorMark(t, { compact = false, size = 28, tint = t.mark } = 
   const mark = tint ? svg("mods/director/brand/Director-mono.svg").text_color(tint) : image(directorMarkPath);
   return mark.size(compact ? 16 : size).flex_none();
 }
-export const directorIcon = (t, name, color = t.secondary, size = buttonSize.icon) =>
-  svg("mods/director/brand/" + name + ".svg").flex_none().size(size).text_color(color);
 export const paneIcon = (t, name) => directorIcon(t, name, t.secondary, 18);
 const label = (t, text, size = type.control) => div().font_family(t.type.ui).text_size(size).child(String(text));
 export const data = (t, text, size = type.code) => label(t, text, size).font_family(t.type.data);
@@ -219,7 +219,8 @@ export function statusPill(t, state, text) {
 
 // Filled by main.js: the ACP agents the user added (CONTRACT.md, "ACP agents") by engine key, and Herdr's own icons
 // { path, tint } by its program key.
-export const acpAgents = new Map(), programIcons = new Map();
+export const acpAgents = new Map();
+export const programIcons = new Map();
 export const isAcp = key => typeof key === "string" && key.startsWith("acp:");
 // Never the raw key, not even for an agent that was removed: acp:qwen-code reads Qwen Code.
 export const acpName = key => acpAgents.get(key)?.name
