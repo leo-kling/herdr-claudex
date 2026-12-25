@@ -372,13 +372,24 @@ class Store:
                     wake["reminded"] = False
                     wake["attempts"] -= busy
 
-    def waiting(self, slug: str) -> bool:
+    def waiting(self, slug: str, since: float = 0) -> bool:
         folder = self.open()
         try:
-            return any(w["to"] == "dev:" + slug for w in self._wakes(folder))
+            return any(w["to"] == "dev:" + slug and w["at"] >= since for w in self._wakes(folder))
         finally:
             if folder:
                 folder.close()
+
+    def asked_lead(self, slug: str, since: int) -> list[str]:
+        """Open conversations where this dev mentioned or invited the lead since then, and the lead has not read it."""
+        found = []
+        for chat in self.load()["chats"]:
+            asked = {a["n"] for a in chat["people"].get(LEAD, {}).get("asked", []) if a["why"] in ("mention", "invited")}
+            if chat["state"] == "open" and asked and any(
+                    m["metadata"]["n"] in asked and m["metadata"]["from"]["id"] == "dev:" + slug
+                    and m["metadata"]["at"] >= since for m in self.messages(chat)):
+                found.append(chat["id"])
+        return found
 
 
 def wake_line(claimed: list[dict]) -> str:

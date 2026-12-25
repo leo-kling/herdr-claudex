@@ -1359,6 +1359,12 @@ engine, working directory and launch settings.
   slug belongs to `lead` or `user`. Name the ticket and assignee. Away restrictions still apply.
   Launch or reuse and successful input clear lead activity. Sending a turn with `ask` (including
   `run`) or `reply` also returns `review` to `doing` when `waiting_on` is empty.
+- `run`, `ask`, `reply` and `wait` also exit 3 when the dev's turn is over and it waits for the lead: in an open
+  conversation, the lead has not read a mention or invitation this dev sent since the turn began (for `wait`, since
+  its launch), and the `--expect` report is missing or says `blocked` or `partial`. stderr names the conversations,
+  never their text. The ticket stays as it is and the dev stays open. A dev that goes on working is not cut, and a
+  user's pause goes first (5). `wait` on an idle dev that got a chat mention in the last 60 s follows the turn this
+  starts, for 60 s at most, instead of returning at once.
 - `run`, `ask`, `reply` and `wait` move `doing` to `review` on a completed turn (0), a missing
   expected report (1, lead comment `Dev turn ended without a report`) or disappearance
   (4, `Dev exited: <reason>`). Timeout (2), a blocked or errored dev (3), pause (5), bad input

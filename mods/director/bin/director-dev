@@ -33,7 +33,8 @@ run    uses --task or the first Markdown heading in the brief, then the slug. Se
 ask    requires an idle or done dev. Sends one short line pointing at the prompt file, waits for the turn
        to end, and fails if the expected output file is missing. For investigations, ask and run
        expect report.json pointing to a Markdown report. Use --if-clean for the implementation brief.
-wait   waits for the dev's current turn to end (returns at once when it is already idle).
+wait   waits for the dev's current turn to end (returns at once when it is already idle, unless a chat mention
+       has just been sent to it: then it waits for the turn this starts).
 reply  answers a dev that is blocked or idle (the lead is the user's only interlocutor), then waits like `wait`.
        <text> is pasted as is; --file sends a line pointing at the file; --keys presses keys (a dialog: `enter`,
        `down enter`, `esc`...). A blocked dev is typed into with `hc send --force`. A working dev is refused.
@@ -41,6 +42,8 @@ note   queue an instruction without typing into a turn or waiting for the dev.
 inbox  list notes. From a director/<slug> branch --mine marks pending notes read. Use --done N after handling.
 Exit codes (ask, wait, reply, run): 0 ok, 1 failed (missing output, bad input), 2 timeout, 3 dev blocked or in
 error (its last screen lines are printed on stderr: read them and answer with `reply`), 4 dev gone.
+They also exit 3 when the dev's turn is over and you have not read its chat mention of you, unless its report says
+the work is done: the line on stderr names the conversation. Answer there, then `wait`.
 ask, reply, wait and run exit 5 if a turn ends without the --expect file on a paused ticket. The dev stays open.
 start, run, ask and reply refuse dispatch (exit 2) for open tickets assigned to lead or user.
 Use a slug of 1-29 lowercase letters, digits, underscores or hyphens, without outer hyphens.
@@ -3023,8 +3026,38 @@ def check_expect(dev: DevTerminal, expect: str) -> int:
     return 1
 
 
-def finish_turn(dev: DevTerminal, code: int, expect: str, *, missing_at_start: bool = False) -> int:
-    """Only a completed turn or a lost dev hands work back to the lead."""
+def chat_store(data: Path, root: str) -> SimpleNamespace | None:
+    """The project's conversations, loaded only when there are any."""
+    if not (data / "chat" / hashlib.sha256(root.encode()).hexdigest() / "index.json").exists():
+        return None
+    api = runpy.run_path(str(Path(__file__).resolve().with_name("director-chat")))
+    return SimpleNamespace(store=api["Store"](data, root), line=api["wake_line"])
+
+
+def asks_lead(dev: DevTerminal, expect: str, since: int) -> bool:
+    """Say so when a dev whose turn is over waits for the lead: a mention of its own since then that the lead has not read.
+
+    A report that says the work is done waits for nothing."""
+    if expect and os.path.exists(expect) and report_status(expect) not in ("blocked", "partial"):
+        return False
+    try:
+        chat = chat_store(SETTINGS_DIR, dev.root)
+        ids = chat.store.asked_lead(dev.name, since) if chat else []
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("cannot read the conversations: %s", exc)
+        return False
+    if not ids or (paused_ticket(dev) and not report_status(expect)):
+        return False
+    print(f"director-dev: {dev.display()} asks you something in {', '.join(ids)} and stays open. Run director-chat read "
+          f"{ids[0]}, answer there with a mention, then director-dev wait {dev.name}", file=sys.stderr)
+    return True
+
+
+def finish_turn(dev: DevTerminal, code: int, expect: str, *, missing_at_start: bool = False,
+                since: int | None = None) -> int:
+    """Only a completed turn or a lost dev hands work back to the lead. since: when that turn began, in ms."""
+    if code == 0 and since is not None and asks_lead(dev, expect, since):
+        return 3
     if code == 4:
         reason = "terminal not running" if missing_at_start else "terminal disappeared during the turn"
         review_tickets(dev, f"Dev exited: {reason}")
@@ -3039,6 +3072,7 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
               mandate: str, keys: list[str] | None = None, *, role: bool = False) -> int:
     """Use the last pre-send snapshot only after hc confirms delivery."""
     items = []
+    began = int(time.time() * 1000)
 
     def check():
         nonlocal items
@@ -3056,7 +3090,7 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
             mark_briefed(dev)
         handoff_tickets(dev, items)
         code = await_turn(dev, info.get("turn") or 0, timeout, log_path, before=state(info))
-        return finish_turn(dev, code, expect)
+        return finish_turn(dev, code, expect, since=began)
 
     return dispatch_turn(expect, send, finish)
 
@@ -3117,11 +3151,25 @@ def wait(name: str, expect: str = "", log_path: str = "", timeout: float = 3600)
     validate_outputs("", expect, log_path)
     if st in STUCK:
         return stuck(dev, st, log_path)
+    created = info.get("created_ms") or 0
+    turn0 = None
     if st in IDLE:
-        keep_log(term, log_path)
-        return finish_turn(dev, 0, expect)
-    code = await_turn(dev, None, timeout, log_path)
-    return finish_turn(dev, code, expect)
+        if not answered(dev):
+            keep_log(term, log_path)
+            return finish_turn(dev, 0, expect, since=created)
+        turn0 = info.get("turn") or 0
+    code = await_turn(dev, turn0, timeout, log_path)
+    return finish_turn(dev, code, expect, since=created)
+
+
+def answered(dev: DevTerminal) -> bool:
+    """A mention has just been sent to this idle dev: Director is about to wake it."""
+    try:
+        chat = chat_store(SETTINGS_DIR, dev.root)
+        return bool(chat and chat.store.waiting(dev.name, time.time() * 1000 - QUIET_S * 1000))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("cannot read the conversations: %s", exc)
+        return False
 
 
 def reply(name: str, text: str = "", file: str = "", keys: list[str] | None = None,  # pylint: disable=too-many-arguments
@@ -3233,11 +3281,7 @@ class Inbox:
 
     def chat(self) -> object | None:
         """The project's conversations, loaded only when there is something to wake for."""
-        path = self.data / "chat" / self.directory.name / "wake.json"
-        if not path.exists():
-            return None
-        api = runpy.run_path(str(Path(__file__).resolve().with_name("director-chat")))
-        return SimpleNamespace(store=api["Store"](self.data, self.root), line=api["wake_line"])
+        return chat_store(self.data, self.root) if (self.data / "chat" / self.directory.name / "wake.json").exists() else None
 
     def outstanding(self) -> bool:
         chat = self.chat()

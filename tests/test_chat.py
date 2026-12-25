@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -436,6 +437,87 @@ def test_an_idle_dev_is_woken_once_with_a_fixed_line(sleeping):
     world.ok("t3", "read", "C-1")
     turn(world, target, 6)
     assert not box.deliver(target)
+
+
+@pytest.fixture
+def followed(world, monkeypatch):
+    """The lead follows Dev #2: follow(command, step, ...) plays one step per look at its terminal."""
+    clock, steps = [0.0], []
+    monkeypatch.setattr(dev_tool, "SETTINGS_DIR", world.data)
+    monkeypatch.setattr(dev_tool, "project_root", lambda _: str(world.root))
+    monkeypatch.setattr(dev_tool, "time", types.SimpleNamespace(
+        time=time.time, monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
+    monkeypatch.setattr(dev_tool, "hc_call", lambda *args, **_: subprocess.CompletedProcess(args, 0, "", ""))
+    report = world.root / "report.json"
+
+    def get(*_, **__):
+        if steps:
+            status, turn, *then = steps.pop(0)
+            world.terminals["t2"].update(status={"state": status}, turn=turn)
+            for act in then:
+                act()
+        return world.terminals["t2"]
+
+    def follow(command, *plan, status=None):
+        steps[:] = plan
+        report.unlink(missing_ok=True)
+        if status:
+            report.write_text(json.dumps({"status": status}))
+        code = dev_tool.main([*command, "--expect", str(report)])
+        return code, world.capsys.readouterr().err
+    monkeypatch.setattr(dev_tool, "get", get)
+    world.follow, world.clock, world.report = follow, clock, report
+    return world
+
+
+def test_a_dev_that_waits_for_the_lead_hands_the_turn_back(followed):
+    def asks():
+        followed.ok("t2", "open", "Unit?", "--with", "lead", "--text", "@lead g or kg?")
+    plan = [("idle", 1), ("working", 1, asks), ("working", 1), ("working", 1), ("idle", 2)]
+    code, err = followed.follow(["reply", "auth", "Go on"], *plan)
+    assert code == 3 and followed.clock[0] == 12  # not cut while it worked
+    assert "(Dev #2 · auth) asks you something in C-1 and stays open. Run director-chat read C-1" in err
+    assert "director-dev wait auth" in err and "Unit?" not in err
+    # Nothing changes until the lead looks, whatever a report that is not done says.
+    assert followed.follow(["wait", "auth"], status="blocked")[0] == 3
+    assert followed.follow(["wait", "auth"], status="done")[0] == 0
+    # A direct answer starts another turn: the question before it no longer counts.
+    assert followed.follow(["reply", "auth", "kg"], ("idle", 2), ("working", 2), ("idle", 3))[0] == 1
+    followed.ok("t1", "read", "C-1")
+    assert followed.follow(["wait", "auth"])[0] == 1
+
+
+def test_waiting_after_the_answer_follows_the_turn_it_starts(followed):
+    followed.ok("t2", "open", "Unit?", "--with", "lead", "--text", "@lead g or kg?")
+    followed.ok("t1", "send", "C-1", "@dev-2 kg")
+
+    def answered():
+        followed.ok("t2", "read", "C-1")
+        followed.report.write_text('{"status": "done"}')
+    code, err = followed.follow(["wait", "auth"], ("done", 1), ("done", 1), ("working", 1, answered), ("done", 2),
+                                status="blocked")
+    assert code == 0 and followed.clock[0] == 9 and not err
+    assert followed.follow(["wait", "auth"], status="done")[0] == 0 and followed.clock[0] == 9  # at once again
+    # Nobody wakes it, for example with the tab closed: the wait still ends.
+    followed.ok("t1", "send", "C-1", "@dev-2 thanks")
+    assert followed.follow(["wait", "auth"], status="done")[0] == 0
+    assert 60 < followed.clock[0] - 9 < 70
+
+
+def test_only_an_unread_mention_of_this_dev_counts(followed):
+    followed.ok("t3", "open", "Other", "--with", "lead", "--text", "@lead look")
+    followed.ok("t2", "open", "Peer", "--with", "mia", "--text", "@mia look")
+    assert followed.follow(["wait", "auth"], ("idle", 1))[0] == 1
+    followed.ok("t2", "open", "Mine", "--with", "lead", "--text", "@lead look")
+    assert "in C-3 and" in followed.follow(["wait", "auth"])[1]
+    followed.terminals["t2"]["created_ms"] = int(time.time() * 1000) + 1000  # a later launch of the same slug
+    assert followed.follow(["wait", "auth"])[0] == 1
+    followed.terminals["t2"]["created_ms"] = 1
+    followed.tickets(dict(status="doing", dev="auth", paused_at="today"))
+    assert followed.follow(["wait", "auth"])[0] == 5  # the user's pause goes first
+    followed.tickets(dict(status="doing", dev="auth"))
+    followed.ok("t1", "close", "C-3")
+    assert followed.follow(["wait", "auth"])[0] == 1
 
 
 def test_notes_go_first_and_share_the_turn(sleeping):
