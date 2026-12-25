@@ -788,11 +788,11 @@ export class FilesPart {
   header(t, editing) {
     const count = this.tickets?.error ? null : this.tickets?.open?.length;
     return line(8).id("director-files-header").w_full().h(size.paneHeader).flex_none().overflow_hidden().px(8).border_b_1().border_color(t.divider)
-      .child(segmented(t, this, "director-files-tab", { label: "Side panel", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
+      .child(segmented(t, this, "director-files-tab", { label: "Inspector", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
         options: [{ value: "files", label: "Files" }, { value: "tickets", label: !count ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] }))
       .child(div().flex_1())
       .when(!props()?.overlay && !editing && !this.newFile, el => el.child(iconButton(t, this, "director-files-collapse", uiIcon(t, "close"),
-        "Hide the side panel. The top bar shows it again", () => this.collapse(), { quiet: true })));
+        "Hide the Inspector. The top bar shows it again", () => this.collapse(), { quiet: true })));
   }
 
   // The branch and list share one transition. Never pair a new checkout with stale rows.
