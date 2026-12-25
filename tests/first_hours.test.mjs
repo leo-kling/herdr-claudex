@@ -10,7 +10,10 @@ test("a notice without room keeps its short name, and its full words one click a
   lead.pane.program = shell;
   view.needsConsent = () => true;
   view.barWidth = 1164; // a window of 1440 px with Herdr's sidebar
-  assert.ok(drawn(h, () => view.renderBar(ui, h.cx)).includes("Outside Git"));
+  assert.ok(drawn(h, () => view.renderBar(ui, h.cx)).includes("No Git"));
+  h.updatesStore.latest = "0.1.5"; // a second notice takes some of that room
+  const labels = drawn(h, () => view.renderBar(ui, h.cx));
+  assert.ok(labels.includes("+1") && labels.includes("No Git"), labels.join());
   assert.match(h.tips["director-notice"], /not a Git repository/);
 });
 

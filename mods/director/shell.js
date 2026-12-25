@@ -142,7 +142,7 @@ function barNotices(view, roles, lead) {
   // Asked before the layout was finished: see afterLayout.
   if (view.queued) add("queued", view.paged ? "The lead waits for Overview" : "The lead is next, once the layout is ready", { calm: true,
     actions: view.paged ? [["queued-overview", "Open Overview", cx => view.goTo("overview", cx)]] : [] });
-  if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit, { short: "Outside Git" });
+  if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit, { short: "No Git" });
   else if (view.notice) add("notice", view.notice, { dismiss: () => { view.notice = null; },
     actions: view.notice === unverified ? [["layout", "Reset the layout", cx => { view.goTo("overview", cx); view.ensure(true, cx); }]] : [] });
   if (mine && !updates.failed) add("updated", mine, { dismiss: dropUpdate, actions: engineIn(lead) ? [["update-restart", "Restart lead", cx => {
