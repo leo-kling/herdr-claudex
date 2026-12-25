@@ -191,3 +191,11 @@ test("at rest, the window asks Herdr for its lists only a few times a second", a
   for (const [name, times] of Object.entries(asked)) assert.ok(times / 10 < 30, `${name}: ${times / 10} a second`);
   assert.ok(view.mine());
 });
+
+test("Reset the layout pressed while the lead starts says to try again", async () => {
+  const h = playbook(host()), { view } = await settledTab(h);
+  view.launching = true;
+  view.ensure(true, h.cx);
+  assert.ok(!view.building);
+  assert.equal(view.notice, "The lead is starting. Try again in a moment.");
+});
