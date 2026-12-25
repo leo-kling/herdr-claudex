@@ -302,6 +302,12 @@ def test_skip_after_reply_ignores_deletion_but_not_new_comment_in_same_second(ap
     assert app.rows("--all")[1]["status"] == "waiting"
 
 
+def test_damaged_skips_name_their_file(app):
+    app.run("skip", "1")
+    app.state.write_text("{")
+    assert f"cannot read {app.state}" in app.run("list", code=1).stderr
+
+
 def test_skip_refuses_symlinks(app):
     target = app.home / "outside"
     target.write_text("{}")

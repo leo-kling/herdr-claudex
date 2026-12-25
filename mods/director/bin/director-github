@@ -317,7 +317,7 @@ def skips(root, item=None, tickets=()):
         return {}
     with contextlib.closing(meta):
         raw = meta.read(STATE, limit=32 * 1024 * 1024)
-        entries = json.loads(raw) if raw is not None else {}
+        entries = ticket.load(raw, root / ".director" / STATE) if raw is not None else {}
         if not isinstance(entries, dict):
             raise ValueError(f"Invalid {STATE}")
         if item:
