@@ -60,7 +60,7 @@ export const closePopover = (view, cx, refocus) => hide(view, view.directorPopov
 
 // quiet: beside a terminal. The menu takes the keyboard while it is open, then the pane that had it gets it back,
 // unless the press that closed the menu chose another pane.
-function terminalBack() {
+export function terminalBack() {
   const pane = focused()?.pane;
   if (!pane) return null;
   const focus = () => { if (panes().some(p => p.pane === pane)) run("pane.focus", { pane }); };
@@ -275,7 +275,8 @@ export const commandsOpen = view => menuOpen(view) === COMMANDS;
 /* Everything by name. Draw it last in a relative() root and open it with openCommands(view, cx).
  * commands: { id, label, icon, section, keys, when(), run(cx), items, typed, keywords }. items opens a second level in place.
  * typed: only shown once something is typed, 8 at most, such as tickets. */
-export function commandMenu(t, view, { commands, placeholder = "Search or run a command" }) {
+// popup: for a pane too low to hold it, such as the bar. It then hangs under the pane, in its middle.
+export function commandMenu(t, view, { commands, placeholder = "Search or run a command", popup = false }) {
   const state = menus(view);
   if (state.open !== COMMANDS) return div();
   const close = (cx, refocus) => hide(view, state, cx, refocus), parent = state.path.at(-1);
@@ -299,13 +300,16 @@ export function commandMenu(t, view, { commands, placeholder = "Search or run a 
   } });
   const { width, height } = viewport(), { total, drawn } = listRows(t, COMMANDS, rows, state, moves, size.row);
   const most = Math.max(size.row, Math.min(420, height * 0.76) - 44 - 9);
+  const wide = Math.min(640, width - 32);
+  const panel = v_flex().id(COMMANDS + "-panel").flex_none().w(wide).rounded(radius.dialog).bg(t.raised).border_1().border_color(t.stroke).shadow_lg()
+    .overflow_hidden().role("dialog").accessibility_label("Commands").on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_key_down(moves.keys)
+    .child(line().h(44).flex_none().px(16).border_b_1().border_color(t.divider)
+      .child(uiIcon(t, "search", buttonSize.icon, t.muted))
+      .when(parent, el => el.child(line(4).flex_none().child(text(t, parent.label, "control", t.secondary)).child(uiIcon(t, "chevron-right", 12, t.muted))))
+      .child(searchField(t, view, state, placeholder, "section")))
+    .child(v_flex().w_full().p(4).child(rows.length ? scroller(COMMANDS, state, total, most).children(drawn) : note(t, "No match")));
+  if (popup) return div().absolute().bottom(0).left("50%").ml(-wide / 2).child(Popup.new(COMMANDS + "-popup", div().size(0)).anchor("top_left")
+    .content(panel.mt(8).font_family(t.type.ui).text_color(t.text).on_mouse_down_out((_, cx) => close(cx, false))));
   return v_flex().id(COMMANDS).absolute().inset_0().items_center().bg(t.scrim).on_mouse_down("left", (_, cx) => { cx.stop_propagation(); close(cx); })
-    .child(div().flex_none().h("18%"))
-    .child(v_flex().id(COMMANDS + "-panel").flex_none().w(Math.min(640, width - 32)).rounded(radius.dialog).bg(t.raised).border_1().border_color(t.stroke).shadow_lg()
-      .overflow_hidden().role("dialog").accessibility_label("Commands").on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_key_down(moves.keys)
-      .child(line().h(44).flex_none().px(16).border_b_1().border_color(t.divider)
-        .child(uiIcon(t, "search", buttonSize.icon, t.muted))
-        .when(parent, el => el.child(line(4).flex_none().child(text(t, parent.label, "control", t.secondary)).child(uiIcon(t, "chevron-right", 12, t.muted))))
-        .child(searchField(t, view, state, placeholder, "section")))
-      .child(v_flex().w_full().p(4).child(rows.length ? scroller(COMMANDS, state, total, most).children(drawn) : note(t, "No match"))));
+    .child(div().flex_none().h("18%")).child(panel);
 }

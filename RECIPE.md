@@ -158,7 +158,7 @@ close() { releaseControls(this); }
 | A menu | `menu` | `menu(t, this, "status", { label: "Status", items, onPick, trigger: toggle => button(t, this, "status", "Status", toggle) })` |
 | A small panel | `popover` | `popover(t, this, "display", { label, trigger, content: close => … })` |
 | A property | `propertyRow` | `propertyRow(t, this, "priority", { label: "Priority", icon, value, empty: "Set priority", items, onPick })` |
-| Every command | `commandMenu`, `openCommands` | `commandMenu(t, this, { commands: () => [{ id, label, section, keys, run }] })` |
+| Every command | `commandMenu`, `openCommands` | `commandMenu(t, this, { commands: () => [{ id, label, section, keys, run }] })`. `popup: true` in a low pane such as the bar: it hangs under it |
 | A long list | `createList`, `rowList` | `rowList(t, this, "tickets", { items, checks: true, onOpen, row: ticket => [cell(48).child(…), rowTitle(t, ticket.title)] })` |
 | A few rows | `row`, `cell`, `rowTitle`, `rowText` | `row(t, this, "dev-1", { onOpen, label: "Mia" }).child(rowTitle(t, "Mia"))` |
 | A group title | `groupHeader` | `groupHeader(t, this, "doing", { icon, label: "Doing", count: 4, open, onToggle, onAdd })` |
