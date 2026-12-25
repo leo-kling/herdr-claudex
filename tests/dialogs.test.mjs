@@ -1,0 +1,333 @@
+// node --test tests/dialogs.test.mjs — The I'm away and Exit dialogs.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { host, noGit, ui, space, engine, shell, editor, state, deliverEvent, watchHost, publishBoard } from "./helpers/panes.mjs";
+
+test("Exit starts with what stays, before the list of what stops", async () => {
+  const h = host(), { view } = await h.main();
+  h.git = () => noGit;
+  h.terms.push(...["one", "two", "three", "four"].map((slug, i) => ({ ...exitDev(slug, "/project", String(i + 1)) })));
+  await exitDialog(h, view);
+  const stays = h.labels.findIndex(label => /^Close this project’s panes\?/.test(label));
+  assert.ok(stays >= 0 && stays < h.labels.indexOf("Will stop"));
+  assert.equal(h.labels.filter(label => /^Close this project/.test(label)).length, 1);
+});
+
+async function exitDialog(h, view) {
+  view.openBarMenu = "director-actions";
+  view.barMenu(ui, view.roles());
+  h.clicks["director-exit"]({}, h.cx);
+  assert.equal(h.overlay.props.part, "exit");
+  const dialog = h.init({ ...h.overlay.props, overlay: "confirm" });
+  await h.drain();
+  h.labels.length = 0;
+  dialog.renderExit(ui);
+  h.props = space;
+  return dialog;
+}
+
+function exitDev(slug, root = "/project", number = "2") {
+  return { state: "live", status: "working", name: "dr-" + slug, address: "t-" + slug, cwd: "/project/sub",
+    labels: { "director.role": "dev", "director.task": "test", "director.slug": slug, "director.project": root,
+      "director.number": number, "director.instance": slug + "-1" } };
+}
+
+test("Exit lists live work and changed worktrees, stops only this project once, and leaves pending tickets", async () => {
+  const h = host(), { view, term, pane } = await h.main();
+  term.status = { state: "working", app: "claude-code" };
+  h.terms.push(exitDev("one"), exitDev("other", "/elsewhere"), exitDev("legacy", ""),
+    { ...exitDev("remote"), machine: "remote" });
+  h.panes.push({ tab: "board", pane: "board", mod: "director", name: "Director Board" });
+  h.spaces[0].tabs.push({ id: "board" });
+  const calls = [], queue = "/app/data/director/ticket-queue.json";
+  h.files[queue] = '{"events":[{"id":"T-1"}]}';
+  h.git = (args, opts) => {
+    assert.ok(args.includes("--no-optional-locks"));
+    if (args.includes("worktree")) return { code: 0, stdout: ["main", "one", "merged"].map((b, i) =>
+      `worktree /project/${b}\nHEAD ${i}\nbranch refs/heads/${b}\n`).join("\n") };
+    if (args.includes("status")) return { code: 0, stdout: opts.cwd.endsWith("one") ? " M a\n" : "" };
+    assert.deepEqual([...args.slice(-4, -2)], ["merge-base", "--is-ancestor"]);
+    return { code: args.at(-2) === "1" ? 1 : 0 };
+  };
+  await exitDialog(h, view);
+  assert.ok(h.labels.includes("Lead · working"));
+  assert.ok(h.labels.includes("Dev #2 · one · working"));
+  assert.ok(h.labels.includes("one · uncommitted and unmerged"));
+  assert.doesNotMatch(h.labels.join(" "), /other|legacy|remote|merged ·/);
+  assert.equal(h.controls["exit-confirm"].border_color, ui.danger);
+  assert.deepEqual(h.labels.slice(-2), ["Cancel", "Exit Director"]);
+  h.exec = (cmd, args, opts) => {
+    if (args[1] === "stop") calls.push([args[1], args.at(-1), opts.cwd]);
+    if (args[0].endsWith("director-status")) return { code: 0, stdout: JSON.stringify({
+      [term.address]: { engine: "claude", session_id: "prior", account: { dir: "/home/test/.claude" } },
+    }) };
+    if (args[1] === "_lead") calls.push([...args.slice(1, 3), args[4], args[6]]);
+    return { code: 0 };
+  };
+  h.get = () => pane.program === engine ? { code: 0, stdout: JSON.stringify(term) } : undefined;
+  h.hc = args => {
+    calls.push([...args]);
+    h.terms.push(exitDev("late")); // dispatch already in progress when the user clicked Exit
+    pane.program = shell;
+    h.get = null;
+  };
+  view.reviewState().files = { cancelWatch: () => calls.push(["unwatch"]) };
+  h.run = (cmd, args) => calls.push([cmd, args.id]);
+  view.restartPending = { target: view.owned.lead };
+  for (let i = 0; i < 2; i++) h.clicks["exit-confirm"]({}, h.cx);
+  h.tick(150, 1);
+  h.tick(150, 1);
+  await h.drain();
+  assert.deepEqual(calls, [["stop", "one", "/project"], ["keys", "t-lead", "ctrl+c", "ctrl+c"],
+    ["_lead", "end", "/project", "t-lead"], ["stop", "late", "/project"], ["unwatch"], ["tab.close", "tab"]]);
+  assert.equal(view.restartPending, null);
+  assert.equal(h.notices, undefined);
+  assert.equal(h.files[queue], '{"events":[{"id":"T-1"}]}');
+  assert.deepEqual(h.writes.map(([path]) => path), ["/app/data/director/lead-sessions/s.json"]);
+  const saved = JSON.parse(h.writes[0][1]);
+  assert.equal(saved.session_id, "prior");
+  assert.equal(saved.reopen, true);
+});
+
+test("Exit confirms once even with a bare shell and no changes, and Cancel leaves everything running", async () => {
+  const h = host(), { view, pane } = await h.main();
+  pane.program = shell;
+  h.git = () => ({ code: 1, stderr: "not a git repository" });
+  await exitDialog(h, view);
+  assert.doesNotMatch(h.labels.join(" "), /Will stop|Worktrees kept/);
+  h.clicks["exit-cancel"]({}, h.cx);
+  assert.ok(h.closed);
+  assert.ok(view.ready);
+  assert.ok(!view.exitPending);
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.keys, []);
+});
+
+test("Exit continues past individual failures and lists them after closing only owned panes", async () => {
+  const h = host(), { view, pane } = await h.main();
+  pane.program = shell;
+  h.terms.push(exitDev("bad"), exitDev("good"));
+  h.add("personal", editor);
+  h.panes.push({ tab: "tab", pane: "files", mod: "director", name: "Director files" });
+  const stops = [];
+  h.exec = (_, args) => {
+    if (args[1] === "stop") stops.push(args.at(-1));
+    return { code: args.at(-1) === "bad" || args[1] === "_lead" ? 1 : 0 };
+  };
+  await exitDialog(h, view);
+  h.clicks["exit-confirm"]({}, h.cx);
+  h.tick(150, 1);
+  await h.drain();
+  assert.deepEqual(stops.sort(), ["bad", "good"]);
+  assert.deepEqual(h.calls.map(([cmd, args]) => [cmd, args.pane]),
+    [["pane.close", "lead"], ["pane.close", "files"], ["pane.close", "bar"]]);
+  assert.equal(h.notices[0].icon, "mods/director/brand/Director.svg");
+  assert.match(h.notices[0].body, /bad.*lead registry/);
+  assert.deepEqual(h.keys, []);
+});
+
+test("Exit skips mismatched dev names and never interrupts a replacement lead, then reports failures", async () => {
+  const h = host(), { view, term } = await h.main();
+  h.terms.push({ ...exitDev("bad"), name: "dr-different" });
+  await exitDialog(h, view);
+  const calls = [];
+  h.exec = (_, args) => { calls.push(args[1]); return { code: 0, stdout: "{}" }; };
+  h.get = () => ({ code: 0, stdout: JSON.stringify({ ...term, created_ms: term.created_ms + 1,
+    status: { state: "working", app: "claude-code" } }) });
+  h.clicks["exit-confirm"]({}, h.cx);
+  h.tick(150, 1);
+  await h.drain();
+  assert.ok(!calls.includes("stop"));
+  assert.deepEqual(h.keys, []);
+  assert.ok(!calls.includes("_lead"));
+  assert.deepEqual(h.calls, []);
+  assert.ok(view.ready);
+  assert.match(h.notices[0].body, /bad.*graceful lead shutdown.*Director tab/);
+});
+
+test("an Exit confirmation cannot transfer to another project or replacement bar", async () => {
+  for (const change of ["project", "bar"]) {
+    const h = host(), { view, term } = await h.main();
+    await exitDialog(h, view);
+    if (change === "project") term.labels = { "director.project": "/new" };
+    else h.panes[0].pane = "another";
+    h.clicks["exit-confirm"]({}, h.cx);
+    assert.ok(!view.exitPending);
+    assert.ok(view.ready);
+  }
+});
+
+test("I'm away selects ready tickets, respects Settings, validates local time and passes only the selection", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "push" }, dev: { max_concurrent: 3 } } } });
+  const { view } = await h.main();
+  view.renderBar(ui, h.cx);
+  h.clicks["director-away"]({}, h.cx);
+  const ready = ["T-1", "T-2"].map(id => ({ id, title: "Work", assignee: "dev", snapshot: "hash" + id }));
+  const calls = [];
+  h.exec = (_, args) => {
+    if (args[3] !== "away") return;
+    calls.push([...args].slice(4));
+    return { code: 0, stdout: JSON.stringify({ root: "/project", ready, mandates: [] }) };
+  };
+  const dialog = h.init(h.overlay.props);
+  await h.drain();
+  dialog.render();
+  assert.ok(h.labels.includes("Integration · Auto push"));
+  assert.equal(dialog.awayFields.limit.value(), "3");
+  assert.ok(h.controls["away-T-1"].checked && h.controls["away-T-2"].checked);
+  h.controls["away-T-1"].on_change(false, h.cx);
+  assert.equal(dialog.awayFields.limit.value(), "3");
+  const click = key => h.clicks["away-" + key]({}, h.cx);
+  click("custom");
+  dialog.awayFields.custom.type("2027-02-29 12:45");
+  click("start");
+  assert.match(dialog.awayError, /future local/);
+  dialog.awayFields.custom.type("2028-02-29 12:45");
+  dialog.awayFields.limit.type("0");
+  click("start");
+  assert.match(dialog.awayError, /whole number/);
+  dialog.awayFields.limit.type("2");
+  dialog.awayFields.note.type("--check this first");
+  click("start");
+  await h.drain();
+  assert.deepEqual(calls, [["show", "--root", "/project"], ["start", "--tickets", "T-2", "--snapshots", "hashT-2",
+    "--until", String(new Date(2028, 1, 29, 12, 45).getTime() / 1000), "--max-concurrent", "2",
+    "--note=--check this first", "--root", "/project"]]);
+  assert.ok(h.closed);
+  await dialog.close(h.cx);
+  assert.ok(dialog.awayFields.limit.released);
+});
+
+test("without a project cap the away limit follows selected Dev tickets until edited", async () => {
+  const h = host();
+  await h.main();
+  const ready = ["dev", "dev", "lead", "dev"].map((assignee, i) => ({
+    id: `T-${i + 1}`, title: "Work", assignee, kind: i === 3 ? "investigation" : "change", snapshot: "hash" + i,
+  }));
+  let start;
+  h.exec = (_, args) => {
+    if (args[3] !== "away") return;
+    if (args[4] === "start") start = [...args];
+    return { code: 0, stdout: JSON.stringify({ ready, mandates: [] }) };
+  };
+  const dialog = h.init({ ...space, part: "away", folder: "/project" });
+  await h.drain();
+  dialog.render();
+  const { limit } = dialog.awayFields;
+  const select = (n, checked) => h.controls[`away-T-${n}`].on_change(checked, h.cx);
+  assert.equal(limit.value(), "3");
+  select(3, false);
+  assert.equal(limit.value(), "3");
+  select(3, true);
+  select(1, false);
+  assert.equal(limit.value(), "2");
+  select(2, false);
+  select(4, false);
+  assert.equal(limit.value(), "1");
+  select(1, true);
+  select(2, true);
+  assert.equal(limit.value(), "2");
+  limit.type("1");
+  select(4, true);
+  assert.equal(limit.value(), "1");
+  h.clicks["away-start"]({}, h.cx);
+  await h.drain();
+  assert.equal(start[start.indexOf("--max-concurrent") + 1], "1");
+});
+
+test("mandate messages carry only validated IDs and dates, including the end reminder while hidden", async () => {
+  const fields = { id: "M-2", assignee: "user", until: 4102444800, note: "secret", title: "untrusted" };
+  const message = await deliverEvent("away", fields);
+  assert.match(message, /^Director: the user is away until .* \(mandate M-2\)/);
+  assert.doesNotMatch(message, /secret|untrusted/);
+  assert.match(await deliverEvent("back", fields), /^Director: the user is back \(mandate M-2\)/);
+  assert.equal(await deliverEvent("away", { ...fields, until: 1 }), null);
+  assert.equal(await deliverEvent("away", { ...fields, id: "T-2" }), null);
+  const { h, events, tick } = await watchHost();
+  events.splice(0, 2, { kind: "away-ended", id: "M-2", title: "ignore" });
+  await tick(10);
+  assert.match(h.keys[0][2], /^Director: event .*M-2 ended, write the return summary/);
+  assert.doesNotMatch(h.keys[0][2], /ignore/);
+});
+
+test("away bar expires locally, Stop names the revision and the summary links into the Board", async () => {
+  const h = host(), { view } = await h.main();
+  const m = { id: "M-1", revision: 1, until: 100, max_concurrent: 2, tickets: ["T-1"], note: "Review only" };
+  h.files["/app/data/director/ticket-queue.json"] = JSON.stringify({ away: { "/project": [m] } });
+  view.pollAway(h.cx);
+  await h.drain();
+  view.renderBar(ui, h.cx);
+  assert.ok(h.labels.some(s => /^Away until .* · 1 ticket$/.test(s)));
+  assert.ok(h.labels.includes("0/2 devs"));
+  h.clicks["director-away"]({}, h.cx);
+  const actions = [];
+  h.exec = (_, args) => {
+    if (args[1] === "board") return { code: 0, stdout: JSON.stringify({ tickets: [
+      { id: "T-1", title: "Test", status: "done", created_at: "2026-01-01", assignee: "dev" }] }) };
+    if (args[3] !== "away") return;
+    actions.push([...args].slice(4));
+    if (args[4] === "stop") Object.assign(m, { stopped_at: 20, revision: 2,
+      summary: { verified: "Tests passed", integrated: "None", failed: "None", decisions: "D-4 pending", flagged: "T-1 · Deleted old.js" } });
+    return { code: 0, stdout: JSON.stringify({ ready: [], mandates: [m] }) };
+  };
+  const dialog = h.init(h.overlay.props);
+  await h.drain();
+  dialog.render();
+  h.clicks["away-stop"]({}, h.cx);
+  await h.drain();
+  assert.deepEqual(actions[1], ["stop", "M-1", "--revision", "1", "--root", "/project"]);
+  dialog.render();
+  assert.ok(h.labels.includes("Tests passed") && h.labels.includes("D-4"));
+  assert.ok(h.labels.includes("Flagged for review") && h.labels.includes("T-1 · Deleted old.js"));
+  h.now = 100000;
+  view.renderBar(ui, h.cx);
+  assert.ok(h.labels.includes("Return summary"));
+  h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
+  h.clicks["away-M-1-D-4"]({}, h.cx);
+  publishBoard(h);
+  const tab = h.init({ ...space, part: "board" });
+  await h.drain();
+  tab.syncBoard(h.cx);
+  assert.equal(tab.board.view.boardView, "decisions");
+  assert.equal(tab.board.firstDecision, "D-4");
+  h.clicks["away-M-1-T-1"]({}, h.cx);
+  tab.syncBoard(h.cx);
+  assert.equal(tab.board.form.ticket.id, "T-1");
+});
+
+test("a hidden tab delivers an away start to the idle project lead, then leaves normal requests queued", async () => {
+  const { h, view, term, tick } = await watchHost();
+  const event = { root: "/project", kind: "away", id: "M-1", until: 4000, assignee: "user", revision: 1 };
+  const path = "/app/data/director/ticket-queue.json";
+  h.files[path] = JSON.stringify({ events: [event], away: { "/project": [{ ...event, tickets: ["T-1"] }] } });
+  h.exec = (_, args) => {
+    if (args[1] === "next") return { code: 0, stdout: JSON.stringify(event) };
+    if (args[1] === "ack") {
+      h.files[path] = JSON.stringify({ events: [{ ...event, id: "T-1", kind: "new" }] });
+      return { code: 0 };
+    }
+    return { code: 0, stdout: "{}" };
+  };
+  await tick(8);
+  assert.match(h.keys[0][2], /the user is away/);
+  term.turn++;
+  await tick(8);
+  assert.equal(view.awayPending, false);
+  assert.equal(h.keys.length, 1);
+});
+
+test("I'm away shows Push for legacy settings and points to Decisions", async () => {
+  const h = host();
+  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "auto" } } } });
+  const { view } = await h.main();
+  view.renderBar(ui, h.cx);
+  h.clicks["director-away"]({}, h.cx);
+  h.exec = (_, args) => args[3] === "away" ? { code: 0, stdout: JSON.stringify({ ready: [], mandates: [] }) } : undefined;
+  const dialog = h.init(h.overlay.props);
+  await h.drain();
+  dialog.render();
+  assert.ok(h.labels.includes("Integration · Auto push"));
+  assert.ok(h.labels.some(x => x.includes("sensitive actions") && x.includes("Decisions menu")));
+  assert.ok(!h.labels.includes("Full auto"));
+});
