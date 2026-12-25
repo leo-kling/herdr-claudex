@@ -311,3 +311,11 @@ test("Herdr's own icon is used when it knows the program, else a neutral one", (
   assert.deepEqual(drawn("acp:opencode-acp").calls.text_color, [h.t.text]);
   assert.deepEqual(drawn("acp:goose").calls.text_color, [h.t.secondary]);
 });
+
+test("an icon with its own colors is drawn on a dark tile in the light theme, and alone in the dark one", () => {
+  const h = host();
+  h.programIcons.set("kimi", { path: "icons/kimi.svg", tint: false });
+  const tile = appearance => h.engineIcon({ ...h.t, appearance }, "acp:kimi", 16).calls.bg;
+  assert.deepEqual(tile("light"), [h.dark.tile]);
+  assert.equal(tile("dark"), undefined);
+});

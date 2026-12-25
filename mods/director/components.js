@@ -1,6 +1,6 @@
 // GPUI builders. The owning view holds hover and keyboard focus. See RECIPE.md.
 import { div, image, svg } from "gpui-kit";
-import { agentIdentity, type } from "./director.js";
+import { agentIdentity, dark, type } from "./director.js";
 import { directorIcon, gaugeIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
 import { button, checkbox, checkMark, createInput, emptyState, focusKey, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, switchMark, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport } from "./controls.js";
 import { closeMenu, closePopover, commandMenu, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select, terminalBack } from "./menu.js";
@@ -58,7 +58,11 @@ const identity = (t, engine) => isAcp(engine) ? { symbol: "grid", color: t.secon
 // tint: one color for every engine, for a list. Without it, the engine's own, for a picker.
 export function engineIcon(t, engine, size = 16, tint) {
   const { symbol, color: own, icon } = identity(t, engine), color = tint || own;
-  if (icon) return (icon.tint ? svg(icon.path).text_color(tint || t.text) : image(icon.path)).size(size).flex_none();
+  if (icon?.tint) return svg(icon.path).text_color(tint || t.text).size(size).flex_none();
+  // Herdr's icons with their own colors are made for a dark tile: Kimi's is a white K.
+  if (icon && t.appearance === "light") return line(0).flex_none().size(size).justify_center().rounded(Math.round(size / 4)).bg(dark.tile)
+    .child(image(icon.path).size(Math.round(size * 0.75)).flex_none());
+  if (icon) return image(icon.path).size(size).flex_none();
   return directorIcon(t, symbol, color, size);
 }
 
