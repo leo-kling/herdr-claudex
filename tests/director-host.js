@@ -9,7 +9,7 @@ import { ago } from "../mods/director/terms.js";
 // A screen's code is spread over several files that import each other. The tests run them as one script.
 const PARTS = {
   tickets: ["ticket-model", "decisions", "ticket-page", "tickets"],
-  main: ["common", "main"],
+  main: ["common", "dialogs", "main"],
 };
 export const moduleSource = name => (PARTS[name] ?? [name]).map(part =>
   readFileSync(new URL("../mods/director/" + part + ".js", import.meta.url), "utf8")
