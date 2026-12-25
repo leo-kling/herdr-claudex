@@ -353,9 +353,9 @@ class Local:
         self.say("Starting n8n")
         while not healthy(url):
             if container_state(self.name) not in ("running", "restarting", "created"):
-                raise Failure(f"n8n stopped while starting. See docker logs {self.name}.")
+                raise Failure(f"n8n stopped while starting. Read its log with: docker logs {self.name}")
             if time.monotonic() > end:
-                raise Failure(f"n8n did not start in {seconds:g} seconds. See docker logs {self.name}.")
+                raise Failure(f"n8n did not start in {seconds:g} seconds. Read its log with: docker logs {self.name}")
             time.sleep(1)
         return url
 

@@ -781,10 +781,11 @@ export class WorkflowsPart {
   runStrip(t, width) {
     const o = this.open, { run } = o, live = liveRun(run), steps = ranSteps(run), at = steps.find(n => n.state === "waiting") || steps.find(n => n.state === "running"), step = at && nodeById(this.graph, at.id), next = waitingFor(at?.waiting);
     const failed = run?.status === "error" && steps.find(n => n.state === "error"), wrong = failed && nodeById(this.graph, failed.id);
-    const about = o.errors.run || !run ? o.errors.run || "Reading the run…" : next ? "" : live && step ? step.name : wrong ? `at ${wrong.name}` : run.error || "";
+    const bad = o.errors.run && `This run cannot be read. ${o.errors.run}`, about = bad || (!run ? "Reading the run…" : next ? "" : live && step ? step.name : wrong ? `at ${wrong.name}` : run.error || "");
     const el = this.plate(t, "flow-run-strip").top(12).left(12).max_w(width < NARROW ? "92%" : "80%").min_h(size.row).pl(12).pr(6).py(5).gap(8).flex_wrap();
     if (run) el.child(this.state(t, run.status, next?.text).max_w(420).min_w(0)).child(text(t, took(elapsed(run)), "small", t.muted).flex_none().min_w(36));
-    if (about) el.child(text(t, about, "control", run ? t.secondary : t.muted).id("flow-run-about").min_w(0).max_w(420).truncate().tooltip(about));
+    if (about) el.child(text(t, about, "control", bad ? t.danger : run ? t.secondary : t.muted).id("flow-run-about").min_w(0).max_w(420)
+      .when(bad, el => el.whitespace_normal()).when(!bad, el => el.truncate().tooltip(about)));
     if (next?.action) el.child(smallButton(t, this, "flow-run-next", next.action, (_, cx) => this.goto(next, cx), next.you ? this.variant("answer") : "secondary"));
     if (wrong) el.child(smallButton(t, this, "flow-run-error", "See the error", (_, cx) => this.select({ node: failed.id }, cx)));
     if (live) el.child(smallButton(t, this, "flow-run-cancel", "Cancel", this.saving ? null : (_, cx) => this.cancelRun(cx), "ghost", null, { loading: this.saving === "cancel" }));

@@ -302,8 +302,7 @@ class Bridge:
             seed = [root, kind, values]
         else:
             seed = [secrets.token_hex(16)]
-        with self.lock:
-            call_id, old = self.known(seed, bool(given))
+        call_id, old = self.known(seed, bool(given))
         thread = self.threads.get(call_id)
         if old and old.get("result") is not None and thread and not given:  # its answer is on its way: did the run get it?
             thread.join(10)
@@ -862,7 +861,7 @@ class Bridge:
     def sweep(self) -> None:
         """Old finished calls, and what a killed writer or a late cancellation left beside them."""
         old = time.time() - KEEP
-        for path in self.store.calls.iterdir() if self.store.calls.is_dir() else []:
+        for path in self.store.calls.glob("*"):
             if path.stat().st_mtime < old and (path.suffix != ".json" or (self.store.read_call(path.stem) or {}).get("state") == "done"):
                 path.unlink(missing_ok=True)
 

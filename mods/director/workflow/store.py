@@ -131,15 +131,18 @@ class Store:
             return None
         return found if isinstance(found, dict) and found.get("id") == call_id else None
 
+    def all_calls(self) -> list[dict]:
+        """Oldest first."""
+        rows = (self.read_call(p.stem) for p in self.calls.glob("*.json") if CALL_ID.fullmatch(p.stem))
+        return sorted((r for r in rows if r), key=lambda r: r.get("at", 0))
+
     def open_calls(self) -> list[dict]:
-        """Unfinished calls, oldest first."""
-        rows = [self.read_call(p.stem) for p in self.calls.glob("*.json") if CALL_ID.fullmatch(p.stem)] if self.calls.is_dir() else []
-        return sorted((r for r in rows if r and r.get("state") != "done"), key=lambda r: r.get("at", 0))
+        """Unfinished calls."""
+        return [c for c in self.all_calls() if c.get("state") != "done"]
 
     def left_calls(self) -> list[dict]:
-        """Finished dev calls whose run may still use the branch, oldest first."""
-        rows = [self.read_call(p.stem) for p in self.calls.glob("*.json") if CALL_ID.fullmatch(p.stem)] if self.calls.is_dir() else []
-        return sorted((r for r in rows if r and r.get("state") == "done" and r.get("follow")), key=lambda r: r.get("at", 0))
+        """Finished dev calls whose run may still use the branch."""
+        return [c for c in self.all_calls() if c.get("state") == "done" and c.get("follow")]
 
     # ---- what the lead's wake-ups need to know, read by director-watch
 

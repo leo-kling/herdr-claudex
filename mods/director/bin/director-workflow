@@ -122,7 +122,7 @@ class Flows:
                 return
             if not n8n.healthy(out["url"]):
                 if n8n.up_for(local["container"]) > n8n.STARTS:
-                    raise graph.Failure(f"n8n runs but does not answer. Start it again, or see docker logs {local['container']}.")
+                    raise graph.Failure(f"n8n runs but does not answer. Start it again, or read its log with: docker logs {local['container']}")
                 out["state"] = "starting"
                 return
         row = n8n.connection_row(self.data, self.settings["connection"])

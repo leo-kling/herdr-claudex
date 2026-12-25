@@ -322,7 +322,7 @@ test("a run that cannot be read says why, and is not asked for every second", as
   p.part.showRun("99");
   await p.read();
   const shown = texts(p.draw());
-  assert.ok(shown.includes("Unknown run: 99") && !shown.includes("Reading the run…"));
+  assert.ok(shown.includes("This run cannot be read. Unknown run: 99") && !shown.includes("Reading the run…"));
   assert.ok(shown.includes("n8n refused the API key") && !shown.includes("Reading the runs…"));
   const asked = () => p.calls.filter(c => c[0] === "run-show").length, before = asked();
   p.part.due.run -= 1500;
