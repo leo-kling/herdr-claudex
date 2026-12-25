@@ -276,6 +276,16 @@ test("dragging moves one step, redraws only the drawing and is one undo", async 
   view.render(p.cx);
 });
 
+test("a second workflow opened at the same size is drawn at once", async t => {
+  const p = open(t);
+  await p.view("wNightly");
+  await p.click("flow-back");
+  p.part.openFlow("wReport");
+  await p.read("flow"); // no size event: the drawing did not change size
+  assert.ok(p.part.open.view.z > 0);
+  assert.ok(texts(p.part.canvasView.render(p.cx)).includes("Read orders"));
+});
+
 test("a click opens a step, a link is dropped on a step, picked and deleted", async t => {
   const p = open(t);
   await p.view("wNightly");

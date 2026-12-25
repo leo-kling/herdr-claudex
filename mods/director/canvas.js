@@ -15,7 +15,7 @@ const DRAG = 4, LINE = 1.5;
 const ICONS = [[/question|ask/i, "choice"], [/ticket/i, "board"], [/schedule|cron|wait/i, "clock"], [/webhook/i, "webhook"], [/\bif\b|switch|filter|merge/i, "branch"],
   [/postgres|mysql|sql|redis|mongo|sheet|table/i, "database"], [/\bcode\b|function|command/i, "code"], [/http/i, "globe"]];
 const GROUPS = { trigger: "bolt", agent: "team", flow: "branch", data: "database", code: "code", app: "layers" };
-const TEAM = { "Ask a dev": "team", "Ask the lead": "team", "Ask you": "decision", "Add a ticket": "board", "List tickets": "board", "Run a command": "code" };
+const TEAM = { "Ask a dev": "team", "Ask the lead": "team", "Ask you": "choice", "Add a ticket": "board", "List tickets": "board", "Run a command": "code" };
 export const nodeIcon = node => (node.group === "agent" && TEAM[node.label]) || ICONS.find(([match]) => match.test(node.label || ""))?.[1] || GROUPS[node.group] || "layers";
 // One accent: the steps where Director's team or the person has work to do.
 export const nodeTint = (t, node) => node.group === "agent" ? t.action : t.secondary;
@@ -73,6 +73,7 @@ export class FlowCanvas extends View {
 
   resized({ width, height }, cx) {
     const zoom = settings().zoom || 1, w = Math.round(width / zoom), h = Math.round(height / zoom), o = this.open;
+    this.size = { width: w, height: h }; // the next workflow may open at the same size, with no event
     if (!o || (o.width === w && o.height === h)) return;
     const first = !o.view;
     Object.assign(o, { width: w, height: h });
@@ -105,7 +106,7 @@ export class FlowCanvas extends View {
     if (found?.kind === "node") this.drag.start = nodeById(this.graph, found.node);
     cx.notify();
   }
-  pan(e, cx) { this.drag = { at: local(e), view: this.open.view, moved: false, found: null }; cx.notify(); }
+  pan(e, cx) { if (this.open?.view) this.drag = { at: local(e), view: this.open.view, moved: false, found: null }; cx.notify(); }
   move(e, cx) {
     const { drag, open: o } = this, at = local(e);
     if (!drag) return;

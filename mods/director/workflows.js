@@ -11,7 +11,7 @@ import { appHome, exec, pickFiles, settings } from "herdr";
 import { buttonSize, radius, type } from "./director.js";
 import { activitySignal, button, card, chip, countPill, data, directorIcon, emptyState, hover, iconButton, initControls, menuList, pressable, releaseControls, smallButton, syncControls, toggle } from "./components.js";
 import { ago } from "./terms.js";
-import { saveArgs, ticketCommand, ticketQueue } from "./tickets.js";
+import { saveArgs, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { History, nodeById, ports, renameError, sameEdge, isMain } from "./flow.js";
 import { FlowCanvas, RUN_COLOR, canvasParts, nodeIcon, nodeTint } from "./canvas.js";
 
@@ -42,6 +42,9 @@ export const liveRun = run => ["queued", "running", "waiting"].includes(run?.sta
 // Steps that did not start are in the answer too.
 export const ranSteps = run => (run?.nodes || []).filter(n => !["pending", "skipped"].includes(n.state));
 const elapsed = run => run.duration ?? (liveRun(run) ? Date.now() - Date.parse(run.started_at) : null);
+
+// A switch shows no tooltip of its own: this goes on the box around it.
+const byItself = w => w.active ? `Runs by itself: ${w.trigger}` : `Off: runs only when you start it. When on: ${w.trigger}`;
 
 // Who has the next move, and where to go for it.
 export function waitingFor(w) {
@@ -206,7 +209,8 @@ export class WorkflowsPart {
     if (this.open !== o) return;
     o.history = new History(graph);
     o.error = null;
-    if (o.width) this.canvasView?.fit(true);
+    if (!o.width) Object.assign(o, this.canvasView?.size);
+    if (o.width) this.canvasView.fit(true);
   }
   async refresh(o) {
     const graph = await this.command(["show", o.id]);
@@ -621,7 +625,7 @@ export class WorkflowsPart {
       const run = live ? this.state(t, live) : last ? h_flex().gap(6).items_center().child(this.state(t, last.status, when(last.started_at))) : div().text_color(t.muted).child("Never run");
       const own = control => div().flex_none().on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => cx.stop_propagation()).child(control);
       const swap = own(toggle(t, id + "-on", w.active ? "On" : "Off", w.active, (value, cx) => this.toggleActive(w, value, cx), Boolean(this.saving))
-        .accessibility_label(`${w.name} runs by itself`).tooltip(w.active ? `Runs by itself: ${w.trigger}` : `Off: runs only when you start it. When on: ${w.trigger}`));
+        .accessibility_label(`${w.name} runs by itself`)).id(id + "-when").tooltip(byItself(w));
       const actions = h_flex().flex_none().gap(4).items_center()
         .child(own(smallButton(t, this, id + "-run", this.saving === "run " + w.id ? "Starting…" : "Run", this.saving ? null : (_, cx) => { cx.stop_propagation(); this.run(w.id, cx); }, "secondary", directorIcon(t, "play", t.text, 12))))
         .child(own(iconButton(t, this, id + "-n8n", directorIcon(t, "external", t.secondary, 14), "Open in n8n", (_, cx) => { cx.stop_propagation(); this.openIn(w.id, cx); }).size(buttonSize.small)));
@@ -694,8 +698,8 @@ export class WorkflowsPart {
       .child(button(t, this, "flow-save", this.saving === "save" ? "Saving…" : dirty ? tiny ? "Save" : `Save ${plural(count, "change")}` : "Saved", dirty && !busy && !o.conflict ? (_, cx) => this.save(cx) : null, dirty ? "primary" : "ghost")
         .tooltip(dirty ? `Send ${plural(count, "change")} to n8n (⌘S)` : "n8n has this version"))
       .child(div().w(1).h(16).mx(4).bg(t.stroke))
-      .when(row, el => el.child(div().px(4).child(toggle(t, "flow-active", row.active ? "On" : "Off", row.active, (value, cx) => this.toggleActive(row, value, cx), busy)
-        .accessibility_label("Runs by itself").tooltip(row.active ? `Runs by itself: ${row.trigger}` : `Off: runs only when you start it. When on: ${row.trigger}`))))
+      .when(row, el => el.child(div().id("flow-active-when").px(4).tooltip(byItself(row)).child(toggle(t, "flow-active", row.active ? "On" : "Off", row.active, (value, cx) => this.toggleActive(row, value, cx), busy)
+        .accessibility_label("Runs by itself"))))
       .child(button(t, this, "flow-runs", small ? "" : "Runs", (_, cx) => this.showRuns(cx), "ghost", directorIcon(t, "history", o.panel === "runs" ? t.action : t.secondary, 16)).tooltip("Past runs").accessibility_label("Runs")
         .when(o.panel === "runs", el => el.bg(t.selected)))
       .child(icon("flow-n8n", "external", dirty ? "Open in n8n. Save first: your changes are not there yet" : "Open in n8n", busy ? null : (_, cx) => this.openIn(o.id, cx)))

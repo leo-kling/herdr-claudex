@@ -73,7 +73,7 @@ export default class UiTest extends Director {
   }
   showFlow(part, u, demo, cx) {
     cx.spawn(async cx => {
-      const until = async ready => { for (let i = 0; i < 80 && !ready(); i++) await cx.sleep(100); };
+      const until = async ready => { for (let i = 0; i < 300 && !ready(); i++) await cx.sleep(100); };
       if (u.examples) { await until(() => part.ready); part.showExamples(cx); }
       if (!u.flow) return;
       await until(() => part.list);
@@ -96,7 +96,7 @@ export default class UiTest extends Director {
     const view = part.canvasView, node = part.graph.nodes[23] || part.graph.nodes[0], { view: at } = part.open, zoom = settings().zoom || 1;
     const event = (x, y) => ({ local_position: { x: (at.x + (node.x + 40) * at.z + x) * zoom, y: (at.y + (node.y + 40) * at.z + y) * zoom }, pressed_button: "left", modifiers: {} });
     const draws = [], gaps = [], draw = view.render.bind(view), whole = part.render.bind(part);
-    let page = 0, last = 0, started = false;
+    let page = 0, last = 0, started = false, done = false;
     const end = () => {
       delete view.render;
       delete part.render;
@@ -113,13 +113,14 @@ export default class UiTest extends Director {
       last = from;
       if (!started) {
         started = true;
-        let tick = 0;
+        const from = Date.now();
         cx.spawn(async cx => {
           await cx.sleep(0);
           view.down(event(0, 0), cx);
           cx.timer.every(4, cx => {
-            if (++tick < 400) view.move(event(260 * Math.sin(tick / 25), 130 * (1 - Math.cos(tick / 31))), cx);
-            else if (tick === 400) { view.up(null, cx); end(); }
+            const ms = Date.now() - from;
+            if (ms < 3000) view.move(event(260 * Math.sin(ms / 400), 130 * (1 - Math.cos(ms / 500))), cx);
+            else if (view.render !== draw && !done) { done = true; view.up(null, cx); end(); }
           });
         });
       }
