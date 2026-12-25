@@ -118,6 +118,7 @@ export function host({ width = 1300, height = 690 } = {}) {
     async writeTextFile(path, text, expected) {
       if ((disk.get(path) ?? null) !== expected) throw new Error("stale");
       disk.set(path, text);
+      if (h.deaf) await new Promise(() => {}); // the view closed on its write
     },
     Date: class extends Date { static now() { return h.now; } }, ago: (at, now = h.now) => ago(at, now),
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },

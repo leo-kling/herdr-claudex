@@ -17,26 +17,36 @@ const HINT = { priority: "Priority", labels: "Labels", estimate: "Estimate" };
 // By project, for every view: Herdr gives each dialog a localStorage of its own. The file, in a private folder, is for the next start.
 const drafts = new Map();
 function keptOn(view) {
-  let kept = drafts.get(view.root);
-  if (kept) return kept;
-  const folder = `${appHome()}/data/director/drafts`, path = `${folder}/tickets-${createHash("sha256").update(view.root).digest("hex")}`;
-  drafts.set(view.root, kept = { list: [], path });
-  exec("mkdir", ["-p", "-m", "700", folder]).catch(() => {});
-  kept.saved = readTextFile(path).then(text => {
-    kept.text = text;
-    const list = JSON.parse(text ?? "[]");
-    if (Array.isArray(list)) kept.list.push(...list.filter(draft => typeof draft?.title === "string"));
-  }).catch(() => {});
-  return kept;
+  if (!drafts.has(view.root)) drafts.set(view.root, { list: [], path: `${appHome()}/data/director/drafts/tickets-${createHash("sha256").update(view.root).digest("hex")}` });
+  return drafts.get(view.root);
 }
 const sameDraft = (a, b) => a.title === b?.title && a.detail === b.detail;
+// text: what the file holds, undefined until it was read.
+async function readKept(kept) {
+  const text = kept.text === undefined ? await readTextFile(kept.path) : null;
+  if (kept.text !== undefined) return;
+  kept.text = text;
+  let list = [];
+  try { list = JSON.parse(text ?? "[]"); } catch {}
+  if (Array.isArray(list)) kept.list.push(...list.filter(draft => typeof draft?.title === "string" && !kept.list.some(other => sameDraft(draft, other))));
+}
+// A view can close on its write, and nothing after an await runs there any more: what the file will hold is noted at once.
+async function writeKept(kept, again = true) {
+  try {
+    if (kept.text === undefined) await readKept(kept);
+    const text = JSON.stringify(kept.list), before = kept.text;
+    if (text === (before ?? "[]")) return;
+    kept.text = text;
+    await writeTextFile(kept.path, text, before);
+  } catch {
+    if (kept.text !== undefined) kept.text = await readTextFile(kept.path).catch(() => null);
+    if (again) await writeKept(kept, false);
+  }
+}
 function swapKept(view, old, ...added) {
   const kept = keptOn(view), at = kept.list.findIndex(draft => sameDraft(draft, old));
   kept.list = [...added, ...kept.list.filter((_, i) => i !== at)];
-  kept.saved = kept.saved.then(async () => {
-    const text = JSON.stringify(kept.list);
-    if (text !== (kept.text ?? "[]")) await writeTextFile(kept.path, text, kept.text ?? null).then(() => { kept.text = text; });
-  }).catch(() => {});
+  writeKept(kept);
 }
 // Kept by a version before the file, in this view only.
 function takeOld(view) {
@@ -54,7 +64,8 @@ export function openDraft(view, cx, preset = {}) {
   if (view.draft || view.error) return;
   view.draft = { values: { ...START, ...preset }, more: false };
   takeOld(view);
-  cx.spawn(async cx => { await keptOn(view).saved; checkOffer(view); cx.notify(); });
+  exec("mkdir", ["-p", "-m", "700", `${appHome()}/data/director/drafts`]).catch(() => {});
+  cx.spawn(async cx => { await readKept(keptOn(view)).catch(() => {}); checkOffer(view); cx.notify(); });
   createInput(view, NEW_TITLE, { placeholder: "Title", rows: [1, 4], onChange: () => { view.draft.error = null; } }).on("submit", (_, cx) => createTicket(view, cx));
   createInput(view, NEW_DETAIL, { placeholder: "What to do, and how you will know it is done", rows: [4, 12] }).on("submit", (e, cx) => { if (e?.secondary) createTicket(view, cx); });
   view.directorInputs.get(NEW_TITLE).focus();

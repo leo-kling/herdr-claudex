@@ -540,6 +540,19 @@ test("two views that write a ticket each keep theirs, also when the other one is
   assert.ok(next.has("Not created yet: First"));
 });
 
+test("a view that closes on its write does not stop the next one, and a file written by someone else is not lost", async () => {
+  const h = await start(some), leave = async title => { h.part.newTicket(h.cx); await h.render(); await h.type("ticket-new-title", title); await h.key("escape"); await new Promise(setImmediate); };
+  const titles = () => [...h.disk.values()].flatMap(text => JSON.parse(text)).map(draft => draft.title);
+  h.deaf = true;
+  await leave("First");
+  await leave("Second");
+  assert.deepEqual(titles(), ["Second", "First"]);
+  h.deaf = false;
+  h.disk.set([...h.disk.keys()][0], "[]");
+  await leave("Third");
+  assert.deepEqual(titles(), ["Third", "Second", "First"]);
+});
+
 test("tickets kept by an older version are offered, the newest first", async () => {
   const h = await start(some);
   h.storage.set("director.tickets.draft./repo", JSON.stringify({ title: "New", detail: "", values: {}, older: { title: "Old", detail: "", values: {} } }));
