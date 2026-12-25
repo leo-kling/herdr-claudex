@@ -351,10 +351,10 @@ export class AgentsPart {
     const apply = (verb, ...args) => cx => this.run(cx, key, verb, [verb, id, ...args], { timeout: FIRST_START_MS });
     if (busy === "check") return this.working(t, `Starting ${name} once to see what it offers. The first start can take a few minutes.`);
     if (busy) return this.working(t, "Applying…");
-    // hold names exactly what is shown. It comes with the list: until then, and once it changed, nothing can be accepted unseen.
     // A first start that failed says why instead of "not checked yet".
     if (state === "new" && this.error?.key === key) return this.strip(t, t.danger, "It did not start", this.error.text, [check("Check again")]);
     const meanwhile = version && version !== latest ? ` New devs run ${version} meanwhile.` : "";
+    // hold names exactly what is shown and comes with the list: until then, nothing can be accepted unseen.
     const [color, title, text, actions] = {
       held: [t.attention, `Update ${latest || ""} needs your review`, `${problem || "Its publisher or download changed."}${meanwhile}`, [act("accept", "Accept update", apply("accept", "--hold", row.hold), "primary", !row.hold)]],
       failed: [t.danger, meanwhile ? `Update ${latest} failed` : "It did not start", `${problem || ""}${meanwhile}`.trim(), [act("retry", "Retry", apply("retry"))]],
