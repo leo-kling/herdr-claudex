@@ -1,4 +1,5 @@
 """The shell and mod run the same scripts, with isolated settings and no Herdr connection."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -65,3 +66,32 @@ def test_statusline_suppression_and_self_reference(tmp_path):
 def test_debug_preserves_stdout(tmp_path, value):
     r = run(tmp_path, "director-ticket", "list", "--json", DIRECTOR_DEBUG=value)
     assert r.returncode == 0 and not r.stderr and r.stdout.strip() == "[]"
+
+
+def test_kept_compiled_code_follows_the_command(tmp_path):
+    """Same arguments, exit code, module globals and folder as a direct start. The installed folder stays untouched."""
+    command = tmp_path / "bin/director-sample"
+    command.parent.mkdir()
+    source = ("import json, sys, sibling, graphlib\nfrom pathlib import Path\nif __name__ == '__main__':\n"
+              "    print(json.dumps([{}, sys.argv, str(Path(__file__).name), sibling.X, graphlib.__cached__]))\n    sys.exit(3)\n")
+    (command.parent / "sibling.py").write_text("X = 7\n")
+    env = {**os.environ, "XDG_CACHE_HOME": str(tmp_path / "cache"), "PYTHONDONTWRITEBYTECODE": ""}
+    env.pop("PYTHONPYCACHEPREFIX", None)
+
+    def run():
+        done = subprocess.run([sys.executable, str(BIN.parent / "cached.py"), str(command), "a", "--b"], env=env,
+                              capture_output=True, text=True)
+        assert done.returncode == 3, done.stderr
+        return json.loads(done.stdout)
+    for version in (1, 1, 22):
+        command.write_text(source.format(version))
+        found = run()
+        assert found[:4] == [version, [str(command), "a", "--b"], "director-sample", 7]
+        assert "compiled" not in found[4]  # the standard library keeps its own
+    assert len([p for p in (tmp_path / "cache/director/compiled").rglob("*.pyc")]) == 1
+    (tmp_path / "cache/director").rename(tmp_path / "old")
+    (tmp_path / "cache").chmod(0o500)  # nowhere to keep it: it still runs
+    try:
+        assert run()[0] == 22
+    finally:
+        (tmp_path / "cache").chmod(0o700)
