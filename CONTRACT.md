@@ -835,6 +835,7 @@ lock on `data/.director-install.lock`, then `data/director/install.lock` before 
 publication and hook writes. Nested installs inherit the locked descriptor.
 `director-update check` and `changelog` take both locks shared: they wait for an installation, but projects still open during a lookup.
 Only one `changelog` at a time fetches (a lock on the clone folder).
+An update waits for sends that may be under way. It names a private file it cannot read. An events file untouched for 200 s holds no send, readable or not.
 A run that has to wait says so on stderr, only when that is a terminal. The separate data
 directory lock still serializes account registrations with manifest writes. Save absolute
 `destinations.bin` and `destinations.skills`. Recover older paths from consistent manifest entries.
@@ -1203,7 +1204,7 @@ Missing or unresolved projects and legacy top-level consent are off. Check befor
 command crashes, mod faults or lead reports. Saving off revokes that project's generation
 and clears just its unsent reports. The top-level GitHub access `status` is shared.
 Access checks on Settings open, every 15 minutes while running and before delivery
-update the status independently. A missing CLI, expired login, missing permissions or disabled
+update the status independently. A consent file that cannot be read means off: `_set` moves it to `auto-issue.json.bad`. A missing CLI, expired login, missing permissions or disabled
 issues pause delivery. Network errors are temporary. Resume without changing consent.
 
 `director-issue report --component NAME --summary TEXT --expected TEXT --actual TEXT` accepts
@@ -1211,7 +1212,7 @@ a known component (see `--help`) and three generic single lines of at most 240 c
 Off is a no-op. Refuse unsafe text or unreadable project context with exit 2. Report the rule
 locally without echoing the input. Private names are the project, ticket, dev and branch names,
 the names in this project's team (removed teammates included), its conversation titles, the workflow names kept for the lead,
-the connection names, the agents added with a custom command, the owner and repository of each Git
+the connection names with their host, database and user, the agents added with a custom command, the owner and repository of each Git
 remote, the Git user name and mailbox name, the login and the host name.
 Skip a remote, Git, login or host name shorter than three characters or generic (`admin`, `github`, `macbook`).
 Match private names at word boundaries, ignoring case and internal separators. Refuse numbers of eight digits
@@ -2001,6 +2002,12 @@ pending summaries when starting again. Example entry (times are Unix seconds)
   Stop and summary each increment the revision. Resume stamps `returned_at` independently
   so it cannot invalidate a pending summary. Keep the latest card until the next start.
 
+### Commands started every few seconds
+
+`python3 mods/director/cached.py <command file> ARGS` runs a command of `bin/` as a direct start would, and keeps its compiled code in
+`$XDG_CACHE_HOME/director/compiled` (default `~/.cache/director/compiled`), never in the installed or linked folder. Python checks the file's date and size
+at each start. Without a writable cache the command still runs. It is worth it only for what starts again and again (`director-status`, `director-watch`).
+
 ### Private project events and `director-watch`
 
 `state.json` → `projects[<root>].lead.watch` is a boolean, on when absent. **Settings → Automation →
@@ -2040,6 +2047,12 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
   The optional dev field `started` is the terminal creation time in ms. A dev event may
   store the original `slug` to invalidate it on reassignment. Never interpolate it into a message.
   `watch` keeps the detector's ticket and instance observations across reloads.
+- A scan at rest answers from `events/<key>.quiet` without reading anything else: `{args, at, until, paths, stamps, answer}`.
+  `stamps` are the inode, size and date of every file a scan reads (settings, queues, tickets, reports, the tools themselves),
+  `until` the first grace, claim, mandate or CI date, 60 s at most. A scan writes it only when it had nothing to deliver and
+  no file is younger than 2 s. Anything different means a full scan. Never follow a link for it, and never use it for events.
+- A source that cannot be read (away mandates, chat reminders, workflow news or `tickets.json`) stops only what depends on it.
+  The scan prints its answer and exits 1 naming the file, so Director warns. With a `token` or `ci_due` it exits 0 first, and the next scan warns.
 - `dev-ended` covers a completed turn or fresh standard run report (file identity and time only),
   `dev-asking` a blocked dev, `dev-gone` a lost instance or a doing ticket without its dev for
   two minutes. `unblocked` means a nonempty computed `waiting_on` became empty, including when
