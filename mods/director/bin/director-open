@@ -8,11 +8,13 @@ import sys
 import time
 from pathlib import Path
 
+TIMEOUT = 10  # Herdr answers at once, or not at all
+
 
 def launcher_tab(terminal):
     """Only the single-pane tab created for this menu launcher can be closed."""
     try:
-        result = subprocess.run(["herdr-app", "ls"], capture_output=True, check=True)
+        result = subprocess.run(["herdr-app", "ls"], capture_output=True, check=True, timeout=TIMEOUT)
         matches = [tab for space in json.loads(result.stdout)["spaces"] for tab in space["tabs"]
                    if any(p.get("terminal") == terminal for p in tab.get("terminals", []))]
         if len(matches) == 1 and len(matches[0]["terminals"]) == 1:
@@ -38,15 +40,18 @@ def main():
         props = {}
     try:
         subprocess.run(["herdr-app", "do", "tab.new", json.dumps({"mod": "director", "name": "Director", "props": props})],
-                       capture_output=True, check=True)
+                       capture_output=True, check=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         print("director-open: herdr-app is not reachable (run it inside Herdr).", file=sys.stderr)
         return 1
     if tab:
         time.sleep(1)
         if launcher_tab(terminal) == tab:
-            subprocess.run(["herdr-app", "do", "tab.close", json.dumps({"id": tab, "confirmed": True})],
-                           capture_output=True, check=False)
+            try:
+                subprocess.run(["herdr-app", "do", "tab.close", json.dumps({"id": tab, "confirmed": True})],
+                               capture_output=True, check=False, timeout=TIMEOUT)
+            except subprocess.TimeoutExpired:
+                pass  # Director is open: the launcher's own tab just stays
     return 0
 
 

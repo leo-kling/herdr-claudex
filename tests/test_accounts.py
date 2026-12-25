@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import runpy
 import subprocess
 import sys
 import time
@@ -239,6 +240,20 @@ def test_restart_says_why_it_cannot_save(home):
     done = subprocess.run([_PATH.with_name("director-restart-lead"), "t1"], capture_output=True, text=True)
     assert done.returncode == 1 and done.stderr.startswith("director-restart-lead: cannot save the request")
     assert "Traceback" not in done.stderr
+
+
+def test_open_does_not_wait_forever(home, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+    api = runpy.run_path(str(_PATH.with_name("director-open")))
+    limits = []
+
+    def hang(args, **kwargs):
+        limits.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout"))
+    monkeypatch.setattr(subprocess, "run", hang)
+    monkeypatch.setattr(sys, "argv", ["director-open", "--menu"])
+    assert api["main"]() == 1 and "not reachable" in capsys.readouterr().err
+    assert len(limits) == 2 and all(limits)
 
 
 def test_open_from_a_removed_folder(home, tmp_path):
