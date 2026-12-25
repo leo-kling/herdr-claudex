@@ -400,3 +400,16 @@ test("words for the lead and a question being written survive a new revision and
   assert.notEqual(p.part.form, form);
   assert.deepEqual([p.part.form.question.value(), p.part.form.options[1].cost.value(), p.part.form.wait], ["Which bank?", "Two days", false]);
 });
+
+test("a question left empty is not kept: the next one starts from the decision on screen", async () => {
+  const p = await page([question(1), question(2)]);
+  await p.click("decision-new");
+  assert.equal(p.part.form.tickets.value(), p.part.decision.linked_tickets[0]);
+  p.part.close();
+  await p.settle();
+  const other = p.part.decisions.find(d => d.id !== p.part.selected);
+  other.linked_tickets = ["T-77"];
+  p.part.show(other.id, p.cx);
+  await p.click("decision-new");
+  assert.equal(p.part.form.tickets.value(), "T-77");
+});

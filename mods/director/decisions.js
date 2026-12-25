@@ -66,7 +66,8 @@ export class DecisionsPart {
   close() {
     if (!this.directorFocus) return;
     this.directorInputs.get(this.directorTyping)?.blur();
-    if (this.draft) questions.set(this.board.root, this.written());
+    const left = this.draft && this.written();
+    if (left && [left.question, left.why, ...left.options.flat()].some(words => words.trim())) questions.set(this.board.root, left);
     releaseControls(this);
     this.directorFocus = this.draft = null;
   }
