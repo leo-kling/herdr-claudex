@@ -1583,7 +1583,8 @@ def codex_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cach
         out = _int(total.get("output_tokens")) or 0
         st["tokens"] = {"input": inp, "output": out, "cached": _int(total.get("cached_input_tokens")) or 0,
                         "total": _int(total.get("total_tokens")) or inp + out}
-    st["limits"] = _codex_limits(_dict(tail.get("rate_limits")))
+    limits = _codex_limits(_dict(tail.get("rate_limits")))
+    st["limits"] = _fresh(limits, _now()) if limits else None
     return st
 
 

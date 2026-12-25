@@ -694,6 +694,16 @@ def test_codex_terminals_share_one_scan_of_the_rollouts(env, monkeypatch):
     assert scans.count("all") == 1 and max(map(scans.count, scans)) == 1
 
 
+def test_an_idle_codex_forgets_a_window_that_has_reset(env):
+    created = NOW_MS / 1000 - 600
+    _codex_term(env)
+    _rollout(env["home"], "rollout-t-tokens0002.jsonl", "/work/wt", _iso(created + 1), [
+        _token_count(1, 0, 1, 1, primary={"used_percent": 90, "window_minutes": 300, "resets_at": int(time.time()) - 5},
+                     secondary={"used_percent": 30, "window_minutes": 10080, "resets_at": RESET_WEEK})])
+    assert _run_status("t2")["t2"]["limits"] == [{"label": "5h", "percent": 0.0, "resets_at": None},
+                                                 {"label": "week", "percent": 30.0, "resets_at": RESET_WEEK}]
+
+
 def test_codex_resumed_session_falls_back_to_latest_modified(env):
     """A session started before the terminal but written since (codex resume) is still found."""
     created = NOW_MS / 1000 - 600
@@ -712,7 +722,7 @@ def test_codex_token_count_and_limits(env):
         _turn(effort="high"),
         _token_count(108837, 102006, 738, 16669,
                      primary={"used_percent": 17.0, "window_minutes": 300, "resets_at": RESET_5H},
-                     secondary={"used_percent": 29.04, "window_minutes": 10080, "resets_at": 1797971899}),
+                     secondary={"used_percent": 29.04, "window_minutes": 10080, "resets_at": RESET_WEEK}),
         _token_count(0, 0, 0, 0, info=False),  # rate-limit only event without info: info stays the last one
     ])
     st = _run_status("t2")["t2"]
@@ -720,7 +730,7 @@ def test_codex_token_count_and_limits(env):
     assert st["context"] == {"used": 16669, "window": 258400, "percent": 6.5}
     assert st["tokens"] == {"input": 108837, "output": 738, "cached": 102006, "total": 109575}
     assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": RESET_5H},
-                            {"label": "week", "percent": 29.0, "resets_at": 1797971899}]
+                            {"label": "week", "percent": 29.0, "resets_at": RESET_WEEK}]
     assert st["skill"] is None and st["cost_usd"] is None and st["state"] == "idle"
 
 
