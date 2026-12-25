@@ -2,17 +2,57 @@
 """Collect local project transitions and reserve or acknowledge a lead wake-up batch."""
 from __future__ import annotations
 
-import argparse
+import hashlib
 import json
 import os
-import re
-import runpy
-import secrets
 import stat
-import subprocess
 import sys
 import time
-from contextlib import contextmanager
+
+QUIET_S = 60  # a full scan at least this often, whatever the stamps say
+
+
+def quiet_file(data, root):
+    return os.path.join(data, "events", hashlib.sha256(os.path.realpath(root).encode()).hexdigest() + ".quiet")
+
+
+def stamps(paths):
+    """What changes when a file does. Parents come before their files: nothing behind a link is looked at."""
+    found = []
+    for path in paths:
+        try:
+            info = os.lstat(path)
+        except OSError:
+            found.append(None)
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError("a link")
+        found.append([info.st_ino] if stat.S_ISDIR(info.st_mode) else [info.st_ino, info.st_size, info.st_mtime_ns])
+    return found
+
+
+def quiet_answer(args):
+    """The last answer, while no file, dev or deadline it came from has changed."""
+    try:
+        with open(quiet_file(args[args.index("--data") + 1], args[args.index("--root") + 1]), encoding="utf-8") as file:
+            last = json.load(file)
+        if last["args"] == args and last["at"] <= time.time() < last["until"] and stamps(last["paths"]) == last["stamps"]:
+            return last["answer"]
+    except (OSError, ValueError, LookupError, TypeError):
+        pass
+
+
+# Director scans every 4 s, mostly for nothing: answer then before the slow imports.
+if __name__ == "__main__" and sys.argv[1:2] == ["scan"] and (answer := quiet_answer(sys.argv[1:])):
+    print(json.dumps(answer))
+    sys.exit()
+
+import argparse  # noqa: E402
+import re  # noqa: E402
+import runpy  # noqa: E402
+import secrets  # noqa: E402
+import subprocess  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -184,13 +224,17 @@ def in_review(by_id, ids):
 
 def workflow_news(directory, root):
     """What the workflow bridge says of this project: the lead's tickets a run waits on, and the runs that ended."""
-    path = directory / "workflows/lead" / ticket.event_path(directory, root).name
+    box = private_box(directory / "workflows/lead" / ticket.event_path(directory, root).name, root)
+    return {"waiting": box["waiting"], "ended": box["ended"]} if box else {"waiting": [], "ended": []}
+
+
+def private_box(path, root):
     try:
         box = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"waiting": [], "ended": []}
+        return None
     if box["version"] != 1 or box["root"] != root:
-        raise ValueError("invalid workflow news file")
+        raise ValueError("another project or version")
     return box
 
 
@@ -206,6 +250,7 @@ def observe_runs(data, now, tickets, ended):
 
 
 def scan(data, now, snapshot, full, news):
+    """The tickets, or None when their file cannot be read: what is known of them and of the devs waits then."""
     devs = {d["instance"]: d for d in snapshot}
     if len(devs) != len(snapshot) or any(not key or not dev["slug"] for key, dev in devs.items()):
         raise ValueError("invalid dev snapshot")
@@ -213,24 +258,48 @@ def scan(data, now, snapshot, full, news):
     meta = ticket.Folder.metadata(root, create=False)
     try:
         path = str(root / ".director/tickets.json")
-        store = ticket.parse_tickets(meta.read("tickets.json") if meta else None, path)
-        ticket.check_ids(store, path)
-        observe_devs(data, now, meta, store["tickets"], devs, full)
+
+        def read():
+            store = ticket.parse_tickets(meta.read("tickets.json") if meta else None, path)
+            ticket.check_ids(store, path)
+            return store["tickets"]
+        tickets = source(path, read) if full else read()
+        if tickets is None:
+            return None
+        observe_devs(data, now, meta, tickets, devs, full)
         if full:
-            observe_runs(data, now, store["tickets"], news["ended"])
-            observe_tickets(data, now, meta, store["tickets"], news["waiting"])
-        return store["tickets"]
+            if news:
+                observe_runs(data, now, tickets, news["ended"])
+            observe_tickets(data, now, meta, tickets, news["waiting"] if news else ())
+        return tickets
     finally:
         if meta:
             meta.close()
 
 
-def ended_mandates(directory, root):
+unread = []  # what this scan could not read, as "name: why"
+
+
+def source(name, read):
+    """One source that cannot be read must not stop the others: None then, and the scan still says so at its end."""
+    try:
+        return read()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        unread.append(f"cannot read {name}: {exc}")
+        return None
+
+
+def mandates(directory, root):
+    """The IDs of the away mandates that ended, and when the active ones do."""
     try:
         private = json.loads((directory / "ticket-queue.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
-    return [m["id"] for m in private.get("away", {}).get(root, []) if ticket.away_status(m) != "active"]
+        return [], []
+    ended, deadlines = [], []
+    for m in private.get("away", {}).get(root, []):
+        active = ticket.away_status(m) == "active"
+        (deadlines if active else ended).append(m["until"] if active else m["id"])
+    return ended, deadlines
 
 
 def observe_away(data, now, ended):
@@ -244,14 +313,8 @@ def observe_away(data, now, ended):
 
 def lead_mentions(directory, root):
     """Conversations where the lead still has to read a mention: {id: [message, from the user]}."""
-    path = directory / "chat" / ticket.event_path(directory, root).stem / "wake.json"
-    try:
-        box = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    if box["version"] != 1 or box["root"] != root:
-        raise ValueError("invalid chat reminders file")
-    return {w["chat"]: [w["n"], w.get("user") is True] for w in box["wakes"]
+    box = private_box(directory / "chat" / ticket.event_path(directory, root).stem / "wake.json", root)
+    return {w["chat"]: [w["n"], w.get("user") is True] for w in (box or {"wakes": []})["wakes"]
             if w["to"] == "lead" and re.fullmatch(r"C-[1-9]\d*", w["chat"], re.ASCII)}
 
 
@@ -266,12 +329,12 @@ def observe_chat(data, now, mentions):
         data["watch"]["chat"] = {id_: n for id_, (n, _) in mentions.items()}
 
 
-def reserve(data, now, enabled, follow_ci):
+def reserve(data, now, kinds):
     # A date well beyond the longest reservation was written before the clock moved back.
     if now < data.get("claim", {}).get("until", 0) <= now + CLAIM + CLOCK_SLACK:
         return {}
     events = [e for e in data["events"] if e["kind"] == "away-ended" or (e["kind"] == "chat" and e.get("user")) or
-              (enabled and e["kind"] in KINDS and (follow_ci or e["kind"] != "ci-failed"))]
+              e["kind"] in kinds]
     if not events:
         return {}
     # A chat reminder is its own line, so a batch holds only one of the two. The oldest goes first.
@@ -455,10 +518,12 @@ def update(args):
     if args.cmd in ("scan", "observe"):
         settings = ticket.watch_settings(args.data, root)
         enabled = settings.get("watch", True) is True
-        ended = ended_mandates(args.data, root) if args.cmd == "scan" else []
-        mentions = lead_mentions(args.data, root) if args.cmd == "scan" else {}
-        news = workflow_news(args.data, root) if args.cmd == "scan" and enabled else None
-        if not enabled and not ended and not any(user for _, user in mentions.values()):
+        ended, deadlines, mentions, news = [], [], {}, None
+        if args.cmd == "scan":
+            ended, deadlines = source("ticket-queue.json", lambda: mandates(args.data, root)) or ([], [])
+            mentions = source("chat reminders", lambda: lead_mentions(args.data, root))
+            news = source("workflow news", lambda: workflow_news(args.data, root)) if enabled else None
+        if not enabled and not ended and not unread and not any(user for _, user in mentions.values()):
             return {"enabled": False}
     with project_events(args, root) as (data, _):
         now = int(time.time())
@@ -466,18 +531,61 @@ def update(args):
         if args.cmd in ("scan", "observe"):
             observe_away(data, now, ended)
             full = args.cmd == "scan"
-            if full:
+            if full and mentions is not None:
                 observe_chat(data, now, mentions)
-            if enabled:
-                items = scan(data, now, json.loads(args.devs), full, news)
-            follow_ci = enabled and full and settings.get("follow_ci") is True
+            items = scan(data, now, json.loads(args.devs), full, news) if enabled else None
+            follow_ci = items is not None and full and settings.get("follow_ci") is True
             if args.claim and full:
-                result = reserve(data, now, enabled, follow_ci)
+                kinds = KINDS if items is not None else {"chat"} if enabled else set()
+                result = reserve(data, now, kinds if follow_ci else kinds - {"ci-failed"})
             if follow_ci and due_ci(data, items, now):
                 result["ci_due"] = True
         else:
             finish(data, now, args.token, args.cmd == "ack")
-        return dict(result, pending=len(data["events"]), last_woken=data["last_woken"])
+        result = dict(result, pending=len(data["events"]), last_woken=data["last_woken"])
+    if args.cmd == "scan" and items is not None and not unread and not result.keys() & {"token", "ci_due"}:
+        keep_quiet(args, root, now, result, data, items, deadlines)
+    return result
+
+
+def keep_quiet(args, root, now, answer, data, tickets, deadlines):
+    """Save the answer with the stamps of everything it came from, and the first moment time alone can change it."""
+    watch = data["watch"]
+    due = [now + QUIET_S, *deadlines, *(c["next_at"] for c in watch.get("ci", {}).values())]
+    if "claim" in data:
+        due.append(data["claim"]["until"])
+    slugs = {dev["slug"] for dev in watch["devs"].values()}
+    for item in tickets:
+        seen = watch["tickets"].get(item["id"])
+        if seen and item["status"] == "doing" and seen["slug"]:
+            slugs.add(seen["slug"])
+            if not seen.keys() & {"instance", "missing"} and not seen["report"]:
+                due.append(now + GRACE - ticket.elapsed(item.get("updated_at"), ticket.now()))
+        elif seen and "since" in seen and not seen.get("ready"):
+            due.append(seen["since"] + GRACE)
+    path, here, meta = ticket.event_path(args.data, root), Path(__file__).resolve(), Path(root) / ".director"
+    state = args.data.parent / ".director-migration"
+    paths = [here, here.with_name("director-ticket"), args.data / "migration/runtime.py", state / "active", state / "current",
+             Path(root) / ".claudex", path, args.data / "state.json", args.data / "ticket-queue.json",
+             args.data / "workflows/lead" / path.name, args.data / "chat" / path.stem / "wake.json", meta, meta / "tickets.json",
+             meta / "runs"]
+    for slug in sorted(slugs):
+        if re.fullmatch(r"[a-zA-Z0-9_-]+", slug):
+            paths += [meta / "runs" / slug, meta / "runs" / slug / "report.json"]
+    paths = [str(p) for p in paths]
+    try:
+        found = stamps(paths)
+        # A file written during this scan may hold more than it read: wait for the next one.
+        if any(s[-1] > (now - 2) * 10**9 for s in found if s and len(s) > 1):
+            return
+        folder = ticket.Folder(os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+        try:
+            folder.write(path.stem + ".quiet", json.dumps(dict(args=sys.argv[1:], at=now, until=min(due), paths=paths,
+                                                              stamps=found, answer=answer)))
+        finally:
+            folder.close()
+    except (OSError, ValueError):
+        pass  # the next scan does the work again
 
 
 def main():
@@ -490,7 +598,11 @@ def main():
     parser.add_argument("--token")
     args = parser.parse_args()
     try:
-        print(json.dumps(update(args)))
+        result = update(args)
+        print(json.dumps(result))
+        # Director shows a warning when a scan fails. One with something to do now goes first, the next one warns.
+        if unread and not result.get("token") and not result.get("ci_due"):
+            sys.exit("director-watch: " + "; ".join(unread))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         if isinstance(exc, (TypeError, KeyError, AttributeError)):
             report_crash(exc)

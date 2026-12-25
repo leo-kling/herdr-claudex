@@ -1,5 +1,6 @@
 """The event queue survives independent invocations. No real agents or Herdr sockets."""
 import json
+import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -218,6 +219,117 @@ def test_a_run_that_leaves_work_to_review_is_told_once(project):
     (data / "state.json").unlink()
     with pytest.raises(subprocess.CalledProcessError):
         run()
+
+
+@pytest.mark.parametrize("damaged", ["chat", "news", "queue", "tickets"])
+def test_a_damaged_source_stops_only_itself(project, damaged):
+    root, data, save, run, _, path = project
+    save(item(status="review"))
+    run()
+    workflow_news(project, ended=[dict(id="a" * 24, run="12", name="Night check", tickets=["T-1"], at=1)])
+    wake = data / "chat" / path().stem / "wake.json"
+    wake.parent.mkdir(parents=True)
+    wake.write_text(json.dumps(dict(version=1, root=str(root), wakes=[dict(to="lead", chat="C-1", n=1, at=1)])))
+    broken = {"chat": wake, "news": data / "workflows/lead" / path().name, "queue": data / "ticket-queue.json",
+              "tickets": root / ".director/tickets.json"}[damaged]
+    broken.write_text('{"ver')
+    told = []
+    for _ in range(3):  # chat and the rest are never in one batch
+        result = subprocess.run([BIN / "director-watch", "scan", "--claim", "--root", root, "--data", data, "--devs", "[]"],
+                                capture_output=True, text=True)
+        batch = json.loads(result.stdout)
+        if not batch.get("token"):
+            break
+        assert result.returncode == 0
+        told += [e["kind"] for e in batch["events"]]
+        run(cmd="ack", token=batch["token"])
+    lost = {"chat": ["chat"], "news": ["run-ended"], "tickets": ["run-ended"], "queue": []}[damaged]
+    assert sorted(told) == [k for k in ("chat", "run-ended") if k not in lost]
+    # Nothing left to deliver: Director still shows its warning.
+    assert result.returncode == 1 and "cannot read" in result.stderr and "Traceback" not in result.stderr
+
+
+@pytest.fixture
+def quiet(project):
+    """A project at rest whose saved answer is marked: a scan that gives the mark has read nothing again."""
+    root, data, save, run, _, path = project
+    save(item(status="review"))
+    (root / ".director/runs/one").mkdir(parents=True)
+    (root / ".director/runs/one/report.json").write_text("{}")
+
+    past = int(time.time()) - 60
+
+    def rest(*devs, claim=False):
+        for _ in range(2):  # the first scan's own write is too recent to rely on
+            for folder in (root, data):
+                for file in folder.rglob("*"):
+                    os.utime(file, (past, past))
+            run(*devs, claim=claim)
+        saved = path().with_suffix(".quiet")
+        last = json.loads(saved.read_text())
+        saved.write_text(json.dumps(dict(last, answer={"pending": 99, "last_woken": None})))
+        return last
+    return project, rest
+
+
+def test_a_scan_at_rest_gives_the_last_answer(quiet):
+    (root, data, save, run, _, path), rest = quiet
+    last = rest(dev())
+    assert run(dev())["pending"] == 99
+    assert run(dev(turn=2))["pending"] != 99 and run()["pending"] != 99  # another turn, another dev
+    rest(dev())
+    assert run(dev(), claim=True)["pending"] != 99  # the lead is idle now
+    assert last["until"] - last["at"] <= 60
+
+
+@pytest.mark.parametrize("change", ["tickets", "report", "new report", "chat", "news", "settings", "away", "events", "expired",
+                                    "clock back", "damaged", "linked runs"])
+def test_any_change_brings_a_full_scan(quiet, change):
+    (root, data, save, run, _, path), rest = quiet
+    rest(dev())
+    assert run(dev())["pending"] == 99
+    runs, saved = root / ".director/runs", path().with_suffix(".quiet")
+    last = json.loads(saved.read_text())
+    if change == "tickets":
+        save(item(status="review"), item(2))
+    elif change == "report":
+        (runs / "one/report.json").write_text('{"status": "done"}')
+    elif change == "new report":
+        (runs / "one/report.json").unlink()
+    elif change == "chat":
+        (data / "chat" / path().stem).mkdir(parents=True)
+        (data / "chat" / path().stem / "wake.json").write_text(json.dumps(dict(version=1, root=str(root), wakes=[])))
+    elif change == "news":
+        workflow_news(quiet[0], waiting=["T-9"])
+    elif change == "settings":
+        (data / "state.json").write_text("{}")
+    elif change == "away":
+        (data / "ticket-queue.json").write_text('{"version": 1, "events": []}')
+    elif change == "events":
+        run(token="x", cmd="release")
+        path().write_text(json.dumps(dict(json.loads(path().read_text()), last_woken=5)))
+    elif change == "expired":
+        saved.write_text(json.dumps(dict(last, until=int(time.time()))))
+    elif change == "clock back":
+        saved.write_text(json.dumps(dict(last, at=time.time() + 50, until=time.time() + 100)))
+    elif change == "damaged":
+        saved.write_text('{"args')
+    else:
+        runs.rename(root / "elsewhere")
+        runs.symlink_to(root / "elsewhere")
+    assert run(dev())["pending"] != 99
+
+
+@pytest.mark.parametrize("fields, kind", [(dict(status="todo", assignee="lead", dev=None), "ready"), (dict(status="doing"), "dev-gone")])
+def test_two_minutes_are_not_stretched_by_the_last_answer(quiet, fields, kind):
+    (root, data, save, run, _, path), rest = quiet
+    (root / ".director/runs/one/report.json").unlink()
+    near = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 118))
+    save(item(**dict(fields, updated_at=near)))
+    last = rest()
+    assert last["until"] <= time.time() + 2
+    time.sleep(max(0, last["until"] - time.time()) + 0.1)
+    assert run()["pending"] == 1 and json.loads(path().read_text())["events"][0]["kind"] == kind
 
 
 def test_wakes_continue_after_the_clock_moves_back(project):
