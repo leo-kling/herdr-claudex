@@ -224,7 +224,7 @@ test("messages are grouped by speaker and time, with days, news and events betwe
 });
 
 test("a message is only ever text", async () => {
-  const text = "# Title\n<b>x</b> [go](herdr://settings) https://example.com ![p](file:///etc/hosts)\n\u202eevil\u202c \u001b[31mred\u0000";
+  const text = "# Title\n<b>x</b> [go](herdr://settings) https://example.com ![p](file:///etc/hosts)\n\u202eev\u061cil\u202c \u001b[31mred\u0000";
   const h = host({ "C-1": [said(1, "mia", text)] }, { "C-1": { title: "<i>A</i>\n\u202eB", ticket: "T-4" } });
   const root = await h.tick(), shown = texts(root);
   assert.ok(shown.includes("# Title") && shown.includes("<b>x</b> [go](herdr://settings) https://example.com ![p](file:///etc/hosts)"));
