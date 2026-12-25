@@ -33,8 +33,11 @@ def main():
     tab = launcher_tab(terminal) if args.menu and terminal else None
     try:
         # Herdr starts this launcher in the focused tab's folder: hand it on so Director opens there too.
-        subprocess.run(["herdr-app", "do", "tab.new",
-                        json.dumps({"mod": "director", "name": "Director", "props": {"from": os.getcwd()}})],
+        props = {"from": os.getcwd()}
+    except OSError:  # that folder was removed, e.g. a finished dev's worktree
+        props = {}
+    try:
+        subprocess.run(["herdr-app", "do", "tab.new", json.dumps({"mod": "director", "name": "Director", "props": props})],
                        capture_output=True, check=True)
     except (OSError, subprocess.SubprocessError):
         print("director-open: herdr-app is not reachable (run it inside Herdr).", file=sys.stderr)

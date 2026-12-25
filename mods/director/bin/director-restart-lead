@@ -57,6 +57,8 @@ def report_crash(error):
 if __name__ == "__main__":
     try:
         main()
+    except OSError as exc:
+        sys.exit(f"director-restart-lead: cannot save the request: {exc}")
     except Exception as exc:
         report_crash(exc)
         raise

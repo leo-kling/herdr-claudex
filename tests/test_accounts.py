@@ -232,6 +232,29 @@ def test_restart_refuses_a_terminal_that_is_not_a_local_address(home, term):
     assert not root.exists() or not list(root.glob("*restart*"))
 
 
+def test_restart_says_why_it_cannot_save(home):
+    root = Path(os.environ["HERDR_APP_HOME"]) / "data/director"
+    root.parent.mkdir(exist_ok=True, parents=True)
+    root.write_text("not a folder")
+    done = subprocess.run([_PATH.with_name("director-restart-lead"), "t1"], capture_output=True, text=True)
+    assert done.returncode == 1 and done.stderr.startswith("director-restart-lead: cannot save the request")
+    assert "Traceback" not in done.stderr
+
+
+def test_open_from_a_removed_folder(home, tmp_path):
+    """The focused tab can still be in the worktree of a finished dev."""
+    stub = tmp_path / "herdr-app"
+    stub.write_text(f"#!/bin/sh\necho \"$3\" > '{tmp_path}/props'\n")
+    stub.chmod(0o755)
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    command = 'cd "$1" && rmdir "$1" && exec "$2" "$3"'
+    done = subprocess.run(["/bin/sh", "-c", command, "sh", gone, sys.executable, _PATH.with_name("director-open")],
+                          env=dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}"), capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert json.loads((tmp_path / "props").read_text()) == {"mod": "director", "name": "Director", "props": {}}
+
+
 @pytest.mark.parametrize("menu, panes, after, close", [
     (False, ["t4"], ["t4"], False), (True, ["t4", "t5"], ["t4"], False),
     (True, ["t4"], ["t4", "t5"], False), (True, ["t4"], ["t5"], False), (True, ["t4"], ["t4"], True),
