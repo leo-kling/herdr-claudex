@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -278,6 +279,16 @@ def test_claude_transcript_is_parsed_incrementally(env):
     assert second["offset"] < path.stat().st_size
 
 
+def test_a_line_or_count_that_cannot_be_read_never_stops_the_transcript(env):
+    cache = cs.Cache()
+    path = env["tmp"] / "t.jsonl"
+    path.write_text('{"type":"user","x":' + "[" * 200_000 + "]" * 200_000 + "}\n" + json.dumps(_assistant("a", inp=10)) + "\n")
+    assert cs.parse_transcript(str(path), cache)["last_usage"]["input"] == 10
+    cache.files[f"claude:{path}"].update(committed={"input": "x", "read": 7}, last_usage=[3])
+    state = cs.parse_transcript(str(path), cache)
+    assert state["committed"] == {"input": 0, "output": 0, "read": 7, "creation": 0} and state["last_usage"]["input"] == 0
+
+
 @pytest.mark.parametrize("used, percent, limit", [
     (227430, 57, 400_000), (67027, 17, 400_000), (365918, 91, 400_000), (483_500, 50, 970_000),
     (92000, 9.2, None), (313395, 31, None),  # the window itself, up to rounding
@@ -535,6 +546,22 @@ def test_claude_limits_ignore_old_snapshots(env):
     assert _run_status("t1")["t1"]["limits"] is None
 
 
+def test_claude_limits_read_an_idle_snapshot_once(env, monkeypatch):
+    config, later = env["home"] / ".claude", int(time.time()) + 86400
+    for i in range(3):
+        _limits_snapshot(env, f"old{i}", config, age_s=600 + i, response_s=900, seven_day=(40 + i, later))
+    _limits_snapshot(env, "live", config, response_s=60, seven_day=(43, later))
+    read, read_json = [], cs._read_json
+    monkeypatch.setattr(cs, "_read_json", lambda p: read.append(Path(p).name) or read_json(p))
+    snapshots = lambda: sorted(n for n in read if n[:3] in ("old", "liv"))
+    assert _week(env) == [43.0] and len(snapshots()) == 4
+    read.clear()
+    assert _week(env) == [43.0] and snapshots() == ["live.json"]
+    _limits_snapshot(env, "old1", config, age_s=300, response_s=30, seven_day=(45, later))
+    read.clear()
+    assert _week(env) == [45.0] and snapshots() == ["live.json", "old1.json"]
+
+
 def test_claude_limits_never_mix_accounts(env):
     """Per config folder, also when two accounts share one `projects` folder through a symlink."""
     default, work = env["home"] / ".claude", env["home"] / ".claude-work"
@@ -644,6 +671,27 @@ def test_codex_rollout_selection_by_cwd_and_time(env):
     assert st["model"] == "first" and st["session_id"] == "rollout-c-first00001"
     env["procs"][300] = [(301, ["codex", "resume", "missing"])]
     assert _run_status("t2")["t2"]["session_id"] is None
+
+
+@pytest.mark.parametrize("words, want", [
+    ("codex resume named", "named"), ("node /x/codex.js --yolo -m gpt resume named", "named"),
+    ("codex --yolo Please resume work now", "live"), ("codex then resume work", "live"),  # ps splits a prompt
+    ("codex -c projects={/my app={}} resume 0199f0aa-1111-7222-8333-444455556666", "0199f0aa-1111-7222-8333-444455556666"),
+])
+def test_codex_session_is_not_a_word_of_the_prompt(words, want):
+    assert cs._codex_session({"session_id": "live"}, [words.split()]) == want
+
+
+def test_codex_terminals_share_one_scan_of_the_rollouts(env, monkeypatch):
+    for i in range(3):
+        _codex_term(env, addr=f"c{i}", cwd=f"/work/{i}")
+        _rollout(env["home"], f"rollout-{i}-shared00001.jsonl", f"/work/{i}", _iso(time.time()), [_turn(model=f"m{i}")])
+    scans, scandir, by_mtime = [], os.scandir, cs._by_mtime
+    monkeypatch.setattr(cs, "_by_mtime", lambda *groups: scans.append("all") or by_mtime(*groups))
+    monkeypatch.setattr(os, "scandir", lambda path=".": scans.append(str(path)) or scandir(path))
+    out = _run_status("c0", "c1", "c2")
+    assert [st["model"] for st in out.values()] == ["m0", "m1", "m2"]
+    assert scans.count("all") == 1 and max(map(scans.count, scans)) == 1
 
 
 def test_codex_resumed_session_falls_back_to_latest_modified(env):
@@ -854,6 +902,22 @@ def test_cli_runs_as_script(tmp_path):
                          capture_output=True, text=True, env=env, timeout=10, check=False)
     assert res.returncode == 0
     assert json.loads(res.stdout)["no-such-terminal-zz"]["engine"] is None
+
+
+def test_status_starts_without_what_it_does_not_use(tmp_path):
+    """It runs every few seconds: these modules took longer to load than the rest of a quiet call."""
+    code = ("import runpy, sys\ntry:\n    runpy.run_path(sys.argv.pop(1), run_name='__main__')\nexcept SystemExit: pass\n"
+            "print(sorted({'base64', 'shlex', 'shutil', 'tomllib', 'datetime', '_strptime'} & set(sys.modules)))")
+    for name, text in {"hc": 'echo \'{"pid": 20, "cwd": "/", "labels": {"director.engine": "claude"}}\'',
+                       "ps": "echo ' 20 1 Thu Dec 17 10:11:12 2026 claude'"}.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{text}\n")
+        (tmp_path / name).chmod(0o755)
+    env = {**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": f"{tmp_path}:/bin",
+           "HERDR_APP_HOME": str(tmp_path / "herdr")}
+    res = subprocess.run([sys.executable, "-S", "-c", code, str(BIN / "director-status"), "t1"], env=env,
+                         capture_output=True, text=True, timeout=30)
+    status, loaded = res.stdout.splitlines()
+    assert json.loads(status)["t1"]["engine"] == "claude" and loaded == "[]", res
 
 
 # ---------------------------------------------------------------- director-statusline
@@ -1402,6 +1466,34 @@ def test_profile_codex_global_mtime_and_cached_limits(env, monkeypatch):
     assert _run_status("--profile", "codex")["limits"][0]["percent"] == 83
 
 
+def test_profile_codex_reads_rollouts_without_limits_once(env, monkeypatch):
+    """With an API key no rollout has limits: more of them than the cache remembers must not be read at every call."""
+    now, read, tail = time.time(), [], cs.read_rollout_tail
+    monkeypatch.setattr(cs, "read_rollout_tail", lambda p, c=None: read.append(Path(p).name) or tail(p, c))
+    paths = [_rollout(env["home"], f"rollout-{i}.jsonl", "/work", _iso(now), [_turn()], mtime=now - 1000 + i)
+             for i in range(cs.CACHE_MAX_OTHER + 40)]
+
+    def limits():
+        read.clear()
+        found = _run_status("--profile", "codex")["limits"]
+        return found and found[0]["percent"], len(read)
+    assert limits() == (None, len(paths))
+    assert limits() == (None, 0)
+
+    def report(path, percent, at):
+        with path.open("a") as fh:
+            fh.write(json.dumps(_token_count(1, 0, 1, 1, primary={"used_percent": percent})) + "\n")
+        os.utime(path, (at, at))
+    report(paths[3], 20, now)  # an old session resumed
+    assert limits() == (20, 1) and limits() == (20, 0)
+    report(paths[5], 30, now + 1)
+    assert limits() == (30, 1)
+    _rollout(env["home"], "rollout-new.jsonl", "/work", _iso(now), [_turn()], mtime=now + 2)
+    assert limits() == (30, 1) and limits() == (30, 0)
+    paths[5].unlink()
+    assert limits() == (20, 1)
+
+
 def test_statusline_ignores_both_project_settings(tmp_path):
     project = tmp_path / "repo"
     (project / ".claude").mkdir(parents=True)
@@ -1719,7 +1811,7 @@ def test_claude_defaults_latest_transcript_and_snapshot_by_account(env, monkeypa
 @pytest.mark.parametrize("legacy", [False, True])
 def test_codex_defaults_profile_and_live_flags(env, monkeypatch, legacy):
     if legacy:
-        monkeypatch.setattr(cs, "tomllib", None)
+        monkeypatch.setitem(sys.modules, "tomllib", None)
     folder = env["home"] / ".codex"
     folder.mkdir()
     (folder / "config.toml").write_text("""
@@ -1767,6 +1859,19 @@ def test_codex_defaults_resumed_rollout_and_partial_config(env, monkeypatch):
     assert (out["model"], out["effort"]) == ("chosen", "high")
     assert out["source"] == {"model": "config", "effort": "last_session"}
     assert not env["cache"].exists()
+
+
+def test_a_session_that_knows_its_effort_never_scans_the_history(env, monkeypatch):
+    config = env["home"] / ".claude"
+    config.mkdir()
+    (config / "settings.json").write_text('{"model": "claude-opus-5-5"}')
+    (env["home"] / ".codex").mkdir()
+    (env["home"] / ".codex/config.toml").write_text('model = "gpt-6.3-astra"')
+    _claude_term(env, argv=["claude", "--effort", "high"])
+    _codex_term(env, argv=["codex", "-c", "model_reasoning_effort=low"])
+    monkeypatch.setattr(cs, "_last_session", cs.lru_cache(lambda *a: pytest.fail("every transcript scanned for a known effort")))
+    out = _run_status("t1", "t2")
+    assert [(st["effort"], st["model_default"]) for st in out.values()] == [("high", "Opus 5.5"), ("low", "GPT-6.3 Astra")]
 
 
 def test_defaults_fallback_is_not_a_live_session(env):
@@ -1853,6 +1958,14 @@ def test_agy_limits_without_agy_never_spawn(env, monkeypatch):
     assert _run_status("--profile", "agy")["limits"] is None
 
 
+def test_a_missing_agy_is_not_looked_for_at_every_call(env, monkeypatch):
+    asked = []
+    monkeypatch.setattr(cs, "agy_command", lambda: asked.append(1))  # can start `mise which agy`
+    for _ in range(3):
+        assert _run_status("--profile", "agy")["limits"] is None
+    assert len(asked) == 1
+
+
 def test_agy_models_cached_a_day(env, monkeypatch):
     calls = _fake_agy(env, monkeypatch, {"models": AGY_MODELS})
     want = [{"id": "model-a-high", "label": "Model A (High)"}, {"id": "model-a-low", "label": "Model A (Low)"}]
@@ -1874,7 +1987,7 @@ def _exe(path):
 
 def test_agy_command_from_env_and_config(env, monkeypatch):
     on_path: dict = {}
-    monkeypatch.setattr(cs.shutil, "which", lambda name: on_path.get(name))
+    monkeypatch.setattr(shutil, "which", lambda name: on_path.get(name))
     monkeypatch.setattr(cs, "MISE_HOMES", ())
     monkeypatch.setattr(cs, "mise_bin", MISE_BIN)
     assert cs.agy_command() is None
@@ -1893,7 +2006,7 @@ def test_agy_command_from_env_and_config(env, monkeypatch):
 
 def test_agy_command_without_mise_on_path(env, monkeypatch):
     """Herdr's PATH has neither mise nor its shims: mise runs from its install path, a bare agy is mise-resolved once."""
-    monkeypatch.setattr(cs.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     mise = _exe(env["home"] / ".local/bin/mise")
     monkeypatch.setattr(cs, "MISE_HOMES", ("~/.local/bin/mise",))
     monkeypatch.setattr(cs, "mise_bin", MISE_BIN)

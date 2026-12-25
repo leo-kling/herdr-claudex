@@ -61,27 +61,18 @@ cached = the cached part (Claude: cache read + cache write), output, total = inp
 """
 from __future__ import annotations
 
-import base64
 import contextlib
 import hashlib
 import json
 import os
 import re
-import shlex
-import shutil
 import stat
 import subprocess
 import sys
 import time
-from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from threading import Thread
-
-try:
-    import tomllib
-except ImportError:  # Python 3.9 and 3.10
-    tomllib = None
 
 
 def debug(message: str, *args: object, exc_info: bool = False) -> None:
@@ -99,6 +90,7 @@ TAIL_CHUNK = 256 * 1024
 SNAPSHOT_SLACK_S = 10  # a snapshot older than the terminal (minus this) belongs to an earlier terminal
 PROC_SLACK_S = 2  # a snapshot older than the running Claude process (minus this) belongs to an earlier session
 ROLLOUT_SLACK_S = 120  # a Codex session that started up to this before hc saw the terminal is still its own
+SNAPSHOT_IDLE_S = 60  # a running session rewrites its snapshot every 10 s: older ones are worth caching
 LIMITS_MAX_AGE_S = 8 * 86400  # a Claude plan window not reported for this long is forgotten (the longest is 7 days)
 LIMITS_SEEN_STEP_S = 3600  # an unchanged window seen again is only saved this often
 LIMITS_DROP = 5  # a newer percent lower by more points than this is an early reset; less is rounding or a late session
@@ -117,6 +109,7 @@ rename resume review rewind sandbox security-review skills stats status statusli
 upgrade usage vim
 """.split())
 EFFORT_RE = re.compile(r"Set effort level to ([A-Za-z0-9_.-]+)|Set model to[\s\S]*? with ([A-Za-z0-9_.-]+) effort")
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 COMMAND_RE = re.compile(r"<command-name>/?([A-Za-z0-9_:.-]+)</command-name>")
 WINDOW_DELIMITED_RE = re.compile(r"[(\[]\s*(\d+(?:[.,_]\d+)?)\s*([km])\s*[)\]]", re.I)
 WINDOW_CONTEXT_RE = re.compile(r"\b(\d+(?:[.,_]\d+)?)\s*([km])\s*(?:token\s*)?context\b", re.I)
@@ -189,6 +182,7 @@ def _iso_ts(value: object) -> float | None:
     """Epoch seconds from an ISO-8601 timestamp ('2026-12-17T08:22:35.223Z'), else None."""
     if not isinstance(value, str) or not value:
         return None
+    from datetime import datetime  # like base64, shlex, shutil and tomllib: slow to load, and most calls do without
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except ValueError:
@@ -308,17 +302,31 @@ def _ps(*args: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def _ps_table() -> dict[int, tuple[int, float, str]]:
-    """One snapshot per invocation. Limit both the tree and subsequent environment reads to our own processes."""
+def _ps_table() -> dict[int, tuple[int, str, str]]:
+    """{pid: (parent, start, command)}, one snapshot per invocation. Limit both the tree and subsequent environment
+    reads to our own processes."""
     rows = {}
     for line in _ps("-ww", "-U", str(os.getuid()), "-o", "pid=,ppid=,lstart=,command=").splitlines():
         try:
             pid, parent, weekday, month, day, clock, year, command = line.split(None, 7)
-            started = time.mktime(time.strptime(f"{weekday} {month} {day} {clock} {year}", "%a %b %d %H:%M:%S %Y"))
-            rows[int(pid)] = (int(parent), started, command)
-        except (ValueError, OverflowError):
+            rows[int(pid)] = (int(parent), f"{weekday} {month} {day} {clock} {year}", command)
+        except ValueError:
             continue
     return rows
+
+
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def _ps_start(row: tuple[int, str, str]) -> float | None:
+    """Epoch seconds of 'Thu Dec 17 10:11:12 2026'. Only for the processes asked about, and without strptime: slow
+    to load, and the dates of a whole table take longer than ps itself."""
+    try:
+        _, month, day, clock, year = row[1].split()
+        hour, minute, second = map(int, clock.split(":"))
+        return time.mktime((int(year), MONTHS.index(month) + 1, int(day), hour, minute, second, 0, 0, -1))
+    except (ValueError, OverflowError):
+        return None
 
 
 ENV_KEYS = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_MODEL", "HOME")  # never keep another variable
@@ -332,7 +340,7 @@ def _ps_env(pid: int, key: str) -> str | None:
         return None
     if pid not in _environs:
         # exec keeps the PID and start time but changes the command, which can hold a prompt: keep its hash only.
-        stamp = [row[1], hashlib.sha256(row[2].encode("utf-8", "replace")).hexdigest()[:16]]
+        stamp = [_ps_start(row), hashlib.sha256(row[2].encode("utf-8", "replace")).hexdigest()[:16]]
         kept = _dict(_batch_cache.env.get(str(pid))) if _batch_cache else {}
         values = _dict(kept.get("values")) if kept.get("stamp") == stamp else {}
         if not values:
@@ -385,8 +393,9 @@ def _proc_ppid(pid: int) -> int | None:
         return None
 
 
+@lru_cache(maxsize=1)
 def _proc_children() -> dict[int, list[int]]:
-    """{ppid: [pid, ...]} from /proc or the ps snapshot."""
+    """{ppid: [pid, ...]} from /proc or the ps snapshot, once per invocation."""
     children: dict[int, list[int]] = {}
     if not HAS_PROC:
         for pid, (parent, _, _) in _ps_table().items():
@@ -698,6 +707,9 @@ def claude_transcript_for(config: Path, session_id: str, cwd: str | None) -> str
         return None
 
 
+TOKEN_KINDS = ("input", "output", "read", "creation")
+
+
 def _usage_tokens(usage: dict) -> dict:
     return {
         "input": _int(usage.get("input_tokens")) or 0,
@@ -761,7 +773,10 @@ def parse_transcript(path: str, cache: Cache) -> dict:
     key = f"claude:{path}"
     state = cache.get(key)
     if state.get("inode") != st.st_ino or (_int(state.get("offset")) or 0) > st.st_size:
-        state = {"inode": st.st_ino, "offset": 0, "committed": {"input": 0, "output": 0, "read": 0, "creation": 0}}
+        state = {"inode": st.st_ino, "offset": 0, "committed": dict.fromkeys(TOKEN_KINDS, 0)}
+    for part in ("committed", "last_usage"):  # a damaged count must not fail every later refresh
+        if part in state:
+            state[part] = {k: _int(_dict(state[part]).get(k)) or 0 for k in TOKEN_KINDS}
     offset = _int(state.get("offset")) or 0
     if offset == st.st_size:
         return state
@@ -774,14 +789,14 @@ def parse_transcript(path: str, cache: Cache) -> dict:
     end = data.rfind(b"\n")
     if end < 0:
         return state
-    committed = state.get("committed") or {"input": 0, "output": 0, "read": 0, "creation": 0}
+    committed = state["committed"]
     for line in data[:end].split(b"\n"):
         if not (b'"assistant"' in line or b'"user"' in line or b"permission-mode" in line
                 or b"compact_boundary" in line):
             continue
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(entry, dict):
             continue
@@ -1051,7 +1066,7 @@ def _proc_start(pid: int | None) -> float | None:
         return None
     if not HAS_PROC:
         row = _ps_table().get(pid)
-        return row[1] if row else None
+        return _ps_start(row) if row else None
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
         ticks = int(stat[stat.rindex(")") + 2:].split()[19])  # field 22 (starttime), after "pid (comm) "
@@ -1127,7 +1142,7 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
     tr = parse_transcript(transcript, cache) if transcript else {}
     settings = claude_settings(config, cwd) if config else {}
 
-    defaults = _defaults("claude", config, env_model=_proc_env(pid, "ANTHROPIC_MODEL")) if config else {}
+    defaults = _defaults("claude", config, env_model=_proc_env(pid, "ANTHROPIC_MODEL"), live=True) if config else {}
     st["model_default"] = defaults.get("model_label")
     model_id = _snapshot_model(snap) or tr.get("model") or _model(_flag_value(argv, "--model")) or _model(sess.get("model"))
     label = _model(_dict(snap.get("model")).get("display_name")) or claude_label(model_id, config)
@@ -1145,7 +1160,7 @@ def claude_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cac
         resolved = _claude_display_model(config, selected)
         st["effort"] = _claude_settings_effort(settings, selected, resolved)
         if selected == defaults["model"]:
-            st["effort"] = st["effort"] or defaults["effort"]
+            st["effort"] = st["effort"] or defaults["effort"] or _last_session("claude", config)[1]
         st["effort"] = st["effort"] or "default"
 
     # Mode: the last permission-mode the transcript recorded, else the statusline JSON, else the launch flags.
@@ -1225,6 +1240,7 @@ def _codex_email(path: Path) -> str | None:
     token = _dict(_read_json(path).get("tokens")).get("id_token")
     if not isinstance(token, str) or token.count(".") < 2:
         return None
+    import base64
     try:
         part = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
@@ -1285,13 +1301,13 @@ def _rollout_meta(path: str, mtime: float, cache: Cache) -> dict:
     """{cwd, start, id} from the rollout's first line (cached: the first line never changes)."""
     key = f"meta:{path}"
     meta = cache.get(key)
-    if meta.get("cwd") is not None:
+    if isinstance(meta.get("cwd"), str):
         return meta
     try:
         with open(path, "rb") as fh:
             first = fh.readline(4 * 1024 * 1024)
         entry = json.loads(first)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     payload = _dict(_dict(entry).get("payload"))
     if _dict(entry).get("type") != "session_meta":
@@ -1309,33 +1325,20 @@ def find_rollout(home: Path, cwd: str, created_ms: object, cache: Cache,
                  session_id: str | None = None) -> tuple[str, dict] | None:
     """The rollout of the Codex session running in this terminal (see the module docstring)."""
     created = (_num(created_ms) or 0) / 1000
-    root = home / "sessions"
     want = os.path.realpath(cwd)
     hit = None
-    try:
-        years = [e for e in os.scandir(root) if e.is_dir()]
-    except OSError:
-        return None
-    for year in years:
-        for month in (e for e in os.scandir(year.path) if e.is_dir()):
-            for day in (e for e in os.scandir(month.path) if e.is_dir()):
-                for f in os.scandir(day.path):
-                    if not (f.name.startswith("rollout-") and f.name.endswith(".jsonl")):
-                        continue
-                    try:
-                        mtime = f.stat().st_mtime
-                    except OSError:
-                        continue
-                    if mtime < created - ROLLOUT_SLACK_S and not (session_id and f.name.endswith(session_id + ".jsonl")):
-                        continue
-                    meta = _rollout_meta(f.path, mtime, cache)
-                    if not meta.get("cwd") or os.path.realpath(meta["cwd"]) != want:
-                        continue
-                    if session_id and meta.get("id") != session_id:
-                        continue
-                    if hit:
-                        return None  # more than one plausible session, never guess from recency
-                    hit = f.path, meta
+    for mtime_ns, path, _, _ in _rollouts(home):
+        mtime = mtime_ns / 1e9
+        if mtime < created - ROLLOUT_SLACK_S and not (session_id and path.name.endswith(session_id + ".jsonl")):
+            continue
+        meta = _rollout_meta(str(path), mtime, cache)
+        if not meta.get("cwd") or os.path.realpath(meta["cwd"]) != want:
+            continue
+        if session_id and meta.get("id") != session_id:
+            continue
+        if hit:
+            return None  # more than one plausible session, never guess from recency
+        hit = str(path), meta
     return hit
 
 
@@ -1345,9 +1348,14 @@ def _codex_session(info: dict, argvs: list) -> str | None:
         if not isinstance(argv, list) or "resume" not in argv:
             continue
         pos = argv.index("resume")
-        if pos and pos + 1 < len(argv) and any(Path(str(a)).name in ("codex", "codex.js") for a in argv[:pos]):
+        start = next((i for i, a in enumerate(argv[:pos]) if Path(str(a)).name in ("codex", "codex.js")), None)
+        if start is not None and pos + 1 < len(argv):
             value = argv[pos + 1]
-            if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*", value):
+            # BSD ps splits a prompt into words, and one can be "resume": only options and their values come before
+            # the subcommand. An option value with a space hides that, but not the shape of an ID.
+            options = all(str(b).startswith("-") or (str(a).startswith("-") and a not in CODEX_YOLO_FLAGS)
+                          for a, b in zip(argv[start:pos], argv[start + 1:pos]))
+            if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*" if options else UUID, value):
                 return value
     for source in (_dict(info.get("status")), info):
         value = source.get("session_id")
@@ -1511,7 +1519,7 @@ def codex_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cach
         st["session_id"] = hit[1].get("id")
     tc = _dict(tail.get("turn_context"))
     profile = _flag_value(argv, "--profile") or _flag_value(argv, "-p")
-    defaults = _defaults("codex", home, profile=profile) if home else {}
+    defaults = _defaults("codex", home, profile=profile, live=True) if home else {}
     st["model_default"] = defaults.get("model_label")
     st["model"] = _model(tc.get("model")) or _flag_value(argv, "-m") or _flag_value(argv, "--model")
     row = _catalog_model("codex", home, st["model"] or defaults.get("model"))
@@ -1523,7 +1531,7 @@ def codex_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cach
                 m = re.search(r"model_reasoning_effort\s*=\s*\"?([A-Za-z0-9_.-]+)", str(arg))
                 if m:
                     st["effort"] = _effort(m.group(1))
-    st["effort"] = st["effort"] or defaults.get("effort")
+    st["effort"] = st["effort"] or defaults.get("effort") or (_last_session("codex", home)[1] if home else None)
     if tc:
         sandbox = _dict(tc.get("sandbox_policy")).get("type") if isinstance(tc.get("sandbox_policy"), dict) else tc.get("sandbox_policy")
         st["mode"] = "yolo" if (tc.get("approval_policy") == "never" and sandbox == "danger-full-access") else "safe"
@@ -1605,6 +1613,7 @@ def _executable(path: str) -> bool:
 
 def mise_bin() -> str | None:
     """mise on PATH, else at a usual install path."""
+    import shutil
     return shutil.which("mise") or next((p for p in map(os.path.expanduser, MISE_HOMES) if _executable(p)), None)
 
 
@@ -1630,6 +1639,7 @@ def mise_agy() -> str | None:
 
 def _runnable(words: list[str], sets: int) -> list[str] | None:
     """words with its program made runnable without the shell's PATH: mise or agy at their resolved paths."""
+    import shutil
     program = words[sets]
     if os.path.dirname(program):
         return words if _executable(program) else None
@@ -1644,6 +1654,8 @@ def agy_command() -> list[str] | None:
     """argv that runs the agy executable for a subcommand: $DIRECTOR_AGY or config.json's "agy" up to the agy
     word (a launcher like `mise x -- agy` stays, flags after it go), else agy on PATH, else `mise which agy`.
     mise and agy are found at their usual or mise-resolved paths when PATH lacks them (Herdr's own PATH)."""
+    import shlex
+    import shutil
     for command in (os.environ.get("DIRECTOR_AGY"), _read_json(_herdr_data() / "config.json").get("agy")):
         if not isinstance(command, str) or not command.strip():
             continue
@@ -1862,11 +1874,13 @@ def agy_limits(background: bool = True) -> list[dict] | None:
     data = _read_json(path)
     now = time.time()
     if background and (_num(data.get("at")) or 0) < now - AGY_USAGE_TTL \
-            and (_num(data.get("refresh_at")) or 0) < now - AGY_REFRESH_S and agy_command():
+            and (_num(data.get("refresh_at")) or 0) < now - AGY_REFRESH_S:
+        # Saved first: looking for a missing agy can start mise, so not at every call either.
         _write_cache("agy-usage.json", {**data, "refresh_at": _now()})
         try:
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_agy-usage"], start_new_session=True,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if agy_command():
+                subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_agy-usage"], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:
             debug("agy usage refresh failed: %s", exc)
     limits = data.get("limits")
@@ -1916,8 +1930,10 @@ def _by_mtime(*groups):
     return sorted(files, reverse=True)
 
 
-def _rollouts(home: Path):
-    return (home / "sessions").glob("*/*/*/rollout-*.jsonl")
+@lru_cache(maxsize=32)
+def _rollouts(home: Path) -> list:
+    """Every rollout of an account, newest first: one scan per status batch, whatever the number of terminals."""
+    return _by_mtime((home / "sessions").glob("*/*/*/rollout-*.jsonl"))
 
 
 def _account_snapshot(path: Path, config: Path) -> dict:
@@ -1974,7 +1990,7 @@ def _last_session(engine: str, directory: Path) -> tuple[str | None, str | None]
     if engine == "claude":
         files = _by_mtime((directory / "projects").glob("*/*.jsonl"), (cache_root() / "claude").glob("*.json"))
     else:
-        files = _by_mtime(_rollouts(directory))
+        files = _rollouts(directory)
     real = os.path.realpath(directory)
     for _, path, _, _ in files:
         if path.suffix == ".json":
@@ -2033,6 +2049,10 @@ def _simple_codex_config(text: str) -> dict:
 
 def _codex_config(home: Path, profile: str | None) -> dict:
     try:
+        import tomllib
+    except ImportError:  # Python 3.9 and 3.10
+        tomllib = None
+    try:
         text = (home / "config.toml").read_text(encoding="utf-8")
         data = tomllib.loads(text) if tomllib else _simple_codex_config(text)
     except (OSError, ValueError, RecursionError):
@@ -2043,8 +2063,10 @@ def _codex_config(home: Path, profile: str | None) -> dict:
     return data
 
 
-def _defaults(engine: str, directory: Path, *, env_model: str | None = None, profile: str | None = None) -> dict:
-    """Resolve each field independently, consulting history only for missing values or aliases."""
+def _defaults(engine: str, directory: Path, *, env_model: str | None = None, profile: str | None = None,
+              live: bool = False) -> dict:
+    """Resolve each field independently, consulting history only for missing values or aliases. `live`: a session,
+    which mostly knows its effort, looks for the last one itself. That scans every transcript of the account."""
     claude = engine == "claude"
     origin = "settings" if claude else "config"
     settings = claude_settings(directory, None) if claude else _codex_config(directory, profile)
@@ -2057,7 +2079,7 @@ def _defaults(engine: str, directory: Path, *, env_model: str | None = None, pro
     else:
         effort = _effort(settings.get("model_reasoning_effort"))
         label = _catalog_model(engine, directory, model or last_model).get("label") or codex_label(model or last_model)
-    if model and not effort:
+    if model and not effort and not live:
         _, last_effort = _last_session(engine, directory)
     return {
         "model": model or last_model, "model_label": label, "effort": effort or last_effort,
@@ -2196,20 +2218,26 @@ def _fresh(limits: list[dict], now: float) -> list[dict]:
 
 
 def _newest_codex_limits(home: Path, cache: Cache | None = None) -> list[dict] | None:
-    """A resumed session can be updated in any date folder. Cache both hits and empty files."""
-    for mtime, path, inode, size in _by_mtime(_rollouts(home)):
-        key = f"limits:{path}"
-        stamp = [mtime, inode, size]
-        entry = cache.get(key) if cache else {}
-        if entry.get("stamp") == stamp:
-            limits = entry.get("limits")
+    """A resumed session can be updated in any date folder. Keep where the limits were found: the newer files up to
+    `newest` had none (none has any with an API key), and those are too many to read or remember one by one."""
+    key = f"limits:{home}"
+    last = cache.get(key) if cache else {}
+    newest, source = last.get("newest"), last.get("source")
+    files = [[mtime, str(path), inode, size] for mtime, path, inode, size in _rollouts(home)]
+    limits = found = None
+    for stamp in files:
+        if stamp == source:
+            limits = last.get("limits")
+        elif newest and (stamp == newest or stamp[0] < newest[0]) and (not source or stamp[0] >= source[0]):
+            continue
         else:
-            limits = _codex_limits(_dict(read_rollout_tail(str(path), cache).get("rate_limits")))
-            if cache:
-                cache.put(key, {"stamp": stamp, "limits": limits})
+            limits = _codex_limits(_dict(read_rollout_tail(stamp[1], cache).get("rate_limits")))
         if limits:
-            return limits
-    return None
+            found = stamp
+            break
+    if cache and files and (files[0], found) != (newest, source):
+        cache.put(key, {"newest": files[0], "source": found, "limits": limits})
+    return limits
 
 
 def _claude_limits(snap):
@@ -2274,17 +2302,27 @@ def _limits_at(snap: dict, limits: list[dict], seen: float) -> float:
 
 @lru_cache(maxsize=1)
 def _recent_limits(folder: Path) -> list[tuple[str, float, float, list[dict]]]:
-    """(config folder, last write, response time, limits) of the recent snapshots: one scan per status batch, old
-    files unread."""
+    """(config folder, last write, response time, limits) of the recent snapshots: one scan per status batch. Files
+    over 8 days old are not read, and those no session rewrites any more only once."""
     since = time.time() - LIMITS_MAX_AGE_S
-    out = []
-    for mtime_ns, path, _, _ in _by_mtime(folder.glob("*.json")):
-        if mtime_ns / 1e9 < since:
+    known = _dict(_batch_cache.get(f"snapshots:{folder}").get("files")) if _batch_cache else {}
+    idle, out = {}, []
+    for mtime_ns, path, inode, size in _by_mtime(folder.glob("*.json")):
+        seen = mtime_ns / 1e9
+        if seen < since:
             break
-        snap = _read_json(path)
-        config, limits = _snapshot_config(snap), _claude_limits(snap)
-        if config and limits:
-            out.append((config, mtime_ns / 1e9, _limits_at(snap, limits, mtime_ns / 1e9), limits))
+        stamp, entry = [mtime_ns, inode, size], _dict(known.get(path.name))
+        if entry.get("stamp") != stamp:
+            snap = _read_json(path)
+            config, limits = _snapshot_config(snap), _claude_limits(snap)
+            entry = {"stamp": stamp, "config": config, "limits": limits,
+                     "at": _limits_at(snap, limits, seen) if config and limits else 0}
+        if seen < time.time() - SNAPSHOT_IDLE_S:
+            idle[path.name] = entry
+        if entry["config"] and entry["limits"]:
+            out.append((entry["config"], seen, entry["at"], entry["limits"]))
+    if _batch_cache and idle != known:
+        _batch_cache.put(f"snapshots:{folder}", {"files": idle})
     return out
 
 
@@ -2383,6 +2421,7 @@ def main(argv: list[str]) -> int:
     _last_session.cache_clear()
     _catalog.cache_clear()
     _recent_limits.cache_clear()
+    _rollouts.cache_clear()
     if argv[:1] == ["defaults"]:
         import argparse
         parser = argparse.ArgumentParser(prog="director-status defaults", allow_abbrev=False)
@@ -2416,6 +2455,7 @@ def main(argv: list[str]) -> int:
         print(usage, file=sys.stderr)
         return 2
     _ps_table.cache_clear()
+    _proc_children.cache_clear()
     _environs.clear()
     _late.clear()
     basic_names.cache_clear()
