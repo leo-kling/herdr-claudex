@@ -103,6 +103,6 @@ export function workflowsHost(element, host) {
   const shared = { ...base, ...flow, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: 1 }), appHome: () => "/app", ago };
   const canvas = load("canvas", "({ FlowCanvas, RUN_COLOR, canvasParts, nodeIcon, nodeTint })", { ...shared, View: class {}, PathBuilder: { stroke: path },
     window: { paint_path: element } });
-  return { ...base, ...canvas, ...load("workflows", "({ WorkflowsPart, cli, workflowCommand, when, took, waitingFor, askTicket, readField })", { ...shared, ...canvas,
+  return { ...base, ...canvas, ...load("workflows", "({ WorkflowsPart, cli, workflowCommand, when, took, liveRun, waitingFor, askTicket, readField })", { ...shared, ...canvas,
     ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])), pickFiles: async () => null, ...host }) };
 }
