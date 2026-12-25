@@ -17,13 +17,15 @@ function load(name, part, imports) {
 
 function ui() {
   const icons = [], labels = [], clicks = new Map(), lists = [], heights = new Map();
-  const tooltips = [], loops = [], keys = new Map(), colors = new Map(), transitions = [], fills = [], limits = new Map(), rounded = new Map();
+  const tooltips = [], loops = [], keys = new Map(), colors = new Map(), transitions = [], fills = [], limits = new Map(), rounded = new Map(), scrolls = new Map(), ids = new WeakMap();
   let settingsCalls = 0, inRow = false;
   function element(path) {
     if (typeof path === "string" && path.endsWith(".svg")) icons.push(path);
     let id, color;
     const el = strict({}, { get: (_, method) => (...args) => {
-      if (method === "id") id = args[0];
+      if (method === "id") ids.set(el, id = args[0]);
+      if (method === "overflow_x_scroll") scrolls.set(id, []);
+      if (method === "child" && scrolls.has(id)) scrolls.get(id).push(ids.get(args[0]));
       if (method === "text_color") color = args[0];
       if (method === "bg") fills.push(args[0]);
       if (method === "transition") transitions.push([id, args[0], args[1].duration]);
@@ -57,7 +59,7 @@ function ui() {
     settings() { settingsCalls++; return { font_family: "Test", zoom: 1.5 }; },
     ...directorHost(element, undefined, undefined, { ui: { v_virtual_list, Popup } }), shared: () => false, home: () => "/home", props: () => ({}),
   };
-  return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, limits, rounded, settingsCalls: () => settingsCalls };
+  return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, limits, rounded, scrolls, settingsCalls: () => settingsCalls };
 }
 
 function fixture(t) {
@@ -1717,6 +1719,13 @@ test("a row of the Tickets tab shows the engine of a live dev, the lead, or nobo
   assert.deepEqual(drawn({ id: "T-2", assignee: "lead" }), ["mods/director/brand/lead.svg"]);
   assert.equal(drawn({ id: "T-3", assignee: "dev", dev: "gone" }), null);
   assert.equal(drawn({ id: "T-4", assignee: "user" }), null);
+});
+
+test("in a narrow Inspector the tabs scroll and the button that closes it stays out of them", () => {
+  const { part, scrolls, clicks } = files();
+  part.render();
+  assert.deepEqual(scrolls.get("director-files-tabs"), ["director-files-tab"]);
+  assert.ok(clicks.has("director-files-collapse"));
 });
 
 test("Hide Inspector only closes a unique Files pane on screen and protects ticket drafts", () => {

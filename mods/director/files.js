@@ -788,9 +788,9 @@ export class FilesPart {
   header(t, editing) {
     const count = this.tickets?.error ? null : this.tickets?.open?.length;
     return line(8).id("director-files-header").w_full().h(size.paneHeader).flex_none().overflow_hidden().px(8).border_b_1().border_color(t.divider)
-      .child(segmented(t, this, "director-files-tab", { label: "Inspector", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
-        options: [{ value: "files", label: "Files" }, { value: "tickets", label: !count ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] }))
-      .child(div().flex_1())
+      // In a narrow column the tabs scroll, and the button that closes it stays on screen.
+      .child(line(0).id("director-files-tabs").flex_1().min_w(0).overflow_x_scroll().child(segmented(t, this, "director-files-tab", { label: "Inspector", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
+        options: [{ value: "files", label: "Files" }, { value: "tickets", label: !count ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] })))
       .when(!props()?.overlay && !editing && !this.newFile, el => el.child(iconButton(t, this, "director-files-collapse", uiIcon(t, "close"),
         "Hide the Inspector. The top bar shows it again", () => this.collapse(), { quiet: true })));
   }
