@@ -345,3 +345,58 @@ test("without any question, one empty page says it at every width", async () => 
   await p.click("decision-new");
   assert.ok(p.controls["decision-list"] && p.controls["decision-form"], "a new question stands beside the list");
 });
+
+test("one more letter does not confirm an answer to a question that changed", async () => {
+  const p = await page([question(1)]);
+  await p.click("decision-option-1");
+  p.store.decisions = [question(1, { revision: 2, question: "Another question?" })];
+  await p.reread();
+  p.part.note.type("More");
+  assert.ok(p.has("This question changed"));
+  await p.key("enter", { mod: true });
+  assert.deepEqual(p.commands, []);
+  await p.click("decision-keep");
+  await p.click("decision-send");
+  assert.deepEqual(p.commands, [["decide", "answer", "D-1", "--revision", "2", "--text=More", "--option=XLSX"]]);
+});
+
+test("an answer on its way does not move the user off the decision they opened meanwhile", async () => {
+  const p = await page([question(1), question(2), question(3)]);
+  await p.click("decision-option-0");
+  p.clicks["decision-send"]({}, p.cx);
+  p.part.show("D-3", p.cx);
+  await p.drain();
+  assert.equal(p.part.selected, "D-3");
+  p.part.show("D-2", p.cx);
+  await p.click("decision-option-0");
+  p.store.refuse.add("D-2");
+  p.clicks["decision-send"]({}, p.cx);
+  p.part.show("D-3", p.cx);
+  await p.drain();
+  assert.equal(p.part.failed, null, "D-3 did not fail");
+  assert.ok(p.has("D-2 changed or was resolved"), "the refusal still shows");
+});
+
+test("words for the lead and a question being written survive a new revision and a closed page", async () => {
+  const p = await page([question(1), question(2)]);
+  p.command("decision-ask").run(p.cx);
+  p.part.ask.type("What about dates?");
+  p.store.decisions = [question(1, { revision: 2 }), question(2)];
+  await p.reread();
+  p.command("decision-ask").run(p.cx);
+  assert.equal(p.part.ask.value(), "What about dates?");
+  await p.click("decision-confirm");
+  p.command("decision-ask").run(p.cx);
+  assert.equal(p.part.ask.value(), "", "sent");
+  await p.key("escape");
+  await p.click("decision-new");
+  const { form } = p.part;
+  form.question.type("Which bank?");
+  form.options[1].cost.type("Two days");
+  form.wait = false;
+  p.part.close();
+  await p.settle();
+  await p.click("decision-new");
+  assert.notEqual(p.part.form, form);
+  assert.deepEqual([p.part.form.question.value(), p.part.form.options[1].cost.value(), p.part.form.wait], ["Which bank?", "Two days", false]);
+});

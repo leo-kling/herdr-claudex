@@ -19,7 +19,7 @@ import { ago, shortDate } from "./terms.js";
 const INBOX = { wide: 900, list: 340, row: 56 }; // under wide, one part at a time
 const LATER = "decision-later", MORE = "decision-more"; // the menus
 // What the user chose or typed and did not send, by project and decision. It outlives the page.
-const answers = new Map();
+const answers = new Map(), questions = new Map(); // questions: the one being written when its page closed, by project
 const toReview = d => d.status === "decided_by_lead" && !d.acknowledged_at;
 const pending = d => d.status === "open" || d.status === "deferred";
 const number = d => Number(d.id.slice(2));
@@ -66,6 +66,7 @@ export class DecisionsPart {
   close() {
     if (!this.directorFocus) return;
     this.directorInputs.get(this.directorTyping)?.blur();
+    if (this.draft) questions.set(this.board.root, this.written());
     releaseControls(this);
     this.directorFocus = this.draft = null;
   }
@@ -77,13 +78,13 @@ export class DecisionsPart {
   // A confirmation belongs to the revision it was opened on.
   get step() { return this.mode && this.mode.id === this.decision?.id && this.mode.revision === this.decision.revision ? this.mode.name : null; }
   key(id) { return this.board.root + "\n" + id; }
-  // revision: the one the user was reading. A new one keeps the words and asks the user to read again.
+  // revision: the one the user was reading. A new one keeps the words and asks the user to read again: only a choice confirms it.
   get answer() { return answers.get(this.key(this.selected)); }
   get changed() { const { answer, decision } = this; return Boolean(answer && decision && pending(decision) && answer.revision !== decision.revision); }
   keep(change) {
     const { decision } = this;
     if (!decision) return;
-    const next = { option: null, words: "", ...this.answer, ...change, revision: decision.revision };
+    const next = { option: null, words: "", ...this.answer, ...change, revision: change.option === undefined && this.answer ? this.answer.revision : decision.revision };
     if (next.option == null && !next.words) answers.delete(this.key(decision.id));
     else answers.set(this.key(decision.id), next);
   }
@@ -146,7 +147,11 @@ export class DecisionsPart {
     this.failed = null;
     this.mode = { name, id: decision.id, revision: decision.revision };
     if (name === "later") { this.until.set_value(laterDays()[0].date); this.until.focus(); }
-    if (name === "ask") { this.ask.set_value(""); this.ask.focus(); }
+    if (name === "ask") {
+      if (this.asked !== decision.id) this.ask.set_value(""); // a new revision closes the step, not the words
+      this.asked = decision.id;
+      this.ask.focus();
+    }
     cx.notify();
   }
   search(cx) {
@@ -196,25 +201,32 @@ export class DecisionsPart {
     if (this.form) return this.create(cx);
     const d = this.decision, { step } = this;
     if (!d || this.locked) return false;
-    if (step === "drop") return this.decide(d, "drop", [], cx, () => { this.next(cx); showToast(this, cx, { text: `${d.id} dropped` }); });
+    if (step === "drop") return this.decide(d, "drop", [], cx, here => { if (here) this.next(cx); showToast(this, cx, { text: `${d.id} dropped` }); });
     if (step === "revert") return this.decide(d, "revert", [], cx, () => showToast(this, cx, { text: "The lead will undo it" }));
     if (step === "later") return this.later(d, this.until.value().trim(), cx);
     if (step === "ask") return this.askLead(d, cx);
     if (!pending(d) || !this.ready) return false;
     const { option, words } = this.answer;
-    this.decide(d, "answer", [...words.trim() ? [`--text=${words}`] : [], ...option != null ? [`--option=${option}`] : []], cx, () => {
+    this.decide(d, "answer", [...words.trim() ? [`--text=${words}`] : [], ...option != null ? [`--option=${option}`] : []], cx, here => {
       answers.delete(this.key(d.id));
-      this.next(cx);
+      if (here) this.next(cx);
       showToast(this, cx, { text: "Answer sent" });
     });
   }
   run(id, action, cx, done) {
     if (this.locked) return;
     this.failed = null;
+    // The user can open another decision meanwhile: it stays, and does not take the error of this one.
+    const from = this.selected, form = this.form, here = () => this.selected === from && this.form === form;
     write(this.board, id, cx, async () => {
-      try { await action(); } catch (e) { this.failed = reason(e); return; }
-      this.mode = null;
-      done?.();
+      try { await action(); } catch (e) {
+        if (here()) this.failed = reason(e);
+        else showToast(this, cx, { text: reason(e), failed: true });
+        return;
+      }
+      const stayed = here();
+      if (stayed) this.mode = null;
+      done?.(stayed);
     });
   }
   decide(d, action, args, cx, done) {
@@ -230,9 +242,9 @@ export class DecisionsPart {
     return d;
   }
   later(d, date, cx) {
-    this.decide(d, "answer", [`--defer-until=${date}`], cx, () => { this.next(cx); showToast(this, cx, { text: `${d.id} comes back ${localDay(date)}` }); });
+    this.decide(d, "answer", [`--defer-until=${date}`], cx, here => { if (here) this.next(cx); showToast(this, cx, { text: `${d.id} comes back ${localDay(date)}` }); });
   }
-  acknowledge(d, cx) { this.decide(d, "ack", [], cx, () => this.next(cx, "lead")); }
+  acknowledge(d, cx) { this.decide(d, "ack", [], cx, here => { if (here) this.next(cx, "lead"); }); }
   // One command a choice, each with the revision on screen: one that changed meanwhile is refused and stays listed.
   acknowledgeAll(cx) {
     const choices = this.decisions.filter(toReview);
@@ -253,7 +265,7 @@ export class DecisionsPart {
     const words = this.ask.value().trim();
     if (!words) return false;
     this.run(d.id, () => ticketCommand(["comment", d.linked_tickets[0], "--root", this.board.root, "--by", "user", "--json", "--queue", ticketQueue(),
-      "--", `About ${d.id}: ${words}`]), cx, () => showToast(this, cx, { text: "Sent to the lead" }));
+      "--", `About ${d.id}: ${words}`]), cx, () => { this.asked = null; showToast(this, cx, { text: "Sent to the lead" }); });
   }
 
   // ── A question of the user ──
@@ -269,17 +281,21 @@ export class DecisionsPart {
       cx.notify();
       return;
     }
-    const field = (id, placeholder, value) => createInput(this, "decision-new-" + id, { placeholder, value, onChange: () => { this.failed = null; } });
-    this.draft = { tickets: field("tickets", "T-2, T-3", this.decision?.linked_tickets[0]), question: field("question", "What needs deciding?"),
-      why: field("why", "Why you lean this way"), options: [], made: 0, recommended: 0, wait: true, external: false };
-    this.addOption();
-    this.addOption();
+    const left = questions.get(this.board.root), field = (id, placeholder, value) => createInput(this, "decision-new-" + id, { placeholder, value, onChange: () => { this.failed = null; } });
+    questions.delete(this.board.root);
+    this.draft = { tickets: field("tickets", "T-2, T-3", left?.tickets ?? this.decision?.linked_tickets[0]), question: field("question", "What needs deciding?", left?.question),
+      why: field("why", "Why you lean this way", left?.why), options: [], made: 0, recommended: left?.recommended ?? 0, wait: left?.wait ?? true, external: left?.external ?? false };
+    for (const option of left?.options ?? [[], []]) this.addOption(...option);
     this.form.question.focus();
     cx.notify();
   }
-  addOption() {
-    const { form } = this, n = form.made++, field = (id, placeholder) => createInput(this, `decision-new-${id}-${n}`, { placeholder, onChange: () => { this.failed = null; } });
-    form.options.push({ n, label: field("option", `Option ${form.options.length + 1}`), cost: field("cost", "What it costs or changes") });
+  written() {
+    const { tickets, question, why, options, recommended, wait, external } = this.draft;
+    return { tickets: tickets.value(), question: question.value(), why: why.value(), options: options.map(({ label, cost }) => [label.value(), cost.value()]), recommended, wait, external };
+  }
+  addOption(label, cost) {
+    const { form } = this, n = form.made++, field = (id, placeholder, value) => createInput(this, `decision-new-${id}-${n}`, { placeholder, value, onChange: () => { this.failed = null; } });
+    form.options.push({ n, label: field("option", `Option ${form.options.length + 1}`, label), cost: field("cost", "What it costs or changes", cost) });
   }
   removeOption(at) {
     const { form } = this, [{ n }] = form.options.splice(at, 1);

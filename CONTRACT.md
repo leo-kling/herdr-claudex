@@ -1797,7 +1797,7 @@ a decision. Its revision starts at 1 and increases on every change.
   unresolved decision under lock (otherwise exit 4). Comments never resolve a decision.
 - The Decisions page keeps one draft per project and decision, in memory: the option, the words and the revision they were for. Only sending it,
   or a decision that is resolved, ends it. If the revision changes, keep the draft and send nothing until the user confirms it or
-  chooses again. An answer always sends the revision on screen. Later, Drop and Revert end with the revision they were opened on.
+  chooses again: typing more words does not confirm it. An answer always sends the revision on screen. Later, Drop and Revert end with the revision they were opened on.
 - **Ask the lead** adds a user comment `About D-1: <words>` to the first linked ticket. It never resolves the decision.
 - Board answers and drops pass `--queue FILE`. Their private events use the decision ID, kind
   `answer` or `drop`, the new revision, `title` (question), `assignee` (user), `linked_tickets`,
