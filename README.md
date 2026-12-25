@@ -854,6 +854,7 @@ scripts/ui-sandbox view list          # or: view board, view files
 scripts/ui-sandbox open settings      # views that need a click: settings, form, tickets, board
 scripts/ui-sandbox open settings --agent codex --models dev  # show the dev model menu
 scripts/ui-sandbox open settings --agents list               # show the agents to add
+scripts/ui-sandbox open settings --connections               # show the connections, in every state
 scripts/ui-sandbox size narrow        # or: size wide, size demo
 scripts/ui-sandbox shot board.png
 scripts/ui-sandbox stop               # close the window, end its core, delete the sandbox

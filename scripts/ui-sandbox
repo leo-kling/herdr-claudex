@@ -11,6 +11,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
                                 [--hide-waiting]
        scripts/ui-sandbox open gallery | open settings [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
        scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT] [--add]   the Add agent page
+       scripts/ui-sandbox open settings --connections [list|add|PROVIDER|NAME] [--bottom]   the Connections page
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
        scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--runs-on ENGINE] [--bottom] | --menu ID | --import]
                               (board: [--form T-n | --decision T-n]; any open: [--width PX] [--height FRACTION])
@@ -446,6 +447,7 @@ while rest:
     flag = rest.pop(0)
     if flag == "--agent": spec["agent"] = rest.pop(0)
     elif flag == "--agents": spec["agents"] = rest.pop(0)
+    elif flag == "--connections": spec["connections"] = rest.pop(0) if rest and not rest[0].startswith("--") else "list"
     elif flag == "--search": spec["search"] = rest.pop(0)
     elif flag == "--add": spec["add"] = True
     elif flag == "--runs-on": spec["runsOn"] = rest.pop(0)

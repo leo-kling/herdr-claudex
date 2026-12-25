@@ -584,6 +584,8 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
   `{…, part: "board"}` the Board tab (`tickets.js`) and its Team page (`team.js`);
   `agents.js` draws the Add agent pages inside Settings;
+  `connections.js` draws Settings' Connections page: the list, the forms (built only from `director-connect providers`)
+  and the servers found on this computer. It never stores or shows a secret;
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds each engine's words and the plan usage wording.
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,

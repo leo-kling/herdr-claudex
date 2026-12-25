@@ -83,6 +83,16 @@ export default class UiTest extends Director {
         this.selectedAgent = u.agent;
         cx.notify();
       }
+      const page = this.connections;
+      if (u.connections && !page.shown) page.open(cx);
+      if (u.connections && !this.connectionSet && page.list && page.providers.length) {
+        this.connectionSet = true;
+        const entry = page.list.find(row => [row.id, row.name].includes(u.connections)), provider = page.provider(entry?.provider || u.connections);
+        if (provider) page.startForm(provider, entry, cx);
+        else if (u.connections === "add") page.view = "add";
+        if (u.scroll) cx.timer.after(600, cx => { page.scroll.scroll_to_item(page.view === "form" ? 3 : 2); cx.notify(); });
+        cx.notify();
+      }
       const part = this.agentsPart;
       if (u.agents && this.engines && !this.pageSet) { this.pageSet = true; part.open(cx); }
       if (this.pageSet && !this.pickSet && part.list?.agents.length) {

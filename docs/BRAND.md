@@ -44,6 +44,9 @@ Keep each dev’s symbol and number consistent across views, regardless of engin
 for the interface and Menlo for paths, IDs and counters. See the [design system](../RECIPE.md#director-design-system)
 for fallbacks, spacing and interaction details.
 
+The n8n, PostgreSQL, Linear and Model Context Protocol marks in `mods/director/brand` come from Simple Icons (CC0).
+They belong to their owners and only name a connection. Draw them in the text color, never in a brand color.
+
 ## Product screenshots
 
 Capture the [Director demo](../README.md#ui-sandbox) with the stand-in accounts. Keep the

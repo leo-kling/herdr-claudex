@@ -48,6 +48,7 @@ import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
 import { TicketsPart, readBoard, ticketCommand } from "./tickets.js";
 import { AgentsPart, acpCatalog, acpDefaults } from "./agents.js";
+import { ConnectionsPart } from "./connections.js";
 import { TeamPart, readTeam, teamOf, teammate, teamPath } from "./team.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 import { EditorPart } from "./editor.js";
@@ -797,7 +798,7 @@ export default class Director extends View {
         board: tabs,
         settings: [...presets.map(([name]) => "s-accent-" + name), "s-accent-picker", "s-accent-field", "s-accent-hue",
           ...Object.keys(projectTags).map(key => "s-tag-" + key),
-          "s-lead-effort", "s-dev-effort", "s-settings", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply", "s-retry",
+          "s-lead-effort", "s-dev-effort", "s-settings", "s-connections", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply", "s-retry",
           ...CHANGELOG_LINKS.map(link => link.id), "director-check", "director-update"],
         away: ["close", "start", "stop", "resume", "new", "1h", "4h", "tomorrow", "custom"].map(key => "away-" + key),
         exit: ["exit-cancel", "exit-confirm"],
@@ -990,6 +991,8 @@ export default class Director extends View {
       this.loadAccounts(cx);
       this.agentsPart = new AgentsPart(this);
       this.agentsPart.init(cx);
+      this.connections = new ConnectionsPart(this);
+      this.connections.init(cx);
       return;
     }
     if (this.part === "head") {
@@ -1150,6 +1153,7 @@ export default class Director extends View {
     this.board?.close();
     this.closeTeam();
     this.agentsPart?.close();
+    this.connections?.close();
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
@@ -4639,6 +4643,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     syncControls(this, cx);
     // The agent's own buttons in Settings belong to its part, which only syncs the pages it draws itself.
     if (this.agentsPart && !this.agentsPart.view) syncControls(this.agentsPart, cx);
+    if (this.connections && (!this.connections.shown || this.showChangelog)) syncControls(this.connections, cx);
     this.drawing = false;
     this.cuts = 0;
     return view;
@@ -5957,7 +5962,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   renderSettings(t, cx) {
-    const P = props() || {}, version = this.versionInfo();
+    const P = props() || {}, version = this.versionInfo(), connecting = Boolean(this.connections?.shown);
     const root = v_flex().id("director-settings").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).text_size(t.type.control)
       .on_size_change((s, cx) => {
         if (Math.abs((this.sw || 0) - s.width) > 4 || Math.abs((this.sh || 0) - s.height) > 4) {
@@ -5967,20 +5972,28 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     root.child(h_flex().id("s-head").flex_none().h(56).px(16).gap(8).items_center().border_b_1().border_color(t.divider)
       .child(directorMark(t))
       .child(h_flex().role("tab_list").flex_none().gap(4)
-        .child(navTab(t, this, "s-settings", "Settings", !this.showChangelog, (_e, cx) => {
-          if (!this.showChangelog && !this.agentsPart?.busy && this.agentsPart?.view) this.agentsPart.view = null;
+        .child(navTab(t, this, "s-settings", "Settings", !this.showChangelog && !connecting, (_e, cx) => {
+          if (!this.showChangelog && !connecting && !this.agentsPart?.busy && this.agentsPart?.view) this.agentsPart.view = null;
           this.showChangelog = false;
+          if (this.connections) this.connections.shown = false;
           cx.notify();
         }).tooltip("Lead and dev settings"))
+        .child(navTab(t, this, "s-connections", "Connections", !this.showChangelog && connecting, (_e, cx) => {
+          this.showChangelog = false;
+          if (!this.connections.shown) this.connections.open(cx);
+          cx.notify();
+        }).tooltip("Outside tools, for every project"))
         .child(navTab(t, this, "s-changelog", "Changelog", Boolean(this.showChangelog), (_e, cx) => {
           this.showChangelog = true;
           if (!updates.loading && !updates.releases?.length) cx.spawn(() => loadChangelog(this));
           cx.notify();
         }).tooltip("Director releases and updates")))
-      .when(Boolean(version), el => el.child(data(t, version.label, 12).min_w(0).truncate().text_color(t.muted).tooltip(version.tip)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.secondary).tooltip(this.folder()).child(`· ${base(this.folder())}`))
+      .when(Boolean(version) && !(this.sw && this.sw / (settings().zoom || 1) < 520), el => el.child(data(t, version.label, 12).min_w(0).truncate().text_color(t.muted).tooltip(version.tip)))
+      .child(connecting && !this.showChangelog ? div().flex_1() // for every project
+        : div().flex_1().min_w(0).truncate().text_color(t.secondary).tooltip(this.folder()).child(`· ${base(this.folder())}`))
       .child(iconButton(t, this, "s-close", directorIcon(t, "close"), "Close without saving", () => closeOverlay(P.overlay))));
     if (this.showChangelog) return this.renderChangelog(t, root);
+    if (connecting) return root.child(this.connections.render(t, cx));
     if (this.agentsPart?.view) return root.child(this.agentsPart.render(t, cx));
     if (!this.ready) return root.child(div().p(16).text_color(t.dim).child("Loading…"));
     const loadError = text => div().text_color(t.ansi1).child(text.replace(/^Lead paused\. /, ""));

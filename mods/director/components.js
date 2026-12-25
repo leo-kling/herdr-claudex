@@ -177,7 +177,8 @@ export const chip = (t, text, selected = false) => badge(t, text, selected ? t.a
   .rounded(radius.action).border_1().border_color(selected ? t.action : t.stroke);
 export const countPill = (t, count) => data(t, count, 12).flex_none().px(8).py(4).rounded_full().bg(t.selected).text_color(t.text);
 
-export function toggle(t, id, text, checked, change, disabled = false) {
+// bare: the row already names it, so the text is only spoken.
+export function toggle(t, id, text, checked, change, disabled = false, bare = false) {
   return Switch.new(id).accessibility_label(text).checked(checked).disabled(disabled)
     .on_change((value, cx) => {
       if (disabled) return;
@@ -187,7 +188,7 @@ export function toggle(t, id, text, checked, change, disabled = false) {
     .child(row().when(disabled, el => el.opacity(0.6)).when(!disabled, el => el.cursor_pointer())
       .child(h_flex().flex_none().w(32).h(18).p(2).rounded_full().bg(checked ? t.primary : t.muted)
         .when(checked, el => el.justify_end()).child(div().size(14).rounded_full().bg(checked ? t.ink : t.panel)))
-      .child(div().min_w(0).whitespace_normal().child(text)));
+      .when(!bare, el => el.child(div().min_w(0).whitespace_normal().child(text))));
 }
 
 // A ring that turns only during work. Herdr turns it without redrawing the window.

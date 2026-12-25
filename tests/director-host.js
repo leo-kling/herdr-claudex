@@ -64,5 +64,8 @@ export function directorHost(element, shared = () => null, viewport = { height: 
       element().id(id).children(render({ start: 0, end: count })), Scrollbar: { vertical: () => element() }, Input: { new: element },
     VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) }, InputState: { new: () => ({ on() {}, value: () => "", blur() {}, release() {} }) },
     settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
-  return { ...tokens, ...accent, ...components, ...team, ...agents, directorTheme, svg: element };
+  const connections = load("connections", "({ ConnectionsPart, connectCommand, connectionState })", {
+    ...tokens, ...components, ...agents, ago, div: element, h_flex: element, v_flex: element, Input: { new: element }, ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
+    InputState: {}, writeTextFile: async () => null, settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
+  return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, directorTheme, svg: element };
 }
