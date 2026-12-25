@@ -799,8 +799,7 @@ export class TeamPart {
     const { source, members, picked, error } = this.importing, name = root => root.replace(/\/+$/, "").split("/").pop() || root;
     const header = viewHeader(t, this, { title: crumbs(t, this, "team-import-leave", "Team", "Import teammates", cx => this.escape(cx)), back: cx => this.escape(cx), count: source && `from ${name(source.root)}`, right: [
       source && this.others?.length > 1 && button(t, this, "team-import-back", "Other project", (_, cx) => { this.importing = {}; cx.notify(); }, "ghost"),
-      source && button(t, this, "team-import-go", picked.size ? `Import ${picked.size}` : "Import", picked.size ? (_, cx) => this.importPicked(cx) : null, "primary", null, { loading: this.saving, tip: keyText("mod-enter") })],
-    back: cx => this.leave(cx) });
+      source && button(t, this, "team-import-go", picked.size ? `Import ${picked.size}` : "Import", picked.size ? (_, cx) => this.importPicked(cx) : null, "primary", null, { loading: this.saving, tip: keyText("mod-enter") })] });
     const body = v_flex().id("team-import-list").flex_1().w_full().min_h(0).overflow_y_scrollbar().px(12).py(8), add = el => body.child(this.column().child(el));
     const said = (words, color) => text(t, words, "control", color).px(12).py(8).whitespace_normal();
     if (this.failed) add(said(this.failed, t.danger));

@@ -442,6 +442,24 @@ test("import offers other projects, skips names already used and says so", async
   assert.ok(texts(other.draw()).includes("Not imported, the name is already used: Kit."));
 });
 
+test("Back waits for an import on its way, like Esc", async () => {
+  const h = host([mia]);
+  h.teams = [{ root: "/work/acme-docs", name: "acme-docs", members: 1 }];
+  h.sources["/work/acme-docs"] = { members: [member("kit", { name: "Kit" })] };
+  await h.open();
+  await h.click("team-import");
+  const { exec } = h;
+  let answer;
+  h.exec = (command, argv) => argv.includes("import") ? new Promise(resolve => { answer = () => resolve(exec(command, argv)); }) : exec(command, argv);
+  byId(h.draw(), "team-import-go").calls.on_click[0]({}, cx);
+  await Promise.resolve();
+  byId(h.draw(), "view-back").calls.on_click[0]({}, cx);
+  assert.ok(h.part.importing, "still on the import");
+  answer();
+  await settle();
+  assert.equal(h.part.importing, null);
+});
+
 test("an import with nobody to choose says why", async () => {
   const h = host([mia]);
   await h.open();
