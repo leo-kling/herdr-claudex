@@ -539,7 +539,7 @@ change writes its own field only.
 
 **This project**
 
-- **General**: a **Project tag** (**Work** or **Personal**, none by default) next to the project name, and [Auto issue](#auto-issue).
+- **General**: a **Project tag** (**Work** or **Personal**, none by default) that the project menu shows, and [Auto issue](#auto-issue).
 - **Tech lead**: its engine (Claude Code or Codex), model, effort, permissions and account.
 - **Autonomy**: what the lead does without asking you. **Integration** says what happens after a review, and
   [Decisions](#decisions) what the lead may decide alone. Both apply without a restart, and the bar changes the same values.

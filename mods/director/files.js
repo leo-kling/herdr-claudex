@@ -792,7 +792,7 @@ export class FilesPart {
       .child(line(0).id("director-files-tabs").flex_1().min_w(0).overflow_x_scroll().child(segmented(t, this, "director-files-tab", { label: "Inspector", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
         options: [{ value: "files", label: "Files" }, { value: "tickets", label: !count ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] })))
       .when(!props()?.overlay && !editing && !this.newFile, el => el.child(iconButton(t, this, "director-files-collapse", uiIcon(t, "close"),
-        "Hide the Inspector. The top bar shows it again", () => this.collapse(), { quiet: true })));
+        "Hide the Inspector. The panel icon of Dev team shows it again", () => this.collapse(), { quiet: true })));
   }
 
   // The branch and list share one transition. Never pair a new checkout with stale rows.

@@ -409,7 +409,7 @@ function general(view, t) {
     refreshIssues(view, cx, true);
   } });
   return { parts: [group(t, null, [
-    field(view, t, "s-tag", "Project tag", "Shown next to the project name.", segmented(t, view, "s-tag", { label: "Project tag", value: tag,
+    field(view, t, "s-tag", "Project tag", "Shown in the project menu.", segmented(t, view, "s-tag", { label: "Project tag", value: tag,
       options: Object.entries(projectTags).map(([value, label]) => ({ value, label })), onChange: saveTag })),
     field(view, t, "s-auto-issue", "Auto issue", "Posts public issues to leo-kling/herdr-director from your GitHub account, with versions, OS, engine, command, error type and Director stack frames or a filtered lead description. Turning it off clears the pending reports of this project.",
       toggle(t, "s-auto-issue", "Auto issue", Boolean(issue), saveIssue, view.issueSaved == null, true),

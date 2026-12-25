@@ -104,8 +104,8 @@ Outside Git, the folder is the project. Automatic launch and recovery there requ
 **Start anyway** in the bar for this tab. The normal shell verification still applies.
 
 Settings → General → **Project tag** stores `projects[<root>].tag` in the same local `state.json`.
-Only `work` and `personal` show a label in the Overview and Board bars. Missing or unknown
-values show no label. Selecting **None** clears the tag. It has no effect on project behavior.
+Only `work` and `personal` show a label, on the **Project tag** line of the project menu. Missing or unknown
+values show **None** there. Selecting **None** clears the tag. It has no effect on project behavior.
 
 The mod accepts missing settings files. An unreadable file, invalid JSON or invalid role settings pause lead
 launches and restarts and show an error. The bar reads them again every 10 s, and Start lead at once. Settings saves each change at
