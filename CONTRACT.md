@@ -2160,13 +2160,26 @@ whose `resets_at` has passed reads 0 % with `resets_at` null. Unknown engine: ev
 Limits are facts of an account (its config folder), not of a session: the profile and every Claude terminal whose
 account is known report the same ones, `5h` first, then `week`, then the others. Claude Code leaves windows out of
 some sessions' statusline (an idle one whose 5h window expired) and each rewrite replaces the terminal's snapshot,
-so per window the value with the latest `resets_at`, then the highest percent, is taken among:
+so per window the value with the latest `resets_at`, then the one received last, is taken among:
 
 - the snapshots written in the last 8 days whose `transcript_path` is in that folder (what precedes `projects/`,
   so accounts sharing a symlinked `projects` stay apart);
 - what earlier calls saw, kept per folder in `$XDG_CACHE_HOME/director/claude-limits.json`
-  (`{"<folder>": {id, since, stale, windows: {"<label>": {percent, resets_at, seen}}}}`) and forgotten 8 days after
-  it was last seen.
+  (`{"<folder>": {id, since, stale, windows: {"<label>": {percent, resets_at, seen, at}}}}`) and forgotten 8 days
+  after it was last seen.
+
+A value is received with the session's last API response, not when the snapshot is written: an idle session rewrites
+old values. That time (`at`, epoch seconds) is the later of:
+
+- the main conversation's last response: the snapshot's `prompt_cache.expires_at` minus its `ttl`, else the last
+  assistant entry of the transcript;
+- the last write of the session's subagent transcripts, whose responses the prompt cache does not count.
+
+It is never later than the snapshot. A percent only grows inside a window, so a value received later but lower by 5
+points or less (rounding, a late session) does not count. Lower by more, the provider reset the window early: the new
+value shows at once and older ones never bring the previous percent back. When no time is known (`at` 0), the value
+counts as the oldest, and the highest of those is taken. A remembered window without `at` (an earlier release) uses
+`seen`.
 
 A passed reset reads 0 %; the window does not disappear before those 8 days.
 
@@ -2176,8 +2189,8 @@ label comes from), never the email. When it changes, the remembered windows are 
 previous account's values until its next response, so for 8 days exact repeats (label, `resets_at`, percent) of its
 windows are ignored too (`stale`). An identity that cannot be read changes nothing; the first one is just recorded.
 
-A terminal whose account is unknown shows only its own snapshot. Limitations: a percent that drops inside one window
-(a reset granted early, a plan upgrade) keeps the higher value until it resets. After a switch the new account shows
+A terminal whose account is unknown shows only its own snapshot. Limitations: a percent that drops by 5
+points or less inside one window keeps the higher value until usage passes it or the window resets. After a switch the new account shows
 nothing until one of its sessions reports, and a reading of it written before the change was noticed is not used.
 
 `--profile agy` (`--account` ignored): its one account and the limits of `agy usage --json`: each

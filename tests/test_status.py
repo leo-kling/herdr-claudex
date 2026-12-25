@@ -393,12 +393,15 @@ def test_claude_snapshot_of_an_earlier_session_in_the_same_terminal(env):
     assert st["session_id"] == "old" and st["limits"][0]["label"] == "5h"
 
 
-def _limits_snapshot(env, addr, config: Path, age_s=0.0, **windows):
-    """A statusline snapshot of the account in `config`, written `age_s` ago; windows: name=(percent, resets_at)."""
+def _limits_snapshot(env, addr, config: Path, age_s=0.0, response_s=None, **windows):
+    """A statusline snapshot of the account in `config`, written `age_s` ago; windows: name=(percent, resets_at).
+    `response_s`: its session's last API response was that long ago (None: unknown)."""
     folder = env["cache"] / "director" / "claude"
     folder.mkdir(parents=True, exist_ok=True)
     path, at = folder / f"{addr}.json", time.time() - age_s
-    path.write_text(json.dumps({"transcript_path": str(config / "projects" / "-work" / "s.jsonl"), "saved_at": at,
+    cached = {} if response_s is None else {"prompt_cache": {"ttl": "1h", "expires_at": time.time() - response_s + 3600}}
+    path.write_text(json.dumps({"transcript_path": str(config / "projects" / "-work" / f"{addr}.jsonl"),
+                                "saved_at": at, **cached,
                                 "rate_limits": {k: {"used_percentage": p, "resets_at": r}
                                                 for k, (p, r) in windows.items()}}))
     os.utime(path, (at, at))
@@ -424,6 +427,82 @@ def test_claude_limits_keep_the_best_value_of_each_window(env):
     _limits_snapshot(env, "t3", config, five_hour=(1, soon + 18000), seven_day=(2, later + 604800))
     assert _windows(_run_status("--profile", "claude")["limits"]) == [("5h", 1.0, soon + 18000),
                                                                       ("week", 2.0, later + 604800)]
+
+
+def _week(env):
+    return [l["percent"] for l in _run_status("--profile", "claude")["limits"] if l["label"] == "week"]
+
+
+def test_claude_limits_follow_an_early_reset(env):
+    """Same resets_at, much lower percent: the live session's next response wins, whatever the idle one rewrites."""
+    config, later = env["home"] / ".claude", int(time.time()) + 86400
+    _limits_snapshot(env, "idle", config, age_s=900, response_s=900, seven_day=(79, later))
+    _limits_snapshot(env, "live", config, age_s=600, response_s=600, seven_day=(79, later))
+    assert _week(env) == [79.0]
+    _limits_snapshot(env, "live", config, age_s=300, response_s=300, seven_day=(3, later))
+    assert _week(env) == [3.0]
+    _limits_snapshot(env, "idle", config, response_s=900, seven_day=(79, later))  # written last, received first
+    assert _week(env) == [3.0]
+    _claude_term(env, addr="idle", argv=["claude"])
+    assert [l["percent"] for l in _run_status("idle")["idle"]["limits"]] == [3.0]
+    _limits_snapshot(env, "idle", config, response_s=0, seven_day=(4, later))  # its next response
+    assert _week(env) == [4.0]
+
+
+def test_claude_limits_keep_an_early_reset_from_the_cache_alone(env):
+    config, later = env["home"] / ".claude", int(time.time()) + 86400
+    _limits_snapshot(env, "live", config, response_s=60, seven_day=(3, later))
+    assert _week(env) == [3.0]
+    (env["cache"] / "director" / "claude" / "live.json").unlink()
+    cs._recent_limits.cache_clear()
+    assert _week(env) == [3.0]
+    _limits_snapshot(env, "idle", config, response_s=900, seven_day=(79, later))
+    assert _week(env) == [3.0]
+
+
+@pytest.mark.parametrize("response_s,want", [(60, 3.0), (7200, 79.0)])
+def test_claude_limits_saved_by_an_earlier_release(env, response_s, want):
+    """A remembered window without `at` gives way to what was received after it was last seen, nothing older."""
+    config, now = env["home"] / ".claude", int(time.time())
+    memory = env["cache"] / "director" / "claude-limits.json"
+    _limits_snapshot(env, "live", config, response_s=response_s, seven_day=(3, now + 86400))
+    memory.write_text(json.dumps({str(config.resolve()): {"windows": {
+        "week": {"percent": 79.0, "resets_at": now + 86400, "seen": now - 3600}}}}))
+    assert _week(env) == [want]
+
+
+def test_claude_limits_ignore_a_small_step_back(env):
+    """A late session or rounding: the percent stays, also when several small steps add up."""
+    config, later = env["home"] / ".claude", int(time.time()) + 86400
+    _limits_snapshot(env, "t1", config, response_s=90, seven_day=(40, later))
+    for response_s, percent in ((60, 37), (40, 35), (20, 38)):
+        _limits_snapshot(env, "t2", config, response_s=response_s, seven_day=(percent, later))
+        assert _week(env) == [40.0]
+    _limits_snapshot(env, "t2", config, response_s=10, seven_day=(34, later))
+    assert _week(env) == [34.0]
+
+
+def test_claude_limits_response_time_from_transcripts(env):
+    """Without prompt cache data the transcript tells it; a subagent's response counts, a re-emission never does."""
+    config, now = env["home"] / ".claude", int(time.time())
+    later = now + 86400
+    project = config / "projects" / "-work"
+
+    def answered(addr, age_s):
+        _jsonl(project / f"{addr}.jsonl", [{**_assistant("m1"), "timestamp": _iso(now - age_s)},
+                                           {**_assistant("m2", model="<synthetic>"), "timestamp": _iso(now)}])
+
+    answered("idle", 900)
+    answered("live", 300)
+    _limits_snapshot(env, "live", config, seven_day=(3, later))
+    _limits_snapshot(env, "idle", config, seven_day=(79, later))
+    assert _week(env) == [3.0]
+    _limits_snapshot(env, "idle", config, response_s=900, seven_day=(20, later))  # waits for its subagent
+    agent = _jsonl(project / "idle" / "subagents" / "agent-1.jsonl", [_assistant("m3")])
+    os.utime(agent, (now - 100, now - 100))
+    assert _week(env) == [20.0]
+    _limits_snapshot(env, "live", config, response_s=200, seven_day=(12, later))  # before the subagent's
+    assert _week(env) == [20.0]
 
 
 def test_claude_limits_remember_a_window_its_only_snapshot_dropped(env):

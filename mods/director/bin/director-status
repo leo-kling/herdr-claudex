@@ -101,6 +101,8 @@ PROC_SLACK_S = 2  # a snapshot older than the running Claude process (minus this
 ROLLOUT_SLACK_S = 120  # a Codex session that started up to this before hc saw the terminal is still its own
 LIMITS_MAX_AGE_S = 8 * 86400  # a Claude plan window not reported for this long is forgotten (the longest is 7 days)
 LIMITS_SEEN_STEP_S = 3600  # an unchanged window seen again is only saved this often
+LIMITS_DROP = 5  # a newer percent lower by more points than this is an early reset; less is rounding or a late session
+PROMPT_CACHE_TTL_S = {"5m": 300, "1h": 3600}
 STANDARD_WINDOW = 200_000
 LONG_WINDOW = 1_000_000
 ENGINE_BY_APP = {"claude-code": "claude", "claude": "claude", "codex": "codex", "antigravity": "agy", "agy": "agy"}
@@ -2236,9 +2238,44 @@ def _snapshot_config(snap: dict) -> str | None:
     return os.path.realpath(folder) if found and os.path.isabs(folder) else None
 
 
+def _last_response(transcript: Path) -> float:
+    """When the last API response of a transcript arrived, 0 when it has none."""
+    for line in _tail_lines(transcript):
+        if b'"assistant"' not in line:
+            continue
+        try:
+            entry = _dict(json.loads(line))
+        except (ValueError, RecursionError):
+            continue
+        if entry.get("type") == "assistant" and _model(_dict(entry.get("message")).get("model")):
+            return _iso_ts(entry.get("timestamp")) or 0
+    return 0
+
+
+def _limits_at(snap: dict, limits: list[dict], seen: float) -> float:
+    """When the session received the limits of a snapshot written at `seen`, 0 when unknown: its last API response.
+    An idle session rewrites the snapshot with old limits, so the write time only caps it.
+
+    The prompt cache's expiry minus its lifetime gives the main conversation's last response, else the transcript.
+    Subagents' responses update the limits too but not the prompt cache: their transcripts' last write counts."""
+    if all(l["resets_at"] and l["resets_at"] <= time.time() for l in limits):
+        return 0  # every window reads 0 % by now
+    cached = _dict(snap.get("prompt_cache"))
+    expires, ttl = _num(cached.get("expires_at")), PROMPT_CACHE_TTL_S.get(str(cached.get("ttl")))
+    at = expires - ttl if expires and ttl else 0
+    path = snap.get("transcript_path")
+    if isinstance(path, str) and path.endswith(".jsonl") and "\0" not in path:
+        transcript = Path(os.path.expanduser(path))
+        at = at or _last_response(transcript)
+        for mtime_ns, *_ in _by_mtime(transcript.with_suffix("").glob("subagents/**/*.jsonl"))[:1]:
+            at = max(at, mtime_ns / 1e9)
+    return min(at, seen)
+
+
 @lru_cache(maxsize=1)
-def _recent_limits(folder: Path) -> list[tuple[str, float, list[dict]]]:
-    """(config folder, last write, limits) of the recent snapshots: one scan per status batch, old files unread."""
+def _recent_limits(folder: Path) -> list[tuple[str, float, float, list[dict]]]:
+    """(config folder, last write, response time, limits) of the recent snapshots: one scan per status batch, old
+    files unread."""
     since = time.time() - LIMITS_MAX_AGE_S
     out = []
     for mtime_ns, path, _, _ in _by_mtime(folder.glob("*.json")):
@@ -2247,15 +2284,16 @@ def _recent_limits(folder: Path) -> list[tuple[str, float, list[dict]]]:
         snap = _read_json(path)
         config, limits = _snapshot_config(snap), _claude_limits(snap)
         if config and limits:
-            out.append((config, mtime_ns / 1e9, limits))
+            out.append((config, mtime_ns / 1e9, _limits_at(snap, limits, mtime_ns / 1e9), limits))
     return out
 
 
 def account_limits(config: Path, cache: Cache | None = None, own: dict | None = None) -> list[dict] | None:
     """The plan limits of one account folder. Claude Code leaves windows out of some sessions' statusline (an idle one
-    whose 5h window expired), so per window: the latest reset, then the highest percent, among the account's recent
-    snapshots, `own` (a terminal's snapshot) and what earlier calls saw (`claude-limits.json`: a terminal overwrites
-    its snapshot, which may be the only one that had the window).
+    whose 5h window expired), so per window: the latest reset, then the percent received last, among the account's
+    recent snapshots, `own` (a terminal's snapshot) and what earlier calls saw (`claude-limits.json`: a terminal
+    overwrites its snapshot, which may be the only one that had the window). A percent only grows inside a window, so
+    one received later but lower by LIMITS_DROP points or less does not count; by more, the window was reset early.
 
     Signing in to another account in the folder forgets all that: only readings written from then on count, minus
     exact repeats of the previous account's windows (a session re-emits them until its next response)."""
@@ -2264,42 +2302,48 @@ def account_limits(config: Path, cache: Cache | None = None, own: dict | None = 
     memory = _read_json(cache_root() / "claude-limits.json")
     record = _dict(memory.get(account))
     known = _dict(record.get("windows"))
-    readings = [(seen, limits) for folder, seen, limits in _recent_limits(cache_root() / "claude") if folder == account]
+    # (last write, response time, limits)
+    readings = [r[1:] for r in _recent_limits(cache_root() / "claude") if r[0] == account]
     saved = _num(_dict(own).get("saved_at"))
     mine = _claude_limits(own or {})
     if mine and saved is not None:
-        readings.append((saved, mine))
+        readings.append((saved, _limits_at(own, mine, saved), mine))
     remembered = []
     for label, entry in known.items():
         entry = _dict(entry)
         percent, seen = _num(entry.get("percent")), _num(entry.get("seen"))
         if percent is not None and seen is not None:
-            remembered.append((seen, [{"label": label, "percent": percent, "resets_at": _int(entry.get("resets_at"))}]))
+            at = _num(entry.get("at"))  # None: saved by an earlier release
+            remembered.append((seen, seen if at is None else at,
+                               [{"label": label, "percent": percent, "resets_at": _int(entry.get("resets_at"))}]))
 
     who = _identity("claude", account, cache)[1]  # None (unreadable) changes nothing
     since = _num(record.get("since")) or 0
     stale = record.get("stale") if since > now - LIMITS_MAX_AGE_S else None
     stale = stale if isinstance(stale, list) else []
     if who and record.get("id") and who != record["id"]:
-        old = {(l["label"], l["resets_at"]) for _, limits in remembered for l in limits}
+        old = {(l["label"], l["resets_at"]) for *_, limits in remembered for l in limits}
         stale = [list(v) for v in {(l["label"], l["resets_at"], l["percent"])
-                                   for _, limits in readings + remembered for l in limits
+                                   for *_, limits in readings + remembered for l in limits
                                    if (l["label"], l["resets_at"]) in old}]
         since, known, remembered = now, {}, []
 
-    best: dict[str, tuple] = {}
-    for seen, limits in readings + remembered:
+    found: dict[str, list[tuple]] = {}
+    for seen, at, limits in readings + remembered:
         if seen < max(since, now - LIMITS_MAX_AGE_S):
             continue
         for limit in limits:
-            rank = (limit["resets_at"] or 0, limit["percent"], seen)
-            if [limit["label"], limit["resets_at"], limit["percent"]] in stale:
-                continue
-            if limit["label"] not in best or rank > best[limit["label"]][0]:
-                best[limit["label"]] = (rank, limit)
+            if [limit["label"], limit["resets_at"], limit["percent"]] not in stale:
+                found.setdefault(limit["label"], []).append((limit["resets_at"] or 0, at, limit["percent"], seen, limit))
 
-    keep = {label: {"percent": l["percent"], "resets_at": l["resets_at"], "seen": int(rank[2])}
-            for label, (rank, l) in best.items()}
+    keep, best = {}, {}
+    for label, values in found.items():
+        reset = max(v[0] for v in values)
+        percent = None
+        for _, at, value, seen, limit in sorted((v for v in values if v[0] == reset), key=lambda v: v[:4]):
+            if percent is None or value >= percent or percent - value > LIMITS_DROP:
+                percent, best[label] = value, limit
+                keep[label] = {"percent": value, "resets_at": limit["resets_at"], "seen": int(seen), "at": int(at)}
     state = {"id": who or record.get("id"), "since": since, "stale": stale}
     state = {k: v for k, v in state.items() if v}
     if state != {k: record[k] for k in ("id", "since", "stale") if record.get(k)} or keep.keys() != known.keys() or any(
@@ -2310,7 +2354,7 @@ def account_limits(config: Path, cache: Cache | None = None, own: dict | None = 
                 memory = _read_json(cache_root() / "claude-limits.json")
                 _write_cache("claude-limits.json", {**memory, account: {**state, "windows": keep}})
     order = {"5h": 0, "week": 1}
-    return [best[k][1] for k in sorted(best, key=lambda k: (order.get(k, 2), k))] or None
+    return [best[k] for k in sorted(best, key=lambda k: (order.get(k, 2), k))] or None
 
 
 def profile_of(engine: str, account: str, cache: Cache | None) -> dict:

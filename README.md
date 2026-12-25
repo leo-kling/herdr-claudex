@@ -632,6 +632,7 @@ Up to two windows fit in a banner, with five-hour, daily and weekly windows show
 In narrow panes they shrink to `5h 41%` and `wk 63%`. Hover for exact figures, reset times and a
 verdict on your pace. In the Dev team header, usage appears only when you hover over an agent badge.
 The **Plan usage** card at the bottom of the Inspector lists every account in use.
+If your provider resets a window early, the lower percent shows after the next response of any Claude Code session.
 
 ## Safety and control
 
