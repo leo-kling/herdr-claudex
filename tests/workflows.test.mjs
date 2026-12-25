@@ -38,6 +38,7 @@ class State {
   set_value(text) { this.text = text; }
   type(text) { this.text = text; this.on_.change?.(null, page.cx); }
   on(name, run) { this.on_[name] = run; }
+  set_auto_grow() {}
   focus() { State.focused = this; }
   blur() {}
   release() { this.released = true; }
@@ -88,6 +89,15 @@ function open(t, { fail = () => null } = {}) {
       part.canvasView.resized({ width: 1200, height: 700 }, cx);
       return part.canvasView;
     },
+    // A click on a line of the list, so many pixels from its right edge.
+    async row(id, right = 500) {
+      const list = byId(page.draw(), "flows-list");
+      list.calls.on_size_change[0]({ width: 900, height: 600 }, cx);
+      list.calls.on_mouse_down[1]({ local_position: { x: 900 - right, y: 5 }, modifiers: {} });
+      byId(page.draw(), "flows").calls.on_item_click[0]("r" + id, cx);
+      await settle();
+    },
+    async press(key, modifiers = {}) { part.keys.key({ key, key_char: key.length === 1 ? key : undefined, keystroke: key, modifiers }, cx); await settle(); },
     // Events as the pointer sends them, at a place of the workflow.
     at: (x, y, more = {}) => ({ local_position: { x: part.open.view.x + x * part.open.view.z, y: part.open.view.y + y * part.open.view.z }, modifiers: {}, pressed_button: "left", ...more }),
     async drag(from, to) { const v = part.canvasView; v.down(page.at(...from), cx); for (const p of to) v.move(page.at(...p), cx); v.up(null, cx); await settle(); },
@@ -150,14 +160,40 @@ test("the list shows each workflow and turns it on, off or runs it", async t => 
   await p.read("status", "list");
   const drawn = p.draw();
   for (const text of ["Nightly tests, then fix", "Every day at 02:00", "Never run", "10 h ago"]) assert.ok(texts(drawn).includes(text), text);
-  walk(drawn).find(n => n?.calls?.accessibility_label?.[0] === "Triage new GitHub issues runs by itself").calls.on_change[0](true, p.cx);
-  await p.settle();
+  // The switch and Run are drawn in the row, which reports where it was clicked.
+  await p.row("wTriage", 60);
   assert.deepEqual(last(p.calls, "on"), ["on", "wTriage"]);
-  await p.click("flow-row-wNightly-run");
+  assert.equal(p.part.open, null);
+  await p.row("wNightly", 20);
   assert.equal(p.part.open.id, "wNightly");
   assert.equal(p.part.open.shown, "1045");
   await p.read("flow", "run");
   assert.ok(["running", "success"].includes(p.part.open.run.status));
+});
+
+test("the list works from the keyboard, and a letter typed in the request stays there", async t => {
+  const p = open(t);
+  await p.read("status", "list");
+  p.draw();
+  await p.press("down"); await p.press("down");
+  assert.equal(p.part.rows.cursor, "wTriage");
+  await p.press("o");
+  assert.deepEqual(last(p.calls, "on"), ["on", "wTriage"]);
+  p.part.directorTyped = { key: "o", at: Date.now() };
+  await p.press("o");
+  assert.equal(last(p.calls, "off"), undefined);
+  await p.press("a");
+  assert.equal(State.focused, p.part.ask);
+  await p.press("up");
+  await p.press("enter");
+  assert.equal(p.part.open.id, "wNightly");
+  await p.read("flow");
+  await p.press("h");
+  assert.equal(p.part.open.panel, "runs");
+  await p.press("escape");
+  assert.equal(p.part.open.panel, null);
+  await p.press("enter", { platform: true });
+  assert.equal(p.part.open.shown, "1045");
 });
 
 test("asking the lead opens a ticket and keeps the text when it fails", async t => {
@@ -328,13 +364,12 @@ test("everything on the drawing works from the keyboard", async t => {
   await p.key("delete");
   assert.equal(nodeById(p.part.graph, "n3"), undefined);
   assert.equal(p.part.open.sel, null);
-  // Save and undo belong to the page, so they also work from its fields.
-  const root = byId(p.draw(), "flow-viewer");
-  root.calls.on_key_down[0]({ key: "z", modifiers: { platform: true } }, p.cx);
+  // Save and undo belong to the page.
+  assert.ok(byId(p.draw(), "workflows-page").calls.on_key_down);
+  await p.press("z", { platform: true });
   assert.ok(nodeById(p.part.graph, "n3"));
-  root.calls.on_key_down[0]({ key: "z", modifiers: { platform: true, shift: true } }, p.cx);
-  root.calls.on_key_down[0]({ key: "s", modifiers: { platform: true } }, p.cx);
-  await p.settle();
+  await p.press("z", { platform: true, shift: true });
+  await p.press("s", { platform: true });
   assert.equal(p.part.open.history.base.revision, "r2");
 });
 
@@ -413,11 +448,11 @@ test("every control can be reached with the keyboard, and closing releases it al
   const p = open(t);
   await p.view("wNightly");
   p.part.select({ node: "n5" }, p.cx);
-  const drawn = p.draw(), buttons = walk(drawn).filter(n => n?.calls?.role?.[0] === "button");
-  assert.ok(buttons.length > 15);
+  p.draw();
   await p.settle();
   p.draw();
   await p.settle();
+  assert.ok(p.part.directorShown.size > 12);
   for (const id of p.part.directorShown) assert.ok(p.part.directorFocus.get(id), id);
   const { step, canvas, ask } = p.part, handles = [...p.part.directorFocus.values()];
   p.part.close();

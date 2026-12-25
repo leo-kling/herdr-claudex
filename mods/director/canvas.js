@@ -4,10 +4,10 @@
 import { PathBuilder, View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
-import { radius } from "./director.js";
-import { activitySignal, directorIcon } from "./components.js";
+import { lineHeight, radius, type } from "./director.js";
+import { directorIcon, statusIcon, text } from "./components.js";
 import { directorTheme } from "./theme.js";
-import { GRID, NODE, curveBox, curvePoint, edgeKey, fit, hit, inPoint, inputAt, isMain, links, neighbour, nodeById, onScreen, opening, outPoint, ports, reveal, sameEdge, snap, toWorld, zoomAt } from "./flow.js";
+import { GRID, NAME, NODE, curveBox, edgeKey, fit, hit, inPoint, inputAt, isMain, links, names, neighbour, nodeById, onScreen, opening, outPoint, ports, reveal, sameEdge, snap, toWorld, zoomAt } from "./flow.js";
 
 export const canvasParts = new Map(); // by the key in the props: a view cannot be handed an object
 const DRAG = 4, LINE = 1.5;
@@ -17,9 +17,11 @@ const ICONS = [[/question|ask/i, "choice"], [/ticket/i, "board"], [/schedule|cro
 const GROUPS = { trigger: "bolt", agent: "team", flow: "branch", data: "database", code: "code", app: "layers" };
 const TEAM = { "Ask a dev": "team", "Ask the lead": "team", "Ask you": "choice", "Add a ticket": "board", "List tickets": "board", "Run a command": "code" };
 export const nodeIcon = node => (node.group === "agent" && TEAM[node.label]) || ICONS.find(([match]) => match.test(node.label || ""))?.[1] || GROUPS[node.group] || "layers";
-// One accent: the steps where Director's team or the person has work to do.
-export const nodeTint = (t, node) => node.group === "agent" ? t.action : t.secondary;
 export const RUN_COLOR = { success: "working", error: "danger", running: "doing", waiting: "attention", queued: "muted", canceled: "muted" };
+const RUN_ICON = { success: ["done", "Succeeded"], error: ["error", "Failed"], running: ["working", "Running"], waiting: ["blocked", "Waiting"], queued: ["queued", "Queued"],
+  canceled: ["canceled", "Canceled"] };
+export const runName = state => RUN_ICON[state]?.[1] || state || "Never run";
+export const runIcon = (t, state, size = 14) => statusIcon(t, state ? RUN_ICON[state]?.[0] : "todo", { size, label: runName(state) });
 
 const local = e => { const zoom = settings().zoom || 1; return { x: e.local_position.x / zoom, y: e.local_position.y / zoom }; };
 
@@ -226,7 +228,7 @@ export class FlowCanvas extends View {
     const { view, width, height } = o, { graph } = this, { drag } = this, known = ports(graph), run = o.shown && new Map((o.run?.nodes || []).filter(n => !["pending", "skipped"].includes(n.state)).map(n => [n.id, n]));
     root.track_focus(this.handle).tab_index(0).role("group")
       .accessibility_label("Workflow drawing. Arrow keys choose a step, Enter opens it, Shift and arrows move it, C connects it, D turns it off, Delete removes it.")
-      .focus(s => s.border_1().border_color(t.action + "80"))
+      .focus(s => s.border_1().border_color(t.action))
       .on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_down("left", (e, cx) => { this.handle.focus(); this.down(e, cx); }).on_mouse_down("middle", (e, cx) => this.pan(e, cx))
       .on_scroll_wheel((e, cx) => this.wheel(e, cx)).on_pinch((e, cx) => this.zoom(1 + e.delta, local(e), cx));
@@ -241,40 +243,36 @@ export class FlowCanvas extends View {
 
     root.child(drawDots(t, view, width, height));
     for (const note of graph.notes || []) if (onScreen(view, note, width, height)) root.child(this.note(t, note, view));
-    const labels = [];
-    for (const link of links(graph, known)) {
+    const named = names(graph, view.z, known), taken = new Set();
+    for (const link of links(graph, known, view.z, named)) {
       const { edge } = link, box = curveBox(link.a, link.curve);
       if (!onScreen(view, box, width, height)) continue;
       const picked = o.sel?.edge && sameEdge(o.sel.edge, edge), from = run?.get(edge.from), to = run?.get(edge.to);
       const ran = from && to && ["success", "error"].includes(from.state);
-      const color = picked ? t.action : ran ? t.working : over?.kind === "edge" && over.key === edgeKey(edge) ? t.text : t.muted + (run ? "70" : "B0");
+      if (ran) taken.add(`${edge.from} ${edge.out || 0}`);
+      const color = picked ? t.text : ran ? t.working : over?.kind === "edge" && over.key === edgeKey(edge) ? t.secondary : t.muted + (run ? "70" : "B0");
       root.child(drawLink(link, view, color, { dash: !isMain(edge), width: picked ? 2.5 : LINE }));
-      if (edge.label && isMain(edge) && view.z >= 0.45) labels.push(this.label(t, edge.label, { x: link.a.x, y: link.a.y }, view, color === t.working ? t.working : t.secondary));
-    }
-    // An output nobody uses still says what it is for.
-    for (const n of graph.nodes) {
-      const { outputs } = known.get(n.id);
-      if (view.z >= 0.45 && outputs.length > 1) outputs.forEach((name, i) => {
-        if (name && !graph.edges.some(e => e.from === n.id && isMain(e) && (e.out || 0) === i)) labels.push(this.label(t, name, outPoint(n, i, outputs.length), view, t.muted));
-      });
     }
     for (const n of graph.nodes) if (onScreen(view, { x: n.x - 40, y: n.y, w: NODE + 80, h: NODE + 56 }, width, height))
       root.child(this.node(t, n, view, known.get(n.id), run?.get(n.id), over));
-    root.children(labels);
+    // An output nobody uses still says what it is for.
+    for (const [key, name] of named) if (onScreen(view, { x: name.x, y: name.y - NODE, w: NODE * 2, h: NODE * 2 }, width, height))
+      root.child(this.name(t, name, view, taken.has(key) ? t.working : name.used ? t.secondary : t.muted));
     const link = drag?.moved && drag.found?.kind === "out" ? { from: drag.found.node, out: drag.found.out, to: drag.target?.to, in: drag.target?.in, at: drag.to } : o.linking;
-    if (link) root.child(this.pending(t, link, view, known));
+    if (link) root.child(this.pending(t, link, view, known, named));
     return root;
   }
 
-  pending(t, link, view, known) {
+  pending(t, link, view, known, named) {
     const from = nodeById(this.graph, link.from), a = outPoint(from, link.out, known.get(from.id).outputs.length), to = link.to && nodeById(this.graph, link.to);
     const b = to ? inPoint(to, link.in || 0, known.get(to.id).inputs) : link.at || { x: a.x + NODE * 0.6, y: a.y };
+    const name = named.get(`${link.from} ${link.out}`);
+    if (name) a.x += (NAME.gap + name.width + NAME.after) / view.z;
     const bend = Math.max(24, Math.abs(b.x - a.x) / 2);
-    return drawLink({ a, curve: [[b.x, b.y, a.x + bend, a.y, b.x - bend, b.y]] }, view, t.action, { dash: !to, width: 2 });
+    return drawLink({ a, curve: [[b.x, b.y, a.x + bend, a.y, b.x - bend, b.y]] }, view, t.text, { dash: !to, width: 2 });
   }
-  label(t, text, p, view, color) {
-    return div().absolute().left(view.x + p.x * view.z + 9).top(view.y + p.y * view.z - 16)
-      .text_size(11).line_height("14px").whitespace_nowrap().text_color(color).child(text);
+  name(t, { text: said, x, y, width }, view, color) {
+    return text(t, said, "micro", color).absolute().left(view.x + x * view.z + NAME.gap).top(view.y + y * view.z - NAME.high / 2).w(width).truncate();
   }
   note(t, note, view) {
     const z = view.z, size = Math.max(9, Math.min(13, 12 * z));
@@ -283,40 +281,36 @@ export class FlowCanvas extends View {
       .rounded(radius.action).border_1().border_color(t.attention + "38").bg(t.attention + "0F").text_size(size).line_height(`${Math.round(size * 1.4)}px`).text_color(t.secondary)
       .children(lines.map(line => {
         const title = /^#+\s*/.test(line);
-        return div().flex_none().min_h(size).whitespace_normal().when(title, el => el.font_semibold().text_color(t.text)).child(line.replace(/^#+\s*/, "").replace(/\*\*|__|`/g, "") || " ");
+        return div().flex_none().min_h(size).whitespace_normal().when(title, el => el.font_medium().text_color(t.text)).child(line.replace(/^#+\s*/, "").replace(/\*\*|__|`/g, "") || " ");
       }));
   }
 
   node(t, n, view, { inputs, outputs }, ran, over) {
     const o = this.open, z = view.z, size = NODE * z, picked = o.sel?.node === n.id, target = (this.drag?.target?.to || o.linking?.to) === n.id;
     const state = ran?.state, live = state === "running" || state === "waiting", quiet = n.disabled || (o.shown && o.run && !ran);
-    const border = picked || target ? t.action : state ? t[RUN_COLOR[state]] : over?.node === n.id ? t.muted : t.stroke;
+    const border = picked || target ? t.text : state ? t[RUN_COLOR[state]] : over?.node === n.id ? t.muted : t.stroke;
     const round = Math.max(3, 10 * z), mark = Math.max(12, Math.min(18, 18 * z));
-    const box = div().relative().size(size).flex().items_center().justify_center().bg(t.panel).rounded(round)
+    const box = div().relative().size(size).flex().items_center().justify_center().bg(t.raised).rounded(round)
       .when(n.group === "trigger", el => el.rounded_l(size * 0.38)).when(picked || target || live, el => el.border_2()).when(!(picked || target || live), el => el.border_1())
-      .border_color(border).when(live, el => el.bg(t.tile))
-      .child(directorIcon(t, nodeIcon(n), nodeTint(t, n), Math.max(10, 34 * z)).when(quiet, el => el.opacity(0.45)));
-    const badge = n.problem && !state ? this.mark(t, "!", t.attention, mark)
-      : state === "running" ? h_flex().size(mark).items_center().justify_center().rounded_full().bg(t.panel).child(activitySignal(t, "doing"))
-        : state ? this.mark(t, { success: "✓", error: "!", waiting: "Ⅱ" }[state] || "–", t[RUN_COLOR[state]], mark) : null;
-    if (badge) box.child(badge.absolute().right(-mark / 3).bottom(-mark / 3));
+      .border_color(border)
+      .child(directorIcon(t, nodeIcon(n), t.secondary, Math.max(10, 32 * z)).when(quiet, el => el.opacity(0.45)));
+    const badge = state ? runIcon(t, state, mark) : n.problem ? statusIcon(t, "external", { size: mark, label: "Needs attention" }) : null;
+    // On a disc of the background, so that the edge of the step does not run through it.
+    if (badge) box.child(h_flex().absolute().right(-mark / 2).bottom(-mark / 2).size(mark + 4).items_center().justify_center().rounded_full().bg(t.backdrop).child(badge));
     const dot = Math.max(5, 9 * z), show = z >= 0.3;
-    if (show && inputs) for (let i = 0; i < inputs; i++) box.child(div().absolute().left(-dot / 4 - 1).top(size * (i + 1) / (inputs + 1) - dot * 0.75).w(dot / 2).h(dot * 1.5).rounded(1.5).bg(target ? t.action : t.muted));
+    if (show && inputs) for (let i = 0; i < inputs; i++) box.child(div().absolute().left(-dot / 4 - 1).top(size * (i + 1) / (inputs + 1) - dot * 0.75).w(dot / 2).h(dot * 1.5).rounded(1.5).bg(target ? t.text : t.muted));
     if (show) outputs.forEach((_, i) => {
       const hot = over?.kind === "out" && over.node === n.id && over.out === i, d = hot ? dot + 6 : dot;
       box.child(div().absolute().left(size - d / 2 - 1).top(size * (i + 1) / (outputs.length + 1) - d / 2 - 1).size(d).rounded_full()
-        .bg(hot ? t.action : t.muted));
+        .bg(hot ? t.text : t.muted));
     });
     const wide = Math.max(size, 208 * z), text = Math.max(10, Math.min(14, 13 * z)), note = ran?.waiting ? "Waiting" : ran && state !== "running" ? this.part.took(ran.duration) : n.disabled ? "Off" : n.summary;
     const el = v_flex().id("flow-node-" + n.id).absolute().left(view.x + n.x * z).top(view.y + n.y * z).w(size).items_center().role("button")
       .accessibility_label([n.name, n.label, n.disabled && "off", state].filter(Boolean).join(", ")).child(box);
     if (z >= 0.3) el.child(v_flex().absolute().top(size + 6 * z).left((size - wide) / 2).w(wide).items_center()
-      .child(div().max_w("100%").truncate().text_size(text).line_height(`${Math.round(text * 1.35)}px`).font_semibold().text_color(quiet ? t.muted : t.text)
+      .child(div().max_w("100%").truncate().text_size(text).line_height(`${Math.round(text * 1.35)}px`).font_medium().text_color(quiet ? t.muted : t.text)
         .when(n.disabled, name => name.line_through()).child(n.name))
-      .when(z >= 0.7 && note, el => el.child(div().max_w("100%").truncate().text_size(11).line_height("15px").text_color(state ? t[RUN_COLOR[state]] : t.muted).child(note))));
+      .when(z >= 0.7 && note, el => el.child(div().max_w("100%").truncate().text_size(type.micro).line_height(lineHeight.micro).text_color(state ? t[RUN_COLOR[state]] : t.muted).child(note))));
     return el;
-  }
-  mark(t, text, color, size) {
-    return h_flex().size(size).items_center().justify_center().rounded_full().bg(color).text_color(t.panel).font_bold().text_size(Math.round(size * 0.62)).line_height(size + "px").child(text);
   }
 }

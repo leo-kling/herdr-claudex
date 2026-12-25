@@ -30,8 +30,36 @@ const along = (index, count) => NODE * (index + 1) / (Math.max(1, count) + 1);
 export const outPoint = (node, index, count) => ({ x: node.x + NODE, y: node.y + along(index, count) });
 export const inPoint = (node, index, count) => ({ x: node.x, y: node.y + along(index, count) });
 
+// The names of the outputs, such as true and false. A name stands right of its port and its lines start after it, whichever
+// way they go. So it needs a width before it is drawn: a little more than the letters take. gap, after and width are pixels.
+export const NAME = Object.freeze({ gap: 10, after: 4, high: 14, most: 110 });
+export const nameWidth = text => Math.min(NAME.most, Math.ceil([...text].reduce((sum, c) => sum + (/[mwMW@%\u2E80-\uFFFF]/.test(c) ? 11 : /[iljtfrI.,:;'|!() ]/.test(c) ? 3.8 : /[A-Z]/.test(c) ? 8 : 6.3), 2)));
+export function names(graph, z = 1, known = ports(graph)) {
+  const found = new Map();
+  if (z < 0.45) return found;
+  const nodes = new Map(graph.nodes.map(n => [n.id, n])), leaving = new Map();
+  for (const e of graph.edges) if (main(e) && nodes.has(e.to)) leaving.set(e.from, [...leaving.get(e.from) || [], e]);
+  for (const node of graph.nodes) {
+    const { outputs } = known.get(node.id), edges = leaving.get(node.id) || [], count = outputs.length;
+    if (NODE / (count + 1) * z < NAME.high) continue;
+    const said = outputs.map((name, i) => (count > 1 && name) || edges.find(e => (e.out || 0) === i && e.label)?.label || "");
+    if (!said.some(Boolean)) continue;
+    // One width for the node, so that the line of one output does not cross the name of the next.
+    let width = Math.max(...said.filter(Boolean).map(nameWidth));
+    for (const e of edges) {
+      const across = (nodes.get(e.to).x - node.x - NODE) * z;
+      if (across > 0) width = Math.min(width, across - NAME.gap - NAME.after - 16);
+    }
+    if (width < 14) continue; // no room: the step's panel still names it
+    said.forEach((text, out) => {
+      if (text) found.set(node.id + " " + out, { node: node.id, out, text, width, used: edges.some(e => (e.out || 0) === out), ...outPoint(node, out, count) });
+    });
+  }
+  return found;
+}
+
 // Every link with the points it runs between, once per drawing.
-export function links(graph, known = ports(graph)) {
+export function links(graph, known = ports(graph), z = 1, named = names(graph, z, known)) {
   const nodes = new Map(graph.nodes.map(n => [n.id, n])), result = [];
   for (const edge of graph.edges) {
     const from = nodes.get(edge.from), to = nodes.get(edge.to);
@@ -39,6 +67,8 @@ export function links(graph, known = ports(graph)) {
     // A model or a tool sits under the step that uses it. Its link stops below the name.
     const [a, b] = main(edge) ? [outPoint(from, edge.out || 0, known.get(from.id).outputs.length), inPoint(to, edge.in || 0, known.get(to.id).inputs)]
       : [{ x: from.x + NODE / 2, y: from.y }, { x: to.x + NODE / 2, y: to.y + NODE + 44 }];
+    const name = main(edge) && named.get(`${from.id} ${edge.out || 0}`);
+    if (name) a.x += (NAME.gap + name.width + NAME.after) / z;
     result.push({ edge, a, b, curve: curve(a, b, !main(edge)) });
   }
   return result;
@@ -129,7 +159,7 @@ export function hit(graph, p, z = 1, known = ports(graph)) {
     if (inside(n)) return { kind: "node", node: n.id };
   }
   const reach = 7 / z;
-  for (const { edge, a, curve } of links(graph, known)) {
+  for (const { edge, a, curve } of links(graph, known, z)) {
     const box = curveBox(a, curve);
     if (!main(edge) || p.x < box.x - reach || p.x > box.x + box.w + reach || p.y < box.y - reach || p.y > box.y + box.h + reach) continue;
     let last = a;

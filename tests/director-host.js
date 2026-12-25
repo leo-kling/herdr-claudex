@@ -95,11 +95,11 @@ export function directorHost(element, shared = () => null, viewport = { height: 
 
 // The Workflows page and its drawing. host: exec, the input states and the ticket helpers.
 export function workflowsHost(element, host) {
-  const base = directorHost(element);
+  const base = directorHost(element, undefined, undefined, { ui: { InputState: host.InputState, TextareaState: host.TextareaState } });
   const path = () => new Proxy({}, { get: (_, key) => key === "build" ? () => "path" : () => path() });
   const shared = { ...base, ...flow, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: 1 }), appHome: () => "/app", ago };
-  const canvas = load("canvas", "({ FlowCanvas, RUN_COLOR, canvasParts, nodeIcon, nodeTint })", { ...shared, View: class {}, PathBuilder: { stroke: path },
+  const canvas = load("canvas", "({ FlowCanvas, canvasParts, nodeIcon, runIcon, runName })", { ...shared, View: class {}, PathBuilder: { stroke: path },
     window: { paint_path: element } });
   return { ...base, ...canvas, ...load("workflows", "({ WorkflowsPart, cli, workflowCommand, when, took, liveRun, waitingFor, askTicket, readField })", { ...shared, ...canvas,
-    ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])), pickFiles: async () => null, ...host }) };
+    ...Object.fromEntries(["ScrollHandle"].map(name => [name, { new: element }])), pickFiles: async () => null, ...host }) };
 }

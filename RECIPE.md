@@ -177,6 +177,8 @@ close() { releaseControls(this); }
 - **Lists.** `items` is flat: rows `{ id, … }`, and group headers `{ group, label, icon, count, open }`, with the rows of open groups only.
   Only the rows on screen are drawn, and Herdr refuses a handler or a focus handle inside them: `row()` returns plain cells, and the
   list reports `onOpen`, `onPeek`, `onMenu`, `onToggle` and `onAdd`. Draw menus for the row under the cursor with `menus: [menu(…)]`.
+  `onOpen(id, cx, click)` also says how far the click was from each edge (`click.right`, null from the keyboard): a row can draw
+  `switchMark(t, on)` or an icon at its end and act on it. Give the same action a key and a place in the menu of the row.
   `list.targets()` gives what a letter acts on: the checked rows, else the one under the cursor. `fit: true` is for a short list in a page that scrolls.
   With a part beside the list that shows one row, pass `selected`, and `onMove` to follow the cursor.
   A board feeds the same list with `list.set([[ids of a column], …])` and sets `list.on = { open, peek, move }` itself.
@@ -456,15 +458,18 @@ The narrow stacked layout does not change.
   is named and needs a second **Save**. **Esc** works as in the ticket editor.
 - **Workflows** opens from its navigation tab and reads everything through `director-workflow`.
   Without n8n it offers **Start n8n on this computer** and **Use an n8n I already have**, then shows the setup step by step.
-  The list gives each workflow's trigger in words, its last run, **On** or **Off**, **Run** and **Open in n8n**. New ones come from
-  **Upload a file**, **From an example** or **Ask the lead**, which opens a ticket for the lead.
+  The list has one line per workflow: the state of its last run, its name, its trigger in words, when it last ran, its switch and **▷** to run it.
+  **↑ ↓** move, **Enter** opens, **⌘Enter** runs, **O** turns it on or off, **N** opens it in n8n, and a right click shows the same as a menu.
+  New ones come from **Upload** (**U**, or drop the file), **From an example** (**E**) or **Ask the lead** (**A**), which opens a ticket for the lead.
+  **Options** shows the workflows of other projects and lets workflows run commands in this one.
   A workflow opens as a drawing on n8n's own grid. Drag a step to move it, or drag from an output to a step to connect them.
-  Drag the background or scroll to pan, and pinch or ⌘ scroll to zoom. A click opens the step's panel (the whole page below 760 px): its last output or error,
-  name, settings and links. Changes stay on the page, with undo and redo, until one **Save**.
+  Drag the background or scroll to pan, and pinch or ⌘ scroll to zoom. A click opens the step's panel, 320 px on the right (the whole page below 760 px): its last output or error,
+  name, settings and links. The name of an output stands beside its port and the line starts after it. Changes stay on the page, with undo and redo, until one **Save**.
   When n8n has a newer version, nothing is sent: **Changed in n8n** offers **Reload**, which keeps the edits on top and names
   what both sides changed.
   The keyboard does the same: arrows pick a step, **⇧** or **⌥** with arrows move it, **Enter** opens it, **C** connects, **D** turns it off,
-  **Delete** removes it, **+ − 0 1** zoom, **⌘Z**, **⇧⌘Z** and **⌘S**.
+  **Delete** removes it, **+ − 0 1** zoom, **⌘Z**, **⇧⌘Z**, **⌘S**, **⌘Enter** runs and **H** shows the past runs.
+  One button is coral at a time: the next thing to do. A selected step has a neutral border, and its icon says who does it.
   A run lights up each step with its state and duration. The strip above the drawing says who has the next move and leads to the
   ticket or the question. **Runs** lists the past ones.
   Workflows that run commands ask for **Allow commands** once per project.

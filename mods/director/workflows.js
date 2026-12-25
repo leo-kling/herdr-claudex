@@ -6,16 +6,18 @@
  * owner: openTicket(id, cx), openDecision(id, cx) and openConnections(cx), each optional.
  */
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle, Textarea, TextareaState } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
-import { buttonSize, radius, type } from "./director.js";
-import { activitySignal, button, card, chip, countPill, data, directorIcon, emptyState, hover, iconButton, initControls, menuList, pressable, releaseControls, smallButton, syncControls, toggle } from "./components.js";
+import { buttonSize, lineHeight, radius, size, type } from "./director.js";
+import { button, card, cell, createInput, createList, emptyState, iconButton, initControls, input, keyRouter, keyText, line, menu, openMenu, popover, propertyRow, releaseControls, removeInput, row, rowList, rowText, rowTitle, settingGroup, settingRow, smallButton, switchMark, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
 import { ago } from "./terms.js";
 import { saveArgs, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { History, nodeById, ports, renameError, sameEdge, isMain } from "./flow.js";
-import { FlowCanvas, RUN_COLOR, canvasParts, nodeIcon, nodeTint } from "./canvas.js";
+import { FlowCanvas, canvasParts, nodeIcon, runIcon, runName } from "./canvas.js";
 
-const NARROW = 760, PANEL = 360, PAGE = 1360;
+const NARROW = 760, PANEL = 320; // wider than size.properties: code, output and errors are read here
+// The controls of a row, in pixels from its right edge: Run, then the switch.
+const RUN_AT = 44, SWITCH_AT = [44, 84];
 export const LICENSE = "https://docs.n8n.io/sustainable-use-license/";
 const DOCKER = "https://www.docker.com/products/docker-desktop/";
 const message = e => String(e?.message ?? e).slice(0, 400);
@@ -37,7 +39,6 @@ export function took(ms) {
   if (s < 3600) return `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
   return `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
 }
-const STATES = { success: ["✓", "Succeeded"], error: ["!", "Failed"], running: ["", "Running"], waiting: ["Ⅱ", "Waiting"], queued: ["…", "Queued"], canceled: ["–", "Canceled"] };
 export const liveRun = run => ["queued", "running", "waiting"].includes(run?.status);
 // Steps that did not start are in the answer too.
 export const ranSteps = run => (run?.nodes || []).filter(n => !["pending", "skipped"].includes(n.state));
@@ -96,11 +97,13 @@ export function readField(field, text) {
 }
 const optionList = field => (field.options || []).map(o => typeof o === "object" && o ? { value: o.value, label: (o.label ?? shown(o.value)) || "None" } : { value: o, label: shown(o) || "None" });
 
+const inputId = key => key === "name" ? "flow-step-name" : "flow-" + key.replace(" ", "-");
+
 let nextKey = 0;
 export class WorkflowsPart {
   constructor(root, owner) {
     Object.assign(this, { root, owner, status: null, list: null, error: null, failed: null, notice: null, open: null, examples: null, all: false,
-      saving: false, menu: null, due: {}, key: "flow-" + ++nextKey, jobs: [] });
+      saving: false, due: {}, key: "flow-" + ++nextKey, jobs: [] });
   }
   took(ms) { return took(ms); }
 
@@ -108,9 +111,9 @@ export class WorkflowsPart {
     this.scroll = ScrollHandle.new();
     this.panelScroll = ScrollHandle.new();
     initControls(this, cx, [], true);
-    this.ask = InputState.new({ placeholder: "runs the tests every night and asks a dev to fix what fails" });
-    this.ask.on("change", (_e, cx) => { this.askError = null; cx.notify(); });
-    this.ask.on("submit", (_e, cx) => this.askLead(cx));
+    this.ask = createInput(this, "flows-ask", { placeholder: "runs the tests every night and asks a dev to fix what fails", onChange: () => { this.askError = null; }, onSubmit: (_, cx) => this.askLead(cx) });
+    this.rows = createList(this, "flows");
+    this.keys = keyRouter(this, cx, { page: () => this.pageKeys(), list: () => this.ready && !this.open && !this.examples ? this.rows : null });
     canvasParts.set(this.key, this);
     this.canvas = cx.new(FlowCanvas, { key: this.key, turn: 0 });
     this.listen(cx);
@@ -138,7 +141,7 @@ export class WorkflowsPart {
     this.closeFlow();
     if (!this.directorFocus) return;
     releaseControls(this);
-    for (const handle of [this.scroll, this.panelScroll, this.ask, this.canvas]) handle.release();
+    for (const handle of [this.scroll, this.panelScroll, this.canvas]) handle.release();
     canvasParts.delete(this.key);
     this.directorFocus = this.canvas = null;
     this.wake?.();
@@ -219,6 +222,9 @@ export class WorkflowsPart {
     o.error = null;
     if (!o.width) Object.assign(o, this.canvasView?.size);
     if (o.width) this.canvasView.fit(true);
+    // Opened from the list: the arrows now walk the steps. Never take the keyboard from anything else.
+    if (this.wantsKeys && [this.keys.handle, this.directorFocus.get("flows")].some(handle => handle?.is_focused())) this.canvasView.focus();
+    this.wantsKeys = false;
   }
   async refresh(o) {
     const graph = await this.command(["show", o.id]);
@@ -343,7 +349,8 @@ export class WorkflowsPart {
   // ── One workflow ──
   openFlow(id) {
     this.closeFlow();
-    this.failed = this.menu = null;
+    this.failed = null;
+    this.wantsKeys = false;
     this.open = { id, history: null, sel: null, panel: null, shown: null, run: null, runs: null, view: null };
     this.due.flow = 0;
     this.runSeen = this.runsSeen = null;
@@ -356,13 +363,12 @@ export class WorkflowsPart {
   leave(cx) {
     const o = this.open;
     if (o.history?.dirty) { o.leaving = true; cx.notify(); return; }
-    this.closeFlow();
-    this.redraw(cx);
+    this.discard(cx);
   }
   get graph() { return this.open?.history?.graph; }
 
   dropStep() {
-    for (const state of Object.values(this.step?.input || {})) { state.blur(); state.release(); }
+    for (const [key, state] of Object.entries(this.step?.input || {})) { state.blur(); removeInput(this, inputId(key)); }
     this.step = null;
   }
   // The step panel keeps its own inputs. Typing goes to the history, undo and Reload write back to them.
@@ -372,12 +378,10 @@ export class WorkflowsPart {
     this.dropStep();
     if (!node) return;
     const step = this.step = { id, input: {}, wrong: {} };
-    const listen = (key, state, change) => {
-      step.input[key] = state;
-      state.on("change", (_e, cx) => { if (this.step === step) change(state.value(), cx); });
-      state.on("blur", () => this.open?.history?.seal());
+    const listen = (key, options, change) => {
+      step.input[key] = createInput(this, inputId(key), { ...options, onChange: (value, cx) => { if (this.step === step) change(value, cx); }, onBlur: () => this.open?.history?.seal() });
     };
-    listen("name", InputState.new({ placeholder: "Name", value: node.name }), (text, cx) => {
+    listen("name", { placeholder: "Name", value: node.name }, (text, cx) => {
       const now = nodeById(this.graph, id);
       if (!now || text.trim() === now.name) { step.wrong.name = null; return this.redraw(cx); }
       step.wrong.name = renameError(this.graph, id, text);
@@ -386,10 +390,9 @@ export class WorkflowsPart {
     });
     for (const field of node.fields || []) {
       if (!["text", "code", "number"].includes(field.kind)) continue;
-      const value = shown(field.value), long = field.kind === "code" || field.kind === "text" && (value.includes("\n") || value.length > 60);
-      const state = long ? TextareaState.new({ value, rows: Math.min(12, value.split("\n").length + 1) }) : InputState.new({ value });
+      const value = shown(field.value), long = field.kind === "code" || field.kind === "text" && (value.includes("\n") || value.length > 30);
       if (long) (step.long ||= {})[field.path] = true;
-      listen("field " + field.path, state, (text, cx) => {
+      listen("field " + field.path, { value, rows: long ? [field.kind === "code" ? 3 : 2, 12] : undefined }, (text, cx) => {
         const read = readField(field, text);
         step.wrong[field.path] = read.error;
         if (read.error) return this.redraw(cx);
@@ -428,7 +431,6 @@ export class WorkflowsPart {
     const o = this.open;
     if (!o?.history) return;
     o.sel = sel;
-    o.linkMenu = null;
     if (sel?.node && panel) {
       this.buildStep(sel.node);
       if (o.panel !== "step") { o.back = o.panel; o.panel = "step"; }
@@ -445,8 +447,7 @@ export class WorkflowsPart {
   escape(cx) {
     const o = this.open;
     if (!o) return;
-    if (this.menu) this.menu = null;
-    else if (o.leaving) o.leaving = false;
+    if (o.leaving) o.leaving = false;
     else if (o.panel) { this.closePanel(); this.canvasView?.focus(); }
     else o.sel = null;
     this.redraw(cx);
@@ -502,6 +503,7 @@ export class WorkflowsPart {
   }
   discard(cx) {
     this.closeFlow();
+    this.keys.focus();
     this.redraw(cx);
   }
   cancelRun(cx) { this.write(cx, "cancel", async () => { await this.command(["cancel", this.open.shown]); this.due.run = this.due.runs = 0; }); }
@@ -511,239 +513,252 @@ export class WorkflowsPart {
     else if (next.ticket) this.owner.openTicket?.(next.ticket, cx);
   }
 
+  // ── Keys. The router hears what a field, a menu or the drawing did not take. See keys.js ──
+  pageKeys() {
+    const o = this.open;
+    if (o) return { escape: cx => this.escape(cx), "mod-s": cx => this.save(cx), "mod-z": cx => this.undo(cx), "mod-shift-z": cx => this.undo(cx, false),
+      "mod-y": cx => this.undo(cx, false), "mod-enter": cx => this.canRun ? this.run(o.id, cx) : false, h: cx => this.showRuns(cx) };
+    if (this.examples) return { escape: cx => { this.examples = null; cx.notify(); } };
+    if (!this.ready) return {};
+    const at = this.list?.find(w => w.id === this.rows.cursor), on = act => cx => at && !this.saving ? act(cx) : false;
+    return { a: () => this.ask.focus(), u: cx => this.pick(cx), e: cx => this.showExamples(cx), o: on(cx => this.toggleActive(at, !at.active, cx)), n: on(cx => this.openIn(at.id, cx)),
+      "mod-enter": cx => this.directorTyping === "flows-ask" ? this.askLead(cx) : on(cx => this.run(at.id, cx))(cx) };
+  }
+  get canRun() { const o = this.open; return !this.saving && this.ready && !o.conflict && !(o.run && liveRun(o.run)); }
+
   // ── Drawing ──
   render(t, cx) {
     this.reducedMotion = t.reducedMotion;
     const root = v_flex().id("workflows-page").relative().size_full().min_h(0).min_w(0).overflow_hidden()
-      .bg(t.backdrop).text_color(t.text).font_family(t.type.ui).text_size(type.control)
+      .bg(t.panel).text_color(t.text).font_family(t.type.ui).text_size(type.control).line_height(lineHeight.control)
       .on_size_change(({ width }, cx) => {
         const logical = Math.round(width / (settings().zoom || 1));
         if (this.width !== logical) { this.width = logical; cx.notify(); }
       });
     const width = this.width || 960;
     if (!this.directorFocus) return root;
+    this.keys.root(root);
     if (!this.status) root.child(this.error
-      ? emptyState(t, "Workflows cannot be read", this.error, button(t, this, "flows-retry", "Try again", (_, cx) => this.again(cx)))
-      : div().p(24).text_color(t.muted).child("Looking for n8n…"));
-    else if (this.open && (this.ready || this.open.history)) root.child(this.viewer(t, width));
-    else root.child(this.page(t, width));
+      ? this.center(emptyState(t, { icon: "workflow", title: "Workflows cannot be read", text: this.error, action: button(t, this, "flows-retry", "Try again", (_, cx) => this.again(cx)) }))
+      : this.waits(t, "Looking for n8n…"));
+    else if (this.open && (this.ready || this.open.history)) this.viewer(t, width, root);
+    else if (this.examples) this.examplesPage(t, width, root);
+    else this.page(t, width, root);
     syncControls(this, cx);
     return root;
   }
   again(cx) { this.error = null; this.due = {}; cx.notify(); this.poll(cx); }
-  strip(t, id, text, color, { actions = [], clear } = {}) {
-    return h_flex().id(id).flex_none().gap(8).items_center().flex_wrap().px(12).py(6).rounded(radius.action).bg(color + "18")
-      .child(div().flex_1().min_w(160).whitespace_normal().text_color(color === t.action ? t.text : color).child(text)).children(actions)
-      .when(clear, el => el.child(iconButton(t, this, id + "-close", directorIcon(t, "close", t.secondary, 12), "Dismiss", (_, cx) => { clear(); cx.notify(); }).size(buttonSize.small)));
+  waits(t, words) { return text(t, words, "control", t.muted).p(16); }
+  center(el) { return v_flex().flex_1().min_h(0).justify_center().pb(80).child(el); }
+  header(t, id) { return line(8).id(id).flex_none().w_full().h(size.viewHeader).pl(16).pr(12).bg(t.panel).border_b_1().border_color(t.divider); }
+  icon(t, id, name, tip, click, options) { return iconButton(t, this, id, uiIcon(t, name, options?.small ? buttonSize.smallIcon : buttonSize.icon, click ? t.secondary : t.muted), tip, click, options); }
+  strip(t, id, words, color, { actions = [], clear } = {}) {
+    return line(8).id(id).flex_none().flex_wrap().min_h(size.row).px(12).py(4).rounded(radius.action).bg(color ? color + "18" : t.tile)
+      .child(text(t, words, "control", color || t.text).flex_1().min_w(160).whitespace_normal()).children(actions)
+      .when(clear, el => el.child(this.icon(t, id + "-close", "close", "Dismiss", (_, cx) => { clear(); cx.notify(); }, { small: true })));
   }
+  strips(t, list) { return v_flex().flex_none().gap(4).px(12).pt(8).children(list); }
+  failure(t, id) { return this.strip(t, id, this.failed, t.danger, { clear: () => { this.failed = null; } }); }
 
-  page(t, width) {
-    const pad = width < 480 ? 8 : 16, inner = Math.min(width, PAGE) - pad * 2, { status } = this, ready = this.ready;
-    const state = ready ? `n8n ${status.version || ""}`.trim() : null;
-    const body = v_flex().w(inner).gap(16);
-    if (this.examples) body.child(this.examplesPage(t, inner));
-    else {
-      body.child(h_flex().id("flows-header").items_center().justify_between().gap(12).flex_wrap().pt(24)
-        .child(v_flex().min_w(0).gap(4)
-          .child(h_flex().gap(8).items_center().child(div().text_size(type.title).font_bold().child("Workflows"))
-            .when(ready && this.list?.length, el => el.child(countPill(t, this.list.length))))
-          .child(div().text_color(t.secondary).whitespace_normal().child("Your lead writes them. n8n runs them. Look, adjust and run them here.")))
-        .when(ready, el => el.child(h_flex().flex_none().max_w("100%").gap(8).items_center().flex_wrap()
-          .child(button(t, this, "flows-n8n", state, this.saving ? null : (_, cx) => this.openIn(null, cx), "ghost", directorIcon(t, "external", t.secondary, 14))
-            .text_color(t.secondary).font_normal().tooltip(`Open n8n${status.local ? " on this computer" : ""}: ${status.url || ""}`))
-          .child(button(t, this, "flows-examples", "From an example", (_, cx) => this.showExamples(cx)))
-          .child(button(t, this, "flows-upload", this.saving === "upload" ? "Uploading…" : "Upload a file", this.saving ? null : (_, cx) => this.pick(cx), "secondary", directorIcon(t, "upload", t.text, 14))
-            .tooltip("A workflow exported from n8n or found online. You can also drop the file here.")))));
-      if (this.failed) body.child(this.strip(t, "flows-failed", this.failed, t.danger, { clear: () => { this.failed = null; } }));
-      if (this.error) body.child(this.strip(t, "flows-stale", `Showing the last list read. ${this.error}`, t.attention, { clear: () => { this.error = null; } }));
-      if (this.notice) body.child(this.strip(t, "flows-notice", this.notice.text, t.working, { clear: () => { this.notice = null; },
-        actions: this.notice.ticket && this.owner.openTicket ? [smallButton(t, this, "flows-notice-open", `Open ${this.notice.ticket}`, (_, cx) => this.owner.openTicket(this.notice.ticket, cx))] : [] }));
-      if (!ready) body.child(this.setupPage(t, inner));
-      else body.child(this.composer(t, inner)).child(this.table(t, inner));
-    }
-    return v_flex().id("flows-scroll").flex_1().min_w(0).min_h(0).track_scroll(this.scroll).overflow_y_scrollbar()
-      .on_drop((e, cx) => { if (this.ready) this.upload(e.paths, cx); })
-      .child(v_flex().flex_none().items_center().px(pad).pb(24).child(body));
+  // ── The list ──
+  page(t, width, root) {
+    const { status, ready, list } = this, narrow = width < 640, busy = Boolean(this.saving), n8n = `n8n ${status.version || ""}`.trim();
+    const head = this.header(t, "flows-header").child(text(t, "Workflows", "control", t.text).font_medium())
+      .when(ready && list?.length, el => el.child(text(t, list.length, "small", t.muted))).child(div().flex_1());
+    const upload = (_, cx) => this.pick(cx), examples = (_, cx) => this.showExamples(cx);
+    if (ready && narrow) head.child(menu(t, this, "flows-more", { label: "More", anchor: "right", trigger: toggle => this.icon(t, "flows-more", "more", "More", toggle), items: [
+      { id: "upload", label: "Upload a file", icon: "upload", keys: "u", disabled: busy, run: cx => this.pick(cx) }, { id: "examples", label: "From an example", icon: "grid", keys: "e", run: cx => this.showExamples(cx) },
+      { id: "n8n", label: "Open n8n", icon: "external", hint: status.version, disabled: busy, run: cx => this.openIn(null, cx) }] }));
+    else if (ready) head.child(button(t, this, "flows-n8n", n8n, busy ? null : (_, cx) => this.openIn(null, cx), "ghost", uiIcon(t, "external", buttonSize.smallIcon), { tip: `Open n8n${status.local ? " on this computer" : ""}: ${status.url || ""}` })
+        .text_color(t.secondary))
+      .child(button(t, this, "flows-examples", "From an example", examples, "ghost", null, { tip: "Ready-made workflows (E)" }))
+      .child(button(t, this, "flows-upload", "Upload", busy ? null : upload, "secondary", uiIcon(t, "upload", buttonSize.smallIcon),
+        { loading: this.saving === "upload", tip: "A workflow exported from n8n or found online (U). You can also drop the file here." }));
+    if (ready) head.child(popover(t, this, "flows-options", { label: "Options", anchor: "right", width: 340, trigger: (toggle, open) => this.icon(t, "flows-options", "display", "Options", toggle, { active: open }), content: () => settingGroup(t, null, [
+      settingRow(t, { label: "Workflows of other projects", hint: "Show everything this n8n has.", control: toggle(t, "flows-all", "Show workflows of other projects", this.all, (value, cx) => { this.all = value; this.due.list = 0; this.poll(cx); }, false, true) }),
+      settingRow(t, { label: "Commands in this project", hint: "Workflows may run commands in its folder.",
+        control: toggle(t, "flows-commands", "Let workflows run commands in this project", Boolean(status.bridge?.commands), (value, cx) => this.allowCommands(value, cx), busy, true) })]) }));
+    root.child(head).on_drop((e, cx) => { if (this.ready) this.upload(e.paths, cx); });
+
+    const notes = [];
+    if (this.failed) notes.push(this.failure(t, "flows-failed"));
+    if (this.error) notes.push(this.strip(t, "flows-stale", `Showing the last list read. ${this.error}`, t.attention, { clear: () => { this.error = null; } }));
+    if (this.notice) notes.push(this.strip(t, "flows-notice", this.notice.text, t.working, { clear: () => { this.notice = null; },
+      actions: this.notice.ticket && this.owner.openTicket ? [smallButton(t, this, "flows-notice-open", `Open ${this.notice.ticket}`, (_, cx) => this.owner.openTicket(this.notice.ticket, cx))] : [] }));
+    if (notes.length) root.child(this.strips(t, notes));
+    if (!ready) return root.child(v_flex().id("flows-scroll").flex_1().min_w(0).min_h(0).track_scroll(this.scroll).overflow_y_scrollbar()
+      .child(v_flex().flex_none().px(narrow ? 12 : 16).py(16).child(this.setupPage(t, Math.min(960, width - (narrow ? 24 : 32))))));
+    root.child(this.composer(t, width));
+    if (!list) root.child(this.waits(t, "Reading your workflows…"));
+    else if (!list.length) root.child(this.center(emptyState(t, { icon: "workflow", title: "No workflow yet", text: "Tell the lead what you want above, or start from an example.",
+      action: button(t, this, "flows-empty-examples", "See the examples", examples) })));
+    else root.child(this.table(t, width));
   }
 
   setupPage(t, width) {
-    const { status } = this, wide = width >= 720, text = (value, color = t.secondary) => div().whitespace_normal().text_color(color).child(value);
-    const link = (id, label, url) => smallButton(t, this, id, label, (_, cx) => cx.open_url(url), "ghost").text_color(t.action).font_normal().px(0);
-    const box = (id, title, children) => card(t).id(id).flex_none().bg(t.panel).p(20).gap(12).when(wide, el => el.w(Math.floor((width - 16) / 2)))
-      .child(div().text_size(type.body).font_semibold().child(title)).children(children);
-    if (this.working || status.state === "starting") return card(t).id("flows-starting").bg(t.panel).p(20).gap(8)
-      .child(h_flex().gap(8).items_center().child(activitySignal(t, "doing")).child(div().text_size(type.body).font_semibold().child(status.progress || "Starting n8n…")))
-      .child(text(this.working === "setup" || status.progress ? "The first start downloads n8n once, which can take a few minutes. You can leave this page." : "This takes a few seconds."));
-    const problem = this.setupFailed || (status.state === "failed" && status.problem);
-    if (status.state === "stopped" || (status.state === "failed" && status.connection)) return card(t).id("flows-stopped").bg(t.panel).p(20).gap(12)
-      .child(div().text_size(type.body).font_semibold().child(status.state === "stopped" ? "n8n is stopped" : "n8n cannot be reached"))
-      .child(text(problem || (status.state === "stopped" ? "Your workflows are kept. None of them runs until n8n starts again." : "Check that it runs, then try again."), problem ? t.danger : t.secondary))
-      .child(h_flex().gap(8).flex_wrap()
+    const { status } = this, wide = width >= 680, say = (words, color = t.secondary) => text(t, words, "control", color).whitespace_normal(), title = words => text(t, words, "section", t.text).font_semibold();
+    const box = id => card(t).id(id).w_full().gap(8), connections = variant => button(t, this, "flows-connections", "Open Connections", (_, cx) => this.owner.openConnections?.(cx), variant);
+    if (this.working || status.state === "starting") return box("flows-starting").max_w(width)
+      .child(line(8).child(runIcon(t, "running", 16)).child(title(status.progress || "Starting n8n…")))
+      .child(say(this.working === "setup" || status.progress ? "The first start downloads n8n once, which can take a few minutes. You can leave this page." : "This takes a few seconds."));
+    const problem = this.setupFailed || (status.state === "failed" && status.problem), stopped = status.state === "stopped";
+    if (stopped || (status.state === "failed" && status.connection)) return box("flows-stopped").max_w(width).child(title(stopped ? "n8n is stopped" : "n8n cannot be reached"))
+      .child(say(problem || (stopped ? "Your workflows are kept. None of them runs until n8n starts again." : "Check that it runs, then try again."), problem ? t.danger : t.secondary))
+      .child(line(8).flex_wrap().pt(8)
         .child(!status.local ? button(t, this, "flows-check", "Try again", (_, cx) => this.again(cx), "primary") : button(t, this, "flows-start", "Start n8n", (_, cx) => this.setup("start", cx), "primary"))
-        .child(button(t, this, "flows-connections", "Open Connections", (_, cx) => this.owner.openConnections?.(cx))));
-    const noDocker = ["stopped", "missing"].includes(status.docker);
-    const here = box("flows-local", "Start n8n on this computer", [
-      text("Director downloads the official n8n, starts it for you only and connects to it. Your workflows and accounts stay on this computer."),
-      ...(problem ? [text(problem, t.danger)] : []),
-      ...(noDocker ? [text(status.docker === "missing" ? "It needs Docker, which is not installed here." : "It needs Docker, which is not running. Start it, then check again.", t.attention)] : [text("It runs in Docker.", t.muted)]),
-      div().flex_1(),
-      h_flex().gap(8).items_center().flex_wrap().child(button(t, this, "flows-setup", problem ? "Try again" : "Start n8n", noDocker ? null : (_, cx) => this.setup("setup", cx), "primary"))
-        .when(status.docker === "missing", el => el.child(button(t, this, "flows-docker", "Get Docker", (_, cx) => cx.open_url(DOCKER)))).when(noDocker, el => el.child(button(t, this, "flows-docker-again", "Check again", (_, cx) => this.again(cx), "ghost"))),
-    ]);
-    const mine = box("flows-own", "Use an n8n I already have", [
-      text("On n8n Cloud, on your server or on this computer. You need its address and an API key from its settings."),
-      div().flex_1(),
-      h_flex().child(button(t, this, "flows-connections", "Open Connections", (_, cx) => this.owner.openConnections?.(cx))),
-    ]);
-    return v_flex().gap(16)
-      .child((wide ? h_flex().items_stretch() : v_flex()).gap(16).child(here).child(mine))
-      .child(h_flex().gap(4).items_center().flex_wrap().text_size(12).text_color(t.muted)
-        .child("n8n is made by n8n GmbH. It is free for your own and your company's internal use.").child(link("flows-license", "Read its license", LICENSE)));
+        .child(connections()));
+    const noDocker = ["stopped", "missing"].includes(status.docker), half = el => wide ? el.flex_1().min_w(0) : el;
+    const here = half(box("flows-local")).child(title("Start n8n on this computer"))
+      .child(say("Director downloads the official n8n, starts it for you only and connects to it. Your workflows and accounts stay on this computer."))
+      .when(problem, el => el.child(say(problem, t.danger)))
+      .child(noDocker ? say(status.docker === "missing" ? "It needs Docker, which is not installed here." : "It needs Docker, which is not running. Start it, then check again.", t.attention) : say("It runs in Docker.", t.muted))
+      .child(div().flex_1())
+      .child(line(8).flex_wrap().pt(8).child(button(t, this, "flows-setup", problem ? "Try again" : "Start n8n", noDocker ? null : (_, cx) => this.setup("setup", cx), "primary"))
+        .when(status.docker === "missing", el => el.child(button(t, this, "flows-docker", "Get Docker", (_, cx) => cx.open_url(DOCKER)))).when(noDocker, el => el.child(button(t, this, "flows-docker-again", "Check again", (_, cx) => this.again(cx), "ghost"))));
+    const mine = half(box("flows-own")).child(title("Use an n8n I already have"))
+      .child(say("On n8n Cloud, on your server or on this computer. You need its address and an API key from its settings."))
+      .child(div().flex_1()).child(line(8).pt(8).child(connections()));
+    return v_flex().gap(12).max_w(width)
+      .child((wide ? h_flex().items_stretch() : v_flex()).gap(12).child(here).child(mine))
+      .child(line(4).flex_wrap().child(text(t, "n8n is made by n8n GmbH. It is free for your own and your company's internal use.", "small", t.muted).whitespace_normal())
+        .child(smallButton(t, this, "flows-license", "Read its license", (_, cx) => cx.open_url(LICENSE), "ghost")));
   }
 
   composer(t, width) {
-    const wide = width >= 640, busy = this.saving === "ask";
-    return v_flex().gap(4)
-      .child((wide ? h_flex().items_center() : v_flex()).id("flows-ask").gap(8).pl(12).pr(4).py(4).rounded(radius.card).border_1().border_color(this.askError ? t.danger : t.stroke).bg(t.panel)
-        .child(div().flex_none().text_color(t.secondary).child("Create a workflow that"))
-        .child(h_flex().h(32).flex_1().min_w(0).when(!wide, el => el.w_full().flex_none()).items_center().cursor_text()
-          .child(Input.new(this.ask).size_full().text_size(type.control).text_color(this.ask.value() ? t.text : t.muted)))
-        .child(button(t, this, "flows-ask-send", busy ? "Sending…" : "Ask the lead", this.saving ? null : (_, cx) => this.askLead(cx), "primary")))
-      .when(this.askError, el => el.child(div().px(12).text_size(12).text_color(t.danger).child(this.askError)));
+    const narrow = width < 640;
+    return v_flex().id("flows-ask-row").flex_none().w_full().gap(4).pt(12).pb(8).px(narrow ? 12 : 16)
+      .when(narrow, el => el.child(text(t, "Create a workflow that", "small", t.muted)))
+      .child(line(8).w_full().when(!narrow, el => el.child(text(t, "Create a workflow that", "control", t.secondary).flex_none()))
+        .child(div().flex_1().min_w(0).child(input(t, this, "flows-ask", { label: "Create a workflow that", error: this.askError })))
+        .child(button(t, this, "flows-ask-send", "Ask the lead", this.saving && this.saving !== "ask" ? null : (_, cx) => this.askLead(cx), "primary", null, { loading: this.saving === "ask" })))
+      .when(this.askError, el => el.child(text(t, this.askError, "small", t.danger)));
   }
 
-  state(t, state, text) {
-    const [icon, name] = STATES[state] || ["?", "Unknown"], color = t[RUN_COLOR[state]] || t.muted;
-    return h_flex().flex_none().gap(6).items_center().text_color(color)
-      .child(icon ? div().w(14).text_center().font_semibold().child(icon) : activitySignal(t, "doing")).child(div().truncate().child(text || name));
-  }
+  // What a run shows in one line: its icon, and words that say the same.
+  state(t, state, words) { return line(6).flex_none().child(runIcon(t, state)).child(text(t, words || runName(state), "control", t.text).min_w(0).truncate()); }
   table(t, width) {
-    if (!this.list) return div().text_color(t.muted).child("Reading your workflows…");
-    const more = toggle(t, "flows-all", "Show workflows of other projects", this.all, value => { this.all = value; this.due.list = 0; });
-    const commands = toggle(t, "flows-commands", "Let workflows run commands in this project", Boolean(this.status.bridge?.commands), (value, cx) => this.allowCommands(value, cx), Boolean(this.saving));
-    if (!this.list.length) return v_flex().gap(16)
-      .child(v_flex().rounded(radius.card).border_1().border_color(t.stroke).bg(t.panel).child(emptyState(t, "No workflow yet",
-        "Tell the lead what you want above, or start from an example.", button(t, this, "flows-empty-examples", "See the examples", (_, cx) => this.showExamples(cx)))))
-      .child(h_flex().gap(24).flex_wrap().text_color(t.secondary).child(more).child(commands));
-    const wide = width >= 720;
-    const rows = this.list.map((w, i) => {
-      const id = "flow-row-" + w.id, last = w.last_run, live = w.live && last?.id === w.live ? last.status : w.live ? "running" : null;
-      const el = h_flex().id(id).w_full().min_w(0).gap(12).items_center().px(12).py(8).when(i, el => el.border_t_1().border_color(t.divider));
-      el.hover(s => s.bg(t.hover));
-      const run = live ? this.state(t, live) : last ? h_flex().gap(6).items_center().child(this.state(t, last.status, when(last.started_at))) : div().text_color(t.muted).child("Never run");
-      const own = control => div().flex_none().on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => cx.stop_propagation()).child(control);
-      const swap = own(toggle(t, id + "-on", w.active ? "On" : "Off", w.active, (value, cx) => this.toggleActive(w, value, cx), Boolean(this.saving))
-        .accessibility_label(`${w.name} runs by itself`)).id(id + "-when").tooltip(byItself(w));
-      const actions = h_flex().flex_none().gap(4).items_center()
-        .child(own(smallButton(t, this, id + "-run", this.saving === "run " + w.id ? "Starting…" : "Run", this.saving ? null : (_, cx) => { cx.stop_propagation(); this.run(w.id, cx); }, "secondary", directorIcon(t, "play", t.text, 12))))
-        .child(own(iconButton(t, this, id + "-n8n", directorIcon(t, "external", t.secondary, 14), "Open in n8n", (_, cx) => { cx.stop_propagation(); this.openIn(w.id, cx); }).size(buttonSize.small)));
-      const name = v_flex().flex_1().min_w(0).gap(1).child(div().truncate().font_semibold().child(w.name))
-        .child(div().truncate().text_size(12).text_color(t.muted).child([w.trigger, this.all && !w.mine && (w.project || "Another project")].filter(Boolean).join(" · ")));
-      pressable(t, this, el, id, (_, cx) => { this.openFlow(w.id); this.redraw(cx); this.poll(cx); }, `${w.name}. ${w.trigger}. ${w.active ? "On" : "Off"}. ${last ? `Last run ${STATES[last.status]?.[1] || last.status}` : "Never run"}`, 0);
-      return wide ? el.child(directorIcon(t, "workflow", t.muted, 16)).child(name).child(div().flex_none().w(140).child(run)).child(div().flex_none().w(76).child(swap)).child(actions)
-        : el.child(v_flex().flex_1().min_w(0).gap(6).child(name).child(h_flex().gap(12).items_center().flex_wrap().child(swap).child(run).child(actions)));
-    });
-    return v_flex().gap(12).child(v_flex().rounded(radius.card).border_1().border_color(t.stroke).bg(t.panel).overflow_hidden().children(rows))
-      .child(h_flex().gap(24).flex_wrap().text_color(t.secondary).child(more).child(commands));
+    const wide = width >= 720, find = id => this.list.find(w => w.id === id), at = find(this.rows.cursor), busy = Boolean(this.saving);
+    const show = (id, cx) => { this.openFlow(id); this.wantsKeys = true; this.redraw(cx); this.poll(cx); };
+    return div().flex_1().min_h(0).w_full().pb(8).flex().flex_col().child(rowList(t, this, "flows", {
+      items: this.list, label: "Workflows", height: wide ? size.row : size.viewHeader,
+      row: w => {
+        const last = w.last_run, state = w.live ? last?.id === w.live ? last.status : "running" : last?.status, live = liveRun({ status: state });
+        const about = [w.trigger, this.all && !w.mine && (w.project || "Another project")].filter(Boolean).join(" · ");
+        const ran = !state ? "Never run" : live ? runName(state) : state === "success" ? when(last.started_at) : `${runName(state)} ${when(last.started_at)}`;
+        const run = rowText(t, ran, state === "error" ? t.danger : state === "waiting" ? t.attention : t.muted), name = rowTitle(t, w.name, w.active || live ? t.text : t.secondary);
+        return [cell(16, "center").child(runIcon(t, state)), ...(wide ? [name, cell(Math.min(280, Math.round(width * 0.24))).child(rowText(t, about)), cell(120, "right").child(run)]
+          : [v_flex().flex_1().min_w(0).child(name.flex_none()).child(line(4).child(rowText(t, about).flex_1().min_w(0)).child(run.flex_none()))]),
+        cell(32, "center").child(switchMark(t, w.active)), cell(24, "center").child(uiIcon(t, "play", buttonSize.smallIcon, busy ? t.muted : t.secondary))];
+      },
+      // Rows take no control of their own: where the click fell says which one it was.
+      onOpen: (id, cx, click) => {
+        const w = find(id), right = click?.right ?? Infinity;
+        if (!w || (right < SWITCH_AT[1] && this.saving)) return;
+        if (right < RUN_AT) this.run(id, cx);
+        else if (right > SWITCH_AT[0] && right < SWITCH_AT[1]) this.toggleActive(w, !w.active, cx);
+        else show(id, cx);
+      },
+      onMenu: (_, cx) => openMenu(this, "flow-menu", cx, { back: this.keys.handle }),
+      menus: [menu(t, this, "flow-menu", { label: "Workflow", items: () => at ? [{ id: "open", label: "Open", icon: "workflow", keys: "enter", run: cx => show(at.id, cx) },
+        { id: "run", label: "Run now", icon: "play", keys: "mod-enter", disabled: busy, run: cx => this.run(at.id, cx) },
+        { id: "on", label: at.active ? "Turn off" : "Turn on", icon: "clock", keys: "o", tip: byItself(at), disabled: busy, run: cx => this.toggleActive(at, !at.active, cx) },
+        { id: "n8n", label: "Open in n8n", icon: "external", keys: "n", disabled: busy, run: cx => this.openIn(at.id, cx) }] : [] })],
+    }));
   }
 
-  examplesPage(t, width) {
-    const { list, error } = this.examples, columns = width >= 780 ? 2 : 1, size = Math.floor((width - 16 * (columns - 1)) / columns);
-    const cards = (list || []).map(item => card(t).id("flow-example-" + item.name).flex_none().w(size).bg(t.panel).gap(8)
-      .child(div().text_size(type.body).font_semibold().whitespace_normal().child(item.title))
-      .child(div().flex_1().whitespace_normal().text_color(t.secondary).child(item.description))
-      .child(h_flex().gap(8).items_center().justify_between().flex_wrap().pt(4)
-        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).text_color(t.muted).child(item.needs?.length ? `Needs: ${item.needs.join(". ")}` : "Works right away"))
-        .child(button(t, this, "flow-example-use-" + item.name, "Use this", this.saving ? null : (_, cx) => this.write(cx, "example", async () => this.added(await this.command(["example", item.name, "--save"])))))));
-    const rows = [];
-    for (let i = 0; i < cards.length; i += columns) rows.push(h_flex().gap(16).items_stretch().children(cards.slice(i, i + columns)));
-    return v_flex().gap(16).pt(16)
-      .child(h_flex().child(button(t, this, "flow-examples-back", "Workflows", (_, cx) => { this.examples = null; cx.notify(); }, "ghost", directorIcon(t, "back", t.secondary, 14)).text_color(t.secondary)))
-      .child(v_flex().gap(4).child(div().text_size(type.title).font_bold().child("Start from an example"))
-        .child(div().whitespace_normal().text_color(t.secondary).child("It is added turned off. Look at it, change what you need, then run it.")))
-      .when(this.failed, el => el.child(this.strip(t, "flows-failed", this.failed, t.danger, { clear: () => { this.failed = null; } })))
-      .when(error, el => el.child(div().whitespace_normal().text_color(t.danger).child(error)))
-      .when(!list && !error, el => el.child(div().text_color(t.muted).child("Loading the examples…")))
-      .children(rows);
+  examplesPage(t, width, root) {
+    const { list, error } = this.examples, narrow = width < 560;
+    root.child(this.header(t, "flow-examples-header").pl(8)
+      .child(this.icon(t, "flow-examples-back", "back", "Back to Workflows (Esc)", (_, cx) => { this.examples = null; cx.notify(); })).child(text(t, "Start from an example", "control", t.text).font_medium()));
+    if (this.failed) root.child(this.strips(t, [this.failure(t, "flows-failed")]));
+    const rows = (list || []).map(item => settingRow(t, { label: item.title, hint: `${item.description}${/[.!?]$/.test(item.description) ? "" : "."} ${item.needs?.length ? `Needs: ${item.needs.join(", ")}.` : "Works right away."}`.replace(/\.\.$/, "."), narrow,
+      control: button(t, this, "flow-example-use-" + item.name, "Use this", this.saving ? null : (_, cx) => this.write(cx, "example", async () => this.added(await this.command(["example", item.name, "--save"])))) }));
+    root.child(v_flex().id("flows-scroll").flex_1().min_h(0).track_scroll(this.scroll).overflow_y_scrollbar().child(v_flex().flex_none().w_full().max_w(size.readMax + 32).px(16).py(12).gap(8)
+      .child(text(t, "It is added turned off. Look at it, change what you need, then run it.", "control", t.secondary).whitespace_normal())
+      .child(error ? text(t, error, "control", t.danger).whitespace_normal() : !list ? text(t, "Loading the examples…", "control", t.muted) : settingGroup(t, null, rows))));
   }
 
   // ── Viewer ──
-  viewer(t, width) {
+  viewer(t, width, root) {
     const o = this.open, narrow = width < NARROW, { history } = o, graph = history?.graph, row = this.list?.find(w => w.id === o.id);
-    const root = v_flex().id("flow-viewer").size_full().min_h(0).on_key_down((e, cx) => {
-      const { platform, control, shift } = e.modifiers, command = platform || control;
-      if (e.key === "escape") { cx.stop_propagation(); return this.escape(cx); }
-      const run = command && { s: () => this.save(cx), z: () => this.undo(cx, !shift), y: () => this.undo(cx, false) }[e.key];
-      if (!run) return;
-      cx.stop_propagation();
-      run();
-    });
     root.child(this.toolbar(t, width, row));
     const strips = this.viewerStrips(t);
-    if (strips.length) root.child(v_flex().flex_none().gap(4).px(8).py(8).bg(t.panel).border_b_1().border_color(t.divider).children(strips));
-    if (!graph) return root.child(o.error ? emptyState(t, "This workflow cannot be read", o.error, button(t, this, "flow-again", "Try again", (_, cx) => { o.error = null; this.due.flow = 0; cx.notify(); }))
-      : div().p(24).text_color(t.muted).child("Reading the workflow…"));
+    if (strips.length) root.child(this.strips(t, strips).pb(8).border_b_1().border_color(t.divider));
+    if (!graph) return root.child(o.error ? this.center(emptyState(t, { icon: "workflow", title: "This workflow cannot be read", text: o.error,
+      action: button(t, this, "flow-again", "Try again", (_, cx) => { o.error = null; this.due.flow = 0; cx.notify(); }) })) : this.waits(t, "Reading the workflow…"));
     const panel = o.panel && v_flex().id("flow-panel").flex_none().min_h(0).min_w(0).bg(t.panel).when(narrow, el => el.size_full())
-      .when(!narrow, el => el.w(Math.min(PANEL, Math.round(width * 0.45))).h_full().border_l_1().border_color(t.stroke))
+      .when(!narrow, el => el.w(PANEL).h_full().border_l_1().border_color(t.divider))
       .child(o.panel === "step" && this.step ? this.stepPanel(t) : this.runsPanel(t));
     const drawing = !(panel && narrow) && div().relative().flex_1().min_w(0).h_full().child(this.canvas)
       .child(this.zoomBar(t)).when(o.shown, el => el.child(this.runStrip(t, width)));
-    return root.child(h_flex().flex_1().min_h(0).min_w(0).items_stretch().when(drawing, el => el.child(drawing)).when(panel, el => el.child(panel)));
+    root.child(h_flex().flex_1().min_h(0).min_w(0).items_stretch().when(drawing, el => el.child(drawing)).when(panel, el => el.child(panel)));
   }
+  // One primary button on the page: what the person most likely does next.
+  get main() {
+    const o = this.open, asks = ranSteps(o.run).some(n => n.waiting && waitingFor(n.waiting)?.you);
+    return o.leaving ? "leave" : o.conflict ? "reload" : o.history?.dirty ? "save" : o.shown && liveRun(o.run) ? asks ? "answer" : null : "run";
+  }
+  variant(what) { return this.main === what ? "primary" : "secondary"; }
 
   toolbar(t, width, row) {
-    const o = this.open, { history } = o, dirty = history?.dirty, count = history?.ops.length || 0, small = width < 1000, tiny = width < NARROW, busy = Boolean(this.saving);
-    const icon = (id, name, tip, click) => iconButton(t, this, id, directorIcon(t, name, t.secondary, 16), tip, click);
-    const left = h_flex().flex_1().min_w(160).gap(4).items_center()
-      .child(button(t, this, "flow-back", tiny ? "" : "Workflows", (_, cx) => this.leave(cx), "ghost", directorIcon(t, "back", t.secondary, 14)).text_color(t.secondary).font_normal().accessibility_label("Back to Workflows"))
-      .when(!tiny, el => el.child(div().flex_none().text_color(t.muted).child("/")))
-      .child(div().min_w(0).truncate().px(4).font_semibold().tooltip(history?.graph.name || row?.name || "").child(history?.graph.name || row?.name || "…"))
-      .when(!small && row?.trigger, el => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(row.trigger)));
-    const right = h_flex().flex_none().max_w("100%").gap(4).items_center().flex_wrap();
-    if (history) right
-      .child(icon("flow-undo", "undo", "Undo (⌘Z)", history.past.length && !busy ? (_, cx) => this.undo(cx) : null))
-      .child(icon("flow-redo", "redo", "Redo (⇧⌘Z)", history.future.length && !busy ? (_, cx) => this.undo(cx, false) : null))
-      .child(button(t, this, "flow-save", this.saving === "save" ? "Saving…" : dirty ? tiny ? "Save" : `Save ${plural(count, "change")}` : "Saved", dirty && !busy && !o.conflict ? (_, cx) => this.save(cx) : null, dirty ? "primary" : "ghost")
-        .tooltip(dirty ? `Send ${plural(count, "change")} to n8n (⌘S)` : "n8n has this version"))
-      .child(div().w(1).h(16).mx(4).bg(t.stroke))
-      .when(row, el => el.child(div().id("flow-active-when").px(4).tooltip(byItself(row)).child(toggle(t, "flow-active", row.active ? "On" : "Off", row.active, (value, cx) => this.toggleActive(row, value, cx), busy)
-        .accessibility_label("Runs by itself"))))
-      .child(button(t, this, "flow-runs", small ? "" : "Runs", (_, cx) => this.showRuns(cx), "ghost", directorIcon(t, "history", o.panel === "runs" ? t.action : t.secondary, 16)).tooltip("Past runs").accessibility_label("Runs")
-        .when(o.panel === "runs", el => el.bg(t.selected)))
-      .child(icon("flow-n8n", "external", dirty ? "Open in n8n. Save first: your changes are not there yet" : "Open in n8n", busy ? null : (_, cx) => this.openIn(o.id, cx)))
-      .child(button(t, this, "flow-run", this.saving?.startsWith?.("run") ? "Starting…" : dirty && !tiny ? "Save and run" : "Run", busy || o.conflict || (o.run && liveRun(o.run)) ? null : (_, cx) => this.run(o.id, cx), dirty ? "secondary" : "primary",
-        directorIcon(t, "play", dirty ? t.text : t.ink, 14)).tooltip(dirty ? "Save your changes, then run it" : "Run it now"));
-    return h_flex().id("flow-toolbar").flex_none().w_full().min_h(44).px(8).py(6).gap(8).items_center().flex_wrap().bg(t.panel).border_b_1().border_color(t.stroke).child(left).child(right);
+    const o = this.open, { history } = o, dirty = history?.dirty, count = history?.ops.length || 0, small = width < 1000, tiny = width < NARROW, busy = Boolean(this.saving), name = history?.graph.name || row?.name || "…";
+    const undo = history?.past.length && !busy ? (_, cx) => this.undo(cx) : null, redo = history?.future.length && !busy ? (_, cx) => this.undo(cx, false) : null;
+    const el = this.header(t, "flow-toolbar").pl(8).child(line(4).flex_1().min_w(0)
+      .child(tiny ? this.icon(t, "flow-back", "back", "Back to Workflows", (_, cx) => this.leave(cx))
+        : button(t, this, "flow-back", "Workflows", (_, cx) => this.leave(cx), "ghost").text_color(t.secondary).font_normal().accessibility_label("Back to Workflows"))
+      .when(!tiny, el => el.child(uiIcon(t, "chevron-right", 12, t.muted)))
+      .child(text(t, name, "control", t.text).id("flow-name").font_medium().min_w(0).truncate().px(4).tooltip(name))
+      .when(!small && row?.trigger, el => el.child(text(t, row.trigger, "small", t.muted).min_w(0).truncate())));
+    if (!history) return el;
+    const run = this.canRun ? (_, cx) => this.run(o.id, cx) : null, starting = Boolean(this.saving?.startsWith?.("run")), here = this.main === "run", ink = here ? t.ink : t.text;
+    const right = line(4).flex_none();
+    if (!tiny) right.child(this.icon(t, "flow-undo", "undo", `Undo (${keyText("mod-z")})`, undo)).child(this.icon(t, "flow-redo", "redo", `Redo (${keyText("mod-shift-z")})`, redo));
+    if (dirty) right.child(button(t, this, "flow-save", tiny ? "Save" : `Save ${plural(count, "change")}`, !busy && !o.conflict ? (_, cx) => this.save(cx) : null, this.variant("save"), null,
+      { loading: this.saving === "save", tip: `Send ${plural(count, "change")} to n8n (${keyText("mod-s")})` }));
+    else if (!tiny) right.child(text(t, "Saved", "small", t.muted).id("flow-saved").px(6).tooltip("n8n has this version"));
+    if (row && !tiny) right.child(div().id("flow-active-when").px(8).tooltip(byItself(row)).child(toggle(t, "flow-active", row.active ? "On" : "Off", row.active, (value, cx) => this.toggleActive(row, value, cx), busy)
+      .accessibility_label("Runs by itself")));
+    if (tiny) right.child(menu(t, this, "flow-more", { label: "More", anchor: "right", trigger: toggle => this.icon(t, "flow-more", "more", "More", toggle), items: [
+      { id: "undo", label: "Undo", icon: "undo", keys: "mod-z", disabled: !undo, run: cx => this.undo(cx) }, { id: "redo", label: "Redo", icon: "redo", keys: "mod-shift-z", disabled: !redo, run: cx => this.undo(cx, false) }, "-",
+      ...(row ? [{ id: "on", label: row.active ? "Turn off" : "Turn on", icon: "clock", tip: byItself(row), disabled: busy, run: cx => this.toggleActive(row, !row.active, cx) }] : []),
+      { id: "runs", label: "Runs", icon: "history", keys: "h", run: cx => this.showRuns(cx) }, { id: "n8n", label: "Open in n8n", icon: "external", disabled: busy, run: cx => this.openIn(o.id, cx) }] }));
+    else right.child((small ? this.icon(t, "flow-runs", "history", "Past runs (H)", (_, cx) => this.showRuns(cx), { active: o.panel === "runs" })
+      : button(t, this, "flow-runs", "Runs", (_, cx) => this.showRuns(cx), "ghost", uiIcon(t, "history", buttonSize.smallIcon), { tip: "Past runs (H)" }).when(o.panel === "runs", el => el.bg(t.selected))))
+      .child(this.icon(t, "flow-n8n", "external", dirty ? "Open in n8n. Save first: your changes are not there yet" : "Open in n8n", busy ? null : (_, cx) => this.openIn(o.id, cx)));
+    return el.child(right.child(button(t, this, "flow-run", dirty && !tiny ? "Save and run" : "Run", run, this.variant("run"), uiIcon(t, "play", buttonSize.smallIcon, ink),
+      { loading: starting, tip: `${dirty ? "Save your changes, then run it" : "Run it now"} (${keyText("mod-enter")})` })));
   }
 
   viewerStrips(t) {
     const o = this.open, out = [], busy = Boolean(this.saving);
     if (!this.ready) out.push(this.strip(t, "flow-offline", "n8n does not answer. You can look, but not save or run.", t.attention));
     if (o.conflict) out.push(this.strip(t, "flow-conflict", "Changed in n8n. Reload to see the new version: your changes are kept on top of it.", t.attention,
-      { actions: [smallButton(t, this, "flow-reload", this.saving === "reload" ? "Reloading…" : "Reload", busy ? null : (_, cx) => this.reload(cx), "primary")] }));
+      { actions: [smallButton(t, this, "flow-reload", "Reload", busy ? null : (_, cx) => this.reload(cx), this.variant("reload"), null, { loading: this.saving === "reload" })] }));
     if (o.merged) {
       const { clash, lost, kept } = o.merged;
       out.push(this.strip(t, "flow-merged", [kept ? `${plural(kept, "change")} kept on top of the new version.` : "This is the new version.",
         clash.length && `Changed on both sides, yours is shown: ${clash.join(", ")}.`, lost.length && `Could not be kept: ${lost.join(", ")}.`, kept && "Save when it looks right."].filter(Boolean).join(" "),
       clash.length || lost.length ? t.attention : t.working, { clear: () => { o.merged = null; } }));
     }
-    if (o.leaving) out.push(this.strip(t, "flow-leaving", `Save your ${plural(o.history.ops.length, "change")} before you leave?`, t.action, { actions: [
-      smallButton(t, this, "flow-leave-save", "Save", busy || o.conflict ? null : (_, cx) => this.save(cx, () => this.closeFlow()), "primary"),
+    if (o.leaving) out.push(this.strip(t, "flow-leaving", `Save your ${plural(o.history.ops.length, "change")} before you leave?`, null, { actions: [
+      smallButton(t, this, "flow-leave-save", "Save", busy || o.conflict ? null : (_, cx) => this.save(cx, cx => this.discard(cx)), this.variant("leave")),
       smallButton(t, this, "flow-leave-discard", "Discard", busy ? null : (_, cx) => this.discard(cx), "danger"),
       smallButton(t, this, "flow-leave-stay", "Stay", (_, cx) => { o.leaving = false; cx.notify(); }, "ghost")] }));
     // Only the person decides whether a workflow may run commands here.
     const bridge = this.status?.bridge, asks = o.history?.graph.nodes.filter(n => n.group === "agent" && !n.disabled) || [];
     if (asks.length && bridge?.problem) out.push(this.strip(t, "flow-bridge", bridge.problem, t.attention));
     else if (bridge?.commands === false && asks.some(n => n.label === COMMAND)) out.push(this.strip(t, "flow-commands", "This workflow runs commands in your project folder. They are off for this project.", t.attention,
-      { actions: [smallButton(t, this, "flow-commands-on", "Allow commands", this.saving ? null : (_, cx) => this.allowCommands(true, cx), "primary")] }));
+      { actions: [smallButton(t, this, "flow-commands-on", "Allow commands", this.saving ? null : (_, cx) => this.allowCommands(true, cx))] }));
     if (o.needs) out.push(this.strip(t, "flow-needs", o.needs, t.attention, { clear: () => { o.needs = null; }, actions: [smallButton(t, this, "flow-needs-open", "Open in n8n", (_, cx) => this.openIn(o.id, cx))] }));
-    if (this.failed) out.push(this.strip(t, "flow-failed", this.failed, t.danger, { clear: () => { this.failed = null; } }));
+    if (this.failed) out.push(this.failure(t, "flow-failed"));
     return out;
   }
 
+  // What floats over the drawing.
+  plate(t, id) { return line(2).id(id).absolute().rounded(radius.card).bg(t.raised).border_1().border_color(t.stroke); }
   zoomBar(t) {
-    const o = this.open, view = this.canvasView, tool = (id, name, tip, run) => iconButton(t, this, id, directorIcon(t, name, t.secondary, 14), tip, (_, cx) => { run(cx); this.redraw(cx); }).size(buttonSize.small);
-    return h_flex().id("flow-zoom").absolute().left(12).bottom(12).gap(2).p(2).items_center().rounded(radius.action).bg(t.panel).border_1().border_color(t.stroke)
+    const o = this.open, view = this.canvasView, tool = (id, name, tip, run) => this.icon(t, id, name, tip, (_, cx) => { run(cx); this.redraw(cx); }, { small: true });
+    return this.plate(t, "flow-zoom").left(12).bottom(12).p(2)
       .child(tool("flow-zoom-out", "minus", "Zoom out (−)", cx => view.zoom(0.8, null, cx)))
       .child(tool("flow-zoom-in", "plus", "Zoom in (+)", cx => view.zoom(1.25, null, cx)))
       .child(tool("flow-zoom-fit", "fit", "Show everything (1)", () => { if (o.width) view.fit(); }));
@@ -753,135 +768,109 @@ export class WorkflowsPart {
   runStrip(t, width) {
     const o = this.open, { run } = o, live = liveRun(run), steps = ranSteps(run), at = steps.find(n => n.state === "waiting") || steps.find(n => n.state === "running"), step = at && nodeById(this.graph, at.id), next = waitingFor(at?.waiting);
     const failed = run?.status === "error" && steps.find(n => n.state === "error"), wrong = failed && nodeById(this.graph, failed.id);
-    const text = !run ? "Reading the run…" : next ? "" : live && step ? step.name : wrong ? `at ${wrong.name}` : run.error || "";
-    const el = h_flex().id("flow-run-strip").absolute().top(12).left(12).max_w(width < NARROW ? "92%" : "80%").min_h(36).pl(12).pr(4).py(3).gap(8).items_center().flex_wrap().rounded(radius.action)
-      .bg(t.panel).border_1().border_color(next?.you ? t.action : t.stroke).shadow_md();
-    if (run) el.child(this.state(t, run.status, next?.text).max_w(420).min_w(0)).child(data(t, took(elapsed(run)), 12).flex_none().min_w(44).text_color(t.muted));
-    if (text) el.child(div().min_w(0).max_w(420).truncate().text_color(run ? t.text : t.muted).tooltip(text).child(text));
-    if (next?.action) el.child(smallButton(t, this, "flow-run-next", next.action, (_, cx) => this.goto(next, cx), next.you ? "primary" : "secondary"));
+    const about = !run ? "Reading the run…" : next ? "" : live && step ? step.name : wrong ? `at ${wrong.name}` : run.error || "";
+    const el = this.plate(t, "flow-run-strip").top(12).left(12).max_w(width < NARROW ? "92%" : "80%").min_h(size.row).pl(12).pr(6).py(5).gap(8).flex_wrap();
+    if (run) el.child(this.state(t, run.status, next?.text).max_w(420).min_w(0)).child(text(t, took(elapsed(run)), "small", t.muted).flex_none().min_w(36));
+    if (about) el.child(text(t, about, "control", run ? t.secondary : t.muted).id("flow-run-about").min_w(0).max_w(420).truncate().tooltip(about));
+    if (next?.action) el.child(smallButton(t, this, "flow-run-next", next.action, (_, cx) => this.goto(next, cx), next.you ? this.variant("answer") : "secondary"));
     if (wrong) el.child(smallButton(t, this, "flow-run-error", "See the error", (_, cx) => this.select({ node: failed.id }, cx)));
-    if (live) el.child(smallButton(t, this, "flow-run-cancel", this.saving === "cancel" ? "Canceling…" : "Cancel", this.saving ? null : (_, cx) => this.cancelRun(cx), "ghost"));
-    else if (run) el.child(smallButton(t, this, "flow-run-retry", "Retry", this.saving ? null : (_, cx) => this.retryRun(cx), "ghost", directorIcon(t, "retry", t.secondary, 12)));
-    return el.child(iconButton(t, this, "flow-run-hide", directorIcon(t, "close", t.muted, 12), "Hide this run", (_, cx) => { Object.assign(o, { shown: null, run: null, pinned: true }); this.redraw(cx); }).size(buttonSize.small));
+    if (live) el.child(smallButton(t, this, "flow-run-cancel", "Cancel", this.saving ? null : (_, cx) => this.cancelRun(cx), "ghost", null, { loading: this.saving === "cancel" }));
+    else if (run) el.child(smallButton(t, this, "flow-run-retry", "Retry", this.saving ? null : (_, cx) => this.retryRun(cx), "ghost", uiIcon(t, "retry", 12)));
+    return el.child(this.icon(t, "flow-run-hide", "close", "Hide this run", (_, cx) => { Object.assign(o, { shown: null, run: null, pinned: true }); this.redraw(cx); }, { small: true }));
   }
 
-  panelHead(t, title, icon, tail) {
-    return h_flex().flex_none().h(44).px(12).gap(8).items_center().border_b_1().border_color(t.divider).when(icon, el => el.child(icon))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().child(title)).children(tail || [])
-      .child(iconButton(t, this, "flow-panel-close", directorIcon(t, "close", t.secondary, 12), "Close (Esc)", (_, cx) => { if (this.open.panel === "step") this.open.sel = null; this.closePanel(); this.redraw(cx); }));
+  // ── The panel on the right ──
+  panelHead(t, title, icon) {
+    return line(8).flex_none().h(size.viewHeader).pl(16).pr(8).border_b_1().border_color(t.divider).child(uiIcon(t, icon))
+      .child(text(t, title, "control", t.text).font_medium().flex_1().min_w(0).truncate())
+      .child(this.icon(t, "flow-panel-close", "close", "Close (Esc)", (_, cx) => { if (this.open.panel === "step") this.open.sel = null; this.closePanel(); this.canvasView?.focus(); this.redraw(cx); }, { small: true }));
   }
+  panelBody(id) { return v_flex().id(id).flex_1().min_h(0).track_scroll(this.panelScroll).overflow_y_scrollbar(); }
   runsPanel(t) {
-    const o = this.open, body = v_flex().id("flow-runs").flex_1().min_h(0).track_scroll(this.panelScroll).overflow_y_scrollbar().p(8).gap(2);
-    if (!o.runs) body.child(div().p(8).text_color(t.muted).child("Reading the runs…"));
-    else if (!o.runs.length) body.child(emptyState(t, "No run yet", "Press Run to try it now."));
+    const o = this.open, body = this.panelBody("flow-runs").py(6);
+    if (!o.runs) body.child(this.waits(t, "Reading the runs…"));
+    else if (!o.runs.length) body.child(emptyState(t, { icon: "history", title: "No run yet", text: "Press Run to try it now." }));
     for (const run of o.runs || []) {
-      const id = "flow-run-" + run.id, on = o.shown === run.id, el = h_flex().id(id).flex_none().w_full().px(8).py(6).gap(8).items_center().rounded(radius.action).when(on, el => el.bg(t.selected));
-      hover(t, el, this, id);
-      body.child(pressable(t, this, el, id, (_, cx) => {
+      const how = run.retry_of ? "retried" : ["trigger", "webhook"].includes(run.mode) ? "by its trigger" : "by hand";
+      body.child(row(t, this, "flow-run-" + run.id, { selected: o.shown === run.id, label: `Run ${run.id}, ${runName(run.status)}, ${when(run.started_at)}, ${how}`, onOpen: (_, cx) => {
         o.pinned = true;
         this.showRun(run.id);
         if (this.width < NARROW) this.closePanel(); // the drawing shows it
         this.redraw(cx);
-      }, `Run ${run.id}, ${STATES[run.status]?.[1] || run.status}, ${when(run.started_at)}`)
-        .child(v_flex().flex_1().min_w(0).child(this.state(t, run.status))
-          .child(div().pl(20).truncate().text_size(12).text_color(t.muted).child([when(run.started_at), run.retry_of ? "retried" : ["trigger", "webhook"].includes(run.mode) ? "by its trigger" : "started by hand"].filter(Boolean).join(" · "))))
-        .child(data(t, took(elapsed(run)), 12).flex_none().text_color(t.muted)));
+      } }).child(cell(16, "center").child(runIcon(t, run.status))).child(rowTitle(t, when(run.started_at))).child(rowText(t, how)).child(cell(76, "right").child(rowText(t, took(elapsed(run))))));
     }
-    return v_flex().size_full().min_h(0).child(this.panelHead(t, "Runs", directorIcon(t, "history", t.secondary))).child(body);
+    return v_flex().size_full().min_h(0).child(this.panelHead(t, "Runs", "history")).child(body);
   }
 
-  box(t, id, state, { height = 32, wrong, area } = {}) {
-    return div().id(id).h(height).w_full().px(8).py(area ? 4 : 0).flex_none().flex().items_center().rounded(radius.action).border_1()
-      .border_color(wrong ? t.danger : t.input).bg(t.tile).cursor_text().child((area ? Textarea : Input).new(state).size_full().text_size(type.control).text_color(t.text));
+  // A setting beside its name, as propertyRow draws one. A long name or a long value goes on two lines.
+  prop(t, label, control, stacked = label.length > 14) {
+    const name = text(t, label, "small", t.muted).truncate();
+    return stacked ? v_flex().flex_none().w_full().gap(2).pt(4).child(name).child(control)
+      : line(0).flex_none().w_full().min_h(size.property).items_start().child(line(0).flex_none().w(88).h(size.property).child(name)).child(div().flex_1().min_w(0).child(control));
   }
-  // A menu under a button: the arrow keys move between its items.
-  chooser(t, id, trigger, items, name) {
-    const open = this.menu === id, ids = items.map((_, i) => `${id}-${i}`);
-    const el = pressable(t, this, trigger.id(id), id, (_, cx) => {
-      this.menu = open ? null : id;
-      cx.notify();
-      if (!open) cx.timer.after(60, () => { if (this.menu === id) this.directorFocus?.get(ids[Math.max(0, items.findIndex(item => item.on))])?.focus(); });
-    }, name);
-    const popup = Popup.new(id + "-popup", el).anchor("top_left");
-    if (!open) return popup;
-    const dismiss = cx => { this.menu = null; cx.notify(); };
-    return popup.content(v_flex().id(id + "-menu").min_w(200).max_w(320).p(4).rounded(radius.card).shadow_md().bg(t.panel).border_1().border_color(t.stroke).font_family(t.type.ui).text_size(type.control).text_color(t.text)
-      .on_mouse_down_out((_, cx) => dismiss(cx))
-      .on_key_down((e, cx) => {
-        const step = { down: 1, up: -1 }[e.key];
-        if (!step && e.key !== "escape") return;
-        cx.stop_propagation();
-        if (!step) { dismiss(cx); this.directorFocus.get(id)?.focus(); return; }
-        const at = ids.findIndex(key => this.directorFocus.get(key)?.is_focused?.());
-        this.directorFocus.get(ids[(at + step + ids.length) % ids.length])?.focus();
-      })
-      .child(menuList(id + "-list", items.length, 28).children(items.map((item, i) => button(t, this, ids[i], item.label, (_, cx) => { dismiss(cx); item.run(cx); }, "ghost")
-        .w_full().justify_start().font_normal().when(item.on, el => el.text_color(t.action))))));
-  }
-
   stepPanel(t) {
     const o = this.open, { step } = this, graph = o.history.graph, node = nodeById(graph, step.id), busy = Boolean(this.saving), ran = o.shown && ranSteps(o.run).find(n => n.id === step.id);
     if (!node) return div();
-    const section = (title, children) => v_flex().flex_none().gap(8).child(div().text_size(12).font_semibold().text_color(t.secondary).child(title)).children(children);
-    const quiet = text => div().whitespace_normal().text_size(12).text_color(t.muted).child(text), wrong = text => div().whitespace_normal().text_size(12).text_color(t.danger).child(text);
-    const body = v_flex().id("flow-step").flex_1().min_h(0).track_scroll(this.panelScroll).overflow_y_scrollbar().px(12).py(12).gap(20);
-    if (node.problem) body.child(this.strip(t, "flow-step-problem", node.problem, t.attention));
+    const section = (title, children, first) => v_flex().flex_none().w_full().px(16).py(12).gap(6).when(!first, el => el.border_t_1().border_color(t.divider))
+      .when(title, el => el.child(text(t, title, "control", t.text).font_medium())).children(children);
+    const wrong = words => text(t, words, "small", t.danger).whitespace_normal(), body = this.panelBody("flow-step");
+    if (node.problem) body.child(this.strips(t, [this.strip(t, "flow-step-problem", node.problem, t.attention)]).pb(4));
     if (ran) body.child(this.ranSection(t, ran, section));
-    body.child(section("Name", [this.box(t, "flow-step-name", step.input.name, { wrong: step.wrong.name }), ...(step.wrong.name ? [wrong(step.wrong.name)] : [])]));
-
-    const fields = (node.fields || []).map(field => {
-      const id = "flow-field-" + field.path, label = div().text_size(12).text_color(t.secondary).child(field.label), set = (value, cx) => this.edit([{ op: "set", node: node.id, path: field.path, value }], null, cx);
-      if (field.kind === "toggle") return toggle(t, id, field.label, Boolean(field.value), (value, cx) => set(value, cx), busy);
-      const line = v_flex().flex_none().gap(4).child(label);
+    const fields = (node.fields || []).flatMap(field => {
+      const id = "flow-field-" + field.path, set = (value, cx) => this.edit([{ op: "set", node: node.id, path: field.path, value }], null, cx), error = step.wrong[field.path];
+      if (field.kind === "toggle") return [line(8).flex_none().w_full().min_h(size.property).justify_between().child(text(t, field.label, "small", t.muted).flex_1().min_w(0).whitespace_normal())
+        .child(toggle(t, id, field.label, Boolean(field.value), (value, cx) => set(value, cx), busy, true))];
       if (field.kind === "select") {
         const options = optionList(field), now = options.find(item => item.value === field.value);
-        if (options.length <= 4 && options.every(item => item.label.length < 16)) return line.child(h_flex().flex_wrap().gap(4).children(options.map((item, i) =>
-          pressable(t, this, chip(t, item.label, item === now).id(`${id}-${i}`).font_normal().hover(s => s.bg(t.hover)), `${id}-${i}`, (_, cx) => set(item.value, cx), `${field.label}: ${item.label}${item === now ? ", selected" : ""}`))));
-        return line.child(this.chooser(t, id, h_flex().h(32).w_full().px(8).items_center().justify_between().rounded(radius.action).border_1().border_color(t.input).bg(t.tile)
-          .child(div().min_w(0).truncate().child(now?.label ?? shown(field.value))).child(div().text_color(t.muted).child("▾")),
-        options.map(item => ({ label: item.label, on: item === now, run: cx => set(item.value, cx) })), `${field.label}: ${now?.label ?? shown(field.value)}`));
+        return [this.prop(t, field.label, menu(t, this, id, { label: field.label, fill: true, onPick: (item, cx) => set(item.value, cx), items: options.map((item, i) => ({ ...item, id: String(i), checked: item === now })),
+          trigger: (open, on) => button(t, this, id, "", busy ? null : open, "ghost").w_full().justify_start().px(8).when(on, el => el.bg(t.selected)).accessibility_label(`${field.label}: ${now?.label ?? shown(field.value)}`)
+            .child(text(t, now?.label ?? (shown(field.value) || "None"), "control", t.text).flex_1().min_w(0).truncate()).child(uiIcon(t, "chevron-down", 12, t.muted)) }))];
       }
-      const state = step.input["field " + field.path], long = step.long?.[field.path];
-      if (!state) return line.child(div().truncate().child(shown(field.value)));
-      return line.child(this.box(t, id, state, { wrong: step.wrong[field.path], area: long, height: long ? Math.min(236, 28 + 18 * Math.max(3, shown(field.value).split("\n").length + 1)) : 32 }))
-        .when(step.wrong[field.path], el => el.child(wrong(step.wrong[field.path])));
+      const state = step.input["field " + field.path], long = step.long?.[field.path], look = { label: field.label, error };
+      const control = !state ? text(t, shown(field.value), "control", t.text).truncate() : long ? textarea(t, this, id, { ...look, step: "small", mono: field.kind === "code" }) : input(t, this, id, look);
+      return [this.prop(t, field.label, control, long || field.label.length > 14), ...(error ? [wrong(error)] : [])];
     });
-    body.child(section("Settings", fields.length ? fields : [quiet("Nothing to change here. Open it in n8n for the rest.")]));
-    if (node.credentials?.length) body.child(section("Account", [h_flex().gap(8).items_center().child(directorIcon(t, "shield", t.muted, 14)).child(div().min_w(0).truncate().child(node.credentials.join(", ")))]));
-    body.child(this.linksSection(t, graph, node, section, quiet));
-    body.child(h_flex().flex_none().pt(12).gap(8).items_center().justify_between().border_t_1().border_color(t.divider)
+    if (!fields.length) fields.push(text(t, "Nothing to change here. Open it in n8n for the rest.", "small", t.muted).whitespace_normal());
+    if (node.credentials?.length) fields.push(this.prop(t, "Account", line(6).h(size.property).px(8).child(uiIcon(t, "shield", buttonSize.smallIcon)).child(text(t, node.credentials.join(", "), "control", t.text).truncate())));
+    body.child(section(null, [this.prop(t, "Name", input(t, this, "flow-step-name", { label: "Name", error: step.wrong.name })), ...(step.wrong.name ? [wrong(step.wrong.name)] : []), ...fields], !ran));
+    body.child(section("Links", this.stepLinks(t, graph, node)));
+    body.child(section(null, [line(8).justify_between()
       .child(toggle(t, "flow-step-on", node.disabled ? "Off: this step is skipped" : "On", !node.disabled, (value, cx) => this.edit([{ op: "disable", node: node.id, value: !value }], null, cx), busy))
-      .child(smallButton(t, this, "flow-step-delete", "Delete", busy ? null : (_, cx) => this.remove(cx), "danger").tooltip("Delete this step (⌫). Undo brings it back.")));
-    return v_flex().size_full().min_h(0).child(this.panelHead(t, node.label || node.name, directorIcon(t, nodeIcon(node), nodeTint(t, node), 18))).child(body);
+      .child(smallButton(t, this, "flow-step-delete", "Delete", busy ? null : (_, cx) => this.remove(cx), "danger", null, { tip: "Delete this step (⌫). Undo brings it back." }))]));
+    return v_flex().size_full().min_h(0).child(this.panelHead(t, node.label || node.name, nodeIcon(node))).child(body);
   }
-  linksSection(t, graph, node, section, quiet) {
-    const known = ports(graph), { outputs } = known.get(node.id), busy = Boolean(this.saving), name = id => nodeById(graph, id)?.name || id;
+  stepLinks(t, graph, node) {
+    const known = ports(graph), { outputs } = known.get(node.id), busy = Boolean(this.saving), name = id => nodeById(graph, id)?.name || id, out = [];
     const targets = graph.nodes.filter(n => n.id !== node.id && known.get(n.id).inputs);
-    const row = (key, edge, text) => h_flex().h(28).gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(text))
-      .when(isMain(edge), el => el.child(iconButton(t, this, key, directorIcon(t, "close", t.muted, 12), `Disconnect ${text}`, busy ? null : (_, cx) => this.edit([{ op: "disconnect", from: edge.from, out: edge.out || 0, to: edge.to, in: edge.in || 0 }], null, cx)).size(buttonSize.small)));
-    const from = graph.edges.filter(e => e.to === node.id), lines = [];
-    from.forEach((e, i) => lines.push(row("flow-in-" + i, e, `From ${name(e.from)}${e.label && isMain(e) ? ` · ${e.label}` : ""}`)));
-    outputs.forEach((label, out) => {
-      const next = graph.edges.filter(e => e.from === node.id && isMain(e) && (e.out || 0) === out), free = targets.filter(n => !next.some(e => e.to === n.id));
-      next.forEach((e, i) => lines.push(row(`flow-out-${out}-${i}`, e, `${label ? `${label} → ` : "To "}${name(e.to)}`)));
-      if (free.length && !busy) lines.push(h_flex().child(this.chooser(t, "flow-link-" + out, h_flex().h(buttonSize.small).px(5).gap(4).items_center().rounded(radius.action).text_size(12).text_color(t.secondary).hover(s => s.bg(t.hover))
-        .child(directorIcon(t, "plus", t.muted, 12)).child(label ? `Connect “${label}” to…` : "Connect to…"),
-      free.map(n => ({ label: n.name, run: cx => this.edit([{ op: "connect", from: node.id, out, to: n.id, in: 0 }], null, cx) })), `Connect ${label || "this step"} to another step`)));
+    // The name leads to the other step, the cross cuts the link.
+    const connect = (at, free, trigger) => ({ items: free.map(n => ({ id: n.id, label: n.name, icon: nodeIcon(n) })), ...trigger,
+      onPick: (item, cx) => this.edit([{ op: "connect", from: node.id, out: at, to: item.id, in: 0 }], null, cx) });
+    const link = (key, edge, label, other, more, add) => line(2).flex_none().w_full()
+      .child(div().flex_1().min_w(0).child(propertyRow(t, this, key, { label, value: name(other) + (more ? ` · ${more}` : ""), onOpen: (_, cx) => { this.canvasView?.show(other); this.select({ node: other }, cx); } })))
+      .when(add, el => el.child(add))
+      .when(isMain(edge), el => el.child(this.icon(t, key + "-cut", "close", `Disconnect ${name(other)}`, busy ? null : (_, cx) => this.edit([{ op: "disconnect", from: edge.from, out: edge.out || 0, to: edge.to, in: edge.in || 0 }], null, cx), { small: true })));
+    graph.edges.filter(e => e.to === node.id).forEach((e, i) => out.push(link("flow-in-" + i, e, "From", e.from, isMain(e) && e.label)));
+    outputs.forEach((label, at) => {
+      const next = graph.edges.filter(e => e.from === node.id && isMain(e) && (e.out || 0) === at), free = targets.filter(n => !next.some(e => e.to === n.id)), said = label || "To";
+      const id = "flow-link-" + at, more = next.length && free.length && !busy && menu(t, this, id, connect(at, free, { label: "Connect to", anchor: "right",
+        trigger: open => this.icon(t, id, "plus", `Connect ${label ? `“${label}”` : "it"} to another step too`, open, { small: true }) }));
+      next.forEach((e, i) => out.push(link(`flow-out-${at}-${i}`, e, said, e.to, null, i === next.length - 1 && more)));
+      if (!next.length && free.length && !busy) out.push(propertyRow(t, this, id, connect(at, free, { label: said, icon: "plus", empty: "Connect to…" })));
     });
-    for (const e of graph.edges) if (e.from === node.id && !isMain(e)) lines.push(quiet(`Used by ${name(e.to)}. Change this in n8n.`));
-    return section("Links", lines.length ? lines : [quiet("No link.")]);
+    for (const e of graph.edges) if (e.from === node.id && !isMain(e)) out.push(text(t, `Used by ${name(e.to)}. Change this in n8n.`, "small", t.muted).whitespace_normal());
+    return out.length ? out : [text(t, "No link.", "small", t.muted)];
   }
   ranSection(t, ran, section) {
-    const next = waitingFor(ran.waiting), text = ran.error || ran.output, items = (ran.items || []).reduce((a, b) => a + b, 0);
-    return section("This run", [
-      h_flex().gap(8).items_center().child(this.state(t, ran.state)).child(data(t, took(ran.duration), 12).text_color(t.muted))
-        .when(items > 1 || ran.times > 1, el => el.child(div().text_size(12).text_color(t.muted).child([items > 1 && plural(items, "item"), ran.times > 1 && `ran ${ran.times} times`].filter(Boolean).join(" · ")))),
-      ...(next ? [div().whitespace_normal().child(next.text), ...(next.action ? [h_flex().child(smallButton(t, this, "flow-step-next", next.action, (_, cx) => this.goto(next, cx), next.you ? "primary" : "secondary"))] : [])] : []),
-      ...(text ? [v_flex().id("flow-step-output").max_h(260).min_h(0).overflow_y_scroll().p(8).rounded(radius.action).border_1().border_color(ran.error ? t.danger + "60" : t.stroke).bg(t.backdrop)
-        .font_family(t.type.data).text_size(11.5).line_height("17px").text_color(ran.error ? t.danger : t.secondary)
-        .children(String(text).split("\n").slice(0, 400).map(line => div().flex_none().whitespace_normal().child(line || " "))),
-      h_flex().gap(8).items_center().child(smallButton(t, this, "flow-step-copy", "Copy", (_, cx) => cx.write_to_clipboard(String(text)), "ghost"))
-        .when(ran.truncated, el => el.child(div().text_size(12).text_color(t.muted).child("Only the start. The rest is in n8n.")))] : []),
-    ]);
+    const next = waitingFor(ran.waiting), said = ran.error || ran.output, items = (ran.items || []).reduce((a, b) => a + b, 0);
+    const more = [took(ran.duration), items > 1 && plural(items, "item"), ran.times > 1 && `ran ${ran.times} times`].filter(Boolean).join(" · ");
+    return section(null, [
+      line(8).min_h(size.property).child(this.state(t, ran.state)).child(text(t, more, "small", t.muted).flex_1().min_w(0).truncate())
+        .when(said, el => el.child(smallButton(t, this, "flow-step-copy", "Copy", (_, cx) => cx.write_to_clipboard(String(said)), "ghost"))),
+      ...(next ? [text(t, next.text, "control", t.secondary).whitespace_normal(), ...(next.action ? [h_flex().child(smallButton(t, this, "flow-step-next", next.action, (_, cx) => this.goto(next, cx)))] : [])] : []),
+      ...(said ? [v_flex().id("flow-step-output").max_h(260).min_h(0).overflow_y_scroll().p(8).rounded(radius.action).bg(t.tile)
+        .font_family(t.type.data).text_size(type.small).line_height(lineHeight.small).text_color(ran.error ? t.danger : t.secondary)
+        .children(String(said).split("\n").slice(0, 400).map(row => div().flex_none().whitespace_normal().child(row || " ")))] : []),
+      ...(said && ran.truncated ? [text(t, "Only the start. The rest is in n8n.", "small", t.muted)] : []),
+    ], true);
   }
 }

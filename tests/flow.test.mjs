@@ -58,6 +58,29 @@ test("links start and end on their ports, and one that goes back passes below", 
   assert.equal(flow.links({ ...graph, edges: [edge("ghost", "check")] }).length, 0);
 });
 
+test("a line starts after the name of its output, whichever way it goes and at any zoom", () => {
+  for (const [mail, ticket] of [[-96, 96], [96, -96], [-600, -300], [0, 0]]) for (const z of [0.5, 0.85, 1, 2]) {
+    const graph = shop();
+    Object.assign(graph.nodes[2], { y: mail });
+    Object.assign(graph.nodes[3], { y: ticket, x: ticket === 0 ? -200 : 448 }); // one that goes back too
+    const named = flow.names(graph, z), lines = flow.links(graph, flow.ports(graph), z);
+    assert.deepEqual([...named.values()].map(n => n.text), ["true", "false"]);
+    for (const name of named.values()) {
+      const right = name.x * z + flow.NAME.gap + name.width, { a, curve } = lines.find(l => l.edge.from === "check" && l.edge.out === name.out);
+      assert.ok(name.width >= 20);
+      for (const at of [0, 0.01, 0.05, 0.2]) {
+        const p = flow.curvePoint(a, curve, at);
+        assert.ok(p.x * z >= right || Math.abs(p.y - name.y) * z > flow.NAME.high / 2, `${name.text} at zoom ${z}`);
+      }
+    }
+  }
+  assert.equal(flow.names(shop(), 0.3).size, 0);
+  const tight = shop();
+  tight.nodes[2].x = 224 + flow.NODE + 20; // no room for the name: the line keeps its own
+  assert.equal(flow.names(tight, 1).size, 0);
+  assert.equal(flow.links(tight)[1].a.x, 224 + flow.NODE);
+});
+
 test("ports follow the links when n8n does not say how many there are", () => {
   const graph = shop();
   for (const n of graph.nodes) { delete n.inputs; delete n.outputs; }
