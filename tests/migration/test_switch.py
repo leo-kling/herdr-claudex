@@ -257,11 +257,12 @@ def test_reviewed_target_before_pull_cache_remaps_and_next_update(lab):
     data = lab.app / "data/director"
     store = json.loads(next(data.glob("store-*.json")).read_bytes())
     assert json.loads(store["director.files.view"])[str(lab.root)]["sel"] == str(lab.root / ".director/worktrees/trace")
-    assert "pending" in failed(lab, lab.tools / "director-update", "apply")
-    (data / "ticket-queue.json").write_text('{"events":[]}')
+    queue = (data / "ticket-queue.json").read_bytes()
+    assert json.loads(queue)["events"]
     update = subprocess.run([lab.tools / "director-update", "apply"], cwd=lab.root, env=lab.env,
                             capture_output=True, text=True, timeout=lab.TIMEOUT)
     assert update.returncode == 0, update.stderr
+    assert (data / "ticket-queue.json").read_bytes() == queue  # no lead can receive it: kept, and nothing waits for it
     assert not lab.data.exists()
     assert json.loads((data / "install.json").read_bytes())["schema"] == 3
     assert (data / "migration/runtime.py").is_file()
