@@ -2665,7 +2665,28 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       return verified;
     } catch { return false; }
   }
+  // A command of the lead needs its pane, and the layout waits while a page is open. Overview comes back, the layout is
+  // finished, then what was asked meanwhile runs, each command once.
+  afterLayout(name, cx, act) {
+    const folder = this.folder();
+    if (this.queued?.folder !== folder) this.queued = { folder, acts: new Map() };
+    this.queued.acts.set(name, act);
+    this.goTo("overview", cx);
+    return true;
+  }
+  endBuild(cx) {
+    const { folder, acts } = this.queued || {};
+    this.building = this.headBirth = this.filesBirth = this.queued = null;
+    this.closeLoader();
+    if (acts && !this.closed && !this.exiting && this.mine()) {
+      if (folder !== this.folder()) this.notice = "The project changed before the layout was finished, so the lead was left as it is.";
+      else if (!this.leadOf(this.inTab())) this.notice = "The layout could not be finished. Choose Reset the layout, then try again.";
+      else for (const act of acts.values()) act(cx);
+    }
+    cx.notify();
+  }
   startLead(cx, allowFolder = null) {
+    if (this.building) return this.afterLayout("start", cx, cx => this.startLead(cx, allowFolder));
     this.restartPending = null;
     if (this.notice === restartQueued || this.notice?.startsWith("Restart cancelled.")) this.notice = null;
     if (this.restarting && !this.restarting.stopping) this.restarting.cancelled = true;
@@ -2796,6 +2817,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   restartLead(cx, why) {
     if (this.exiting) return false;
+    if (this.building) return this.afterLayout("restart", cx, cx => { if (!this.restartLead(cx, why)) this.notice = "The lead is not running."; });
     const target = this.owned.lead, pane = this.currentLead(target);
     if (!pane || (!engineIn(pane) && !this.paneShell(pane))) return false;
     if (this.needsConsent()) {
@@ -2923,7 +2945,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   swapRoles(cx) {
     const { dev } = this.roles();
     if (!leadEngine(dev.engine) || dev.mode === "auto") return;
-    if (this.settingsError || this.restarting || this.loadingSettings) return;
+    if (this.building) return this.afterLayout("swap", cx, cx => this.swapRoles(cx));
+    if (this.settingsError) return; // the bar says it
+    if (this.restarting || this.loadingSettings) {
+      this.notice = "Not swapped: the lead or its settings are busy. Try again in a moment.";
+      return cx.notify();
+    }
     const original = this.roles();
     cx.spawn(async (cx) => {
       const { lead, dev } = original;
@@ -2931,7 +2958,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       try { await this.saveRoles({ lead: shared ? { ...dev, account: lead.account } : dev,
         dev: shared ? { ...lead, account: dev.account } : lead }, original); }
       catch (e) { this.notice = e.message; cx.notify(); return; }
-      this.restartLead(cx, "Roles swapped");
+      if (!this.restartLead(cx, "Roles swapped")) this.notice = "Roles swapped. The lead is not running: it uses its new engine when it starts.";
+      cx.notify();
     });
   }
   // section and target: see SECTIONS in settings.js. A size up to 1 is a share of the window.
@@ -3144,9 +3172,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       // The computer slept: that time is not part of the build.
       if (Date.now() - d.tick > 5000) { d.at += Date.now() - d.tick; d.tick = Date.now(); }
       if (Date.now() - d.at > 60000 || !panes().some((p) => p.pane === me.pane) || d.i >= steps.length) {
-        this.building = null; this.headBirth = null; this.filesBirth = null; task.cancel();
-        this.closeLoader();
-        cx.notify(); return;
+        task.cancel();
+        return this.endBuild(cx);
       }
       // Pause even between a split and its rename. Keep the timeout budget for visible work.
       if (!shown()) {
@@ -3180,9 +3207,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // A thrown pane command can stop the build timer before its own timeout runs.
     this.loaderWatch = cx.timer.every(LOADER_STALE, (cx) => {
       if (!task.is_done()) return;
-      this.closeLoader();
-      this.building = this.headBirth = this.filesBirth = null;
-      cx.notify();
+      this.endBuild(cx);
     });
   }
   closeLoader() {

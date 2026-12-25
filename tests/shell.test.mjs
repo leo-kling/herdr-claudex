@@ -314,6 +314,70 @@ test("a repair asked for from a page waits until the terminals have their room",
   }
 });
 
+// The layout waits behind a page: what the user asks of the lead there runs once it is finished.
+async function waitingLayout({ program } = {}) {
+  const h = host(), { view, lead } = await settledTab(h);
+  view.builtAt = h.now;
+  view.ensure(true, h.cx);
+  await openPage(h, view, "team");
+  if (program) lead.pane.program = lead.term.program = program;
+  assert.ok(view.building && view.page === "team");
+  const started = [], start = view.startInShell;
+  view.startInShell = (target, recover, cx) => { started.push(view.building); start.call(view, target, recover, cx); };
+  return { h, view, lead, started };
+}
+
+test("Start lead on a page before the layout is finished brings Overview back, then starts it once", async () => {
+  const { h, view, started } = await waitingLayout({ program: shell });
+  view.nonGit = true;
+  for (let i = 0; i < 2; i++) {
+    view.render(h.cx);
+    h.clicks["director-start"]({}, h.cx);
+    await h.drain();
+  }
+  assert.equal(view.page, "overview");
+  assert.equal(view.notice, null);
+  h.labels.length = 0;
+  view.render(h.cx);
+  assert.ok(h.labels.some(label => label.startsWith("The lead is next")), h.labels.join());
+  assert.equal(started.length, 0);
+  await elapse(h, 30000);
+  assert.deepEqual(started, [null], "once, after the layout");
+  assert.equal(view.allowedFolder, view.folder(), "Start anyway is remembered");
+  assert.ok(!view.queued);
+});
+
+test("Restart lead and Swap on a page before the layout is finished both happen, once", async () => {
+  const { h, view } = await waitingLayout(), asked = [], restart = view.restartLead;
+  view.restartLead = (cx, why) => { const waits = view.building; if (!waits) asked.push(why); return restart.call(view, cx, why); };
+  const before = JSON.stringify(view.roles());
+  h.command(view, "restart-lead");
+  h.commands(view).find(item => item.id === "swap").items[0].run(h.cx);
+  h.commands(view).find(item => item.id === "swap").items[0].run(h.cx);
+  await h.drain();
+  assert.equal(JSON.stringify(view.roles()), before, "no role is saved before the lead can restart");
+  assert.notEqual(view.notice, "The lead is not running.");
+  await elapse(h, 30000);
+  assert.deepEqual(asked, ["Restart requested", "Roles swapped"]);
+  assert.notEqual(JSON.stringify(view.roles()), before);
+});
+
+test("a command that cannot run after the layout says why", async () => {
+  for (const [change, words] of [[view => { view.live.folder = "/other"; }, /project changed/], [(view, h) => { h.panes = h.panes.filter(p => p.pane !== "lead"); view.endBuild(h.cx); }, /could not be finished/]]) {
+    const { h, view, started } = await waitingLayout({ program: shell });
+    view.startLead(h.cx);
+    change(view, h);
+    if (view.building) view.endBuild(h.cx);
+    assert.match(view.notice, words);
+    assert.equal(started.length, 0);
+  }
+  const h = host(), { view } = await settledTab(h);
+  h.panes = h.panes.filter(p => p.pane !== "lead");
+  view.swapRoles(h.cx);
+  await h.drain();
+  assert.match(view.notice, /Roles swapped\. The lead is not running/);
+});
+
 test("Start lead from a page keeps the page, and the lead has the keyboard on return", async () => {
   const h = host(), { view, pane } = await h.main();
   h.git = () => noGit;

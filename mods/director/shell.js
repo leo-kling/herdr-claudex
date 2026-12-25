@@ -139,6 +139,9 @@ function barNotices(view, roles, lead) {
   if (updates.busy) add("updating", "Updating Director…", { calm: true });
   if (issue) add("issue", issue, { failed: true });
   if (mine && updates.failed) add("update-failed", mine, { failed: true, dismiss: dropUpdate });
+  // Asked before the layout was finished: see afterLayout.
+  if (view.queued) add("queued", view.paged ? "The lead waits for Overview" : "The lead is next, once the layout is ready", { calm: true,
+    actions: view.paged ? [["queued-overview", "Open Overview", cx => view.goTo("overview", cx)]] : [] });
   if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit);
   else if (view.notice) add("notice", view.notice, { dismiss: () => { view.notice = null; },
     actions: view.notice === unverified ? [["layout", "Reset the layout", cx => { view.goTo("overview", cx); view.ensure(true, cx); }]] : [] });
@@ -153,7 +156,7 @@ function barNotices(view, roles, lead) {
     add("outdated", old.current ? "Lead hasn't read the playbook" : "Lead outdated", {
       detail: `${reason}\nLast reminder: ${old.notified_at ? dateTime(old.notified_at) : "never"}.`, actions: [
         ["reread", "Tell it to re-read", () => { view.remindLead = old; view.nextLeadSync = 0; }, "Reminds the lead when it is idle"],
-        ["lead-restart", "Restart lead", cx => { if (view.currentLead(old.target)) view.restartLead(cx, "Director updated"); }, "Restarts when the lead is idle"]] });
+        ["lead-restart", "Restart lead", cx => { if (view.owned.lead === old.target) view.restartLead(cx, "Director updated"); }, "Restarts when the lead is idle"]] });
   }
   if (updates.latest && !updates.busy) add("update", `Update to v${updates.latest}`, { icon: "push", calm: true, detail: releaseNotes() || "Downloads and installs the new version.",
     actions: [["update", "Update", cx => view.installUpdate(cx)]] });
