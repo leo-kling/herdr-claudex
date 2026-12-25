@@ -1,6 +1,6 @@
 // node --test tests/test_panes.mjs — real mod callbacks with a fake clock and no Herdr or hc process.
 import test from "node:test";
-import { directorHost, viewScope } from "./director-host.js";
+import { directorHost, moduleSource, viewScope } from "./director-host.js";
 import { palette, shareWork } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,8 +8,7 @@ import vm from "node:vm";
 import * as terms from "../mods/director/terms.js";
 import * as git from "../mods/director/gitstat.js";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = moduleSource("main");
 const engine = { key: "claude", shell: false }, shell = { key: "shell", shell: true };
 const ui = { ...palette("dark", true), action: "blue", accent: "blue", attention: "yellow", ansi3: "yellow",
   stroke: "gray", border: "gray", selected: "filled", hover: "highlight" };
@@ -173,9 +172,7 @@ function host() {
   };
   for (const name of ["exec", "hc", "knownAgents"]) imports[name] = scope.host(imports[name]);
   const load = (name, exports, extra = {}) => {
-    const code = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8")
-      .replace(/^import .*$/gm, "").replace(/^export /gm, "");
-    return vm.runInNewContext(code + "\n(" + exports + ")", { ...imports, ...extra });
+    return vm.runInNewContext(moduleSource(name) + "\n(" + exports + ")", { ...imports, ...extra });
   };
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },

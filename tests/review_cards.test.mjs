@@ -1,16 +1,13 @@
 // Exercise Dev Team and Files together without a Herdr window or access to the user's project.
 import { palette } from "../mods/director/director.js";
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import * as terms from "../mods/director/terms.js";
 import * as git from "../mods/director/gitstat.js";
 
 function load(name, result, imports) {
-  const source = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8")
-    .replace(/^import .*$/gm, "").replace(/^export (default )?/gm, "");
-  return Function(...Object.keys(imports), source + "\nreturn " + result)(...Object.values(imports));
+  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
 }
 
 const ticket = { id: "T-1", title: "Add overview", dev: "readme-overview", assignee: "dev",

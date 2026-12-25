@@ -1,11 +1,9 @@
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = moduleSource("main");
 const waiting = "Waiting for this window to be on screen to set up Director…";
 
 function host() {

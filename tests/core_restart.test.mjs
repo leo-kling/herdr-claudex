@@ -1,12 +1,11 @@
 // Terminal recovery and feed upgrades. Real mod callbacks, a fake clock, no Herdr or hc process.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { moduleSource } from "./director-host.js";
 import vm from "node:vm";
 import { lostJob, paneHeader, shareWork } from "../mods/director/director.js";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = moduleSource("main");
 const engine = { key: "claude", shell: false }, shell = { key: "shell", shell: true };
 const space = { space: "s", folder: "/project" };
 const data = "/app/data/director", script = "/tmp/director.0000000000/lead";

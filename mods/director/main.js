@@ -46,7 +46,8 @@ import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
-import { TicketsPart, readBoard, ticketCommand } from "./tickets.js";
+import { TicketsPart } from "./tickets.js";
+import { readBoard, ticketCommand } from "./ticket-model.js";
 import { AgentsPart, acpCatalog, acpDefaults } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
 import { TeamPart, readTeam, teamOf, teammate, teamPath } from "./team.js";
@@ -182,7 +183,9 @@ function learnAcp(rows) {
 }
 const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
   ? `this lead read an older copy of the playbook (v${s.version}, changed since)` : "";
-let programs = new Map(), nextAgentCheck = 0;
+let programs = new Map();
+function setPrograms(next) { programs = next; }
+let nextAgentCheck = 0;
 const lookups = new Map(); // the agents and the hourly update check, see shareWork
 const modDir = () => `${appHome()}/mods/director`;
 const toolPath = (name) => `${modDir()}/bin/${name}`;
@@ -1191,7 +1194,7 @@ export default class Director extends View {
       next.set(key, { name: label, icon, tint, tile, installed: typeof installed === "boolean" ? installed : undefined });
       agents.push({ key, name: label, run: fullEngine(key) ? [key] : run, installed: installed === true });
     }
-    programs = next;
+    setPrograms(next);
     programIcons.clear();
     for (const [key, { icon, tint }] of next) if (icon) programIcons.set(key, { path: icon, tint });
     try { learnAcp(JSON.parse(await readTextFile(`${dir}/acp/agents.json`)).agents); } catch {} // absent until one is added
@@ -2503,8 +2506,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   notesButton(t, root, slug, id, label) {
-    const view = live.get(this.spaceId)?.inboxes;
-    const notes = view?.root === root ? view.notes.get(slug) : null;
+    const inboxes = live.get(this.spaceId)?.inboxes;
+    const notes = inboxes?.root === root ? inboxes.notes.get(slug) : null;
     const pending = notes?.filter(n => n.state === "pending").length || 0;
     const read = notes?.filter(n => n.state === "read").length || 0;
     const count = pending || read ? `${pending} note${pending === 1 ? "" : "s"} pending / ${read} read`
@@ -6000,7 +6003,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const retry = () => h_flex().child(this.actionButton(t, "s-retry", this.retrying ? "Retrying…" : "Retry", "Try again",
       this.retrying ? null : cx => this.retrySettings(cx)));
     if (this.settingsError) return root.child(v_flex().p(16).gap(12).child(loadError(this.settingsError)).child(retry()));
-    const accentRow = this.accentRow(t);
+    const accentLine = this.accentRow(t);
     // The dialog reports window pixels, like the headers. The columns need logical ones.
     const width = (this.sw || 0) / (settings().zoom || 1), wide = width >= 1040, stacked = width < 680;
     const D = this.draft, { dev, lead } = D;
@@ -6183,7 +6186,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
                 .aria_selected(this.tagDraft === key)
                 .when(this.tagDraft === key, el => el.bg(t.selected).border_color(t.action).text_color(t.action)))))
           .child(this.autoIssue(t))
-          .child(accentRow)
+          .child(accentLine)
           .child(layoutRow)
           .child(wide ? h_flex().items_start().gap(12).child(leadPanel).child(devPanel)
             : v_flex().gap(12).child(devPanel).child(leadPanel))))

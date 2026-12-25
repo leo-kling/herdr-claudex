@@ -18,7 +18,8 @@ import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Inp
 import { exec, openOverlay, props, run, settings, terminals, watchFolder } from "herdr";
 import { READ, EMPTY_TREE, EMPTY_TREE_SHA256, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
-import { TicketsPart, readBoard } from "./tickets.js";
+import { TicketsPart } from "./tickets.js";
+import { readBoard } from "./ticket-model.js";
 import { engineTint, limitName, usageBars, usageLevel, usageLine, usageStatus } from "./terms.js";
 
 const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": { sel, filter, base, usage } }

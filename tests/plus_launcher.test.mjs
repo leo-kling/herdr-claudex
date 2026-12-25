@@ -4,11 +4,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { moduleSource } from "./director-host.js";
 import vm from "node:vm";
 import { lostJob, shareWork } from "../mods/director/director.js";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = moduleSource("main");
 const space = { space: "s", folder: "/project" };
 
 test("the palette opens a single Director tab under the installed mod id", () => {

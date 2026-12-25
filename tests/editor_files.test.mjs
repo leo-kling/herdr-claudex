@@ -1,7 +1,7 @@
 // Run with node --test tests/editor_files.test.mjs. Filesystem and Git checks use temporary folders.
 import { AsyncLocalStorage } from "node:async_hooks";
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,9 +11,7 @@ import * as terms from "../mods/director/terms.js";
 
 // Inject Herdr's bare imports without installing packages or touching the live mod.
 function load(name, part, imports) {
-  const source = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8");
-  const body = source.replace(/^import {.*$/gm, "").replace(/^export /gm, "");
-  return Function(...Object.keys(imports), body + "\nreturn " + part)(...Object.values(imports));
+  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + part)(...Object.values(imports));
 }
 
 function ui() {

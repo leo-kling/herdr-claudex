@@ -1,14 +1,12 @@
 // Render the real lead, team and dev banners against a small GPUI tree recorder.
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { directorHost, moduleSource } from "./director-host.js";
 import { palette, paneHeader } from "../mods/director/director.js";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as terms from "../mods/director/terms.js";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = moduleSource("main");
 const theme = palette("dark");
 const five = { label: "5h", percent: 13.2, resets_at: 1893456000 };
 const week = { label: "week", percent: 54, resets_at: 1893459600 };

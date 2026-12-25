@@ -1694,7 +1694,7 @@ def test_view_and_lead_writes_interleave_without_loss(tmp_path):
 
 
 # ---------------------------------------------------------------- the view and deliverTickets, in node with stubs
-# The real tickets.js and main.js run against the real CLI; Herdr's modules are stubs, hc is recorded, never run.
+# The real ticket-model.js and main.js run against the real CLI; Herdr's modules are stubs, hc is recorded, never run.
 
 MOD = CLI.parents[1]
 STUBS = r"""
@@ -1733,7 +1733,7 @@ globalThis.H = {
   hc: (args) => { throw new Error("Herdr's hc carries the id of the terminal Herdr started from"); },
   readTextFile: async (p) => { try { return (await import("node:fs")).readFileSync(p, "utf8"); } catch { return null; } },
 };
-const { saveTicket, devTerminal } = await import(`${mod}/tickets.js`);
+const { saveTicket, devTerminal } = await import(`${mod}/ticket-model.js`);
 const { default: Director } = await import(`${mod}/main.js`);
 const view = Object.create(Director.prototype);
 Object.assign(view, { ready: true, inTab: () => null, leadOf: () => ({ terminal: "t1", program: { key: "claude" } }),

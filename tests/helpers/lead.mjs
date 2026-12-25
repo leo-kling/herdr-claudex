@@ -4,10 +4,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { moduleSource } from "../director-host.js";
 
 export const devTool = fileURLToPath(new URL("../../mods/director/bin/director-dev", import.meta.url));
-const source = readFileSync(new URL("../../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import {.*$/gm, "").replace("export default class", "class") + "\nreturn { Director, live };";
+const source = moduleSource("main") + "\nreturn { Director, live };";
 
 // macOS has no /bin/true; merged-/usr Linux has both.
 const TRUE = ["/usr/bin/true", "/bin/true"].find(existsSync);

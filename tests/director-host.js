@@ -6,10 +6,17 @@ import * as accent from "../mods/director/accent.js";
 import * as tokens from "../mods/director/director.js";
 import { ago } from "../mods/director/terms.js";
 
+// A screen's code is spread over several files that import each other. The tests run them as one script.
+const PARTS = {
+  tickets: ["ticket-model", "tickets"],
+  main: ["main"],
+};
+export const moduleSource = name => (PARTS[name] ?? [name]).map(part =>
+  readFileSync(new URL("../mods/director/" + part + ".js", import.meta.url), "utf8")
+    .replace(/^import {.*$/gm, "").replace(/^export (default )?/gm, "")).join("\n");
+
 function load(name, result, imports) {
-  const source = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8")
-    .replace(/^import .*$/gm, "").replace(/^export /gm, "");
-  return Function(...Object.keys(imports), source + "\nreturn " + result)(...Object.values(imports));
+  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
 }
 
 /* Measured in a real window: a command or a sleep belongs to the view it was started from, even in a task without an

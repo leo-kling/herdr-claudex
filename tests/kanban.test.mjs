@@ -1,15 +1,12 @@
 // Exercise Tickets with the Files panel's real segment buttons and a fake Herdr host.
 import test from "node:test";
 import { boardPages, devEngine, devTerminalName, validDevSlug } from "../mods/director/director.js";
-import { directorHost } from "./director-host.js";
+import { directorHost, moduleSource } from "./director-host.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 
 function load(name, result, imports = {}) {
-  const source = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8")
-    .replace(/^import .*$/gm, "").replace(/^export /gm, "");
-  return Function(...Object.keys(imports), source + "\nreturn " + result)(...Object.values(imports));
+  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
 }
 
 const { saveArgs, sortTickets, ticketColumns, ticketView, listTickets, formatMinutes, overEstimate, ticketProgress,

@@ -9,560 +9,30 @@
  */
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
-import { createHash } from "crypto";
-import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
-import { agentIdentity, boardPages, buttonSize, devEngine, devTerminalName, motionMs, radius, shareWork, type, validDevSlug } from "./director.js";
-import { acpName, isAcp, activitySignal, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, titleLines, toast, transition } from "./components.js";
+import { settings, terminals } from "herdr";
+import { buttonSize, motionMs, radius, type } from "./director.js";
+import { activitySignal, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, focusRing, iconButton, initControls, menuList, navTab, pressable, releaseControls, sectionLabel, smallButton, titleLines, toast, transition } from "./components.js";
 import { readTeam, teamOf, teammate } from "./team.js";
-import { openEditor } from "./editor.js";
-
-const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
-const STATUSES = ["backlog", "todo", "doing", "blocked", "review", "done", "canceled"];
-const STATUS_LABEL = { backlog: "Backlog", todo: "To do", doing: "Doing", blocked: "Blocked", review: "In review", done: "Done", canceled: "Canceled" };
+import { OWNERS, STATUSES, STATUS_LABEL, activeConflicts, age, alreadyLeft, ciBadge, ciLink, closed, commentBadge, commentError, commentPreview, commentRequired, conflictAuthors, day, decisionSegment, decisionText, devNumber, devTerminal, disabledButton, discardHint, editorFields, estimateLabel, expectsDev, fieldLabel, fieldName, filterCount, flaggedBadge, formComment, formDirty, formState, formatMinutes, investigationReview, leadDecision, listTickets, liveDevs, loadView, matchDev, mergeForm, message, needsReason, notSent, nowBadge, overEstimate, overwriteKey, ownerLabel, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, reportControls, saveTicket, segment, sortTickets, statusColor, termState, ticketColumns, ticketCommand, ticketDev, ticketFooter, ticketIdentity, ticketOwner, ticketProgress, ticketQueue, ticketView, watchLabel, workWarnings } from "./ticket-model.js";
 const columnWidth = (width, count) => (width - 32 - 8 * (count - 1)) / count;
-const closed = (status) => status === "done" || status === "canceled";
-const needsReason = (status) => status === "blocked" || status === "canceled";
-const LIST_ORDER = { blocked: 0, review: 1, doing: 2, todo: 3, backlog: 4, done: 5, canceled: 5 };
 const POLL_MS = 2000;
-const FULL_READ_MS = 30000;
 const REASON_RETRY_MS = 10000;
 const DEV_START_MS = 2 * 60 * 1000;
 // Dragging a card: how far a press moves first, the time between two redraws and between two steps of an edge scroll.
 const DRAG_PX = 5, DRAG_FRAME_MS = 34, DRAG_STEP_MS = 200, DRAG_EDGE = 48;
-const message = (e) => String(e?.message ?? e).slice(0, 200);
-const norm = (p) => String(p || "").replace(/\/+$/, "");
-const termState = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
-
-export function ticketView(view) {
-  const owners = OWNERS.map(([key]) => key);
-  // Old views stored only visible columns. Remember the migration even if both new columns are hidden.
-  const selected = Array.isArray(view?.columns) ? view.columns : null;
-  return {
-    // The page of the Board tab. The Board itself has two layouts, board and list.
-    boardView: view?.boardView === "list" || boardPages.includes(view?.boardView) ? view.boardView : "board",
-    // The layout the Board tab returns to from another page.
-    ticketsView: (["board", "list"].includes(view?.boardView) ? view.boardView : view?.ticketsView) === "list" ? "list" : "board",
-    showDecisions: view?.showDecisions === true,
-    // Older views saved "default" even when the user never chose a layout.
-    widthVersion: 1,
-    boardWidth: view?.widthVersion === 1 && view.boardWidth === "default" ? "default" : "auto",
-    showDone: view?.showDone === true,
-    columnsVersion: 2,
-    columns: STATUSES.filter((s) => selected
-      ? selected.includes(s) || (s === "blocked" && !view.columnsVersion && !selected.includes("canceled"))
-      : !closed(s)),
-    owners: owners.filter((key) => !Array.isArray(view?.owners) || view.owners.includes(key)),
-    onlyNow: view?.onlyNow === true, hidePaused: view?.hidePaused === true, hideWaiting: view?.hideWaiting === true,
-  };
-}
-
-function loadView(key) {
-  let view;
-  try { view = JSON.parse(localStorage.getItem(key)); } catch {}
-  return ticketView(view);
-}
-
-export function formatMinutes(minutes) {
-  if (!Number.isInteger(minutes) || minutes <= 0) return "";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = `${Math.floor(minutes / 60)}h`;
-  return minutes % 60 ? `${hours} ${String(minutes % 60).padStart(2, "0")}m` : hours;
-}
-
-export const overEstimate = ({ estimate_min, spent_min }) => estimate_min > 0 && spent_min > estimate_min;
-export const commentRequired = (before, after) => before !== after && needsReason(after);
-export function commentError(text, before, after) {
-  const comment = text.trim();
-  if (!comment && commentRequired(before, after)) return `Add a comment to mark this ticket ${after}`;
-  if (Array.from(comment).length > 4000) return "Keep the comment to 4000 characters or fewer";
-  return null;
-}
-
-// New has one description field. For blocked/canceled the CLI also needs it as the reason.
-function formComment(form) {
-  const text = form.comment ? form.comment.value() : needsReason(form.status) ? form.detail.value() : "";
-  const error = commentError(text, form.ticket?.status, form.status);
-  return { comment: text.trim(), error: form.ticket || !error ? error
-    : `Enter a reason in Detail (1–4000 characters) to create a ${form.status} ticket` };
-}
-
-export const ticketProgress = ({ status, assignee, dev, dev_round = 1, progress, progress_by, progress_dev, progress_round }) =>
-  (status === "doing" || status === "blocked") && assignee === "dev" && dev && dev === progress_dev
-    && (progress_by === "dev" || progress_by === "lead") && progress_round === dev_round
-    && Number.isFinite(progress) ? progress : null;
-
-export function sortTickets(items) {
-  return [...items].sort((a, b) => Number(b.priority === "now") - Number(a.priority === "now")
-    || LIST_ORDER[a.status] - LIST_ORDER[b.status]
-    || b.created_at.localeCompare(a.created_at) || Number(b.id.slice(2)) - Number(a.id.slice(2)));
-}
-
-// Count chip changes from the default board, where only closed columns are hidden.
-function filterCount({ columns, owners, onlyNow, hidePaused, hideWaiting }) {
-  return STATUSES.filter((s) => closed(s) ? columns.includes(s) : !columns.includes(s)).length
-    + OWNERS.length - owners.length + [onlyNow, hidePaused, hideWaiting].filter(Boolean).length;
-}
-
-export function ticketColumns(sorted, view) {
-  const { columns, owners, onlyNow, hidePaused, hideWaiting } = view;
-  const groups = new Map(STATUSES.filter((s) => columns.includes(s)).map((s) => [s, []]));
-  for (const ticket of sorted) {
-    if (!owners.includes(ticket.assignee) || (onlyNow && ticket.priority !== "now")
-      || (hidePaused && ticket.paused_at) || (hideWaiting && ticket.waiting_on?.length)) continue;
-    groups.get(ticket.status)?.push(ticket);
-  }
-  if (filterCount(view)) {
-    for (const [status, tickets] of groups) if (!tickets.length) groups.delete(status);
-  }
-  return groups;
-}
-
-// Every change goes through director-ticket, which holds the project's ticket lock for the lead and the view
-// alike. By absolute path through python3, so neither PATH nor a lost +x bit matters.
-export const ticketCli = () => `${appHome()}/mods/director/bin/director-ticket`;
-// The user's own actions, outside any checkout: only these are ever sent to the lead.
-export const ticketQueue = () => `${appHome()}/data/director/ticket-queue.json`;
-
-const changesTickets = ([command, action]) => !["board", "show", "report"].includes(command)
-  && !(command === "decide" && action === "list");
-let ticketWrites = 0;
-
-export async function ticketCommand(args, run = exec) {
-  let r;
-  try { r = await run("python3", [ticketCli(), ...args], { timeout: 15000 }); }
-  finally { if (changesTickets(args)) ticketWrites++; } // even a failed command may have written
-  if (r?.code === 0) return r.stdout;
-  const error = new Error((r?.stderr || r?.stdout || `director-ticket exited ${r?.code}`).replace(/director-ticket: /g, "").trim());
-  error.code = r?.code;
-  throw error;
-}
-
-// When the CLI's whole minutes in doing next change. Same intervals as spent_min in director-ticket.
-function nextMinute(ticket, now) {
-  const history = Array.isArray(ticket.history) ? ticket.history : [];
-  let start = Date.parse(ticket.created_at), paused = false, spent = 0;
-  let doing = (history.find(e => e?.field === "status") ?? { from: ticket.status }).from === "doing";
-  for (const e of history) {
-    if (!["status", "paused", "resumed"].includes(e?.field)) continue;
-    const at = Date.parse(e.at);
-    if (doing && !paused) spent += Math.max(0, at - start) || 0;
-    if (e.field === "status") doing = e.to === "doing";
-    else paused = e.field === "paused";
-    start = at;
-  }
-  return doing && !paused && now >= start ? now + 60000 - (spent + now - start) % 60000 : Infinity;
-}
-
-// Until when a board read at this time stays right if its files do not change. 0 when that cannot be told.
-function boardUntil(board, files, now) {
-  try {
-    // A file that was cut or half written does not parse.
-    const [store] = files.map(text => text === null ? null : JSON.parse(text));
-    // No ticket file yet is as stable as an unchanged one. With tickets on the board, it appeared since.
-    if (!store) return board.tickets.length ? 0 : now + FULL_READ_MS;
-    const deferred = board.tickets.some(t => t.decisions?.some(d => d.status === "deferred"));
-    return Math.min(now + FULL_READ_MS, deferred ? new Date(now).setHours(24, 0, 0, 0) : Infinity,
-      ...store.tickets.filter(t => t.status === "doing" && !t.paused_at).map(t => nextMinute(t, now)));
-  } catch { return 0; }
-}
-
-// Every file the CLI's board command reads. null when one of them cannot be read.
-async function boardFiles({ root, path }, queue) {
-  try {
-    const dir = queue ? queue.slice(0, queue.lastIndexOf("/")) : `${appHome()}/data/director`;
-    const events = () => `${dir}/events/${createHash("sha256").update(root).digest("hex")}.json`;
-    return await Promise.all([path, `${dir}/state.json`, ...(queue ? [queue, events()] : [])].map(file => readTextFile(file)));
-  } catch { return null; }
-}
-
-/* The CLI's board JSON text, shared by every view that asks for the same root and options.
- * The CLI runs only if one of its files changed, a displayed time is due, 30 seconds passed, a command
- * of this process wrote since, or a file cannot be read. */
-const boards = new Map(), boardReads = new Map();
-export function readBoard(root, { queue, done }, view, cx) {
-  const args = ["board", "--root", root, ...(queue ? ["--queue", queue] : []), ...(done == null ? [] : ["--done", String(done)])];
-  const key = JSON.stringify(args), writes = ticketWrites, entry = boards.get(key) ?? {};
-  boards.set(key, entry);
-  // A read started before a write can miss it: whoever asks later gets another one.
-  if (entry.writes !== writes) boardReads.delete(key);
-  entry.writes = writes;
-  return shareWork(boardReads, key, view, cx, async () => {
-    const now = Date.now(), last = entry.last;
-    // The CLI resolves the main checkout, so the first read has no files to compare yet.
-    const files = entry.place && await boardFiles(entry.place, queue);
-    if (files && last?.writes === writes && now >= last.at && now < last.until
-        && files.every((text, i) => text === last.files[i])) return last.text;
-    entry.last = null;
-    const text = await ticketCommand(args);
-    let board = null;
-    try { board = JSON.parse(text); } catch {} // the caller reports it
-    entry.place = board?.path && board.root ? { root: board.root, path: board.path } : null;
-    // The files were read first: a change during the command is seen by the next call.
-    if (files && entry.place && writes === ticketWrites)
-      entry.last = { files, text, at: now, until: boardUntil(board, files, now), writes };
-    return text;
-  });
-}
-
-// The CLI arguments for the user's change. A pause is queued only once its interrupt is settled.
-export function saveArgs(root, id, changes, queue) {
-  const by = ["--root", root, "--by", "user", "--json"];
-  if (id && changes.ifRevision) by.push("--if-revision", changes.ifRevision);
-  if (id && changes.ifStatus) by.push("--if-status", changes.ifStatus);
-  if (changes.kind) by.push(`--kind=${changes.kind}`);
-  if (changes.estimate_min !== undefined) by.push("--estimate", String(changes.estimate_min ?? "none"));
-  if (changes.depends_on !== undefined) by.push(`--depends-on=${changes.depends_on || "none"}`);
-  if (changes.comment) by.push(`--comment=${changes.comment}`);
-  if (changes.member !== undefined) by.push(`--member=${changes.member || "none"}`);
-  if (!id) {
-    // The form always supplies its selection. Callers omitting status inherit the CLI default.
-    if (changes.status != null) by.push(`--status=${changes.status}`);
-    return ["add", ...by, `--detail=${changes.detail ?? ""}`, "--assignee", changes.assignee, "--queue", queue, "--", changes.title];
-  }
-  const args = ["set", id, ...by];
-  if (changes.ci) {
-    args.push(`--ci-revision=${changes.ci.revision}`);
-    if (changes.ci.pr) args.push(`--ci-pr=${changes.ci.pr}`);
-  }
-  for (const field of ["title", "detail", "status", "assignee"])
-    if (changes[field] != null) args.push(`--${field}=${changes[field]}`);
-  if (changes.priority === "now") args.push("--priority", "now");
-  if (changes.paused != null) args.push("--paused", changes.paused ? "yes" : "no");
-  if (changes.paused !== true) args.push("--queue", queue);
-  return args;
-}
-
-// The terminal name alone is never proof of a dev's identity.
-function projectSlug(d, root) {
-  const labels = d.labels;
-  return d.state === "live" && !d.machine && d.address && !d.address.includes("/")
-    && labels?.["director.role"] === "dev" && labels["director.project"] && norm(labels["director.project"]) === norm(root)
-    && labels["director.task"] && labels["director.slug"];
-}
-
-// Snapshot the address and launch at the click, before the asynchronous save.
-export function devTerminal(dev, root, list = terminals(), instance) {
-  if (!validDevSlug(dev)) return null;
-  const match = TicketsPart.matchDev({ dev, dev_instance: instance }, TicketsPart.liveDevs(root, list));
-  return match && match.name === devTerminalName(dev) ? match : null;
-}
-
-// After saving the pause, interrupt only the same terminal, still that ticket's dev, still working.
-export async function interruptPaused(expected, dev, roots, { list = terminals, run = exec } = {}) {
-  if (!dev || !expected) return "not-running";
-  const all = list(), now = all.find((t) => t.address === expected.address);
-  if (!now || now.state !== "live") return "not-running";
-  const root = roots[0], match = devTerminal(dev, root, all, expected.instance);
-  if (!match || match.address !== expected.address || match.slug !== expected.slug
-    || match.instance !== expected.instance || match.created !== expected.created
-    || roots.some(r => r && norm(r) !== norm(root))) return "unverified";
-  if (termState(now) !== "working") return "not-working";
-  const r = await run("hc", ["interrupt", now.address]).catch(() => null);
-  return r?.code === 0 ? "interrupted" : "failed";
-}
-
-export async function saveTicket(root, id, changes, expected, deps = {}) {
-  const run = deps.run || exec, queue = ticketQueue();
-  const out = JSON.parse(await ticketCommand(saveArgs(root, id, changes, queue), run));
-  // The edit (including any comment) is committed even if the interrupt or enqueue fails.
-  deps.onSaved?.(out);
-  if (changes.paused !== true || out?.notify?.kind !== "pause") return;
-  const outcome = out.dev_instance && expected && out.dev_instance !== expected.instance ? "unverified"
-    : await interruptPaused(expected, out.dev, [root, out.root], { list: deps.list || terminals, run });
-  try {
-    await ticketCommand(["enqueue", id, "--root", root, "--kind", "pause", "--revision", String(out.notify.revision),
-      "--outcome", outcome, "--queue", queue, ...(changes.comment ? [`--comment=${changes.comment}`] : [])], run);
-  } catch (e) {
-    if (e.code !== 4) throw new Error(`${id} paused, but the lead could not be told: ${message(e)}`);
-  }
-  if (outcome === "failed") throw new Error(`${id} paused, but its dev could not be interrupted: it may still be working`);
-  if (outcome === "unverified") throw new Error(`${id} paused; its dev's terminal changed, so nothing was interrupted`);
-}
 
 function decisionDate(iso) {
   const [year, month, day] = iso.split("-").map(Number);
   const label = `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month - 1]} ${day}`;
   return year === new Date().getFullYear() ? label : `${label}, ${year}`;
 }
-
-const day = d => `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.getMonth()]} ${d.getDate()}`;
-function age(iso, relative = false) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return "";
-  const minutes = Math.floor((Date.now() - d.getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
-  if (relative) return `${Math.floor(minutes / 1440)} d ago`;
-  return day(d);
-}
-
-function watchLabel(watch) {
-  if (watch.error) return "Event queue unavailable";
-  const pending = `${watch.pending} pending event${watch.pending === 1 ? "" : "s"}`;
-  const last = watch.last_woken ? " · lead woken " + age(watch.last_woken * 1000, true) : "";
-  return (watch.enabled ? "" : "Wake off · ") + pending + last;
-}
-
-const statusColor = (t, status) => status === "todo" ? t.text : statusPillColor(t, status);
-const pill = (text, color, icon) => div().flex_none().text_size(10.5).text_color(color)
-  .px(5).rounded(5).border_1().border_color(color)
-  .when(Boolean(icon), el => el.flex().items_center().gap(4).child(icon)).child(text);
-const nowBadge = (t) => div().flex_none().px(5).rounded(5).text_size(10.5)
-  .font_semibold().bg(t.primary).text_color(t.ink).child("NOW");
-const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5)
-  .border_1().border_color(t.border).text_size(11).text_color(t.dim).opacity(0.6).tooltip(tip).child(label);
-
-// A later comment can follow the reason. Fall back to it until the full ticket is read.
-const reasonText = (ticket, view) => view.reasons.get(ticket.id)?.text || ticket.comments?.at(-1)?.text;
-
-function commentPreview(t, ticket, el, view) {
-  const comments = ticket.comments;
-  if (!needsReason(ticket.status) || !comments?.length) return el;
-  const text = reasonText(ticket, view);
-  const line = text.split(/[\r\n]/, 1)[0];
-  const color = ticket.status === "blocked" ? t.attention : t.muted;
-  return el.child(h_flex().min_w(0).gap(4).items_center().text_color(color)
-    .tooltip(text).child("◇").child(div().min_w(0).truncate().text_size(13).text_color(color).child(line)));
-}
-
-function ticketDev(t, ticket, live, view) {
-  const slug = ticket?.dev;
-  const terminal = TicketsPart.matchDev(ticket, live);
-  const number = TicketsPart.devNumber(terminal?.number) ?? TicketsPart.devNumber(ticket?.dev_number);
-  const label = number ? `Dev #${number}` : null;
-  const starting = slug && !terminal && view.starting(ticket);
-  const state = terminal ? terminal.state || "unknown" : starting ? "starting" : "stopped";
-  const displayLabel = !terminal && label ? `Last ${label}` : label;
-  const working = state === "working", task = terminal?.task;
-  const last = slug ? `${label || "Dev"} · ${slug} · ${state}` + (task && task !== slug ? `\n${task}` : "")
-    : ticket?.status === "review" && ticket.assignee === "dev" ? `${label || "Dev"} · stopped` : label;
-  const member = teammate(view.teamRoot, terminal ? terminal.member : ticket?.assignee === "dev" && ticket.member);
-  const activity = ticket?.activity;
-  let lead, stale, minutes;
-  if (!working && activity?.by === "lead" && ["preparing", "reviewing", "integrating", "fixing"].includes(activity.phase)) {
-    const at = Date.parse(activity.at);
-    minutes = Math.floor((Date.now() - at) / 60000);
-    if (minutes >= 0) {
-      stale = minutes >= 30;
-      lead = `Lead · ${activity.phase}${stale ? "?" : ""}`;
-      // Activity does not change updated_at. Redraw at expiry and as the tooltip ages.
-      view.nextDevDeadline = Math.min(view.nextDevDeadline, at + (stale ? minutes + 1 : 30) * 60000);
-    }
-  }
-  const owner = OWNERS.find(([key]) => key === ticket?.assignee)?.[1];
-  const now = working ? label || "Dev" : lead && !stale ? lead : "unknown";
-  const tip = [`Owner: ${owner}`, member && `Teammate: ${[member.name, member.role].filter(Boolean).join(" · ")}`, `Now: ${now}`, stale && `${lead} · set ${minutes} min ago`,
-    last && (terminal || !label ? `Last dev: ${last}` : `last: ${last}`),
-    terminal && `Engine: ${isAcp(terminal.engine) ? acpName(terminal.engine) : agentIdentity(t, terminal.engine).name}`].filter(Boolean).join("\n");
-  const mismatch = working && ticket.assignee !== "dev";
-  const held = working && Boolean(ticket.paused_at || ticket.waiting_on?.length || ticket.status === "blocked");
-  return { terminal, member, number, label, displayLabel, tip, owner, working, lead, stale, mismatch, held,
-    dim: terminal ? state === "unknown" : Boolean(slug || label || ticket?.status === "review") };
-}
-
-function workWarnings(t, dev) {
-  const warnings = [];
-  if (dev.mismatch) warnings.push(pill(`Dev working on a ${dev.owner} ticket`, t.ansi3).tooltip(dev.tip));
-  if (dev.held) warnings.push(pill("still working", t.ansi3)
-    .tooltip("The dev is still working. The interrupt may have failed."));
-  return warnings;
-}
-
-function progressTip(ticket, dev) {
-  const when = age(ticket.progress_at, true);
-  const reporter = ticket.progress_by === "lead" ? "Lead" : dev.label || "the dev";
-  return `Reported by ${reporter}` + (when ? ` ${when}` : "");
-}
-
-const commentBadge = (t, count) => pill(`💬 ${count}`, t.dim).tooltip(count === 1 ? "1 comment" : `${count} comments`);
 const linkedTickets = (d, byId) => d.linked_tickets.map(id => {
   const linked = byId.get(id);
   return linked ? `${id} ${linked.title} (${STATUS_LABEL[linked.status]})` : id;
 }).join("  ·  ");
-const leadDecision = d => d.status === "decided_by_lead" || d.status === "reverted";
 const unreviewed = d => d.status === "decided_by_lead" && !d.acknowledged_at;
-
-function flaggedBadge(t, ticket) {
-  const flags = ticket.comments?.filter(c => c?.by === "lead" && typeof c.text === "string" && c.text.startsWith("Flagged:"));
-  return flags?.length ? pill("Flagged", t.ansi3).tooltip(flags.map(c => c.text).join("\n")) : null;
-}
-
-function estimateLabel(t, estimate) {
-  return h_flex().flex_none().items_center().gap(4).text_color(t.secondary)
-    .child(directorIcon(t, "clock", t.secondary, 16))
-    .child(div().text_size(13).child(`Est. ${estimate}`));
-}
-
-function ticketFooter(t, ticket, el, dev) {
-  const estimate = formatMinutes(ticket.estimate_min), spent = formatMinutes(ticket.spent_min);
-  const progress = ticketProgress(ticket), count = ticket.comments?.length || 0;
-  const line = h_flex().items_center().gap(8).text_size(12).flex_wrap()
-    .when(progress == null, row => row.child(ticketOwner(t, ticket.assignee, dev, true)))
-    .when(Boolean(estimate), row => row.child(estimateLabel(t, estimate)))
-    .when(Boolean(spent), row => row.child(data(t, spent, 12).text_color(overEstimate(ticket) ? t.attention : t.muted)
-      .tooltip("Time in doing (excluding pauses)")))
-    .child(div().flex_1())
-    .when(count > 0, row => row.child(commentBadge(t, count)));
-  if (progress != null) {
-    const tip = progressTip(ticket, dev);
-    if (estimate || spent || count) el.child(line);
-    return el.child(h_flex().items_center().gap(4).flex_wrap()
-      .child(ticketOwner(t, ticket.assignee, dev, true)).child(div().flex_1())
-      .child(data(t, progress + "%").flex_none().text_color(t.doing).tooltip(tip)))
-      .child(progressBar(t, progress, t.doing).tooltip(tip));
-  }
-  return el.child(line);
-}
-
-function ownerLabel(t, assignee, label) {
-  const icon = assignee === "user" ? div().size(8).rounded_full().flex_none().bg(t.working)
-    : paneIcon(t, assignee === "lead" ? "lead" : "team");
-  return label ? h_flex().flex_none().items_center().gap(4).child(icon).child(label) : icon;
-}
-
-function ticketIdentity(t, dev) {
-  const engine = dev.terminal?.engine, { member } = dev;
-  if (member && !(dev.number && dev.terminal && !dev.dim)) return h_flex().min_w(0).items_center().gap(4).child(avatar(t, member, 20))
-    .child(div().min_w(0).truncate().text_color(dev.dim && dev.displayLabel ? t.dim : t.text)
-      .child([member.name, dev.displayLabel].filter(Boolean).join(" · ")));
-  if (!dev.number && !engine) return ownerLabel(t, "dev", "Dev");
-  if (dev.number && dev.terminal && !dev.dim) return agentTile(t, dev.number, 20, { engine, member }).gap(4);
-  return h_flex().items_center().gap(4).child(engineIcon(t, engine))
-    .child(div().text_color(dev.dim ? t.dim : t.text).child(dev.displayLabel || "Dev"));
-}
-
-function ticketOwner(t, assignee, dev, showName = false, editor = false) {
-  const { terminal, label, tip, owner, working, lead, stale } = dev;
-  const row = h_flex().min_w(0).items_center().flex_wrap().gap(4).text_size(12).text_color(t.secondary).tooltip(tip);
-  if (!editor && !(working && assignee === "dev")) {
-    if (assignee === "dev" && (label || terminal || dev.member)) row.child(ticketIdentity(t, dev));
-    else row.child(ownerLabel(t, assignee, showName || dev.mismatch ? owner : null));
-  }
-  if (working) row.child(div().size(8).rounded_full().flex_none().bg(t.working)
-    .when(!t.reducedMotion, el => el.loop("opacity", { from: 0.4, to: 1, period: 1200 })))
-    .child(ticketIdentity(t, dev));
-  else if (lead) {
-    const color = stale ? t.dim : t.ansi5;
-    const icon = editor || assignee !== "lead" ? directorIcon(t, "lead", color, 12) : null;
-    row.child(pill(lead, color, icon));
-  }
-  return row;
-}
-
-// A pending notification the user did not make in this Herdr (it came with the project files): never sent.
-export const notSent = (ticket) => Boolean(ticket.notify_lead) && ticket.notify_queued === false;
-
-const pendingClose = (ticket) => !notSent(ticket) && (ticket.status === "done" && ticket.notify_lead === "close"
-  || ticket.status === "canceled" && ticket.notify_lead === "cancel");
-
-export function listTickets(items, showDone) {
-  // Keep a newly closed ticket visible until the lead picks up its wrap-up.
-  return showDone ? items : items.filter((item) => !closed(item.status) || pendingClose(item));
-}
-
-const expectsDev = ticket => ticket.status === "doing" && ticket.assignee === "dev" && !ticket.paused_at && ticket.dev;
-
-function queuedRequest(ticket) {
-  if (closed(ticket.status)) return pendingClose(ticket) ? "Waiting for the lead to wrap it up" : null;
-  return !ticket.paused_at && ticket.notify_queued && ["new", "now", "reopen", "implement"].includes(ticket.notify_lead)
-    ? "Waiting for the lead to pick it up" : null;
-}
-
-const investigationReview = ticket => ticket?.kind === "investigation" && ticket.status === "review";
-
-// Compare the values as displayed, so optional defaults do not count as edits.
-function editorFields(ticket) {
-  return {
-    title: ticket.title, detail: ticket.detail ?? "", estimate: String(ticket.estimate_min ?? ""),
-    dependsOn: ticket.depends_on?.join(", ") ?? "", kind: ticket.kind ?? "change",
-    status: ticket.status, assignee: ticket.assignee, member: ticket.member ?? "",
-    revision: ticket.ci?.revision ?? "", pr: ticket.ci?.pr ?? "",
-  };
-}
-
-const fieldName = { estimate: "estimate_min", dependsOn: "depends_on", revision: "ci.revision", pr: "ci.pr" };
-const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
-  "ci.revision": "CI revision", "ci.pr": "CI pull request", member: "teammate" })[field] || field;
-const draftValue = (form, key) => typeof form[key] === "string" ? form[key] : form[key].value();
-// A new ticket has no CI fields or comment.
-const formDirty = form => Boolean(form.action || form.comment?.value())
-  || Object.entries(form.ticket ? editorFields(form.ticket) : form.blank)
-    .some(([key, value]) => form[key] != null && draftValue(form, key) !== value);
-const formState = form => JSON.stringify([form.action, form.comment?.value(),
-  ...Object.keys(form.blank).map(key => form[key] != null && draftValue(form, key))]);
 const decisionState = draft => JSON.stringify([draft.selected, Boolean(draft.external), draft.wait, draft.recommended,
   draft.fields.map(field => field.value())]);
-const alreadyLeft = (id, status) => new Error(`${id} already left the ${status}. Nothing was changed.`);
-const discardHint = "Discard changes? Press Esc again to discard them.";
-
-function mergeForm(form, current) {
-  const previous = form.ticket, before = editorFields(previous), after = editorFields(current);
-  if (previous.updated_at !== current.updated_at) form.history = null;
-  const rebound = previous.dev !== current.dev || previous.dev_instance !== current.dev_instance;
-  if (rebound || previous.status !== current.status) form.confirmClose = false;
-  // A staged Pause must never turn into Resume or follow a replacement dev.
-  if (form.action && (rebound || previous.status !== current.status || previous.paused_at !== current.paused_at
-      || (form.action === "force" && (previous.priority === "now") !== (current.priority === "now")))) {
-    form.action = null;
-    form.actionNotice = "Ticket changed. Check the on-save action again.";
-  }
-  for (const [key, value] of Object.entries(after)) {
-    const local = draftValue(form, key);
-    if (local === value) form.conflicts.delete(key);
-    else if (before[key] !== value) {
-      if (local === before[key]) {
-        if (typeof form[key] === "string") form[key] = value;
-        else form[key].set_value(value);
-        if (key === "status") form.index = STATUSES.indexOf(value);
-        form.conflicts.delete(key);
-      } else {
-        form.conflicts.set(key, null);
-        form.overwrite = null;
-      }
-    }
-  }
-  if (!previous.ci && current.ci) form.ciOpen = true;
-  form.ticket = current;
-}
-
-function conflictAuthors(form, current) {
-  if (!form.conflicts.size) return;
-  const history = Array.isArray(current.history) ? [...current.history].reverse() : [];
-  for (const key of form.conflicts.keys()) {
-    const entry = history.find(e => e?.field === (fieldName[key] || key));
-    // Lead title and detail edits are not logged. Never credit an older user edit.
-    const by = entry && JSON.stringify(entry.to) === JSON.stringify(current[entry.field]) ? entry.by : null;
-    form.conflicts.set(key, OWNERS.find(([k]) => k === by)?.[1] || "someone else");
-  }
-}
-
-function activeConflicts(form) {
-  if (!form.conflicts.size) return [];
-  const fields = editorFields(form.ticket);
-  return [...form.conflicts.keys()].filter(key => draftValue(form, key) !== fields[key]);
-}
-
-// Both a poll and a failed conditional write can uncover conflicting edits.
-function overwriteKey(form) {
-  const keys = activeConflicts(form);
-  return keys.length ? JSON.stringify(keys.map(key => [key, draftValue(form, key)])) : null;
-}
-
-// Same look as FilesPart.seg, with the keyboard support of the shared buttons. view owns the focus handles.
-const segment = view => (t, id, label, on, tip, action) =>
-  smallButton(t, view, id, label, (_, cx) => action(cx), "ghost").font_normal()
-    .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
-    .when(Boolean(tip), el => el.tooltip(tip));
-const reportControls = id => ["report", "implement", "confirm-implement", "cancel-implement"]
-  .map(name => `director-tickets-${id}-${name}`);
-
-// flex_wrap moves whole items. Bound the text too, including the node inside a segment,
-// so GPUI can wrap even a single long path and grow the button to fit all lines.
-const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();
-const decisionSegment = seg => (t, id, label, on, tip, action) =>
-  seg(t, id, decisionText().child(label), on, tip, action).min_w(0).max_w("100%").h_auto().min_h(buttonSize.small);
 
 export class TicketsPart {
   // What waits for the user. The lead's own choices never count: they can be read any time.
@@ -581,39 +51,7 @@ export class TicketsPart {
       { icon: directorIcon(t, "choice", waiting ? t.action : active ? t.text : t.secondary), compact, waiting })
       .tooltip(tip).accessibility_label(tip.startsWith("Decisions") ? tip : "Decisions · " + tip);
   }
-
-  static ciBadge(t, ticket, location) {
-    const ci = ticket.ci, failed = ci.state === "failed", passed = ci.state === "passed";
-    const label = failed ? "CI failed" : passed ? "CI passed" : ci.state === "pending" ? "CI pending" : "CI not followed";
-    const checks = Array.isArray(ci.failures) ? ci.failures : [];
-    const link = failed ? checks[0]?.link : ci.pr;
-    const sha = typeof ci.revision === "string" ? ci.revision.slice(0, 7) : "";
-    const checked = age(ci.checked_at, true), started = age(ci.started_at, true);
-    const reason = failed ? "The lead needs to verify the failing checks."
-      : passed ? "The lead still needs to confirm the result and close the ticket."
-      : ci.state === "pending" ? "Waiting for GitHub checks to finish."
-      : "The lead needs to verify CI manually.";
-    const tip = [checked ? `Checked ${sha} · ${checked}` : `Target ${sha} · not checked yet${started ? " · added " + started : ""}`,
-      (ticket.status === "review" || location === "dev") && `In review · ${reason}`, ci.pr,
-      ...checks.map(r => [r?.name, r?.link].join(" · ")),
-      label === "CI not followed" && "Check Settings → Tech lead → Follow GitHub CI, GitHub remote and gh sign-in."];
-    const stateColor = failed ? t.danger : passed ? t.working : ci.state === "pending" ? t.attention : t.muted;
-    const mark = failed ? "!" : passed ? "✓" : ci.state === "pending" ? "◷" : "○";
-    const indicator = h_flex().flex_none().items_center().gap(4).rounded(radius.action).px(6).py(2)
-      .bg(stateColor + "18").text_size(11).text_color(stateColor).child(mark).child(div().text_color(stateColor).child(label))
-      .id(`director-tickets-${ticket.id}-ci-${location}`).tooltip(tip.filter(Boolean).join("\n"));
-    return TicketsPart.ciLink(t, indicator, link);
-  }
-
-  static ciLink(t, el, link) {
-    // Ticket contents can arrive with a checkout. Only open GitHub links, on explicit click.
-    if (typeof link === "string" && /^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_./?=&:#-]+$/.test(link))
-      el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => {
-        cx.stop_propagation();
-        cx.spawn(() => exec("python3", ["-I", "-m", "webbrowser", "-t", link], { timeout: 5000 }));
-      });
-    return el;
-  }
+  static ciBadge(t, ticket, location) { return ciBadge(t, ticket, location); }
 
   // A report survives worktree cleanup and remains reviewable while its dev waits for another brief.
   static addInvestigations(cards, tickets) {
@@ -622,79 +60,16 @@ export class TicketsPart {
     const ids = new Set(reports.map(item => item.id));
     cards.reviews = cards.reviews.filter(item => !ids.has(item.id)).concat(reports);
   }
-
-  static reportActions(t, host, root, ticket, onDone, disabled = "", view = host) {
-    const id = ticket.id, key = JSON.stringify([root, id, ticket.dev, ticket.updated_at]);
-    const action = host.reportAction?.key === key ? host.reportAction : {};
-    const row = h_flex().flex_none().items_center().flex_wrap().gap(4).text_size(11);
-    const button = (name, label, click, primary = false) => smallButton(t, view, `director-tickets-${id}-${name}`, label,
-      (_, cx) => { cx.stop_propagation(); click(cx); }, "ghost").rounded(5).font_normal().text_size(11)
-      .border_color(primary ? t.accent : t.border).text_color(primary ? t.accent : t.foreground);
-    const request = (cmd, cx) => {
-      if (host.reportAction?.busy) return;
-      const state = host.reportAction = { key, busy: true };
-      cx.notify();
-      cx.spawn(async cx => {
-        try {
-          if (cmd === "confirm") {
-            await ticketCommand(["implement", id, "--root", root, "--confirm", action.token, "--queue", ticketQueue()]);
-            state.sent = true;
-            onDone(cx);
-          } else {
-            const result = JSON.parse(await ticketCommand(["report", id, "--root", root]));
-            if (cmd === "open") openEditor(result.report, { root: result.root, folder: root, space: props()?.space });
-            else state.token = result.token;
-          }
-        } catch (e) { state.error = message(e); }
-        finally { state.busy = false; cx.notify(); }
-      });
-    };
-    if (action.busy || action.sent) return row.child(action.busy ? "Checking…" : "Implementation requested");
-    const reason = disabled || (ticket.paused_at ? "Resume this ticket first"
-      : ticket.waiting_on?.length ? "Waiting for dependencies" : "");
-    if (action.token && !reason) return row
-      .child(div().text_color(t.ansi3).child(`Implement ${id} as a change?`))
-      .child(button("confirm-implement", "Confirm", cx => request("confirm", cx), true))
-      .child(button("cancel-implement", "Cancel", cx => { host.reportAction = null; cx.notify(); }));
-    return row.child(button("report", "Open report", cx => request("open", cx)))
-      .child(reason ? disabledButton(t, `director-tickets-${id}-implement`, "Implement", reason)
-        : button("implement", "Implement", cx => request("prepare", cx), true))
-      .when(Boolean(action.error), el => el.child(div().text_color(t.ansi1).child(action.error)));
-  }
-
-  static liveDevs(root, devs, statusOf = () => null) {
-    const live = new Map();
-    for (const d of devs) {
-      const slug = projectSlug(d, root);
-      if (!slug) continue;
-      const engine = devEngine(d, statusOf(d)), state = termState(d);
-      // Don't pick an arbitrary address if more than one live terminal claims the same slug.
-      live.set(slug, live.has(slug) ? null : {
-        slug, address: d.address, name: d.name, created: d.created_ms, instance: d.labels["director.instance"],
-        state, engine, task: d.labels["director.task"],
-        number: TicketsPart.devNumber(d.labels["director.number"]), member: d.labels["director.member"],
-      });
-    }
-    return live;
-  }
-
-  static matchDev(ticket, live) {
-    if (closed(ticket?.status)) return null;
-    const dev = ticket?.dev && live?.get(ticket.dev);
-    return dev && (!ticket.dev_instance || ticket.dev_instance === dev.instance) ? dev : null;
-  }
+  static reportActions(t, host, root, ticket, onDone, disabled, view) { return reportActions(t, host, root, ticket, onDone, disabled, view); }
+  static liveDevs(root, devs, statusOf) { return liveDevs(root, devs, statusOf); }
+  static matchDev(ticket, live) { return matchDev(ticket, live); }
 
   static devSig(devs) {
     return JSON.stringify(devs.map(d => [d.address, d.name, d.created_ms, termState(d),
       d.cwd || d.foreground?.cwd, d.labels?.["director.project"], d.labels?.["director.slug"],
       d.labels?.["director.instance"], d.labels?.["director.engine"], d.labels?.["director.number"], d.labels?.["director.task"], d.labels?.["director.member"]]));
   }
-
-  // Terminal labels are strings, ticket numbers are integers.
-  static devNumber(value) {
-    if (typeof value === "string" && /^[1-9]\d*$/.test(value)) value = Number(value);
-    return Number.isSafeInteger(value) && value > 0 ? value : null;
-  }
+  static devNumber(value) { return devNumber(value); }
 
   // owner: the Herdr view this part is drawn in.
   constructor(root, { layout = "panel", owner } = {}) {
@@ -732,13 +107,13 @@ export class TicketsPart {
   }
 
   async readBindings(items) {
-    const live = TicketsPart.liveDevs(this.root, terminals());
+    const live = liveDevs(this.root, terminals());
     const open = new Set(items.filter(t => t.dev && !closed(t.status)).map(t => t.id));
     for (const id of this.bindings.keys()) if (!open.has(id)) this.bindings.delete(id);
     for (const ticket of items) {
       if (!open.has(ticket.id)) continue;
       const binding = this.binding(ticket);
-      if (TicketsPart.matchDev(ticket, live)) binding.seen = true;
+      if (matchDev(ticket, live)) binding.seen = true;
       if (!expectsDev(ticket) || binding.seen || binding.at) continue;
       // Board omits history. Only a recent change could include a new binding.
       // Read that ticket once per binding, never time startup from the edit.
@@ -1729,7 +1104,7 @@ export class TicketsPart {
             ? disabledButton(t, "director-tickets-kind-change", label, "Use Implement to approve a change")
             : seg(t, `director-tickets-kind-${value}`, label, form.kind === value, tip, cx => { form.kind = value; cx.notify(); }))))
       .when(investigationReview(ticket), el => {
-        return el.child(TicketsPart.reportActions(t, this, this.root, ticket, cx => {
+        return el.child(reportActions(t, this, this.root, ticket, cx => {
           if (this.form === form && !formDirty(form)) this.closeForm();
           this.refresh(cx);
         }, formDirty(form) ? "Save or cancel your edits first" : "", form));
@@ -1743,12 +1118,12 @@ export class TicketsPart {
             form.ciOpen, "Set the pushed revision and optional pull request", cx => {
               form.ciOpen = !form.ciOpen; cx.notify();
             })))
-          .when(Boolean(ticket.ci), row => row.child(TicketsPart.ciBadge(t, ticket, "editor")))
+          .when(Boolean(ticket.ci), row => row.child(ciBadge(t, ticket, "editor")))
           .when(Boolean(ticket.ci?.checked_at), row => row.child(div().text_size(11).text_color(t.dim)
             .child(age(ticket.ci.checked_at)))));
         if (Array.isArray(ticket.ci?.failures)) for (const run of ticket.ci.failures) {
           if (typeof run?.name !== "string" || typeof run.link !== "string") continue;
-          el.child(TicketsPart.ciLink(t, div().id(`director-tickets-${id}-check-${run.id}`).flex_none().min_w(0).truncate()
+          el.child(ciLink(t, div().id(`director-tickets-${id}-check-${run.id}`).flex_none().min_w(0).truncate()
             .tooltip(run.link).text_size(11.5).text_color(t.ansi1).child(`↗ ${run.name}`), run.link));
         }
         if (editable && form.ciOpen) el
@@ -1827,7 +1202,7 @@ export class TicketsPart {
   activityBadge(t, ticket, live, compact = false) {
     const queued = queuedRequest(ticket);
     const request = queued && pill("queued", t.dim).tooltip(queued);
-    if (expectsDev(ticket) && !TicketsPart.matchDev(ticket, live)) {
+    if (expectsDev(ticket) && !matchDev(ticket, live)) {
       const badge = this.starting(ticket)
         ? div().flex_none().text_size(11).text_color(t.ansi3).tooltip("Waiting for its dev to start")
           .when(!t.reducedMotion, el => el.loop("opacity", { from: 0.3, to: 1, period: 900 })).child("dev starting")
@@ -1905,7 +1280,7 @@ export class TicketsPart {
     details.children(workWarnings(t, dev))
       .when(Boolean(this.pendingDecision(ticket)), el => el.child(this.decisionTag(t, ticket)))
       .when(Boolean(flagged), el => el.child(flagged))
-      .when(Boolean(ticket.ci), el => el.child(TicketsPart.ciBadge(t, ticket, "row")))
+      .when(Boolean(ticket.ci), el => el.child(ciBadge(t, ticket, "row")))
       .when(Boolean(ticket.waiting_on?.length), (el) => el.child(this.waitingBadge(t, ticket)))
       .when(Boolean(badge), (el) => el.child(badge));
     const percent = () => div().flex_none().font_family(t.type?.data).text_size(11).text_color(t.doing)
@@ -2071,12 +1446,12 @@ export class TicketsPart {
     if (ticket.paused_at) badges.push(pill("PAUSED", t.attention));
     if (ticket.waiting_on?.length) badges.push(this.waitingBadge(t, ticket));
     if (activity) badges.push(activity);
-    if (ticket.ci) badges.push(own(TicketsPart.ciBadge(t, ticket, "card")));
+    if (ticket.ci) badges.push(own(ciBadge(t, ticket, "card")));
     if (flagged) badges.push(flagged);
     if (ticket.kind === "investigation") badges.push(pill("Investigation", t.review));
     if (badges.length) el.child(h_flex().gap(4).items_center().flex_wrap().children(badges));
     if (investigationReview(ticket) && !this.locked)
-      el.child(own(TicketsPart.reportActions(t, this, this.root, ticket, cx => this.refresh(cx))).max_w("100%"));
+      el.child(own(reportActions(t, this, this.root, ticket, cx => this.refresh(cx))).max_w("100%"));
     commentPreview(t, ticket, el, this);
     return ticketFooter(t, ticket, el, dev);
   }
@@ -2422,7 +1797,7 @@ export class TicketsPart {
     const compact = width < 200;
     for (const [status, tickets] of groups) {
       const folded = stacked && (!tickets.length || this.collapsed.has(status));
-      const working = status === "doing" && tickets.some(item => TicketsPart.matchDev(item, live)?.state === "working");
+      const working = status === "doing" && tickets.some(item => matchDev(item, live)?.state === "working");
       const header = h_flex().id(`director-tickets-section-${status}`).h(list ? 40 : 52).px(compact ? 4 : 12)
         .gap(compact ? 4 : 8).flex_none().items_center().text_size(compact ? 13 : type.body)
         .when(stacked && tickets.length > 0, el => pressable(t, this, el.hover(s => s.bg(t.hover)), `director-tickets-section-${status}`,
@@ -2541,7 +1916,7 @@ export class TicketsPart {
     this.nextDevDeadline = Infinity;
     if (this.items?.some(ticket => ticket.ci)) this.nextDevDeadline = Date.now() + 60000;
     for (const ticket of this.open || []) {
-      if (TicketsPart.matchDev(ticket, live)) this.binding(ticket).seen = true;
+      if (matchDev(ticket, live)) this.binding(ticket).seen = true;
     }
     const board = this.layout === "board";
     const root = v_flex().id("director-tickets-panel").min_h(0).min_w(0);
@@ -2556,8 +1931,8 @@ export class TicketsPart {
     else root.flex_1();
     const note = (text, color) => div().p(10).text_size(12).text_color(color || t.dim).child(text);
     const editing = this.saving || this.form;
-    const editor = () => this.saving ? note("Saving…") : this.editor(t, segment(this.form), live);
-    if (!board && editing) return root.child(editor());
+    const formView = () => this.saving ? note("Saving…") : this.editor(t, segment(this.form), live);
+    if (!board && editing) return root.child(formView());
     const notice = (key, text, color, clear) => h_flex().flex_none().items_center().pr(8)
       .child(note(text, color).flex_1().min_w(0))
       .child(iconButton(t, this, "director-tickets-dismiss-" + key, directorIcon(t, "close"), "Dismiss", (_, cx) => { clear(); cx.notify(); }));
@@ -2610,7 +1985,7 @@ export class TicketsPart {
       .when(Boolean(this.form) && !modal, (el) => el.child(v_flex().id("director-tickets-drawer").flex_none().w(420).max_w("65%").min_w(280)
         .min_h(0).overflow_hidden().border_l_1().border_color(t.stroke).bg(t.panel)
         .when(!t.reducedMotion, drawer => transition(t, drawer.relative().left(form.entered ? 0 : 420), "left", "drawer"))
-        .child(editor()))));
+        .child(formView()))));
     if (this.prompt) root.child(this.movePrompt(t, live));
     if (modal) root.child(this.decisionDialog(t, decisionSegment(seg), this.decisionDraft));
     if (this.confirmation && !modal) root.child(transition(t, toast(t, "Decision sent").id("director-tickets-sent").absolute().right(16).bottom(16)

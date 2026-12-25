@@ -1,9 +1,9 @@
 // The Team page against a fake director-team that follows CONTRACT.md, "Team".
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { palette } from "../mods/director/director.js";
-import { directorHost } from "./director-host.js";
+import { directorHost, moduleSource } from "./director-host.js";
 
 // An element records its calls: node.calls.id holds the arguments of .id(...), node.kids the drawn children.
 function element(...args) {
@@ -421,8 +421,7 @@ test("a dev shows its teammate's picture and name, and nothing changes without o
 });
 
 test("a ticket is saved with its teammate only when that changed", () => {
-  const source = readFileSync(new URL("../mods/director/tickets.js", import.meta.url), "utf8");
-  const saveArgs = Function(source.replace(/^import .*$/gm, "").replace(/^export /gm, "") + "\nreturn saveArgs")();
+  const saveArgs = Function(moduleSource("tickets") + "\nreturn saveArgs")();
   assert.ok(JSON.stringify(saveArgs("/work/acme-shop", "T-1", { member: "mia" })).includes("--member=mia"));
   assert.ok(JSON.stringify(saveArgs("/work/acme-shop", "T-1", { member: "" })).includes("--member=none"));
   assert.ok(!JSON.stringify(saveArgs("/work/acme-shop", "T-1", { title: "x" })).includes("--member"));
