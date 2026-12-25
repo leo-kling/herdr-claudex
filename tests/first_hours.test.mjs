@@ -84,6 +84,8 @@ test("a project folder that is gone is named in the bar until it is back", async
   h.exec = (cmd, args) => cmd === "test" ? { code: gone ? 1 : 0 } : args[0].endsWith("/director-watch") ? { code: 1, stderr: "No such file" } : answer(cmd, args);
   await tick(12);
   assert.equal(view.notice, "Folder not found: /project. Put it back, or open another folder.");
+  view.barWidth = 1100;
+  assert.ok(drawn(h, () => view.renderBar(ui, h.cx)).includes("No folder"));
   gone = false;
   await tick(12);
   assert.equal(view.notice, "Cannot check project events. Retrying…", "another fault of the same command");
