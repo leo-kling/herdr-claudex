@@ -566,7 +566,7 @@ def keep_quiet(args, root, now, answer, data, tickets, deadlines):
     path, here, meta = ticket.event_path(args.data, root), Path(__file__).resolve(), Path(root) / ".director"
     state = args.data.parent / ".director-migration"
     paths = [here, here.with_name("director-ticket"), args.data / "migration/runtime.py", state / "active", state / "current",
-             Path(root) / ".claudex", path, args.data / "state.json", args.data / "ticket-queue.json",
+             path, args.data / "state.json", args.data / "ticket-queue.json",
              args.data / "workflows/lead" / path.name, args.data / "chat" / path.stem / "wake.json", meta, meta / "tickets.json",
              meta / "runs"]
     for slug in sorted(slugs):
