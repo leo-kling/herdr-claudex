@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as terms from "../mods/director/terms.js";
-import { updateHost, host, gemini, catalog, space, state, ui, config, publishBoard, decisionLabels, watchHost } from "./helpers/panes.mjs";
+import { drawBar, updateHost, host, gemini, catalog, space, state, ui, config, publishBoard, decisionLabels, watchHost } from "./helpers/panes.mjs";
 
 test("Changelog keeps the draft, marks releases newest first and shares busy and failure states with the bar", async () => {
   const h = await updateHost();
@@ -29,7 +29,7 @@ test("Changelog keeps the draft, marks releases newest first and shares busy and
   assert.deepEqual(h.updates, ["check", "changelog"]);
   h.failure = "director-update: Uncommitted changes to tracked files.";
   h.click("director-update");
-  assert.ok(h.render().includes("Updating…"));
+  assert.ok(h.render().includes("Updating Director…"));
   await h.drain();
   assert.ok(h.render().includes(h.failure));
   assert.ok(h.render(popup).includes(h.failure));
@@ -169,12 +169,12 @@ test("Engine review is per verified dev, persists independently of Integration a
   assert.equal(project.dev.agents.codex.mode, "auto");
   assert.equal(project.dev.agents.claude.mode, "auto");
   const { view } = await h.main();
-  view.renderBar(ui);
-  h.controls["director-actions"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  assert.match(h.tips["director-swap"], /Engine review is for devs only/);
+  const swap = h.commands(view).find(item => item.id === "swap"), before = h.files[state];
+  assert.ok(swap.disabled);
+  assert.match(swap.tip, /Engine review is for devs only/);
   view.swapRoles(h.cx);
-  assert.ok(!view.swapArmed);
+  await h.drain();
+  assert.equal(h.files[state], before);
   assert.equal(view.accessOf({ engine: "codex", mode: "auto", sandbox: "workspace-write" }).label, "Engine review");
   assert.notEqual(view.accessOf({ engine: "codex", approval: "on-request", sandbox: "workspace-write" }).label, "Engine review");
   assert.equal(view.accessOf({ engine: "claude", permission_mode: "auto" }).label, "Engine review");
@@ -325,15 +325,12 @@ test("Settings migrates legacy permission, selects and saves a basic default and
     gemini: { mode: "yolo", command: "" },
   });
   const { view } = await h.main();
-  view.renderBar(ui);
-  h.controls["director-actions"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  assert.ok(!h.labels.some(label => label.includes("Codex leads")));
-  assert.match(h.tips["director-swap"], /Codex leads · Gemini devs/);
-  assert.match(h.tips["director-swap"], /Only Claude Code or Codex/);
-  assert.equal(h.clicks["director-swap"], undefined);
+  const swap = h.commands(view).find(item => item.id === "swap"), before = h.files[state];
+  assert.ok(swap.disabled);
+  assert.match(swap.tip, /Only Claude Code or Codex/);
   view.swapRoles(h.cx);
-  assert.ok(!view.swapArmed);
+  await h.drain();
+  assert.equal(h.files[state], before);
   assert.equal(view.accessOf({ engine: "gemini", mode: "yolo" }), null);
   const files = h.init({ ...space, part: "files" });
   await h.drain();
@@ -603,8 +600,10 @@ test("Settings applies a global accent live, ignores bad hex and restores orange
     popup.render(h.cx);
     assert.equal(h.shared["director.accent"], color);
     h.props = space;
+    view.reviewState().decisions = 1;
+    h.icons = [];
     view.render(h.cx);
-    assert.equal(h.controls["director-new-ticket"].bg, palette("dark", false, color).primary);
+    assert.equal(h.controls["mods/director/brand/choice.svg"].text_color, palette("dark", false, color).action);
     h.props = { ...space, part: "settings" };
   };
   popup.render(h.cx);
@@ -663,13 +662,7 @@ test("Project tag stays local to the main checkout, follows Settings save and fi
     h.tick(200);
     await h.drain();
     const label = after === "work" ? "Work" : "Personal";
-    for (const width of [1440, 680, 500]) {
-      view.barWidth = width;
-      h.labels.length = 0;
-      view.renderBar(palette("light", false, "#FFFFFF"));
-      if (width < 560) assert.equal(h.tips["director-title"].includes(label), after !== "none");
-      else assert.equal(h.labels.includes(width < 960 ? label[0] : label), after !== "none");
-    }
+    assert.equal(h.commands(view).find(item => item.id === "tag").hint, after === "none" ? "None" : label);
     assert.equal(h.shared["director.restart"], undefined);
   }
   const popup = await open();
@@ -681,8 +674,7 @@ test("Project tag stays local to the main checkout, follows Settings save and fi
   const board = h.init({ ...space, part: "board" });
   await h.drain();
   assert.equal(board.board.tag, "personal");
-  board.render(h.cx);
-  assert.match(h.tips["director-project-tag"], /Personal/);
+  assert.equal(h.commands(board).find(item => item.id === "tag").hint, "Personal");
 });
 
 test("Settings validates, saves and clears the project dev limit without restarting", async () => {
@@ -721,13 +713,7 @@ test("Settings validates, saves and clears the project dev limit without restart
     h.props = space;
     h.tick(200);
     await h.drain();
-    h.labels.length = 0;
-    view.renderBar(ui);
-    assert.equal(h.labels.includes("0/4 devs"), Boolean(after));
-    if (after) {
-      h.clicks["director-dev-slots"]({}, h.cx);
-      assert.equal(h.overlay.props.part, "settings");
-    }
+    assert.equal(view.roles().dev.max_concurrent, after ? 4 : undefined);
   }
 });
 
@@ -1121,10 +1107,8 @@ test("an unsaved Settings choice retains conflict protection after a bar change"
   await h.drain();
   settings.renderSettings(ui);
   h.clicks["s-lead-integration-push"]({}, h.cx);
-  view.renderBar(ui);
-  h.controls["director-integrations"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  h.clicks["director-integration-merge"]({}, h.cx);
+  drawBar(h, view, "director-autonomy");
+  h.clicks["autonomy-integration-0"]({}, h.cx);
   await h.drain();
   h.tick(500, 2);
   await h.drain();
@@ -1144,37 +1128,28 @@ test("Branches and PR/MR save from the bar and Settings, for this project only",
   view.restartLead = () => assert.fail("Branches restarted the lead");
   const settings = h.init({ ...space, part: "settings" });
   await h.drain();
-  const render = () => {
-    h.labels.length = 0;
-    view.renderBar(ui, h.cx);
-    return h.labels;
-  };
+  const render = () => drawBar(h, view, "director-autonomy");
   const saved = () => JSON.parse(h.files[state]).projects;
-  const open = () => { h.controls["director-integrations"].on_open_change(true, h.cx); render(); };
   const check = async (id, value) => {
     h.controls[id].on_change(value, h.cx);
     h.now++;
     await h.drain();
     render();
   };
-  assert.ok(render().includes("Integration · Auto push ▾"));
-  open();
-  assert.equal(h.controls["director-branches"].checked, false);
-  assert.equal(h.controls["director-merge-requests"].disabled, true);
-  h.controls["director-merge-requests"].on_change(true, h.cx);
+  render();
+  assert.equal(h.controls["autonomy-branches"].checked, false);
+  assert.equal(h.controls["autonomy-merge-requests"].disabled, true);
+  h.controls["autonomy-merge-requests"].on_change(true, h.cx);
   await h.drain();
   assert.equal(saved()["/project"].lead.merge_requests, "yes", "a disabled checkbox changes nothing");
 
-  await check("director-branches", true);
+  await check("autonomy-branches", true);
   assert.equal(saved()["/project"].lead.branches, true);
-  assert.ok(h.labels.includes("Integration · Auto push + Branches ▾"));
-  assert.match(h.tips["director-integration"], /feature branch and pushes it/);
-  assert.match(h.tips["director-integration-merge"], /local feature branch/);
-  assert.equal(h.controls["director-merge-requests"].disabled, false);
-  await check("director-merge-requests", true);
+  assert.ok(h.labels.some(label => /feature branch and pushes it/.test(label)));
+  assert.equal(h.controls["autonomy-merge-requests"].disabled, false);
+  await check("autonomy-merge-requests", true);
   assert.deepEqual(saved()["/project"].lead, { ...lead, branches: true, merge_requests: true });
-  assert.ok(h.labels.includes("Integration · Auto push + PR ▾"));
-  assert.match(h.tips["director-integration"], /opens the PR\/MR/);
+  assert.ok(h.labels.some(label => /opens the PR\/MR/.test(label)));
 
   // The open Settings dialog follows, then saves its own change.
   h.tick(500, 2);

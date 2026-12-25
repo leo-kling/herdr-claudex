@@ -134,7 +134,7 @@ fields into the current project and reports conflicting edits. A final expected-
 ```
 
 - Lead and dev engines default independently to Claude and Codex. Both roles can use the same engine.
-  Selecting the current engine leaves both roles untouched. **⋯ → ⇄ Swap** exchanges the engines, accounts, models,
+  Selecting the current engine leaves both roles untouched. **Swap lead and devs** (project menu) exchanges the engines, accounts, models,
   effort and mode even when the engines match. Dev permissions stay with the dev role.
 - `lead.integration` controls delivery of reviewed work. Every level merges reviewed, green work
   into the task's base branch without asking. In order of autonomy, which is the display order and
@@ -142,7 +142,7 @@ fields into the current project and reports conflicting edits. A final expected-
   pushes unless the user requests it. **Ask** (`ask`, the default) asks before pushing.
   **Auto push** (`push`) pushes the tested branch. Decisions apply independently at every level.
   The bar saves immediately through the same guarded write as **Settings → Tech lead → Integration**.
-  Its button has one icon per level: Local a merge, Ask a shield, Auto push an upward arrow.
+  Both use the same **Autonomy** form, also in the Board tab's sidebar.
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
   integration` also warns on stderr and the lead merges and pushes nothing.
@@ -198,8 +198,8 @@ fields into the current project and reports conflicting edits. A final expected-
 no `config.json` or global default, only `true` enables and both are off by default. Like `integration`
 they stay with the project's lead through Swap. `merge_requests` has no effect without `branches`: its
 checkbox is disabled, though a saved `true` is kept. Both checkboxes sit under the levels in the bar's
-Integration menu and in **Settings → Tech lead**, save through the same guarded write and remove the key when
-unticked. The bar button and **I'm away** then read e.g. `Integration · Auto push + Branches` or
+**Autonomy** popover and in **Settings → Tech lead**, save through the same guarded write and remove the key when
+unticked. **I'm away** then reads e.g. `Integration · Auto push + Branches` or
 `Integration · Ask + PR`, and each level's tip describes what it does with branches.
 
 With branches on:
@@ -700,7 +700,7 @@ unnumbered dev, holds one slot until its terminal exits. Reusing the verified li
 extra slot. Lowering the limit never stops a dev. Dry runs skip admission. At capacity a new
 launch exits **75** before removing or creating a terminal, sending a brief or updating tickets.
 
-The bar, Dev Team and Board show live devs against the limit. At capacity the Board marks
+Dev team and Board show live devs against the limit. At capacity the Board marks
 unpaused `todo` tickets assigned to a dev with no `waiting_on` and no live dev of their own as
 **waiting for a dev slot**. Imported, unsent requests keep **not sent**. This hint is computed
 from current capacity. The lead records the refusal in a comment and rechecks ready tickets
@@ -1538,7 +1538,7 @@ must contain only Bash or the configured shell, alone (as a core restart relaunc
 five seconds after sending, Director removes the unused script and shows a notice. It never retries
 the send automatically.
 
-**⋯ → Exit** confirms in a dialog bound to the local bar, tab, project and verified lead.
+**Exit Director** confirms in a dialog bound to the local bar, tab, project and verified lead.
 It checks each worktree with read-only Git status and tests whether its HEAD is an ancestor
 of the main checkout's HEAD. All worktrees and branches stay in place.
 

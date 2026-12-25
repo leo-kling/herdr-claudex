@@ -55,12 +55,12 @@ import { ChatPart } from "./chat.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, CHANGELOG_LINKS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
 import { agentList, applyAccent, chooseEngine, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { barMenu, barSpace, boardFrame, branchChoices, canFold, foldSidebar, integrationMenu, pageFrame, playbookMenu, renderBar, viewHeader } from "./shell.js";
-import { appKeys, appPages } from "./commands.js";
+import { boardFrame, branchChoices, canFold, foldSidebar, pageFrame, renderBar, viewHeader } from "./shell.js";
+import { CHECK_SHOWN_MS, appKeys, appPages, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // The Board copy of each space, so that Overview can turn its page before it selects its tab.
@@ -86,8 +86,9 @@ function boardIn(space) {
 // The lead and feed terminals also carry their split marker as a core label. Labels, the address and the creation time
 // survive a core restart (the core relaunches a lost terminal as a plain shell); the marker in argv does not.
 const MARKER = "director.marker";
-const LAYOUT = "director-8";                 // stamp of the applied layout: change it to re-apply on every tab
-const BAR = 110, HEADER_INSET = 10;          // Herdr's pane title extends ~10px below its minimum pane height
+const LAYOUT = "director-9";                 // stamp of the applied layout: change it to re-apply on every tab
+const HEADER_INSET = 10;                     // Herdr's pane title extends ~10px below its minimum pane height
+const BAR = size.viewHeader + HEADER_INSET;
 const FILES_W = 320;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
@@ -202,7 +203,6 @@ async function checkUpdates(view) {
   if ((updates.latest && (fresh || !updates.releases)) || (installed && updates.releases)) await loadChangelog(view);
 }
 
-const CHECK_SHOWN_MS = 5000;
 
 // Check for updates: a fresh lookup now (--max-age 0), shared with the hourly check. Up to date and
 // Check failed stay for CHECK_SHOWN_MS. An available release turns the button into Update to vX.
@@ -462,12 +462,7 @@ export default class Director extends View {
     const P = props() || {};
     this.part = P.part || (!P.space && !P.folder ? "launcher" : "main");
     if (cx.focus_handle && !checking()) {
-      const tabs = ["overview", "board", "decisions", "chat", "team", "workflows", "preferences"].map(key => "director-" + key);
       const ids = {
-        main: [...tabs, ...["check", "update", "update-restart", "start", "outdated", "reread", "lead-restart",
-          "integration", "lead-decisions", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
-          "new-ticket", "files", "more", "settings", "swap", "layout", "exit",
-          ...INTEGRATIONS.map(i => "integration-" + i.value)].map(key => "director-" + key)],
         head: P.slot === "lead" ? ["lead-brief", "lead-terminal", "lead-open", "lead-send", "lead-restore"] : null,
         settings: [...presets.map(([name]) => "s-accent-" + name), "s-accent-picker", "s-accent-field", "s-accent-hue",
           ...Object.keys(projectTags).map(key => "s-tag-" + key),
@@ -1794,8 +1789,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.live.folder = folder;
     this.leadViewRoot = null;
     this.live.brief = this.live.message = this.live.viewRequest = this.live.recheck = null;
-    this.openBarMenu = null;
-    this.swapArmed = 0;
     this.live.batch = null;
     this.live.review = {};
     this.project = this.leadBase = this.prompts = null;
@@ -2417,10 +2410,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (target !== this.owned.lead || this.project !== root) return;
         this.syncedLead = { target, root, engine, registry, manifest, installedVersion, book, due };
         this.outdated = state.known && needsReminder(state) && state.current_playbook ? { ...state, target } : null;
-        if (!this.outdated) {
-          this.remindLead = null;
-          if (this.openBarMenu === "director-playbook") this.openBarMenu = null;
-        }
+        if (!this.outdated) this.remindLead = null;
         cx.notify();
       } catch {} finally { this.syncingLead = false; }
     });
@@ -2955,15 +2945,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   swapRoles(cx) {
     const { dev } = this.roles();
     if (!leadEngine(dev.engine) || dev.mode === "auto") return;
-    if (!this.swapArmed || Date.now() - this.swapArmed >= 4000) {
-      const armed = this.swapArmed = Date.now();
-      cx.timer.after(4000, cx => { if (this.swapArmed === armed) { this.swapArmed = 0; cx.notify(); } });
-      cx.notify();
-      return;
-    }
-    this.swapArmed = 0;
-    this.openBarMenu = null;
-    cx.notify();
     if (this.settingsError || this.restarting || this.loadingSettings) return;
     const original = this.roles();
     cx.spawn(async (cx) => {
@@ -3880,26 +3861,19 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return this.renderBar(t, cx);
   }
 
+  // For Settings. The bar and the sidebar have their own line.
   updateButton(t) {
-    const compact = this.part !== "settings" && barSpace(this) < 1200;
     if (updates.busy) return badge(t, "Updating…", t.doing);
     const version = updates.latest;
     if (!version) {
       if (updates.checking) return badge(t, "Checking…", t.doing).tooltip("Looking for a newer Director release");
-      const result = updates.result && Date.now() - updates.result.at < CHECK_SHOWN_MS ? updates.result : null;
+      const result = updateResult();
       if (result) return badge(t, result.ok ? "✓ Up to date" : "Check failed", result.ok ? t.working : t.danger)
         .id("director-check").tooltip(result.tip);
-      return this.actionButton(t, "director-check", compact ? "↻" : "Check for updates", "Check for updates",
-        cx => checkNow(this, cx), "ghost").accessibility_label("Check for updates").text_color(t.secondary)
-        .when(compact, el => el.w(buttonSize.height).px(0).text_size(buttonSize.icon));
+      return this.actionButton(t, "director-check", "Check for updates", "Check for updates", cx => checkNow(this, cx), "ghost").text_color(t.secondary);
     }
-    const tip = (updates.releases || []).filter(r => r.new && r.entries.length)
-      .map(r => [`v${r.version}`, ...r.entries.map(entry => `• ${entry}`)].join("\n")).join("\n\n");
-    const label = `Update to v${version}`;
-    return this.actionButton(t, "director-update", compact ? "↑" : label,
-      [compact && label, tip || "Pull and reinstall Director"].filter(Boolean).join("\n"),
-      cx => applyUpdate(this, cx, this.spaceId, version)).accessibility_label(label).border_color(t.action).text_color(t.action)
-      .when(compact, el => el.w(buttonSize.height).px(0).text_size(buttonSize.icon));
+    return this.actionButton(t, "director-update", `Update to v${version}`, releaseNotes() || "Pull and reinstall Director",
+      cx => applyUpdate(this, cx, this.spaceId, version)).border_color(t.action).text_color(t.action);
   }
 
   versionInfo() {
@@ -3913,25 +3887,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return { short: `v${version}`, full: [version, commit].filter(Boolean).join(" "), label, tip: [`Director ${label}`, date, mode && `${mode} install`].filter(Boolean).join(" · ") };
   }
 
-  swapButton(t, roles) {
-    const review = roles?.dev.mode === "auto";
-    const canSwap = leadEngine(roles?.dev.engine) && !review;
-    const armed = canSwap && this.swapArmed && Date.now() - this.swapArmed < 4000;
-    const roleText = roles ? `${this.engineName(roles.lead.engine)} leads · ${this.engineName(roles.dev.engine)} devs\n` : "";
-    const tip = canSwap ? "Swap the lead and dev settings and restart the lead."
-      : review ? "Engine review is for devs only. Change the default dev's permissions in Settings → Dev team to swap."
-      : "Only Claude Code or Codex can lead. Choose one as the default in Settings → Dev team to swap.";
-    return this.actionButton(t, "director-swap", armed ? "Click again: swap" : "⇄ Swap", roleText + tip,
-      canSwap ? cx => this.swapRoles(cx) : null, "ghost")
-      .when(armed, el => el.border_color(t.attention).text_color(t.attention));
-  }
-  integrationMenu(t, roles, compact) { return integrationMenu(this, t, roles, compact); }
   branchChoices(t, prefix, lead, change) { return branchChoices(this, t, prefix, lead, change); }
-  playbookMenu(t, compact) { return playbookMenu(this, t, compact); }
   exitDevs(root) { return exitDevs(this, root); }
   exitCurrent(req) { return exitCurrent(this, req); }
   renderExit(t) { return renderExit(this, t); }
-  barMenu(t, roles) { return barMenu(this, t, roles); }
   renderBar(t, cx) { return renderBar(this, t, cx); }
 
   // ── Dev Team header: every agent the lead may start devs on ──

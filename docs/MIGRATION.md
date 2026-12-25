@@ -123,7 +123,7 @@ write_document(rpc, *, version: int, value: dict) -> int
 Plan read-only operations for moving the owned data directory and converting stores and shared settings.
 Use `home.*` action kinds. Fail on both directories or conflicting keys absent an existing journal.
 Preserve private queue, inbox, settings, account, draft and session contents. Keep store filenames and
-nested serialized values. Translate the layout stamp to `director-8`. Defer worktree path changes until
+nested serialized values. Translate the layout stamp to `director-9`. Defer worktree path changes until
 the corresponding project commits. Installer publication, hook migration and real discovery follow later.
 
 The injected `rpc(method, params)` returns the decoded JSON-RPC result or raises. Use `doc.get` and
@@ -216,7 +216,7 @@ revision checks.
   The UI passes D to private commands and D's queue path to ticket operations. Keep private
   authority out of the checkout. The status cache root is `${XDG_CACHE_HOME:-~/.cache}/director`.
 - Only the UI writes Herdr localStorage during normal operation. Under D keep `store-*.json`
-  and use `director.panes`, `director.layout` (stamp `director-8`), `director.brief.<root>`,
+  and use `director.panes`, `director.layout` (stamp `director-9`), `director.brief.<root>`,
   `director.files`, `director.files.view`, `director.files.tab.<space-or-folder>` and
   `director.tickets.view.<root>`. Shared keys are `director.rev`, `director.settings.rev`
   and `director.editor.wrap`. Preserve serialized props, revisions and unknown fields.

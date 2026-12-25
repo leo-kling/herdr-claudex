@@ -41,7 +41,7 @@ function host() {
       h.panes.push({ pane: "hl", tab: "tab", mod: "director", name: "Tech lead" },
         { pane: "hf", tab: "tab", mod: "director", name: "Dev team" },
         { pane: "files", tab: "tab", mod: "director", name: "Director files" });
-      storage["director.layout"] = "director-8";
+      storage["director.layout"] = "director-9";
       storage["director.panes"] = JSON.stringify({
         lead: { tab: "tab", marker: "director-lead-1", pane: "p-lead", terminal: "t-lead", created: h.now },
         feed: { tab: "tab", marker: "director-feed-1", pane: "p-feed", terminal: "t-feed", created: h.now },

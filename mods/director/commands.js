@@ -1,7 +1,7 @@
 // The pages of the app, and everything it can do by name: one list for the command menu, the project menu, the
 // shortcuts and their tooltips. view is the main class's instance, on Overview or in the Board tab. Never import main.js.
 import { openOverlay, run } from "herdr";
-import { keyRouter, openCommands, openPopover, statusIcon } from "./components.js";
+import { keyRouter, openCommands, openPopover, statusIcon, terminalBack } from "./components.js";
 import { boardPages } from "./director.js";
 import { ticketProgress } from "./ticket-model.js";
 import { MOD, awayActive, base, decisionCount, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
@@ -98,6 +98,12 @@ function leadCommands(view) {
 }
 export const AUTONOMY = "director-autonomy";
 
+// The answer to a check for updates shows for a few seconds. The notes are those of the versions not installed yet.
+export const CHECK_SHOWN_MS = 5000;
+export const updateResult = () => updates.result && Date.now() - updates.result.at < CHECK_SHOWN_MS ? updates.result : null;
+export const releaseNotes = () => (updates.releases || []).filter(r => r.new && r.entries.length)
+  .map(r => [`v${r.version}`, ...r.entries.map(entry => `• ${entry}`)].join("\n")).join("\n\n");
+
 function appCommands(view) {
   const main = view.cockpit, version = view.versionInfo(), folder = (view.part === "board" && view.boardFolder) || view.folder();
   const tag = view.part === "board" ? view.board?.tag : leadRoles(view) && projectTag(view), label = tag && tag !== "none" && projectTags[tag];
@@ -133,8 +139,8 @@ export function pickCommands(view, ids) {
   // A line only between two commands.
   return found.filter((item, i) => item !== "-" || (i > 0 && found[i - 1] !== "-" && found.slice(i).some(next => next !== "-")));
 }
-// The menu gives the keyboard back to the page.
-export const openSearch = (view, cx) => openCommands(view, cx, { back: view.keys?.handle });
+// The menu gives the keyboard back to the page, or to the terminal that had it.
+export const openSearch = (view, cx) => openCommands(view, cx, { back: view.part === "board" ? view.keys?.handle : terminalBack() || view.keys?.handle });
 
 // The keys that work on every page. A page adds its own letters, never one of these.
 function globalKeys(view) {

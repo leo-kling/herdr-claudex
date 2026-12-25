@@ -19,7 +19,7 @@ function host({ files = true, detail = false, zoom, sized } = {}) {
   if (detail) terms.push({ address: "d", state: "live", cwd: "/p",
     labels: { "director.role": "dev", "director.task": "Task" } });
   const storage = {
-    "director.layout": "director-8", "director.files": JSON.stringify({ "/p": files }),
+    "director.layout": "director-9", "director.files": JSON.stringify({ "/p": files }),
     "director.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id }, feed: { marker: "f", tab: tab.id } }),
   };
   if (sized !== undefined) storage["director.sized"] = sized;
@@ -97,7 +97,7 @@ test("a move between screens debounces, sizes existing panes and balances the co
   h.sample();
   await h.finish();
   assert.deepEqual(h.calls, [
-    ["bar", "up", 3000], ["bar", "down", 110], ["lead", "up", 3000], ["lead", "down", 46],
+    ["bar", "up", 3000], ["bar", "down", 54], ["lead", "up", 3000], ["lead", "down", 46],
     ["files", "right", 3000], ["files", "left", 320], ["feed", "down", 3000], ["feed", "up", 12],
     ["lead", "right", 40],
   ].map((args) => ["pane.resize", ...args]));
@@ -125,7 +125,7 @@ test("zoom alone resizes the two-row bar without rebuilding the terminal panes",
   h.sample(600);
   await h.finish();
   assert.ok(h.calls.every(([cmd]) => cmd === "pane.resize"));
-  assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 110]);
+  assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 54]);
   h.sample(1000);
   assert.ok(!h.view.building);
 });
@@ -139,7 +139,7 @@ test("a tab reopened at another zoom or window size gets its sizes back by itsel
     h.sample(600);
     await h.finish();
     assert.ok(h.calls.every(([cmd]) => cmd === "pane.resize"));
-    assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 110]);
+    assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 54]);
     assert.deepEqual(JSON.parse(h.storage["director.sized"]), { width: 1280, height: 820, zoom });
     h.sample(1000);
     assert.ok(!h.view.building);
@@ -168,7 +168,7 @@ test("sizing cut by a close starts again at the next opening", async () => {
   const again = host({ zoom: 1, sized: h.storage["director.sized"] });
   again.sample(1000);
   await again.finish();
-  assert.deepEqual(again.calls[1], ["pane.resize", "bar", "down", 110]);
+  assert.deepEqual(again.calls[1], ["pane.resize", "bar", "down", 54]);
 });
 
 test("pane and sidebar drags, small changes and a drag back below threshold leave the layout alone", () => {

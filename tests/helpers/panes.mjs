@@ -187,9 +187,17 @@ export function host() {
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
-  const { Director, FEED_ARGV } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV })",
+  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, barNotices, leadRoles })",
     { ...imports, ...tickets, ...workflows, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
+  // What the project menu and the command menu do. A command with a second step runs that one.
+  h.command = (view, id) => {
+    const item = app.commands(view).find(item => item.id === id);
+    assert.ok(item && !item.disabled && (!item.when || item.when()), id);
+    return (item.items ? item.items[0] : item).run(h.cx);
+  };
+  h.commands = view => app.commands(view);
+  h.noticesOf = view => app.barNotices(view, app.leadRoles(view), view.leadOf(view.inTab()));
   h.init = (props) => {
     h.props = props;
     const view = new Director(), render = view.render;
@@ -243,10 +251,24 @@ export async function unreadableBoard({ first = false } = {}) {
     async repair() { broken = false; await poll(); assert.equal(tab.board.error, null); } };
 }
 
-export function assertRelease(labels, version, status) {
-  assert.deepEqual(labels.slice(0, 2), ["Director", "project"]);
-  assert.equal(labels[labels.indexOf(status) - 1], version);
-  assert.ok(labels.includes(status), status);
+// The bar with a popover open, as after a click on its trigger: the words of both.
+export function drawBar(h, view, open = "director-notice", theme = ui) {
+  const draw = () => { h.labels.length = 0; view.renderBar(theme, h.cx); };
+  draw();
+  if (view.directorPopover && open) {
+    view.directorPopover.open = open;
+    draw();
+    view.directorPopover.open = null;
+  }
+  return h.labels;
+}
+
+// The bar only speaks of updates when there is something to say. The version is in the project menu.
+export function assertRelease(h, version, status) {
+  const labels = h.render(), said = labels.filter(label => /^(Update to|Updating|Checking|Check failed|Director is up)/.test(label));
+  assert.equal(labels[0], "project");
+  assert.match(h.view.versionInfo()?.short ?? "v" + h.updatesStore.check?.current, new RegExp("^" + version + "$"));
+  assert.deepEqual([...new Set(said)], status ? [status] : []);
 }
 
 export async function updateHost() {
@@ -279,16 +301,13 @@ export async function updateHost() {
   h.render = (copy = view) => {
     h.labels.length = 0;
     h.props = copy === view ? space : h.overlay.props;
-    copy.scoped(() => copy === view ? view.renderBar(ui) : copy.renderSettings(ui));
+    copy.scoped(() => copy === view ? drawBar(h, view) : copy.renderSettings(ui));
     return [...h.labels];
   };
   h.click = id => h.clicks[id]({}, h.cx);
   h.poll = async ms => { h.now += ms; for (const every of [900, 4000]) if (h.timers.some(t => t.ms === every)) h.tick(every); await h.drain(); };
   h.settings = async () => {
-    h.render();
-    h.controls["director-actions"].on_open_change(true, h.cx);
-    h.render();
-    h.click("director-settings");
+    h.command(view, "settings");
     const popup = h.init(h.overlay.props);
     await h.drain();
     return popup;
@@ -305,7 +324,6 @@ export const decisionLabels = {
   scope: "Ambiguous scope", repo_changes: "Files, CI, migrations and dependencies", followups: "Run its own follow-ups", secrets: "Secrets and credentials",
   money: "Spending", external_data: "Data outside the repo", git_history: "Git history", public: "Public actions",
 };
-export const decisionId = "director-lead-decisions";
 
 export async function decisionsBar(lead) {
   const h = host();
@@ -313,17 +331,13 @@ export async function decisionsBar(lead) {
   h.files[state] = JSON.stringify({ projects });
   const { view } = await h.main();
   view.restartLead = () => assert.fail("Decisions restarted the lead");
-  const render = () => {
-    h.labels.length = 0;
-    view.renderBar(ui, h.cx);
-    return h.labels;
-  };
+  const render = () => drawBar(h, view, "director-autonomy");
   render();
   assert.ok(!h.labels.includes("Sensitive"));
-  h.controls[decisionId + "-menu"].on_open_change(true, h.cx);
+  h.clicks["autonomy-customize"]({}, h.cx);
   render();
-  const toggle = (key, value) => h.controls[decisionId + "-" + key].on_change(value, h.cx);
-  const preset = name => h.clicks[decisionId + "-preset-" + name]({}, h.cx);
+  const toggle = (key, value) => h.controls["autonomy-" + key].on_change(value, h.cx);
+  const preset = name => h.clicks["autonomy-preset-" + ["cautious", "product", "free"].indexOf(name)]({}, h.cx);
   return { h, view, render, projects, toggle, preset };
 }
 
@@ -390,7 +404,7 @@ export async function settledTab(h, { sid = "s", tab = "tab", suffix = "", folde
   feed.term.status = null;
   for (const [slot, name] of [["lead", "Tech lead"], ["feed", "Dev team"]])
     h.panes.push({ pane: `head-${slot}${suffix}`, tab, mod: "director", name });
-  Object.assign(h.storage, { "director.layout": "director-8", "director.files": JSON.stringify({ [folder]: false, "/b": false }),
+  Object.assign(h.storage, { "director.layout": "director-9", "director.files": JSON.stringify({ [folder]: false, "/b": false }),
     "director.panes": JSON.stringify({ lead: { marker: "lead" + suffix, tab }, feed: { marker: "feed" + suffix, tab } }) });
   const view = h.init({ space: sid, folder });
   await h.drain();

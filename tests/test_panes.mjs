@@ -4,7 +4,7 @@ import test from "node:test";
 import { palette, shareWork } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import * as terms from "../mods/director/terms.js";
-import { host, space, shell, editor, engine, ui, noGit, publishBoard, unreadableBoard, updateHost, assertRelease, state, source, decisionsBar, config, deliverEvent, gemini, catalog, watchHost, settledTab, elapse, statusHost, hold, settle, alive } from "./helpers/panes.mjs";
+import { host, space, shell, editor, engine, ui, noGit, publishBoard, unreadableBoard, updateHost, assertRelease, drawBar, state, source, decisionsBar, config, deliverEvent, gemini, catalog, watchHost, settledTab, elapse, statusHost, hold, settle, alive } from "./helpers/panes.mjs";
 
 function terminalOnly() {
   const h = host();
@@ -212,7 +212,7 @@ test("restored tabs retry both pinned and legacy panes when terminal data arrive
     h.panes.push({ tab: "tab", pane: "hl", mod: "director", name: "Tech lead" },
       { tab: "tab", pane: "hf", mod: "director", name: "Dev team" },
       { tab: "tab", pane: "files", mod: "director", name: "Director files" });
-    h.storage["director.layout"] = "director-8";
+    h.storage["director.layout"] = "director-9";
     if (pinned) h.storage["director.panes"] = JSON.stringify({
       lead: { tab: "tab", pane: "lead", terminal: "t-lead", marker: "marker", created: h.now },
       feed: { tab: "tab", pane: "feed", terminal: "t-feed", marker: null, created: h.now },
@@ -223,8 +223,7 @@ test("restored tabs retry both pinned and legacy panes when terminal data arrive
     h.tick(150);
     assert.match(view.notice, /Unverified panes/);
     if (pinned) {
-      view.renderBar(ui);
-      assert.ok(h.labels.includes("Panes not verified · ⋯ → Layout"));
+      assert.ok(drawBar(h, view).includes("Reset the layout"));
       assert.match(h.tips["director-notice"], /Wait for reconnection/);
     }
     h.terms.push(feed.term, { ...lead.term, created_ms: undefined });
@@ -302,7 +301,7 @@ test("Director recognises Files, verifies the feed and preserves custom titles",
     const files = { tab: "tab", pane: "files", mod: "director", name: "Director files" };
     h.panes.push(files, { tab: "tab", pane: "hl", mod: "director", name: "🧑‍💼 Tech Lead Dev" },
       { tab: "tab", pane: "hf", mod: "director", name: "🧑‍💻 Dev Team" });
-    h.storage["director.layout"] = "director-8";
+    h.storage["director.layout"] = "director-9";
     h.run = (cmd, args) => {
       if (cmd === "tab.rename") tab.name = args.name;
       if (cmd === "pane.rename") h.panes.find(p => p.pane === args.pane).name = args.name;
@@ -550,7 +549,7 @@ test("do not auto-launch next to an unverified legacy session or while waiting f
   await h.drain();
   h.tick(150);
   assert.ok(!v.building);
-  assert.match(v.notice, /Layout/);
+  assert.match(v.notice, /reset the layout/);
   const local = host(), { view } = await local.main();
   local.terms = [];
   view.ensure(false, local.cx);
@@ -963,7 +962,7 @@ test("restoring and closing Board leaves the cockpit verified and the launcher s
     h.add("lead");
     h.add("feed", shell);
     h.storage["director.panes"] = JSON.stringify({ lead: { marker: "lead", tab: "tab" }, feed: { marker: "feed", tab: "tab" } });
-    h.storage["director.layout"] = "director-8";
+    h.storage["director.layout"] = "director-9";
     for (const name of ["Tech lead", "Dev team", "Inspector"])
       h.panes.push({ tab: "tab", pane: name, name, mod: "director" });
     const main = h.init(space);
@@ -1088,11 +1087,10 @@ test("only an available release shows Update, with new notes shared across hourl
   const hidden = () => assert.ok(!h.render().some(label => label.startsWith("Update to")));
   hidden();
   await h.poll(4000);
-  assertRelease(h.render(), "v0.1.3", "Update to v0.1.5");
-  assert.equal(h.controls["director-update"].flex_none, true);
-  assert.equal(h.controls["director-update"].border_color, "blue");
-  assert.match(h.tips["director-update"], /Newest change[\s\S]*Another change/);
-  assert.doesNotMatch(h.tips["director-update"], /Old change/);
+  assertRelease(h, "v0.1.3", "Update to v0.1.5");
+  const notes = h.labels.find(label => /Newest change/.test(label));
+  assert.match(notes, /Newest change[\s\S]*Another change/);
+  assert.doesNotMatch(notes, /Old change/);
   await h.poll(4000);
   assert.deepEqual(h.updates, ["check", "changelog"]);
   await h.poll(3600000);
@@ -1129,11 +1127,11 @@ test("bar click applies once, updates the notice and offers a separate idle rest
   h.render();
   h.click("director-update");
   h.click("director-update");
-  assertRelease(h.render(), "v0.1.3", "Updating…");
+  assertRelease(h, "v0.1.3", "Updating Director…");
   await h.drain();
   assert.equal(h.updates.filter(cmd => cmd === "apply").length, 1);
-  const labels = h.render();
-  assertRelease(labels, "v0.1.5", "Check for updates");
+  assertRelease(h, "v0.1.5");
+  const { labels } = h;
   assert.ok(labels.includes("Updated to v0.1.5. Restart the lead to use it."));
   assert.ok(!labels.includes("Update to v0.1.5"));
   assert.deepEqual(h.keys, []);
@@ -1149,14 +1147,14 @@ test("a lost apply (mod reloaded during install) stops showing Updating after th
   h.exec = (cmd, args) => args[1] === "apply" ? new Promise(() => {}) : exec(cmd, args);
   h.click("director-update");
   h.drain(); // takes the lost apply task off the queue; it never settles
-  assert.ok(h.render().includes("Updating…"));
+  assert.ok(h.render().includes("Updating Director…"));
   await h.poll(60000);
-  assert.ok(h.render().includes("Updating…"));
+  assert.ok(h.render().includes("Updating Director…"));
   h.check = { current: "0.1.5", latest: "0.1.5", checked_at: 456, available: false, error: null };
   await h.poll(200000);
   const labels = h.render();
-  assert.ok(!labels.includes("Updating…"));
-  assertRelease(labels, "v0.1.5", "Check for updates");
+  assert.ok(!labels.includes("Updating Director…"));
+  assertRelease(h, "v0.1.5");
 });
 
 test("an apply started by an earlier copy of the module (reloaded by install.sh) stops showing Updating at once", async () => {
@@ -1167,15 +1165,15 @@ test("an apply started by an earlier copy of the module (reloaded by install.sh)
   h.exec = (cmd, args) => args[1] === "apply" ? new Promise(() => {}) : exec(cmd, args);
   h.click("director-update");
   h.drain();
-  assert.ok(h.render().includes("Updating…"));
+  assert.ok(h.render().includes("Updating Director…"));
   await h.poll(4000);
-  assert.ok(h.render().includes("Updating…"), "the copy that started the apply keeps waiting for it");
+  assert.ok(h.render().includes("Updating Director…"), "the copy that started the apply keeps waiting for it");
   h.updatesStore.owner = {}; // install.sh reloaded the module: the apply belongs to the old copy
   h.check = { current: "0.1.5", latest: "0.1.5", checked_at: 456, available: false, error: null };
   await h.poll(4000);
   const labels = h.render();
-  assert.ok(!labels.includes("Updating…"));
-  assertRelease(labels, "v0.1.5", "Check for updates");
+  assert.ok(!labels.includes("Updating Director…"));
+  assertRelease(h, "v0.1.5");
 });
 
 test("a failed load of the release notes says so, and Check for updates retries it", async () => {
@@ -1270,13 +1268,14 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
     "director.project": "/project", "director.task": "Task", "director.slug": "one", "director.engine": "codex", "director.number": "1" } });
   // Deliberate exceptions. A Select handles Enter on its trigger, and the arrow keys on its list reach the rows.
   // An effort slider takes the arrow keys itself, so its ticks are pointer targets.
-  const pointer = el => el.role === "list_box_option" || /^s-(lead|dev)-effort-\d+$/.test(el.id);
+  // The bar and a popover only hear the keys their controls let through. A menu holds the keyboard for its items.
+  const pointer = el => ["list_box_option", "menu_item"].includes(el.role) || /^s-(lead|dev)-effort-\d+$/.test(el.id);
   // The choices of a segmented control: its group has the only handle, and the arrow keys choose.
   const option = el => el.role === "radio_button" && [...h.interactive].some(key => key.id === el.id?.replace(/-\d+$/, "") + "-key");
   // A field takes the keyboard itself. Its frame and the shortcut around it only listen.
-  const field = el => !el.on_click && (!el.id || el.id === "director-note");
+  const field = el => !el.on_click && (!el.id || ["director-note", "director-bar"].includes(el.id));
   const composite = el => ["list_box", "slider"].includes(el.role) || /^s-(lead|dev)-[a-z]+-trigger$/.test(el.id);
-  const pointerOnly = { bar: [/^director-notice$/], head: [],
+  const pointerOnly = { bar: [/^director-notice$/, /^director-project$/, /^director-new-ticket$/, /^director-files$/], head: [],
     settings: [/^s-lead-e-claude$/, /^s-lead-o-safe$/, /^s-lead-integration-ask$/, /^s-dev-agent-codex$/] };
   const check = async (name, owner, draw) => {
     const all = () => { h.interactive = new Set(); draw(); return [...h.interactive].filter(el => !pointer(el) && !option(el) && !field(el)); };
@@ -1305,7 +1304,7 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
       const where = `${name}: ${el.id}`;
       assert.ok(el.track_focus, where + " has no focus handle");
       if (composite(el)) continue;
-      assert.equal(el.track_focus, owner.directorFocus.get(el.id.replace(/-key$/, "")), where);
+      assert.equal(el.track_focus, owner.directorFocus.get(el.id?.replace(/-key$/, "")), where);
       assert.ok(el.tab_index === 0 || el.tab_stop, where + " is not a tab stop");
       assert.ok(el.on_key_down, where + " ignores Enter and Space");
       assert.ok(el.role, where + " has no role");
@@ -1316,11 +1315,14 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   for (const width of [1440, 680]) {
     view.barWidth = width;
     const find = await check("bar " + width, view, () => view.render(h.cx));
-    assert.equal(find("director-files").accessibility_label, find("director-files").tooltip);
+    assert.equal(find("director-files").accessibility_label, "Hide the side panel");
   }
-  for (const menu of ["director-integrations", "director-lead-decisions-menu", "director-actions"]) {
-    view.openBarMenu = menu;
-    await check(menu, view, () => view.render(h.cx));
+  view.barWidth = 1440;
+  view.autonomyOpen = true;
+  for (const [state, id] of [["directorPopover", "director-notice"], ["directorPopover", "director-autonomy"], ["directorMenu", "director-project"]]) {
+    view[state].open = id;
+    await check("open " + id, view, () => view.render(h.cx));
+    view[state].open = null;
   }
   view.live.batch = { lead: "t-lead", status: {}, profiles: {} };
   view.live.review = { cards: { root: "/project", reviews: [{ id: "T-2", title: "Two", branch: "director/two", ci: { state: "passed" } }],
@@ -1383,9 +1385,8 @@ test("messages use the visible panel, permission and field names, and the usual 
   assert.doesNotMatch(source, /Settings (>|→) (Devs|Lead)\b/);
   const h = host(), { view } = await h.main();
   assert.deepEqual([...view.modeChoices("other")].map(m => [m.value, m.label]), [["yolo", "Auto-approve"], ["safe", "Ask first"]]);
-  view.outdated = { current: false, version: "0.1.1", current_version: "0.1.2", notified_at: "2026-12-08T14:05:00" };
-  view.playbookMenu(ui, false);
-  assert.match(h.tips["director-outdated"], /Last notified: Dec 8, 14:05$/);
+  view.outdated = { current: false, target: view.owned.lead, version: "0.1.1", current_version: "0.1.2", notified_at: "2026-12-08T14:05:00" };
+  assert.match(h.noticesOf(view).find(notice => notice.id === "outdated").detail, /Last reminder: Dec 8, 14:05\.$/);
   // Every saved field has a visible name.
   for (const [role, keys] of [["lead", ["engine", "model", "effort", "account", "mode", "integration", "branches", "merge_requests", "watch", "follow_ci"]],
     ["dev", ["engine", "engines", "multi_account", "max_concurrent", "spread_load"]]])
@@ -1496,7 +1497,6 @@ test("Swap on a shared engine cannot promote a stale dev account or erase it", a
   h.files[state] = JSON.stringify({ projects: { "/project": { lead, dev } } });
   const { view } = await h.main();
   view.restartLead = () => {};
-  view.swapRoles(h.cx);
   view.swapRoles(h.cx);
   await h.drain();
   const project = JSON.parse(h.files[state]).projects[space.folder];
@@ -1740,13 +1740,8 @@ async function playbookHost() {
     }
     return { code: 0, stdout: JSON.stringify(stamp) };
   };
-  const render = () => {
-    h.labels.length = 0;
-    view.renderBar(ui);
-    return h.labels;
-  };
-  const open = () => { h.controls["director-playbook"].on_open_change(true, h.cx); return render(); };
-  return { ...box, stamp, sync, render, open };
+  const render = () => drawBar(h, view), why = () => h.noticesOf(view).find(notice => notice.id === "outdated")?.detail;
+  return { ...box, stamp, sync, render, open: render, why };
 }
 
 test("both engine launchers stamp the lead before fresh start, resume and fresh fallback", async () => {
@@ -1763,12 +1758,12 @@ test("both engine launchers stamp the lead before fresh start, resume and fresh 
 });
 
 test("playbook badge, one reminder per hash, manual retry, restart and acknowledgement", async () => {
-  const { h, view, term, tick, stamp, sync, render, open } = await playbookHost();
+  const { h, view, term, tick, stamp, sync, render, open, why } = await playbookHost();
   term.status = "working";
   await tick(10);
   assert.deepEqual(sync[0].slice(1), ["_lead", "observe", "/app/data/director", "/project", "claude", term.address, "10000"]);
   assert.ok(render().includes("Lead outdated"));
-  assert.match(h.tips["director-outdated"], /v0.1.20 → installed v0.1.26\nLast notified: never/);
+  assert.match(why(), /v0.1.20, installed v0.1.26\.\nLast reminder: never/);
   assert.equal(h.keys.length, 0);
   term.status = "done";
   await tick(2);
@@ -1783,7 +1778,7 @@ test("playbook badge, one reminder per hash, manual retry, restart and acknowled
   await tick(24);
   assert.equal(h.keys.length, 1);
   assert.ok(open().includes("Tell it to re-read"));
-  assert.doesNotMatch(h.tips["director-outdated"], /never/);
+  assert.doesNotMatch(why(), /never/);
   h.clicks["director-reread"]({}, h.cx);
   await tick(1);
   assert.equal(h.keys.length, 2);
@@ -1804,13 +1799,13 @@ test("playbook badge, one reminder per hash, manual retry, restart and acknowled
 });
 
 test("the bar and idle reminder explain a changed playbook with the same version", async () => {
-  const { h, term, tick, stamp, render } = await playbookHost();
+  const { h, term, tick, stamp, render, why } = await playbookHost();
   stamp.version = stamp.current_version = "0.1.28";
   stamp.acked_at = h.now;
   await tick(16);
   assert.ok(render().includes("Lead outdated"));
   const changed = "this lead read an older copy of the playbook (v0.1.28, changed since)";
-  assert.ok(h.tips["director-outdated"].startsWith(changed + "\nLast notified: "));
+  assert.ok(why().startsWith(changed + "\nLast reminder: "));
   assert.deepEqual([...h.keys[0]], ["send", term.address, `Director: ${changed}. Re-read ${stamp.path} `
     + "in full now and follow it from here, then run `director-dev lead-sync --ack`. Do it silently: no summary to the user. No new authorization."]);
 });
@@ -1901,19 +1896,19 @@ test("playbook reminders skip devs and shells, recheck core status and retry fai
 });
 
 test("a linked VERSION change refreshes the outdated badge without a second reminder", async () => {
-  const { h, stamp, sync, tick, render } = await playbookHost();
+  const { h, view, stamp, sync, tick, render, why } = await playbookHost();
   h.files["/app/data/director/install.json"] = JSON.stringify({ mode: "link", source: "/src", version: "0.1.18" });
   h.files["/app/data/director/leads.json"] = "registered";
   h.files["/src/VERSION"] = stamp.current_version = stamp.version;
   await tick(20);
   assert.ok(render().includes("Lead outdated"));
-  assert.match(h.tips["director-outdated"], /v0.1.20, changed since/);
+  assert.match(why(), /v0.1.20, changed since/);
   const count = sync.length;
   h.files["/src/VERSION"] = stamp.current_version = "0.1.35";
   await tick(20);
   assert.equal(sync.length, count + 1);
-  assert.ok(render().includes("v0.1.35"));
-  assert.match(h.tips["director-outdated"], /v0.1.20 → installed v0.1.35/);
+  assert.equal(view.versionInfo().short, "v0.1.35");
+  assert.match(why(), /v0.1.20, installed v0.1.35/);
   assert.equal(h.keys.length, 1);
 });
 
@@ -2166,7 +2161,7 @@ test("a check or a changelog read lost in a module reload does not stay on scree
   h.exec = (cmd, args) => args[0]?.endsWith("director-update") && args.includes("--max-age")
     ? new Promise((done) => { answer = done; }) : undefined;
   view.renderBar(ui, h.cx);
-  h.clicks["director-check"]({}, h.cx);
+  h.command(view, "update");
   h.drain(); // the check does not settle yet
   await new Promise((done) => setImmediate(done));
   h.now += 60000;
@@ -2598,13 +2593,13 @@ test("Settings closed during Check for updates: the bar finishes the check", asy
   h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 9, available: false, error: null };
   h.click("director-check");
   await settle(h);
-  assert.ok(h.render().includes("Checking…"));
+  assert.ok(h.render().includes("Checking for updates…"));
   await popup.close(h.cx);
   work.release();
   await settle(h);
-  assert.ok(h.render().includes("Checking…"), "the answer went with Settings");
+  assert.ok(h.render().includes("Checking for updates…"), "the answer went with Settings");
   await look();
-  assertRelease(h.render(), "v0.1.3", "✓ Up to date");
+  assertRelease(h, "v0.1.3", "Director is up to date");
 });
 
 test("Settings closed just after Check for updates: its result still goes away by itself", async () => {
@@ -2655,7 +2650,7 @@ test("Settings closed while the release notes load: the bar loads them", async (
 test("Settings closed during an update: it runs once, and the bar tells how it ended", async () => {
   for (const [result, notice, button] of [
     [{ current: "0.1.5", latest: "0.1.5", checked_at: 9, available: false, error: null },
-      "Updated to v0.1.5. Restart the lead to use it.", "Check for updates"],
+      "Updated to v0.1.5. Restart the lead to use it.", "Restart lead"],
     [{ current: "0.1.3", latest: "0.1.5", checked_at: 9, available: true, error: null },
       "The update did not finish. Try again.", "Update to v0.1.5"],
     // The clone moved on, then install.sh failed: the version is new but its install is still pending.
@@ -2670,7 +2665,7 @@ test("Settings closed during an update: it runs once, and the bar tells how it e
     // Every command waits for the installation lock, which the update holds.
     const lock = hold(h, args => args[1] === "check");
     await look(8);
-    assert.ok(h.render().includes("Updating…"));
+    assert.ok(h.render().includes("Updating Director…"));
     assert.equal(lock.held.length, 1, "one check waits for the end of the update");
     h.click("director-update");
     work.release();
@@ -2678,7 +2673,7 @@ test("Settings closed during an update: it runs once, and the bar tells how it e
     lock.release();
     await look(2);
     const labels = h.render();
-    assert.ok(!labels.includes("Updating…"));
+    assert.ok(!labels.includes("Updating Director…"));
     assert.ok(labels.includes(button), labels.join(" | "));
     assert.ok(labels.includes(notice), labels.join(" | "));
     assert.equal(h.updates.filter(command => command === "apply").length, 1);

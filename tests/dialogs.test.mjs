@@ -14,9 +14,7 @@ test("Exit starts with what stays, before the list of what stops", async () => {
 });
 
 async function exitDialog(h, view) {
-  view.openBarMenu = "director-actions";
-  view.barMenu(ui, view.roles());
-  h.clicks["director-exit"]({}, h.cx);
+  h.command(view, "exit");
   assert.equal(h.overlay.props.part, "exit");
   const dialog = h.init({ ...h.overlay.props, overlay: "confirm" });
   await h.drain();
@@ -258,8 +256,8 @@ test("away bar expires locally, Stop names the revision and the summary links in
   view.pollAway(h.cx);
   await h.drain();
   view.renderBar(ui, h.cx);
-  assert.ok(h.labels.some(s => /^Away until .* · 1 ticket$/.test(s)));
-  assert.ok(h.labels.includes("0/2 devs"));
+  assert.ok(h.labels.includes("Away"));
+  assert.match(h.tips["director-away"], /^Away until .* · 1 ticket · Review or stop$/);
   h.clicks["director-away"]({}, h.cx);
   const actions = [];
   h.exec = (_, args) => {
@@ -282,7 +280,7 @@ test("away bar expires locally, Stop names the revision and the summary links in
   assert.ok(h.labels.includes("Flagged for review") && h.labels.includes("T-1 · Deleted old.js"));
   h.now = 100000;
   view.renderBar(ui, h.cx);
-  assert.ok(h.labels.includes("Return summary"));
+  assert.ok(h.labels.includes("Summary"));
   h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
   h.clicks["away-M-1-D-4"]({}, h.cx);
   publishBoard(h);

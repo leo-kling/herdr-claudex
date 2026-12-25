@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { moduleSource } from "../director-host.js";
-import { boardPages } from "../../mods/director/director.js";
+import { boardPages, size } from "../../mods/director/director.js";
 
 export const devTool = fileURLToPath(new URL("../../mods/director/bin/director-dev", import.meta.url));
 const source = moduleSource("main") + "\nreturn { Director, live };";
@@ -103,7 +103,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-
     return { code: 0 };
   };
   const read = (file) => existsSync(file) ? readFileSync(file, "utf8") : null;
-  const stubs = { boardPages, View: class {}, hc: (args) => { assert.notEqual(args[0], "send"); return hc(args); }, home: () => home, appHome: () => app, readTextFile: async (file) => read(file),
+  const stubs = { boardPages, size, View: class {}, hc: (args) => { assert.notEqual(args[0], "send"); return hc(args); }, home: () => home, appHome: () => app, readTextFile: async (file) => read(file),
     async exec(cmd, args, options) {
       commands.push([cmd, ...args]);
       if (cmd === "env" && args[4] === "hc") return anonHc(args, hc);

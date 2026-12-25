@@ -2,8 +2,7 @@
 import test from "node:test";
 import { boardPages, palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { host, ui, space, noGit, publishBoard, unreadableBoard, shell, updateHost, assertRelease, state, decisionsBar, decisionLabels, decisionId, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
+import { host, ui, space, noGit, publishBoard, unreadableBoard, shell, updateHost, assertRelease, drawBar, state, decisionsBar, decisionLabels, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
 
 test("Board opens once per space, tolerates delayed publication and reopens after close", async () => {
   const h = host(), { view } = await h.main();
@@ -48,8 +47,7 @@ test("Director selects the current destination and New ticket preserves an open 
   view.renderBar(ui);
   assert.equal(h.controls["director-overview"].aria_selected, true);
   assert.equal(h.controls["director-board"].aria_selected, false);
-  assert.equal(h.controls["director-new-ticket"].bg, ui.primary);
-  click("preferences");
+  h.command(view, "settings");
   assert.equal(h.overlay.props.part, "settings");
   click("decisions");
   publishBoard(h);
@@ -66,7 +64,7 @@ test("Director selects the current destination and New ticket preserves an open 
   tab.render();
   click("decisions");
   tab.render();
-  h.controls["director-board"].on_key_down({ keystroke: "enter", key: "enter" }, h.cx);
+  h.controls["director-board-key"].on_key_down({ keystroke: "enter", key: "enter" }, h.cx);
   assert.equal(tab.board.view.boardView, "list", "the Board tab goes back to the List");
   tab.board.setView({ boardView: "board" }, h.cx);
   tab.render();
@@ -413,130 +411,135 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   assert.equal(view.reviewState().count, "!");
   assert.equal(view.reviewState().decisions, "!");
   assert.equal(nav(), 2);
-  assert.equal(h.tips["director-decisions"], "Cannot read tickets");
+  assert.equal(h.tips["director-decisions"], "Decisions · Cannot read tickets");
   // Files and Board publish their own error.
   view.reviewState().files = { tickets: { error: "Invalid tickets.json", items: [] } };
   assert.equal(nav(), 2);
   // The mark goes away with the next good read. The highlight shows only when something waits.
   view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "decided_by_lead" }] }] } };
   assert.equal(nav(), 0);
-  const plain = h.controls["director-decisions"];
-  assert.equal(h.tips["director-decisions"], "Nothing needs you");
-  assert.equal(plain.text_color, ui.secondary);
+  const ink = () => h.controls["mods/director/brand/choice.svg"].text_color;
+  assert.equal(h.tips["director-decisions"], "Decisions · Nothing needs you");
+  assert.equal(ink(), ui.secondary);
   view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "open" }] }] } };
   assert.equal(nav(), 0);
-  assert.equal(h.tips["director-decisions"], "1 decision needs you");
-  assert.equal(h.controls["director-decisions"].text_color, ui.action);
-  assert.equal(h.controls["director-decisions"].bg, ui.action + "22");
+  assert.equal(h.tips["director-decisions"], "Decisions · 1 decision needs you");
+  assert.equal(ink(), ui.action);
 });
 
-test("compact Director uses the pane width at host zoom, keeps labels in tips and ignores stale branches", async () => {
-  const h = host(), { view, term } = await h.main();
+test("the bar uses the pane width at host zoom: words, then icons, then one button", async () => {
+  const h = host(), { view } = await h.main();
   h.zoom = 0.5;
-  view.live.batch = { status: { [term.address]: { place: { repo: view.project, branch: "feature/landing" } } } };
   view.reviewState().decisions = 2;
-  const render = () => {
-    h.labels.length = 0;
-    view.renderBar(palette("light"));
+  const draw = width => {
+    if (width) h.controls["director-bar"].on_size_change({ width }, h.cx);
+    for (const id of Object.keys(h.controls)) delete h.controls[id];
+    return [...drawBar(h, view, null, palette("light"))];
   };
-  render();
-  assert.ok(h.labels.includes("feature/landing"));
-  assert.equal(h.tips["director-decisions"], "2 decisions need you");
-  const resize = width => h.controls["director-bar"].on_size_change({ width }, h.cx);
-  resize(320);
-  render();
-  for (const label of ["Overview", "Board", "Decisions", "New ticket", "I'm away"]) assert.ok(!h.labels.includes(label));
-  assert.match(h.tips["director-integration"], /Integration · Ask/);
+  const pages = ["Overview", "Decisions", "Board", "Chat", "Team", "Workflows"];
+  const wide = draw();
+  assert.deepEqual(wide.filter(label => pages.includes(label)), pages);
+  assert.ok(wide.includes("2") && wide.includes("Ask"));
+  const narrow = draw(400);
+  assert.deepEqual(narrow.filter(label => pages.includes(label)), []);
+  assert.ok(narrow.includes("project") && narrow.includes("2"), "the counts stay");
+  assert.equal(h.tips["director-decisions"], "Decisions · 2 decisions need you");
+  assert.equal(h.tips["director-autonomy"], "Autonomy · Ask · How much the lead does alone");
   assert.match(h.tips["director-away"], /I'm away/);
-  assert.match(h.tips["director-new-ticket"], /New ticket/);
-  assert.equal(h.tips["director-branch"], "feature/landing");
-  h.controls["director-integration"].on_key_down({ keystroke: "enter" }, h.cx);
-  assert.equal(view.openBarMenu, "director-integrations");
-  resize(740);
-  view.project = "/other";
-  render();
-  assert.ok(h.labels.includes("Overview") && h.labels.includes("New ticket"));
-  assert.ok(!h.labels.includes("feature/landing"));
-  assert.ok(!h.labels.includes("⌘ K"));
+  assert.match(h.tips["director-new-ticket"], /^New ticket  C$/);
+  draw(320);
+  assert.ok(!h.controls["director-decisions"]);
+  assert.equal(h.tips["director-pages"], "Pages · Something waits for you");
+  view.directorMenu.open = "director-pages";
+  const items = [...drawBar(h, view, null)];
+  assert.deepEqual(items.filter(label => pages.includes(label)), pages);
+  assert.ok(items.includes("Search") && items.includes("Autonomy") && items.includes("Exit Director"));
+  view.directorMenu.open = null;
   await view.close(h.cx);
   assert.equal(view.directorFocus.size, 0);
 });
 
-test("the bar shows Integration and groups Settings, Swap, Layout and Exit under More", async () => {
+test("the bar is one row, and the project menu holds the version, Settings, Restart, Swap, Layout and Exit", async () => {
   const h = host();
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
-  h.files["/app/data/director/install.json"] = JSON.stringify({ version: "1.2.3", commit: "abcdef0", dirty: true });
+  h.files["/app/data/director/install.json"] = JSON.stringify({ version: "1.2.3", commit: "abcdef0123", dirty: true });
   const { view } = await h.main();
   view.reviewState().count = 12;
-  const render = () => {
-    h.labels.length = 0;
-    view.renderBar(ui);
-    return h.labels;
-  };
-  const bar = ["Director", "project", "Overview", "Decisions", "Board", "12", "Chat", "Team", "Workflows", "v1.2.3", "Check for updates", "⋯",
-    "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
+  const render = () => [...drawBar(h, view)];
+  const bar = ["project", "Overview", "Decisions", "Board", "12", "Chat", "Team", "Workflows", "Ask"];
   assert.deepEqual(render(), bar);
-  assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
-  assert.equal(h.clicks["director-swap"], undefined);
-  assert.equal(h.tips["director-board"], "12 open tickets");
-  assert.equal(h.tips["director-more"], "Settings, Swap, Layout and Exit");
-  for (const id of ["integration", "lead-decisions", "board", "files", "more"]) {
-    const button = h.controls["director-" + id];
-    assert.equal(button.flex_none, true);
-    assert.equal(button.h, 28);
-    assert.equal(button.border_1, true);
-    assert.equal(button.hover({ bg: color => color }), "highlight");
-  }
-  assert.equal(h.controls["director-more"].border_color, "#00000000");
-  assert.equal(h.controls["director-files"].bg, "filled");
-  const open = value => h.controls["director-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 12), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(12)];
-  open(true);
-  assert.deepEqual(render(), actions);
-  assert.equal(h.tips["director-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");
-  assert.match(h.tips["director-swap"], /Claude leads · Codex devs/);
-  h.clicks["director-swap"]({}, h.cx);
-  open(true);
-  assert.ok(render().includes("Click again: swap"));
-  assert.equal(h.controls["director-swap"].border_color, "yellow");
-  open(false);
-  assert.deepEqual(render(), bar);
-  open(true);
-  assert.deepEqual(render(), actions);
-  h.clicks["director-swap"]({}, h.cx);
-  h.now += 4000;
-  h.timers.filter(t => t.ms === 4000).at(-1).fn(h.cx);
-  assert.deepEqual(render(), actions);
-  h.clicks["director-settings"]({}, h.cx);
-  assert.equal(h.overlay.props.part, "settings");
-  assert.deepEqual(render(), bar);
+  assert.equal(h.controls["director-bar"].h, 44);
+  assert.equal(h.tips["director-board"], "Board · 12 open tickets");
+  for (const id of ["overview", "board", "chat", "autonomy", "project"]) assert.equal(h.controls["director-" + id].h, 28);
+  assert.equal(h.controls["director-overview"].bg, "filled");
+  assert.equal(h.controls["director-board"].bg, undefined);
+  view.directorMenu.open = "director-project";
+  const labels = render(), words = ["Search", "project", "None", "v1.2.3 · abcdef0*", "Settings", "Changelog", "Check for updates",
+    "Restart lead", "Swap lead and devs", "Reset the layout", "Exit Director"];
+  assert.deepEqual(labels.slice(labels.indexOf("Search")).filter(label => words.includes(label)), words);
+  assert.ok(!labels.includes("New ticket"), "its button is in the bar");
+  view.directorMenu.open = null;
+  assert.match(h.tooltips.join(), /v1.2.3 · abcdef0\*/);
+  const copied = [];
+  h.cx.write_to_clipboard = text => copied.push(text);
+  h.command(view, "version");
+  h.command(view, "folder");
+  assert.deepEqual(copied, ["1.2.3 abcdef0123", "/project"]);
   let repaired;
   view.ensure = force => { repaired = force; };
-  open(true);
-  render();
-  h.clicks["director-layout"]({}, h.cx);
+  h.command(view, "layout");
   assert.equal(repaired, true);
-  assert.deepEqual(render(), bar);
+  h.command(view, "settings");
+  assert.equal(h.overlay.props.part, "settings");
+  assert.equal(h.tips["director-files"], "Hide the side panel");
   h.clicks["director-files"]({}, h.cx);
-  delete h.controls["director-files"];
-  assert.deepEqual(render(), bar);
-  assert.equal(h.controls["director-files"].bg, undefined);
-  assert.equal(h.controls["director-files"].border_color, "#00000000");
+  render();
+  assert.equal(h.tips["director-files"], "Show the side panel");
 });
 
-test("a long bar notice can shrink to zero and keeps its full tooltip beside Start lead", async () => {
+test("the bar says one thing at a time, the most urgent first, and opens the others", async () => {
+  const h = await updateHost(), { view } = h, ids = () => [...h.noticesOf(view).map(notice => notice.id)];
+  h.files["/app/data/director/install.json"] = JSON.stringify({ version: "0.1.3" });
+  await view.loadSettings();
+  view.notice = null;
+  assert.deepEqual(ids(), []);
+  await h.poll(4000);
+  view.outdated = { target: view.owned.lead, version: "0.1.1", current_version: "0.1.3", notified_at: null };
+  assert.deepEqual(ids(), ["outdated", "update"]);
+  view.notice = "Restart queued. Waiting for the lead to be idle.";
+  view.settingsError = "Lead paused. Cannot read state.json";
+  assert.deepEqual(ids(), ["issue", "notice", "outdated", "update"]);
+  const closed = [...drawBar(h, view, null)];
+  assert.ok(closed.includes("Lead paused. Cannot read state.json") && closed.includes("+3") && !closed.includes("Lead outdated"));
+  assert.equal(h.tips["director-notice"], "Lead paused. Cannot read state.json, and 3 more");
+  const open = [...drawBar(h, view)];
+  for (const label of ["Restart queued. Waiting for the lead to be idle.", "Lead outdated", "Tell it to re-read", "Restart lead", "Update to v0.1.5", "Update"])
+    assert.ok(open.includes(label), label);
+  assert.ok(!h.clicks["director-issue-dismiss"], "an error stays until it is repaired");
+  h.click("director-notice-dismiss");
+  assert.deepEqual(ids(), ["issue", "outdated", "update"]);
+  // Once everything is said, an open popover never keeps the keys.
+  Object.assign(view, { settingsError: null, outdated: null });
+  h.updatesStore.latest = null;
+  view.directorPopover.open = "director-notice";
+  view.renderBar(ui, h.cx);
+  assert.equal(view.directorPopover.open, null);
+});
+
+test("a long notice shrinks beside Start lead and keeps its full tooltip", async () => {
   const h = host();
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
   const { view, pane } = await h.main();
   pane.program = shell;
   const notice = view.notice = "Long notice ".repeat(100);
-  view.renderBar(ui, h.cx);
-  assert.deepEqual(h.labels.slice(-4), [notice, "Start lead", "0 devs connected", "New ticket"]);
-  assert.equal(h.controls["director-notice"].min_w, 0);
-  assert.equal(h.controls["director-notice"].truncate, true);
+  assert.deepEqual(drawBar(h, view, null).slice(-3), [notice, "Start lead", "Ask"]);
+  assert.equal(h.controls["director-notice"].min_w, 28);
+  assert.equal(h.controls["director-notice"].max_w, 320);
   assert.equal(h.tips["director-notice"], notice);
   assert.equal(h.controls["director-start"].flex_none, true);
-  h.clicks["director-notice"]({}, h.cx);
+  assert.equal(h.controls["director-start"].bg, ui.primary);
+  drawBar(h, view);
+  h.clicks["director-notice-dismiss"]({}, h.cx);
   assert.equal(view.notice, null);
 });
 
@@ -547,8 +550,8 @@ test("bar and Settings follow linked VERSION even after an update check", async 
   h.files[manifest] = JSON.stringify(info);
   h.files[path] = "0.1.3\n";
   await h.view.loadSettings();
-  assertRelease(h.render(), "v0.1.3", "Check for updates");
-  assert.doesNotMatch(h.tips["director-title"], /abcdef0/);
+  assertRelease(h, "v0.1.3");
+  assert.doesNotMatch(h.view.versionInfo().tip, /abcdef0/);
   await h.poll(4000);
   assert.ok(h.render().includes("Update to v0.1.5"));
   const popup = await h.settings();
@@ -558,45 +561,44 @@ test("bar and Settings follow linked VERSION even after an update check", async 
   h.files[path] = "0.1.5\n";
   h.check = { current: "0.1.5", latest: "0.1.5", available: false };
   await h.poll(4000);
-  assertRelease(h.render(), "v0.1.5", "Check for updates");
+  assertRelease(h, "v0.1.5");
   assert.ok(h.render(popup).includes("v0.1.5"));
   await h.poll(4000);
   assert.ok(h.render(popup).includes("installed"));
   assert.ok(!h.labels.includes("new"));
   h.read = name => { if (name === path) throw Error("unreadable"); };
   await h.view.loadSettings();
-  assertRelease(h.render(), "v0.1.1", "Check for updates");
+  assertRelease(h, "v0.1.1");
   h.read = null;
   h.files[manifest] = JSON.stringify({ ...info, mode: "copy" });
   await h.view.loadSettings();
-  assertRelease(h.render(), "v0.1.1", "Check for updates");
+  assertRelease(h, "v0.1.1");
 });
 
 test("Check for updates runs a fresh check and shows Up to date for five seconds", async () => {
   const h = await updateHost();
   h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 1797497030, available: false, error: null };
   await h.poll(4000);
-  assertRelease(h.render(), "v0.1.3", "Check for updates");
-  assert.equal(h.controls["director-check"].flex_none, true);
-  assert.equal(h.tips["director-check"], "Check for updates");
+  assertRelease(h, "v0.1.3");
   let finish;
   const exec = h.exec;
   h.exec = (cmd, args) => {
     const result = exec(cmd, args);
     return args[1] === "check" ? new Promise(resolve => { finish = () => resolve(result); }) : result;
   };
-  h.click("director-check");
-  assertRelease(h.render(), "v0.1.3", "Checking…");
-  h.click("director-check"); // a second click while checking starts nothing
+  h.command(h.view, "update");
+  assertRelease(h, "v0.1.3", "Checking for updates…");
+  assert.ok(h.commands(h.view).find(item => item.id === "update").disabled);
+  h.view.checkForUpdate(h.cx); // a second one while checking starts nothing
   await Promise.resolve();
   finish();
   await h.drain();
   assert.deepEqual(h.updateArgs, [["check"], ["check", "--max-age", "0"]]);
-  assertRelease(h.render(), "v0.1.3", "✓ Up to date");
-  assert.match(h.tips["director-check"], /^Checked \d\d:\d\d$/);
+  assertRelease(h, "v0.1.3", "Director is up to date");
+  assert.ok(h.labels.some(label => /^Checked \d\d:\d\d$/.test(label)));
   h.now += 5000;
   h.tick(5000);
-  assertRelease(h.render(), "v0.1.3", "Check for updates");
+  assertRelease(h, "v0.1.3");
   assert.ok(!h.updates.includes("apply"));
 });
 
@@ -605,19 +607,17 @@ test("Check for updates reports a failure with its reason, then offers the check
   h.check = { current: "0.1.3", latest: null, checked_at: 1797497030, available: false,
     error: "Could not read release tags from origin. Check the remote and connection." };
   await h.poll(4000);
-  h.render();
-  h.click("director-check");
+  h.command(h.view, "update");
   await h.drain();
-  assertRelease(h.render(), "v0.1.3", "Check failed");
-  assert.equal(h.tips["director-check"], h.check.error);
+  assertRelease(h, "v0.1.3", "Check failed");
+  assert.ok(h.labels.includes(h.check.error));
   h.now += 5000;
-  assert.ok(h.render().includes("Check for updates"));
+  assertRelease(h, "v0.1.3");
   h.checkFailure = "director-update: Not a Git clone: /src";
-  h.render();
-  h.click("director-check");
+  h.command(h.view, "update");
   await h.drain();
   assert.ok(h.render().includes("Check failed"));
-  assert.equal(h.tips["director-check"], "Not a Git clone: /src");
+  assert.ok(h.labels.includes("Not a Git clone: /src"));
 });
 
 test("a found release turns Check for updates into Update to vX in the bar and the Changelog", async () => {
@@ -632,79 +632,22 @@ test("a found release turns Check for updates into Update to vX in the bar and t
   h.check = { current: "0.1.3", latest: "0.1.5", checked_at: 2, available: true, error: null };
   h.click("director-check");
   assert.ok(h.render(popup).includes("Checking…"));
-  assert.ok(h.render().includes("Checking…"));
+  assert.ok(h.render().includes("Checking for updates…"));
   await h.drain();
-  assertRelease(h.render(), "v0.1.3", "Update to v0.1.5");
-  assert.match(h.tips["director-update"], /Newest change/);
+  assertRelease(h, "v0.1.3", "Update to v0.1.5");
+  assert.ok(h.labels.some(label => /Newest change/.test(label)));
   assert.ok(h.render(popup).includes("Update to v0.1.5"));
   assert.ok(!h.labels.includes("Check for updates"));
   assert.ok(!h.updates.includes("apply"));
 });
 
-test("the installed version stays beside the update action at every width, with full metadata", async () => {
-  const h = await updateHost();
-  h.render();
-  assert.equal(h.controls["director-version"], undefined);
-  h.files["/app/data/director/install.json"] = JSON.stringify({
-    version: "0.1.3", mode: "copy", commit: "abcdef0", commit_date: "2026-01-02T12:00:00Z",
-  });
-  await h.view.loadSettings();
-  for (const available of [false, true]) {
-    h.check.available = available;
-    await h.poll(3600000);
-    for (const width of [380, 640, 1100, 1440]) {
-      h.view.barWidth = width;
-      const labels = h.render();
-      const action = available ? width < 1200 ? "↑" : "Update to v0.1.5" : width < 1200 ? "↻" : "Check for updates";
-      assert.equal(labels.filter(text => text === "v0.1.3").length, 1);
-      assert.equal(labels[labels.indexOf(action) - 1], "v0.1.3");
-      assert.equal(h.tips["director-version"], h.tips["director-title"]);
-      assert.match(h.tips["director-version"], /abcdef0.*copy install/);
-      assert.equal(h.controls["director-version"].text_color, ui.muted);
-      assert.equal(h.controls["director-version"].truncate, true);
-      assert.equal(h.controls["director-version"].min_w, 0);
-    }
-  }
-});
-
-test("a narrow window shows Check for updates as an icon with the same tooltip", async () => {
-  const h = await updateHost();
-  h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 1, available: false, error: null };
-  await h.poll(4000);
-  h.view.viewport = { width: 1100, height: 800 };
-  h.render();
-  assert.ok(h.labels.includes("↻"));
-  assert.equal(h.tips["director-check"], "Check for updates");
-  h.view.viewport = { width: 1280, height: 800 };
-  h.render();
-  assert.ok(h.labels.includes("Check for updates"));
-});
-
-test("each integration level has its own bar icon", async () => {
-  const h = host();
-  const { view } = await h.main();
-  const drawn = [];
-  for (const level of ["ask", "merge", "push"]) {
-    h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: level } } } });
-    await view.loadSettings();
-    h.icons = [];
-    view.integrationMenu(ui, view.roles(), false);
-    const [icon] = h.icons;
-    drawn.push([icon, h.controls[icon].text_color]);
-    assert.ok(readFileSync(new URL("../" + icon, import.meta.url), "utf8").startsWith("<svg "), icon);
-  }
-  assert.equal(new Set(drawn.map(([icon]) => icon)).size, 3, drawn.join(" "));
-  assert.equal(drawn[0][0], "mods/director/brand/shield.svg");
-  assert.equal(new Set(drawn.map(([, color]) => color)).size, 3, drawn.join(" "));
-});
-
-test("the Integration menu saves only this project's level and refreshes open dialogs without a restart", async () => {
+test("Autonomy saves only this project's level and refreshes open dialogs without a restart", async () => {
   const h = host();
   const project = { lead: { watch: false, extra: 7 }, dev: { engine: "codex", model: "legacy" } };
   const projects = { "/project": project, "/other": { lead: { integration: "push" } } };
   h.files[state] = JSON.stringify({ projects });
   const { view } = await h.main();
-  view.restartLead = () => assert.fail("Integration restarted the lead");
+  view.restartLead = () => assert.fail("Autonomy restarted the lead");
   h.exec = (_, args) => args[3] === "away"
     ? { code: 0, stdout: JSON.stringify({ ready: [], mandates: [] }) } : undefined;
   const settings = h.init({ ...space, part: "settings" });
@@ -712,54 +655,56 @@ test("the Integration menu saves only this project's level and refreshes open di
   await h.drain();
   settings.draft.lead.model = "sonnet";
   away.awayFields.note.type("Keep this note");
-  const theme = ui;
-  const render = () => {
-    h.labels.length = 0;
-    view.renderBar(theme, h.cx);
-    return h.labels;
-  };
-  const levels = { merge: "Local", ask: "Ask", push: "Auto push" };
+  const levels = { merge: "Local", ask: "Ask", push: "Auto push" }, order = Object.keys(levels);
   for (const value of ["merge", "push", "ask"]) {
-    const current = project.lead.integration ?? "ask";
-    assert.ok(render().includes(`Integration · ${levels[current]} ▾`));
-    h.controls["director-integrations"].on_open_change(true, h.cx);
-    const labels = [...render()];
-    settings.renderSettings(theme);
-    assert.deepEqual(labels.filter(s => Object.values(levels).includes(s.replace("✓ ", ""))).map(s => s.replace("✓ ", "")),
-      Object.values(levels), "menu order is the order of autonomy");
-    for (const [key, label] of Object.entries(levels)) {
-      assert.ok(labels.includes(key === current ? "✓ " + label : label));
-      assert.equal(h.tips["director-integration-" + key], h.tips["s-lead-integration-" + key]);
-    }
-    assert.equal(h.tips["director-integration"], h.tips["s-lead-integration-" + current]);
+    const current = project.lead.integration ?? "ask", labels = [...drawBar(h, view, "director-autonomy")];
+    assert.ok(labels.includes("Integration") && Object.values(levels).every(label => labels.includes(label)));
+    order.forEach((key, i) => assert.equal(h.controls["autonomy-integration-" + i].aria_selected, key === current));
     const rev = h.shared["director.settings.rev"];
-    h.clicks["director-integration-" + value]({}, h.cx);
+    h.clicks["autonomy-integration-" + order.indexOf(value)]({}, h.cx);
     await h.drain();
     project.lead.integration = value;
     assert.deepEqual(JSON.parse(h.files[state]), { projects });
     assert.notEqual(h.shared["director.settings.rev"], rev);
     assert.equal(h.shared["director.restart"], undefined);
-    assert.ok(render().includes(`Integration · ${levels[value]} ▾`));
-    assert.ok(h.labels.includes("Decisions · Cautious ▾"));
-    assert.equal(h.controls["director-integration-auto"], undefined);
-    assert.match(h.tips["director-integration-merge"], /unpushed.*never prompts.*only on request/);
-    assert.ok(!h.labels.some(s => s.startsWith("✓ ")));
-    assert.equal(h.controls["director-integration"].border_color, "#00000000");
+    assert.ok(drawBar(h, view, null).includes(levels[value]), "the bar names the level");
     h.tick(200);
     h.tick(500, 2); // Settings
     h.tick(500, 3); // I'm away
     await h.drain();
-    settings.renderSettings(theme);
+    settings.renderSettings(ui);
     assert.equal(h.controls["s-lead-integration-" + value].aria_selected, true);
     assert.equal(settings.draft.lead.model, "sonnet");
     h.labels.length = 0;
-    away.renderAway(theme);
+    away.renderAway(ui);
     assert.ok(h.labels.includes("Integration · " + levels[value]));
     assert.equal(away.awayFields.note.value(), "Keep this note");
   }
 });
 
-test("Decisions shows both groups, strict booleans and legacy defaults", async () => {
+test("Autonomy on the Board tab reads and saves the lead's settings itself", async () => {
+  const n = await navHost(), h = n, { tab } = n;
+  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "merge" } } } });
+  h.shared["director.settings.rev"] = 1;
+  await n.settle();
+  n.frame();
+  assert.ok(h.labels.some(label => /^0 devs · Local$/.test(label)), h.labels.join(" "));
+  tab.directorPopover.open = "director-autonomy";
+  n.frame();
+  h.clicks["autonomy-integration-2"]({}, h.cx);
+  await h.drain();
+  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "push");
+  n.frame();
+  assert.ok(h.labels.some(label => /^0 devs · Auto push$/.test(label)));
+  h.conflict = true;
+  h.clicks["autonomy-integration-1"]({}, h.cx);
+  await h.drain();
+  n.frame();
+  assert.ok(h.labels.includes("changed"), "a refused write is said, not hidden");
+  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "push");
+});
+
+test("Autonomy shows both groups, strict booleans and legacy defaults", async () => {
   for (const [lead, expected] of [
     [{}, []],
     [{ integration: "auto" }, ["product", "repo_changes"]],
@@ -770,16 +715,10 @@ test("Decisions shows both groups, strict booleans and legacy defaults", async (
   ]) {
     const { h } = await decisionsBar(lead);
     const labels = Object.values(decisionLabels);
-    const group = h.labels.filter(s => labels.includes(s) || ["The lead decides alone", "Sensitive"].includes(s));
-    assert.deepEqual(group, ["The lead decides alone", ...labels.slice(0, 9), "Sensitive", ...labels.slice(9)]);
-    for (const key of Object.keys(decisionLabels)) {
-      const id = decisionId + "-" + key;
-      assert.equal(h.controls[id].checked, expected.includes(key), key);
-      assert.match(h.tips[id + "-row"], /^.{1,38}(\n.{1,38})*$/);
-      assert.equal(h.tips[decisionId].includes("(" + key + ")"), expected.includes(key));
-    }
-    assert.ok(h.labels.includes(`Decisions · ${expected.length ? expected.length + "/14" : "Cautious"} ▾`));
-    assert.equal(h.controls[decisionId].border_color, expected.includes("public") ? "yellow" : "#00000000");
+    const group = h.labels.filter(s => labels.includes(s) || ["On its own", "Sensitive"].includes(s));
+    assert.deepEqual(group, ["On its own", ...labels.slice(0, 9), "Sensitive", ...labels.slice(9)]);
+    for (const key of Object.keys(decisionLabels)) assert.equal(h.controls["autonomy-" + key].checked, expected.includes(key), key);
+    assert.equal(h.labels.includes("Custom"), expected.length > 0);
     assert.equal(h.shared["director.settings.rev"], undefined);
   }
 });
@@ -792,32 +731,11 @@ test("changing only delivery preserves implicit choices and an explicit opt-out"
   });
 });
 
-test("compact Decisions wraps presets and tooltips while preserving checkbox explanations", async () => {
-  const { h, view, render } = await decisionsBar({ decisions: { investigations: true } });
-  const row = decisionId + "-investigations-row";
-  const explanation = h.tips[row].replaceAll("\n", " ");
-  view.viewport = { width: 190, height: 720 };
-  render();
-  for (const key of ["cautious", "product", "free"]) {
-    const preset = h.controls[decisionId + "-preset-" + key];
-    assert.equal(preset.max_w, "100%");
-    assert.ok(preset.h_auto);
-  }
-  assert.equal(h.controls[row].min_w, 0);
-  assert.ok(h.controls[row].whitespace_normal);
-  for (const id of [row, decisionId, decisionId + "-preset-free"]) {
-    assert.match(h.tips[id], /\n/);
-    assert.ok(h.tips[id].split("\n").every(s => s.length <= 20));
-  }
-  assert.equal(h.tips[row].replaceAll("\n", " "), explanation);
-  assert.equal(h.tips[decisionId].replaceAll("\n", " "), "Decisions · 1/14 ▾ Implement investigations (investigations)");
-});
-
-test("Decisions saves quick checkbox edits and explicit presets without touching other project settings", async () => {
+test("Autonomy saves quick switches and presets without touching other project settings", async () => {
   const lead = { integration: "auto", watch: false, decisions: { future: true } };
   const { h, render, projects, toggle, preset } = await decisionsBar(lead);
   assert.ok(["Cautious", "Product", "Free"].every(name => h.labels.includes(name)));
-  lead.decisions.closures = true; // An independent edit since the menu opened.
+  lead.decisions.closures = true; // An independent edit since the popover opened.
   h.files[state] = JSON.stringify({ projects });
   toggle("conflicts", true);
   toggle("git_history", true);
@@ -825,65 +743,42 @@ test("Decisions saves quick checkbox edits and explicit presets without touching
   lead.integration = "push";
   Object.assign(lead.decisions, { product: true, repo_changes: true, conflicts: true, git_history: true });
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · 5/14 ▾"));
-  assert.equal(h.controls[decisionId].border_color, "yellow");
-  assert.match(h.tips[decisionId], /git_history/);
+  assert.ok(render().some(label => /^5 of 14 decisions, some of them sensitive\.$/.test(label)));
   toggle("product", false);
   await h.drain();
   lead.decisions.product = false;
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · 4/14 ▾"));
-  for (const summary of ["Free", "Cautious", "Product"]) {
-    const name = summary.toLowerCase();
+  assert.ok(render().some(label => /^4 of 14 decisions/.test(label)));
+  for (const [i, summary] of ["Cautious", "Product", "Free"].entries()) {
     const rev = h.shared["director.settings.rev"];
-    preset(name);
+    preset(summary.toLowerCase());
     await h.drain();
-    assert.ok(render().includes(`Decisions · ${summary} ▾`));
-    assert.ok(h.labels.includes("Sensitive"), "menu stays open");
-    assert.ok(h.labels.includes("✓ " + summary));
-    assert.equal(h.controls[decisionId + "-preset-" + name].aria_selected, true);
+    render();
+    assert.equal(h.controls["autonomy-preset-" + i].aria_selected, true);
     for (const key of Object.keys(decisionLabels)) {
       const value = summary === "Free" || (summary === "Product" && key === "product");
       lead.decisions[key] = value;
-      assert.equal(h.controls[decisionId + "-" + key].checked, value);
+      assert.equal(h.controls["autonomy-" + key].checked, value);
     }
     assert.deepEqual(JSON.parse(h.files[state]), { projects });
-    assert.equal(h.controls[decisionId].border_color, summary === "Free" ? "yellow" : "#00000000");
     assert.ok(h.shared["director.settings.rev"] > rev);
     assert.equal(h.shared["director.restart"], undefined);
   }
 });
 
-test("Decisions leaves the display and revision intact on failed writes", async () => {
-  const { h, render, toggle, projects } = await decisionsBar({});
+test("a refused Autonomy write leaves the display and revision intact, and the bar says why", async () => {
+  const { h, view, render, toggle, projects } = await decisionsBar({});
   h.conflict = true;
   toggle("money", true);
   await h.drain();
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · Cautious ▾"));
-  assert.equal(h.tips["director-notice"], "changed");
+  render();
+  assert.equal(h.controls["autonomy-preset-0"].aria_selected, true);
+  assert.ok(h.noticesOf(view).some(notice => notice.label === "changed"));
   assert.equal(h.shared["director.settings.rev"], undefined);
 });
 
-test("a failed Integration write leaves the bar and revision unchanged and shows the error", async () => {
-  const h = host();
-  h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
-  const { view } = await h.main();
-  h.conflict = true;
-  view.renderBar(ui);
-  h.controls["director-integrations"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  h.clicks["director-integration-push"]({}, h.cx);
-  await h.drain();
-  h.labels.length = 0;
-  view.renderBar(ui);
-  assert.equal(h.tips["director-notice"], "changed");
-  assert.ok(h.labels.includes("Integration · Ask ▾"));
-  assert.equal(h.files[state], undefined);
-  assert.equal(h.shared["director.settings.rev"], undefined);
-});
-
-test("Swap uses the active agent's settings and keeps the remaining agents and extensions", async () => {
+test("Swap asks once more, then uses the active agent's settings and keeps the other agents and extensions", async () => {
   const h = host();
   const lead = { engine: "claude", model: "sonnet", effort: "max", account: "/lead", mode: "safe", integration: "merge" };
   const codex = { model: "custom", effort: "high", account: "/dev", mode: "yolo" };
@@ -895,20 +790,12 @@ test("Swap uses the active agent's settings and keeps the remaining agents and e
   const { view } = await h.main();
   let restarts = 0;
   view.restartLead = () => restarts++;
-  view.renderBar(ui);
-  h.controls["director-actions"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  h.clicks["director-swap"]({}, h.cx);
-  h.labels.length = 0;
-  view.renderBar(ui);
-  assert.ok(h.labels.includes("Click again: swap"));
-  assert.equal(restarts, 0);
-  h.clicks["director-swap"]({}, h.cx);
+  const swap = h.commands(view).find(item => item.id === "swap");
+  assert.ok(!swap.run, "the first step only opens the second one");
+  assert.deepEqual(Array.from(swap.items, item => [item.label, item.hint]), [["Swap and restart the lead", "Codex leads"]]);
+  h.command(view, "swap");
   await h.drain();
   assert.equal(restarts, 1);
-  h.labels.length = 0;
-  view.renderBar(ui);
-  assert.ok(!h.labels.includes("Settings"));
   const project = JSON.parse(h.files[state]).projects[space.folder];
   assert.deepEqual(project.lead, { engine: "codex", ...codex, integration: "merge" });
   assert.equal(project.dev.engine, "claude");

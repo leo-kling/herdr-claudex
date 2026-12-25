@@ -117,18 +117,15 @@ when to push. To check a change before it is merged, say so.
 
 ### The Director tab
 
-- **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
-  **Board** counts open tickets. **Decisions** lights up when a question waits for you.
-  **Chat** shows [what your agents say to each other](#let-agents-talk-to-each-other).
-  **Team** opens your [named teammates](#team).
-  Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
-  Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
-  Open **⋯** for **Settings**, **⇄ Swap** (click twice within four seconds to exchange roles and restart the lead),
-  **Layout** (rebuild the panes) and **Exit**.
-- **Second row** shows the branch, notices, dev count and **Start lead** when needed. Hover over an
-  **Integration** level for details and click to apply it immediately.
-  The **Decisions** menu beside it sets what the lead may decide. Use **I'm away** to plan a work session
-  or **New ticket** to open the Board’s ticket form.
+- **Bar** is one row. The project menu on the left holds **Search** (⌘K or Ctrl+K), **Settings**, **Changelog**,
+  **Check for updates**, **Restart lead**, **Swap lead and devs**, **Reset the layout** and **Exit Director**.
+  Then come the pages: **Overview** for the lead and team, **Decisions** with the number of questions that wait for you,
+  **Board** with its open tickets, **Chat** for [what your agents say to each other](#let-agents-talk-to-each-other),
+  **Team** for your [named teammates](#team) and **Workflows**. A narrow window shows their icons, then a single menu.
+- On the right, one message at a time says what needs attention, and **+2** means two more. Click it for the details and
+  what to do. **Start lead** appears when needed. The shield opens [**Autonomy**](#decisions): what the lead does
+  alone. The moon is [**I'm away**](#im-away), **+** a new ticket, and the last button shows or hides the side panel.
+- The other pages open in the **Director Board** tab, where the same pages are a sidebar.
 - **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the state, engine,
   model, effort and context, and a red shield when the session never asks for permission. Hover over the state
   for the account, cost and usage. **Terminal** opens by default.
@@ -264,8 +261,8 @@ ask your lead, or run `director-ticket set T-12 --priority high --label Bug --la
 Director types your ticket actions into the lead terminal once the lead is idle, so keep the tab open.
 **queued** means the lead has not picked up your action yet. **dev starting** means a dev is being launched for the ticket.
 
-With a dev limit set, the bar and Board show how many slots are in use, for example **3/4 devs**.
-Click the count in the bar to open Settings. When all slots are taken, ready Dev tickets stay in
+With a dev limit set, Dev team and Board show how many slots are in use, for example **3/4 devs**.
+When all slots are taken, ready Dev tickets stay in
 `todo` with **waiting for a dev slot** in both Board and List. The lead rechecks the queue when
 a dev exits. **Force now** gives a ready ticket priority within the limit.
 
@@ -311,7 +308,7 @@ The lead runs one pass and reports what it posted and what still needs attention
 
 #### I'm away
 
-Click **I'm away** in the bar. Ready **Dev** and **Lead** tickets in `todo` start checked.
+Click the moon (**I'm away**) in the bar. Ready **Dev** and **Lead** tickets in `todo` start checked.
 Untick any you want to leave alone. Choose **1h**, **4h**, **Tomorrow 09:00** or **Custom**
 (local time), set the maximum number of live devs and optionally add a note. The limit starts
 at the project cap in Settings. Without a cap, it follows the number of selected **Dev** tickets
@@ -329,7 +326,7 @@ Required approvals wait under **Decisions** while unrelated tickets continue.
 The lead follows these rules through its playbook. Away mode keeps the agents' usual tool permissions.
 
 At Stop or expiry, current turns can finish and new dispatches go on hold. The lead gets a
-return reminder even if **Wake on events** is off. Check **Return summary** in the bar or the
+return reminder even if **Wake on events** is off. Check **Summary** in the bar or the
 card in **Dev team** for verified results, merges and pushes, failures, open decisions and
 changes flagged during the mandate.
 Click an ID to open it on the Board. If the lead is busy or offline, the card waits for its report.
@@ -364,9 +361,9 @@ dropped. Other waits, pauses and manual blocks stay in place.
 #### Decisions
 
 Each project starts with **Integration** set to **Ask** and all decisions off.
-Open **Decisions** beside **Integration** to choose what the lead handles on its own for this project.
+Open **Autonomy** (the shield) in the bar or the sidebar to choose what the lead handles on its own for this project.
 Choose **Cautious** (all off), **Product** (only product choices) or **Free** (all on, including sensitive actions).
-A check marks the current preset. For a custom mix the bar shows the count, for example **Decisions · 3/14**.
+**Customize** lists every choice and says how many are on.
 Run `director-dev decisions` from any project folder to see each setting.
 
 - **The lead decides alone** covers product choices, merge conflicts, checks that can't run locally,
@@ -476,7 +473,7 @@ turns off its telemetry. [CONTRACT.md](CONTRACT.md) describes the calls a workfl
 
 ### Exit Director
 
-Choose **⋯ → Exit** in the bar. Check the lead and devs still running and the worktrees with
+Choose **Exit Director** in the project menu. Check the lead and devs still running and the worktrees with
 uncommitted or unmerged changes. Choose **Cancel** to keep working or **Exit Director** to stop
 this project's agents and CI polling and close the Director tab. Other projects stay open.
 A warning lists anything that could not be closed.
@@ -489,10 +486,10 @@ to resume it with the same engine and account. A failed resume starts a new conv
 
 ### Settings
 
-Open **Settings** directly in the bar, from **⋯** or the ⚙ in the lead header. Agent settings and
+Open **Settings** from the project menu, with **G** then **S**, or from the lead header. Agent settings and
 [Auto issue](#auto-issue) apply to the current project. **Accent color** and **Director icon in tabs** apply to all projects.
 
-**Project tag** adds a **Work** or **Personal** label to the project bar. Choose **None** (the default)
+**Project tag** adds a **Work** or **Personal** label to the project, shown in its menu. Choose **None** (the default)
 to hide it. Save stores the label locally for this project and its Git worktrees. It has no effect on
 accounts or Auto issue.
 
@@ -552,7 +549,7 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
 - **Tech lead → Integration** controls what happens after review. Every level merges reviewed work locally when
   checks pass. **Local** reports what remains unpushed: the lead never asks to push at this level and pushes
   only on explicit request. **Ask** (default) asks before pushing. **Auto push** pushes the branch. Any level works with any [Decisions](#decisions) preset.
-  Click **Save** to apply the choice. The **Integration** menu in the bar changes the same setting immediately.
+  Click **Save** to apply the choice. **Autonomy** in the bar changes the same setting immediately.
   The lead reads it before each integration without restarting.
 - Under **Dev team**, tick the agents the lead may start for this project and pick a default. Claude Code, Codex and
   Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
@@ -572,7 +569,7 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   and click **Save**. Claude Code reviews tool requests in auto mode. Codex reviews approval requests
   for the initial conversation in its workspace-write sandbox. Paths outside the project, including
   a report in another folder, may still need approval. The lead handles remaining prompts.
-  Integration stays separate. Swap is disabled while the default dev uses Engine review.
+  Integration stays separate. **Swap lead and devs** is disabled while the default dev uses Engine review.
 - **Save** keeps the lead running. **Save and restart lead** restarts it once it is idle and resumes the conversation
   when the engine and account are unchanged. Devs pick up new settings at their next start.
 - **Changelog** lists the releases and has the same **Update** button as the bar.
@@ -678,7 +675,7 @@ reports. Published issues remain public.
 
 ### What carries over when you switch leads
 
-At startup and after **⇄ Swap**, the lead runs `director-dev context`. It reads the same local files
+At startup and after **Swap lead and devs**, the lead runs `director-dev context`. It reads the same local files
 from the main checkout across all worktrees. Keep `.director/` out of Git and keep secrets out of these files.
 
 | File in `.director/` | What it holds |
@@ -744,7 +741,7 @@ Installed before the project was called Director? Follow [the upgrade guide](doc
 ### Getting updates
 
 Director checks for new releases after startup and about once an hour. When **Update to v…** appears in the bar,
-hover over it to see what's new, then click it. Commit or stash any tracked changes in your Director clone first.
+click it to see what's new, then **Update**. Commit or stash any tracked changes in your Director clone first.
 The button fetches and inspects the upstream revision before advancing your clone and reinstalling
 with your saved options.
 It waits for other installations in the same Herdr home. If a message is pending in any open
@@ -843,7 +840,7 @@ questions and brings decisions to you. If a ticket shows **dev stopped**, ask th
 The Claude lead was started outside Director. Restart it from Director with **Start lead** or **Save and restart lead**.
 
 **Panes are missing or sized oddly.**
-Choose **⋯ → Layout** in the bar to recreate missing panes and reset their sizes.
+Choose **Reset the layout** in the project menu to recreate missing panes and reset their sizes.
 
 ## Develop and test
 

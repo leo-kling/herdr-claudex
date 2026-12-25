@@ -10,7 +10,7 @@ import { DECISIONS_HINT, INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awa
 import { devCheckbox } from "./settings.js";
 
 const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
-const awayTime = seconds => {
+export const awayTime = seconds => {
   const ms = seconds * 1000;
   return new Date(ms).toDateString() === new Date(Date.now()).toDateString() ? clock(ms) : commitDate(ms);
 };

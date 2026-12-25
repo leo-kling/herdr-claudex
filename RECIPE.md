@@ -270,44 +270,32 @@ Run `node --test tests/director.test.mjs tests/ui.test.mjs` to check contrast, s
 
 The tab has four regions; every pane is a copy of the `director` mod except the two terminals.
 
-1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
-   installed version and project. The mark's tooltip includes the version, commit, date and install mode.
-   An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board, **Decisions** shows the questions and the lead's choices, **Chat** what the agents say to each other, **Team** the named
-   teammates and **Workflows** what runs by itself. The current destination is underlined. Board and Decisions show **!** when the tickets cannot be read.
-   Board counts open tickets. Decisions has no count: with open questions it takes the accent color, a soft
-   accent background and a dot, and its tooltip and accessibility label say **2 decisions need you**. Otherwise it
-   stays plain, even with unreviewed lead choices.
-   A quiet **Check for updates** (**↻** in a bar under 1200px) runs a fresh check
-   (`director-update check --max-age 0`) and shows **Checking…**, then **✓ Up to date** or **Check failed** (reason
-   on hover) for 5 s. When a release is known, from that click or the hourly check, it becomes **Update to vX** in
-   the accent color. Hover for release notes. Settings → Changelog shows the same button.
+1. **Bar** (full width, top, one 44px row under Herdr's pane strip: `BAR` in `main.js`). `renderBar` in `shell.js` draws it.
+   The **project menu** (mark, project name) opens the entries of `commands.js`: **Search**, copy the path, **Project tag**, copy the
+   version and commit (an asterisk marks local changes at installation), **Settings**, **Changelog**, **Check for updates**,
+   **Restart lead**, **Swap lead and devs**, **Reset the layout** and **Exit Director**. Then the pages of `boardPages`, with an icon,
+   a word and a count. The current one has the neutral selection. Decisions turns `action` and counts only when a question waits, and its
+   tooltip says **2 decisions need you**. It stays plain when only lead choices are unreviewed. Decisions and Board show a warning when the
+   tickets cannot be read. Below 1120px the words go, below 720px one button opens the same entries as a menu.
+   On the right, `barNotices` gives **one message at a time**, the most urgent first, and **+N** for the others: an error, a lead waiting
+   for its restart, a notice, a playbook not read, an update. A click opens all of them in a popover, in full, with their actions.
+   An error stays until it is repaired, a notice can be dismissed.
    **Lead outdated** appears when the lead's playbook is older or unknown. **Lead hasn't read the playbook**
-   appears if the first turn ends or runs for two minutes without acknowledgement. Either badge triggers
-   one reminder when idle. Hover for details and the last reminder.
-   Click for **Tell it to re-read** (again when idle) or **Restart lead**. The badge
+   appears if the first turn ends or runs for two minutes without acknowledgement. Either one triggers
+   one reminder when idle. Its actions are **Tell it to re-read** (again when idle) and **Restart lead**. It
    disappears once the lead acknowledges the current playbook.
-   **Side panel** is filled while open. **Settings** opens the project dialog. The **⋯** menu keeps
-   **Settings**, **⇄ Swap** (hover to see the roles), **Layout** and **Exit**.
-   The second row shows the lead's branch when available for this project. **Integration** shows the project's current level
-   with a dropdown arrow. The menu marks the current level
-   with a check, explains each choice on hover and saves a selection immediately without restarting the lead.
-   Beside it, **Decisions** shows the current preset or **N/14** for a custom mix. Hover for the
-   checked keys. The menu uses up to 288 px and wraps the presets, labels, tooltips and footer.
-   Mark the matching preset with a check. **Cautious** clears all switches, **Product** enables only
-   **Product choices** and **Free** enables every switch, including sensitive actions.
-   Group switches under **The lead decides alone** (including **Files, CI, migrations and dependencies**)
-   and **Sensitive**. Hover over each row for its meaning. Use `ansi3` for **Free**, **Sensitive**
-   and the bar button when any sensitive choice is on. Read both menus from the current project only.
-   With no saved choices, show **Ask** and **Cautious**.
-   Save immediately to `projects[<root>].lead.decisions` in `state.json` without restarting the lead.
+   **Check for updates** runs a fresh check (`director-update check --max-age 0`) and shows **Checking for updates…**, then
+   **Director is up to date** or **Check failed** with the reason for 5 s. A known release shows **Update to vX** with its notes.
+   A bare shell offers **Start lead** or **Start anyway**, the only filled button of the bar.
+   The shield opens **Autonomy** (`autonomyFields` in `settings.js`): the integration level, both branch options, the preset (**Cautious**, **Product**,
+   **Free** or a custom mix) and, under **Customize**, every choice. It reads the current project only, shows **Ask** and **Cautious**
+   when nothing is saved, and saves at once to `projects[<root>].lead` in `state.json` without restarting the lead.
    Choices stay within your request and the lead records each on the Board or in a `Flagged:` ticket comment.
    Enabling categories or raising Integration in the bar or Settings sends one reminder to the
    idle lead to revisit open choices with `decide take`. Rapid clicks count as one change.
    Skip the reminder if only user questions, quoted limits, deferred or external waits remain.
-   Next come **I'm away**, playbook reminders and notices with the full text on hover. A bare shell offers
-   **Start lead** or **Start anyway**. The live dev count opens Settings. **New ticket** opens the Board's
-   form and preserves an existing draft. Narrow panes collapse controls to icons with tooltips.
+   Then **I'm away**, **New ticket** and the side panel, selected while open. The bar sits above terminals: its controls are `quiet`, so a
+   click leaves the keyboard where it was, and a menu gives it back when it closes.
    During setup the bar shows a loader with
    `brand/Director.svg` 40px, "Setting up Director…" 15px, a dim 12px phase and a 240×5px progress bar in the Director
    accent. Below 140px high it switches to a row with a 16px icon, "Director" 13px, the same phase and a
@@ -529,11 +517,11 @@ explicit push request still applies. **Ask** (default) asks before pushing. **Au
 also pushes the branch after merging. Hover for each description. Show the selected description
 below the choices. The hint and **I'm away** point to **Decisions** for delegated actions.
 Below the levels, the **Branches** and **Open PR/MR** checkboxes deliver reviewed work on feature branches
-instead of merging it. **Open PR/MR** is disabled until **Branches** is ticked. The bar's Integration menu
-has the same two checkboxes, and its button adds **+ Branches** or **+ PR**.
+instead of merging it. **Open PR/MR** is disabled until **Branches** is ticked. **Autonomy**
+in the bar has the same two checkboxes.
 **Save** records `merge`, `ask` or `push` in `state.json` under `projects[<root>].lead.integration`.
 See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
-each integration without restarting. **⇄ Swap** keeps it with the lead.
+each integration without restarting. **Swap lead and devs** keeps it with the lead.
 
 In **Dev team**, click an agent's name for its project settings. The list scrolls independently on the left
 and moves above the detail below 680px. Expand **Not installed** to see unavailable agents. Each row has
@@ -564,7 +552,7 @@ of allowed agents and copies the original default's settings to its entry in `de
   Google**) when Director can verify it. No Multiple account devs section. It cannot lead.
 - **Basic support** offers Mode and an optional Command. An empty field uses the configured or catalog
   command. The hint shows which flags **Auto-approve** (`yolo`) adds or when to supply your own. **Ask first**
-  (`safe`) adds no flags. A basic default disables **⇄ Swap**.
+  (`safe`) adds no flags. A basic default disables **Swap lead and devs**.
 - **Add agent** replaces the form with the list of ACP agents, whose edits wait behind it. Search filters by name,
   description and publisher. What can be added comes first, then **Already built in**, then **Cannot run on this machine**
   with the reason. ↑, ↓ and Enter work from the search field and **Esc** goes back. The next page shows the publisher,
@@ -608,9 +596,9 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   **Start lead** types the lead command back into that shell.
 - **Dev cards**: click a live one to show its terminal in the bottom-right pane; **← Devs**, picking another, or the
   dev exiting brings the list back. A dev already open in a pane of its own is not clickable.
-- **⋯ → ⇄ Swap** changes to `Click again: swap` (`ansi3`) for 4 s. Closing the menu cancels confirmation.
-  A second click exchanges the lead and dev roles (engine, account, model, effort, mode) and restarts the lead.
-- **⋯ → Exit** opens a confirmation even with no agents running. It lists the lead and live devs
+- **Swap lead and devs** in the project menu opens a second step, **Swap and restart the lead**, that says who leads next.
+  It exchanges the lead and dev roles (engine, account, model, effort, mode) and restarts the lead.
+- **Exit Director** opens a confirmation even with no agents running. It lists the lead and live devs
   (number, slug, state) and marks uncommitted and unmerged worktrees under **Worktrees kept**.
   **Cancel** leaves everything running. **Exit Director** (`ansi3`) stops this project's devs and lead,
   ends polling and closes its panes. A warning toast lists failures. After reopening the same space
@@ -622,11 +610,11 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   **Confirm switch** to use a copy across the window. It keeps your options and clicks and adds the D
   to Director and Board tabs, including overflow, and Director pane strips. **Tabs only** keeps a
   customised pane header. An incompatible tab renderer blocks the switch. This change is independent
-  of **Save** and **⋯ → Layout**. Use **Refresh** and confirm to pick up later edits to the original.
+  of **Save** and **Reset the layout**. Use **Refresh** and confirm to pick up later edits to the original.
   **Turn off** switches back. If the original is gone, **Turn off to main** returns to Herdr’s default.
   Director keeps edited copies and stops automatic replacement.
 - **Side panel** toggles the right column (remembered per project). Closing its pane by hand also hides it.
-  **⋯ → Layout** recreates missing panes and resets the sizes. A large change in window width or height resets
+  **Reset the layout** recreates missing panes and resets the sizes. A large change in window width or height resets
   the sizes automatically once the window settles. Dragging pane borders leaves your adjustments in place.
 - **Board** opens the Kanban in its own Herdr tab in the same space. Click again to select that tab.
   It follows the same project as the side panel, waiting for you to save or cancel any open edit before switching.
@@ -774,13 +762,13 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   zoom or window size is sized again. In the same window, or without a saved size, dragged panes stay. A change
   of at least 120 px on either axis or a change to the host zoom triggers another pass after 600 ms without a
   change.
-  The layout stamp in `localStorage` is `director-8`.
+  The layout stamp in `localStorage` is `director-9`.
   Changing the stamp in the mod reapplies the layout.
 - **After a core restart** (reboot, `hc server stop`, crash), Herdr relaunches the lead and feed terminals as
   plain shells and their argv loses Director's split marker. Director finds them again through the
   `director.marker` core label it writes on its own terminals, and starts the lead once in the restarted lead
-  shell. Panes made by a version without the label still show "Panes not verified" after a restart. Close them
-  or use **⋯ → Layout** to create new ones.
+  shell. Panes made by a version without the label still show "Unverified panes" after a restart. Close them
+  or use **Reset the layout** to create new ones.
 - **Codex needs `--no-daemon` and the inline TUI** (`-c tui.alternate_screen="never"`) inside Herdr: Director adds
   both to every Codex it starts.
 - **Usage limits**: a Claude session not started by Director shows `limits: n/a` until restarted from Director.
@@ -797,8 +785,8 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   chosen engine and its header fills (model, access, context) within a few seconds.
 - `director-dev run demo --cwd <worktree> --file brief.md --task Demo` from the lead shows a Demo card with a
   working signal; clicking it shows the dev's terminal; **← Devs** returns to the list.
-- **Integration** changes the level in the bar, Settings and **I'm away** without restarting the lead.
-- **Decisions** saves individual choices and all three presets for this project and updates the bar without restarting the lead.
+- **Autonomy** changes the integration level in the bar, the sidebar, Settings and **I'm away** without restarting the lead.
+- **Autonomy** saves individual choices and all three presets for this project without restarting the lead.
 - **Team** creates a ready team in one click. Saving a teammate, moving one and dropping a picture on theirs all show
   at once. Empty choices read **Same as Settings** with today's value, and agents not allowed in Settings cannot be chosen.
   Without a team, dev cards, headers and tickets look as before.
@@ -806,7 +794,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `--clash`), and `--real` the page in Director with the project's own `director-workflow`. `--flow wBig --drag` measures a drag on 60 steps.
   The drawing is its own view (`canvas.js`): a drag redraws only it. It never calls the page directly, because a notify only wakes
   the view whose handler runs. It gives the page a job with `part.act()`, and the page redraws both with `part.redraw()`.
-- **⋯ → ⇄ Swap** clicked twice within 4 s swaps the roles in the headers and restarts the lead.
+- **Swap lead and devs**, then **Swap and restart the lead**, swaps the roles in the headers and restarts the lead.
 - Files lists a changed file with `+`/`−` counts; clicking it opens the editor; Ctrl+S saves it.
 - **+ New** in Tickets delivers `Director: the user added T-n: "…"` to the idle lead.
 - `python3 -m pytest -q -n auto tests` and `node --test tests/*.mjs` pass in the repository (run them concurrently).

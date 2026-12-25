@@ -13,7 +13,7 @@ export const HEAD = { lead: "Tech lead", feed: "Dev team" };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
 export const live = new Map();
 export const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
-export const unverified = "Unverified panes. Wait for reconnection or use Layout to create new panes.";
+export const unverified = "Unverified panes. Wait for reconnection or reset the layout.";
 export const redraw = () => setShared("director.rev", (Number(shared("director.rev")) || 0) + 1);
 export const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
 export const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)
