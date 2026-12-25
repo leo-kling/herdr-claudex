@@ -347,7 +347,7 @@ export class DecisionsPart {
         this.width = logical;
         cx.notify();
       });
-    if (!this.board.items || !this.directorFocus) return root.child(viewHeader(t, this, { title: "Decisions" }))
+    if (!this.board.items || !this.directorFocus) return root.child(viewHeader(t, this, {}))
       .child(this.board.error ? this.middle(emptyState(t, { title: "The decisions cannot be read", text: this.board.error }))
         : div().p(16).child(text(t, "Loading decisions…", "control", t.muted)));
     // Without any question, one empty page says it.
@@ -378,7 +378,7 @@ export class DecisionsPart {
       return [{ group: key, label: title, count: items.length, open: !folded, action: all ? "OK to all" : null }, ...folded ? [] : items];
     });
     const box = v_flex().id("decision-list").min_h(0).min_w(0).when(wide, el => el.flex_none().w(INBOX.list).border_r_1().border_color(t.divider)).when(!wide, el => el.flex_1())
-      .child(viewHeader(t, this, { title: "Decisions", count: open || null, right: [
+      .child(viewHeader(t, this, { count: open ? `${open} open` : null, right: [
         iconButton(t, this, "decision-find", uiIcon(t, "search"), "Search (/)", (_, cx) => this.searching ? this.back(cx) : this.search(cx), { active: this.searching }),
         iconButton(t, this, "decision-new", uiIcon(t, "plus"), "New question", this.locked ? null : (_, cx) => this.newForm(cx), { active: Boolean(this.form) })] }));
     if (this.searching) box.child(div().flex_none().p(8).border_b_1().border_color(t.divider).child(input(t, this, "decision-search", { label: "Search decisions", icon: "search" })));

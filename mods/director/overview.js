@@ -507,7 +507,10 @@ function teamHead(view, t, roles, devs, pub, cx) {
       "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings → Dev team."));
     head.child(teamFilter(view, t, agents));
   }
-  return head.child(iconButton(t, view, "director-gear-feed", uiIcon(t, "settings"), "Dev team settings", () => view.openSettings("dev"), { quiet: true }));
+  head.child(iconButton(t, view, "director-gear-feed", uiIcon(t, "settings"), "Dev team settings", () => view.openSettings("dev"), { quiet: true }));
+  // The side panel closes with its own button. This one brings it back.
+  const main = live.get(view.spaceId)?.view;
+  return main && !main.building && !main.filesOf(main.inTab()) ? head.child(iconButton(t, view, "director-files", uiIcon(t, "panel"), "Show the side panel", () => main.showFiles(), { quiet: true })) : head;
 }
 function teamFilter(view, t, agents) {
   const now = agents.find(a => a.key === view.teamFilter), pick = key => cx => { view.teamFilter = key; cx.notify(); };

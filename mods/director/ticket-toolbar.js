@@ -116,9 +116,9 @@ export function boardHeader(view, t) {
       .text_color(id === saved.view ? t.text : t.muted).when(id === saved.view, el => el.bg(t.selected)).accessibility_label(`${label} tickets${id === saved.view ? ", shown" : ""}`)));
   const filtering = saved.filters.length > 0;
   const open = view.file?.filter(ticket => !closed(ticket.status)).length;
-  const title = text(t, "Board", "control", t.text).flex_none().font_medium().role("heading").id("tickets-title")
+  const at = line(0).id("tickets-title").flex_none().ml(narrow ? 0 : -8)
     .when(open != null, el => el.tooltip([countWords(open, "open ticket"), view.limit && `${view.used} of ${countWords(view.limit, "dev")} at work`, view.watch && watchLabel(view.watch)].filter(Boolean).join("\n")));
-  return viewHeader(t, view, { title, left: [line(0).flex_none().pl(4).child(views)], right: [line(4).flex_none()
+  return viewHeader(t, view, { left: [at.child(views)], right: [line(4).flex_none()
       .child(searching ? line(0).w(narrow ? 140 : 200).child(input(t, view, SEARCH, { label: "Search tickets", icon: "search" }))
         : iconButton(t, view, "tickets-search-open", uiIcon(t, "search"), "Search (/)", (_, cx) => openSearch(view, cx)))
       .child(menu(t, view, FILTER, { label: "Filter by", search: true, multi: true, anchor: "right", width: 240, items: () => filterItems(view), onPick() {},

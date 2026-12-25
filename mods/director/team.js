@@ -526,7 +526,7 @@ export class TeamPart {
   // work(id): the live devs of a teammate. rules: what Settings says, see teamPageRules in main.js.
   render(t, cx, { work = () => [], rules = null } = {}) {
     const narrow = (this.width || 960) < NARROW;
-    const parts = !this.team ? { header: viewHeader(t, this, { title: "Team" }), body: this.error
+    const parts = !this.team ? { header: viewHeader(t, this, {}), body: this.error
       ? emptyState(t, "Your team cannot be read", this.error, button(t, this, "team-retry", "Try again", (_, cx) => this.retry(cx)))
       : text(t, "Loading your team…", "control", t.muted).p(24) }
       : this.form ? this.editor(t, cx, rules, work, narrow) : this.importing ? this.importer(t) : this.page(t, work, rules, narrow);
@@ -560,7 +560,7 @@ export class TeamPart {
     const shown = search ? found : [null, ...found], notices = this.notices(t);
     this.list.set([shown.map(m => m ? m.id : LEAD)]);
     this.list.on = { open: (id, cx) => this.openRow(id, cx), move: id => this.scroll.scroll_to_item(notices.length + this.list.shown().indexOf(id)) };
-    const header = viewHeader(t, this, { title: "Team", count: some ? this.members.length : null, left: [some && this.assignMenu(t, narrow)], right: [
+    const header = viewHeader(t, this, { count: some ? `${this.members.length} teammate${this.members.length === 1 ? "" : "s"}` : null, left: [some && this.assignMenu(t, narrow)], right: [
       this.members.length > 3 && iconButton(t, this, "team-find", uiIcon(t, "search"), "Search (/)", (_, cx) => this.search(cx)),
       this.others?.length > 0 && button(t, this, "team-import", "Import", this.saving || full ? null : (_, cx) => this.startImport(cx), "ghost", null, { tip: "Copy teammates from another project" }),
       iconButton(t, this, "team-add", uiIcon(t, "plus"), full ? `A team has up to ${MAX_MEMBERS} teammates` : "New teammate", this.saving || full ? null : (_, cx) => this.startForm({}, cx))] });

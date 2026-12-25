@@ -52,9 +52,10 @@ export function host() {
       return { view, pane, term };
     },
   };
-  // Herdr keeps one store per props. Only the "Director Board" tab of earlier versions has its own here.
+  // Herdr keeps one store per props. storage is the bar's: here another copy also reads it, but writes to its own.
   h.oldStorage = {};
-  const store = () => scope.view()?.part === "board" ? h.oldStorage : storage;
+  const stores = { board: h.oldStorage, main: storage };
+  const store = () => { const { part = "main" } = scope.view() ?? {}; return stores[part] ??= Object.create(storage); };
   // What Herdr does with a pane or a tab, at once, or once the test calls what h.lag holds.
   // A pane that gets the keyboard behind a zoom takes the zoom over.
   function act(name, args) {
@@ -100,7 +101,7 @@ export function host() {
       if (method === "child") (own.kids ??= []).push(...args.map(child => owns.get(child)).filter(Boolean));
       if (method === "on_click" || method === "on_key_down") (h.interactive ??= new Set()).add(own);
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
-        "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover", "track_focus"].includes(method)) (controls[id] ??= {})[method] = args[0];
+        "aria_selected", "text_color", "on_open_change", "on_size_change", "h", "min_w", "hover", "track_focus", "opacity"].includes(method)) (controls[id] ??= {})[method] = args[0];
       if (["border_1", "flex_none", "flex_wrap", "truncate", "h_auto", "whitespace_normal"].includes(method)) (controls[id] ??= {})[method] = true;
       if (method === "id") {
         id = args[0];
@@ -209,7 +210,7 @@ export function host() {
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
-  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, leadRoles, viewHeader, pageFrame })",
+  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, barStep, leadRoles, viewHeader, pageFrame })",
     { ...imports, ...tickets, ...workflows, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
   h.page = { viewHeader: app.viewHeader, pageFrame: app.pageFrame };
@@ -221,6 +222,7 @@ export function host() {
   };
   h.commands = view => app.commands(view);
   h.globalKeys = app.globalKeys;
+  h.barStep = app.barStep;
   h.shortcuts = app.SHORTCUTS;
   h.noticesOf = view => app.barNotices(view, app.leadRoles(view), view.leadOf(view.inTab()));
   h.init = (props) => {

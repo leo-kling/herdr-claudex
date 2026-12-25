@@ -315,8 +315,8 @@ test("the keys of the app work on every page: G and a letter, C, ? and Cmd K", a
 test("a click while another project loads is the page that project opens on", async () => {
   const n = await navHost({ page: "team" });
   n.view.live.folder = "/other";
-  Object.assign(n.view, { ready: false, project: "/other" });
-  assert.deepEqual(n.frame(), { on: "team", drawn: "" });
+  Object.assign(n.view, { ready: false, project: "/other", wanted: null }); // as followProject does
+  assert.deepEqual(n.frame(), { on: "", drawn: "" });
   n.clicks[NAV.decisions]({}, n.cx);
   assert.deepEqual(n.frame(), { on: "decisions", drawn: "" });
   n.view.ready = true;
@@ -514,36 +514,72 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   assert.equal(ink(), ui.action);
 });
 
-test("the bar uses the pane width at host zoom: words, then icons, then one button", async () => {
+const PAGE_NAMES = ["Overview", "Decisions", "Board", "Chat", "Team", "Workflows"];
+test("the bar gives way in steps, the same for the same width on every page, at any host zoom", async () => {
   const h = host(), { view } = await h.main();
+  h.git = () => noGit;
   h.zoom = 0.5;
   view.reviewState().decisions = 2;
-  const draw = width => {
-    if (width) h.controls["director-bar"].on_size_change({ width }, h.cx);
-    for (const id of Object.keys(h.controls)) delete h.controls[id];
-    return [...drawBar(h, view, null, palette("light"))];
+  const draw = (width, open = null) => {
+    h.controls["director-bar"]?.on_size_change({ width: width / 2 }, h.cx);
+    for (const id of Object.keys(h.controls)) { delete h.controls[id]; delete h.tips[id]; }
+    if (open) (view.directorMenu ??= {}).open = open;
+    const labels = [...drawBar(h, view, null)];
+    if (open) view.directorMenu.open = null;
+    return { labels, names: labels.filter(label => PAGE_NAMES.includes(label)), out: PAGE_NAMES.filter(name => h.controls["director-" + name.toLowerCase()]), menu: Boolean(h.controls["director-pages"]) };
   };
-  const pages = ["Overview", "Decisions", "Board", "Chat", "Team", "Workflows"];
-  const wide = draw();
-  assert.deepEqual(wide.filter(label => pages.includes(label)), pages);
-  assert.ok(wide.includes("2") && wide.includes("Ask"));
-  const narrow = draw(400);
-  assert.deepEqual(narrow.filter(label => pages.includes(label)), []);
-  assert.ok(narrow.includes("project") && narrow.includes("2"), "the counts stay");
-  assert.equal(h.tips["director-decisions"], "Decisions · 2 decisions need you");
-  assert.equal(h.tips["director-autonomy"], "Autonomy · Ask · How much the lead does alone");
-  assert.match(h.tips["director-away"], /I'm away/);
-  assert.match(h.tips["director-new-ticket"], /^New ticket \(C\)$/);
-  draw(320);
-  assert.ok(!h.controls["director-decisions"]);
-  assert.equal(h.tips["director-pages"], "Pages · Something waits for you");
-  view.directorMenu.open = "director-pages";
-  const items = [...drawBar(h, view, null)];
-  assert.deepEqual(items.filter(label => pages.includes(label)), pages);
-  assert.ok(items.includes("Search") && items.includes("Autonomy") && items.includes("Exit Director"));
-  view.directorMenu.open = null;
+  draw(1400);
+  const steps = [[1400, PAGE_NAMES, PAGE_NAMES, true], [900, PAGE_NAMES, PAGE_NAMES, false], [700, ["Overview"], PAGE_NAMES, false], [620, ["Overview"], PAGE_NAMES.slice(0, 4), false], [470, ["Overview"], [], false]];
+  for (const [width, names, out, word] of steps) {
+    const drawn = draw(width);
+    assert.deepEqual([drawn.names, drawn.out, drawn.labels.includes("Ask"), drawn.menu], [names, out, word, out.length < 6], String(width));
+    assert.equal(drawn.labels.includes("2"), out.length > 0, "a mark stays with its page");
+    for (const id of ["autonomy", "away", "new-ticket", "settings"]) assert.ok(h.controls["director-" + id], id);
+    // Another page: the same elements. Only the name of the current one changes.
+    view.goTo("team", h.cx);
+    const other = draw(width);
+    assert.deepEqual([other.out, other.menu, other.names], [out, drawn.menu, names.length > 1 ? names : ["Team"]], String(width));
+    view.goTo("overview", h.cx);
+  }
+  // What waits behind the menu is said by the menu.
+  draw(470);
+  assert.equal(h.tips["director-pages"], "Overview\nDecisions · 2 decisions need you");
+  view.live.chatWaits = 1;
+  draw(560);
+  assert.equal(h.tips["director-pages"], "More pages\nChat · A conversation waits for you");
+  assert.deepEqual(draw(560, "director-pages").names, ["Board", "Chat", "Team", "Workflows", "Overview"]);
+  assert.ok(h.labels.includes("Waits for you"));
+  assert.deepEqual(draw(470, "director-pages").names.sort(), ["Overview", ...PAGE_NAMES].sort());
+  assert.ok(!draw(300).labels.includes("project"), "the project is only its mark");
   await view.close(h.cx);
   assert.equal(view.directorFocus.size, 0);
+});
+
+test("one width has one step: growing never takes anything away, and all of it fits", async () => {
+  const h = host();
+  for (const facts of [{ name: "acme-shop" }, { name: "a-project-with-a-long-name", away: true, extra: ["Start lead"] }]) {
+    let last = -1;
+    for (let width = 300; width < 1700; width++) {
+      const step = h.barStep(width, facts), rank = [step.bare, step.single, step.shown === 2, step.shown === 3, step.shown === 4, !step.words, !step.right, false].findIndex((on, i) => on || i === 7);
+      assert.ok(rank >= last, `${width}: ${rank} after ${last}`);
+      assert.ok(step.spare >= 0);
+      last = rank;
+    }
+    assert.equal(last, 7);
+  }
+});
+
+test("a mark or a count comes and goes without moving the bar", async () => {
+  const h = host(), { view } = await h.main();
+  drawBar(h, view);
+  assert.ok(!h.labels.includes("7") && h.childIds["director-board"].includes("director-board-count"), "the room of the count is always there");
+  assert.equal(h.controls["director-board-count"].min_w, 20);
+  Object.assign(view.reviewState(), { count: 7, decisions: 1 });
+  view.live.chatWaits = 1;
+  drawBar(h, view);
+  assert.ok(h.labels.includes("7") && h.labels.includes("1"));
+  assert.ok(h.childIds["director-board"].includes("director-board-count"));
+  assert.ok(!h.childIds["director-decisions"].includes("director-decisions-count"), "a mark lies on the icon, and takes no room");
 });
 
 test("the bar is one row, and the project menu holds the version, Settings, Restart, Swap, Layout and Exit", async () => {
@@ -558,8 +594,8 @@ test("the bar is one row, and the project menu holds the version, Settings, Rest
   assert.equal(h.controls["director-bar"].h, 44);
   assert.equal(h.tips["director-board"], "Board · 12 open tickets");
   for (const id of ["overview", "board", "chat", "autonomy", "project"]) assert.equal(h.controls["director-" + id].h, 28);
-  assert.equal(h.controls["director-overview"].bg, "filled");
-  assert.equal(h.controls["director-board"].bg, undefined);
+  const lit = id => h.controls[`director-${id}-on`].opacity;
+  assert.deepEqual([lit("overview"), lit("board")], [1, 0]);
   view.directorMenu.open = "director-project";
   const labels = render(), words = ["Search", "project", "None", "v1.2.3 · abcdef0*", "Settings", "Changelog", "Check for updates",
     "Restart lead", "Swap lead and devs", "Reset the layout", "Exit Director"];
@@ -578,10 +614,40 @@ test("the bar is one row, and the project menu holds the version, Settings, Rest
   assert.equal(repaired, true);
   h.command(view, "settings");
   assert.equal(h.overlay.props.part, "settings");
-  assert.equal(h.tips["director-files"], "Hide the side panel");
-  h.clicks["director-files"]({}, h.cx);
-  render();
+  h.overlay = null;
+  h.clicks["director-settings"]({}, h.cx);
+  assert.equal(h.overlay.props.part, "settings");
+  assert.ok(!h.controls["director-files"], "the side panel has its button in Dev team");
+});
+
+test("the header of Dev team brings the side panel back, and saves it for the bar", async () => {
+  const h = host(), { view } = await settledTab(h), head = h.init({ ...space, part: "head", slot: "feed" });
+  await h.drain();
+  const button = () => { delete h.clicks["director-files"]; head.render(h.cx); return h.clicks["director-files"]; };
+  assert.equal(view.filesWanted(), false);
+  button()({}, h.cx);
   assert.equal(h.tips["director-files"], "Show the side panel");
+  h.tick(150);
+  h.tick(150);
+  assert.equal(view.scoped(() => view.filesWanted()), true);
+  assert.equal(JSON.parse(h.storage["director.files"])["/project"], undefined);
+  h.panes.push({ pane: "files", tab: "tab", mod: "director", name: "Inspector" });
+  view.building = null;
+  assert.ok(view.filesOf(view.inTab()));
+  assert.equal(button(), undefined, "the panel has its own close button");
+});
+
+test("a page asked for by another copy shows at once, and the bar saves it", async () => {
+  const n = await navHost({ page: null }), { view } = n, head = n.init({ ...space, part: "head", slot: "feed" });
+  await n.drain();
+  await openPage(n, view, "chat");
+  view.goTo("overview", n.cx);
+  head.scoped(() => head.goTo("team"));
+  assert.deepEqual(n.frame(), { on: "team", drawn: "team" });
+  assert.equal(JSON.parse(n.storage["director.tickets.view./project"]).boardView, "chat");
+  n.tick(150);
+  n.tick(150);
+  assert.equal(JSON.parse(n.storage["director.tickets.view./project"]).boardView, "team");
 });
 
 test("the bar draws when it has nothing to say, and when it says it without an icon", async () => {
@@ -624,19 +690,20 @@ test("the bar says one thing at a time, the most urgent first, and opens the oth
   assert.equal(view.directorPopover.open, null);
 });
 
-test("a long notice shrinks beside Start lead and keeps its full tooltip", async () => {
+test("a long notice keeps whole words beside Start lead, and its full tooltip", async () => {
   const h = host();
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
   const { view, pane } = await h.main();
   pane.program = shell;
-  const notice = view.notice = "Long notice ".repeat(100);
-  assert.deepEqual(drawBar(h, view, null).slice(-3), [notice, "Start lead", "Ask"]);
-  assert.equal(h.controls["director-notice"].min_w, 28);
-  assert.equal(h.controls["director-notice"].max_w, 320);
+  const notice = view.notice = "Long notice ".repeat(100).trim(), said = () => drawBar(h, view, null).slice(-3)[0];
+  assert.match(said(), /^Long notice (Long notice )+Long( notice)?…$/, "whole words only");
   assert.equal(h.tips["director-notice"], notice);
-  assert.equal(h.controls["director-notice-at"].min_w, 0, "what holds it gives way too, or it covers the pages");
   assert.equal(h.controls["director-start"].flex_none, true);
   assert.equal(h.controls["director-start"].bg, ui.primary);
+  view.barWidth = 560;
+  assert.ok(!drawBar(h, view, null).some(label => label.startsWith("Long")), "its icon stays");
+  assert.equal(h.tips["director-notice"], notice);
+  view.barWidth = 1440;
   drawBar(h, view);
   h.clicks["director-notice-dismiss"]({}, h.cx);
   assert.equal(view.notice, null);
@@ -920,7 +987,7 @@ test("one or two late status answers change nothing, then the bar says it is slo
   await wait(1);
   late = 3;
   await wait(3);
-  assert.match(bar(), /director-status is slow to answer\. Showing the last known status\./);
+  assert.match(bar(), /director-status is slow to answer\. Showing…/);
   assert.doesNotMatch(bar(), /Cannot run/);
   await wait(1);
   assert.doesNotMatch(bar(), /director-status/);

@@ -577,8 +577,7 @@ export class WorkflowsPart {
   // ── The list ──
   page(t, width, root) {
     const { status, ready, list } = this, narrow = width < 640, busy = Boolean(this.saving), n8n = `n8n ${status.version || ""}`.trim();
-    const head = this.header(t, "flows-header").child(text(t, "Workflows", "control", t.text).font_medium())
-      .when(ready && list?.length, el => el.child(text(t, list.length, "small", t.muted))).child(div().flex_1());
+    const head = this.header(t, "flows-header").when(ready && list?.length, el => el.child(text(t, `${list.length} workflow${list.length === 1 ? "" : "s"}`, "small", t.muted))).child(div().flex_1());
     const upload = (_, cx) => this.pick(cx), examples = (_, cx) => this.showExamples(cx);
     if (ready && narrow) head.child(menu(t, this, "flows-more", { label: "More", anchor: "right", trigger: toggle => this.icon(t, "flows-more", "more", "More", toggle), items: [
       { id: "upload", label: "Upload a file", icon: "upload", keys: "u", disabled: busy, run: cx => this.pick(cx) }, { id: "examples", label: "From an example", icon: "grid", keys: "e", run: cx => this.showExamples(cx) },

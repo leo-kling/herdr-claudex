@@ -780,7 +780,7 @@ test("outside Git the bar requires Start anyway, including after a core restart"
   assert.deepEqual(h.keys, []);
   assert.ok(!view.restartPending);
   view.renderBar(ui);
-  assert.match(h.labels.join(" "), /not a Git repository/);
+  assert.match(h.tips["director-notice"], /not a Git repository/);
   assert.ok(h.labels.includes("Start anyway"));
   h.clicks["director-start"]({}, h.cx);
   await h.drain();
@@ -1218,7 +1218,7 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   const option = el => el.on_click && groupKey(el);
   // A field takes the keyboard itself. Its frame, the page and the shortcut around it only listen.
   const field = el => !el.on_click && (!el.id || ["director-note", "director-root", "connections-page", "s-dev-max", "s-dev-command", "s-accent-hex"].includes(el.id));
-  const pointerOnly = { bar: [/^director-notice$/, /^director-project$/, /^director-new-ticket$/, /^director-files$/], head: [],
+  const pointerOnly = { bar: [/^director-notice$/, /^director-project$/, /^director-new-ticket$/, /^director-settings$/], head: [],
     "settings agents": [/^s-agent-codex$/] };
   const optionsOf = { "settings general": [/^s-tag-\d$/, /^s-section-lead$/], "settings lead": [/^s-lead-engine-\d$/, /^s-lead-mode-\d$/],
     "settings autonomy": [/^autonomy-integration-\d$/, /^autonomy-preset-\d$/], "settings codex": [/^s-dev-mode-\d$/] };
@@ -1268,10 +1268,10 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
     return id => drawn.find(el => el.id === id + "-key") || drawn.find(el => el.id === id);
   };
   view.notice = "Notice";
-  for (const width of [1440, 680]) {
+  for (const width of [1440, 600]) {
     view.barWidth = width;
     const find = await check("bar " + width, view, () => view.render(h.cx));
-    assert.equal(find("director-files").accessibility_label, "Hide the side panel");
+    assert.equal(find("director-settings").accessibility_label, "Settings (G S)");
   }
   view.barWidth = 1440;
   view.autonomyOpen = true;

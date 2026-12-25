@@ -61,7 +61,7 @@ import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, op
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { pageFrame, renderShell, viewHeader } from "./shell.js";
-import { CHECK_SHOWN_MS, appKeys, appPages, leadRoles, releaseNotes, updateResult } from "./commands.js";
+import { CHECK_SHOWN_MS, appKeys, leadRoles, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
@@ -793,6 +793,10 @@ export default class Director extends View {
         return;
       }
       this.followPage(cx);
+      if (this.panelAsked) {
+        this.panelAsked = false;
+        if (!this.filesWanted()) this.toggleFiles(cx);
+      }
       if (!this.ready || this.building) return;
       const now = Date.now(), last = this.feedCheck || 0;
       if (now - last < 1000 && (shared("director.pick")?.at || 0) < last) return;
@@ -3335,6 +3339,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   filesWanted() {
     try { return (JSON.parse(localStorage.getItem("director.files") || "{}") || {})[this.folder()] !== false; } catch { return true; }
   }
+  // For the header of the devs: the bar does it next, in its own localStorage.
+  showFiles() { this.panelAsked = true; }
   setFilesWanted(v) {
     let all = {};
     try { all = JSON.parse(localStorage.getItem("director.files") || "{}") || {}; } catch {}
@@ -3364,7 +3370,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   get page() { return this.paged ? this.lastPage : "overview"; }
   // The page the project showed last, also while Overview is on screen: a trip to Overview forgets nothing.
   get lastPage() {
-    if (this.boardNeedsProject()) return this.wanted ?? null;
+    if (this.wanted || this.boardNeedsProject()) return this.wanted ?? null;
     const { boardView } = this.board.view;
     return boardView === "list" ? "board" : boardView;
   }
@@ -3373,7 +3379,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return this.paged && !this.boardNeedsProject() ? { board: this.board, decisions: this.decisions, chat: this.chat, team: this.team, workflows: this.workflows }[this.lastPage] : null;
   }
   // item: { id, folder }, a ticket or a decision to open there. The other copies (the side panel, a header, a dialog) go
-  // through the bar's, and have no cx for it: its own timer reads the page then.
+  // through the bar's, and have no cx for it. The page shows at once, and the bar's own timer reads and saves it:
+  // localStorage would be the caller's.
   goTo(page, cx, item = null) {
     const main = this.cockpit;
     if (main !== this) return main?.goTo(page, null, item);
@@ -3384,7 +3391,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (open) {
       this.asked = item;
       this.wanted = page;
-      if (!this.boardNeedsProject()) this.showPage(page, tell);
     }
     if (open !== this.paged) {
       this.keepPlace();
@@ -3396,6 +3402,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.syncPage(cx);
     }
     tell.notify();
+  }
+  // wanted: the page asked for, until it is saved as the project's last one.
+  turnPage(cx) {
+    if (!this.wanted || this.boardNeedsProject()) return;
+    const page = this.wanted;
+    this.wanted = null;
+    this.showPage(page, cx);
   }
   openBoard() { this.goTo("board"); }
   openItem(item, cx) { this.goTo(item.id.startsWith("D-") ? "decisions" : "board", cx, item); }
@@ -3409,6 +3422,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   followPage(cx) {
     const { paged } = this, me = this.mine();
     if (!me) return;
+    this.turnPage(cx);
     if (paged !== Boolean(this.wasPaged)) {
       this.wasPaged = paged;
       this.keysOn = null;
@@ -3417,7 +3431,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         this.dropAsked(cx);
         this.feedCheck = 0; // a dev can have started or ended meanwhile
         // Without the side panel, the bar counts what the header of the devs reads next.
-        if (this.board?.items && !this.board.error) Object.assign(this.live.review, { count: openCount(this.board), decisions: decisionCount(this.board) });
+        if (this.board?.items && !this.board.error) Object.assign(this.reviewState(), { count: openCount(this.board), decisions: decisionCount(this.board) });
         const tab = this.inTab(), back = tab.find(p => p.pane === this.backTo) || this.leadOf(tab);
         // After Herdr's own zoom, a pane the user has chosen meanwhile keeps the keyboard.
         if (back && (this.turning || focused()?.pane === me.pane)) run("pane.focus", { pane: back.pane });
@@ -3469,7 +3483,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings("connections"),
       openDecision: (id, cx) => this.showDecision(id, cx) });
     this.workflows.init(cx); // it reads nothing before its page is shown
-    if (this.wanted) this.showPage(this.wanted, cx);
+    this.turnPage(cx);
     this.team.poll(cx); // read once ahead, so that Team opens on its people
     cx.notify();
   }
@@ -3516,6 +3530,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.closed || !this.paged || !this.onScreen()) return;
     this.loadPages(cx);
     if (this.boardNeedsProject()) return;
+    this.turnPage(cx);
     this.openAsked(cx);
     this.board.poll(cx); // its counts are in the bar, whatever the page
     const { page } = this;
@@ -3637,7 +3652,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   renderPage(t, cx) {
     const page = this.lastPage;
     // The frame of the page at once, never the tickets of another project.
-    if (this.boardNeedsProject()) return pageFrame(t, {}, { header: viewHeader(t, {}, { title: appPages.find(item => item.id === page)?.label || "" }),
+    if (this.boardNeedsProject()) return pageFrame(t, {}, { header: viewHeader(t, {}, {}),
       body: div().p(16).child(text(t, "Loading…", "control", t.muted)) });
     const { root } = this.board, devs = this.devs(terminals(), root);
     this.board.limit = awayLimit(leadRoles(this)?.dev.max_concurrent, this.live.away);

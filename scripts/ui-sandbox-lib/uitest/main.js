@@ -74,7 +74,7 @@ export default class UiTest extends Director {
     this.goTo = (page, cx, item = null) => {
       if (page === "overview") return;
       Object.assign(this, { asked: item, wanted: page });
-      if (!this.boardNeedsProject()) this.showPage(page, cx || { notify() {} });
+      this.turnPage(cx || { notify() {} });
     };
     this.keys = appKeys(this, cx);
     cx.spawn(async cx => { await this.loadSettings(cx); this.ready = true; cx.notify(); });
