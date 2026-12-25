@@ -6,7 +6,7 @@ import { h_flex } from "gpui-base";
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
-import { acpName, isAcp, agentTile, avatar, data, directorIcon, engineIcon, navTab, paneIcon, smallButton, statusPillColor } from "./components.js";
+import { acpName, isAcp, smallButton } from "./components.js";
 import { teammate } from "./team.js";
 import { openEditor } from "./editor.js";
 
@@ -436,15 +436,6 @@ export function watchLabel(watch) {
   return (watch.enabled ? "" : "Wake off · ") + pending + last;
 }
 
-export const statusColor = (t, status) => status === "todo" ? t.text : statusPillColor(t, status);
-export const pill = (text, color, icon) => div().flex_none().text_size(10.5).text_color(color)
-  .px(5).rounded(5).border_1().border_color(color)
-  .when(Boolean(icon), el => el.flex().items_center().gap(4).child(icon)).child(text);
-export const nowBadge = (t) => div().flex_none().px(5).rounded(5).text_size(10.5)
-  .font_semibold().bg(t.primary).text_color(t.ink).child("NOW");
-export const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5)
-  .border_1().border_color(t.border).text_size(11).text_color(t.dim).opacity(0.6).tooltip(tip).child(label);
-
 // A later comment can follow the reason. Fall back to it until the full ticket is read.
 // Why it is blocked: the comment sent with that change, not the last one. ticket: a whole one, with its history.
 export function blockedReason(ticket) {
@@ -460,7 +451,6 @@ export function ticketDev(t, ticket, live, view) {
   const label = number ? `Dev #${number}` : null;
   const starting = slug && !terminal && view.starting(ticket);
   const state = terminal ? terminal.state || "unknown" : starting ? "starting" : "stopped";
-  const displayLabel = !terminal && label ? `Last ${label}` : label;
   const working = state === "working", task = terminal?.task;
   const last = slug ? `${label || "Dev"} · ${slug} · ${state}` + (task && task !== slug ? `\n${task}` : "")
     : ticket?.status === "review" && ticket.assignee === "dev" ? `${label || "Dev"} · stopped` : label;
@@ -484,58 +474,8 @@ export function ticketDev(t, ticket, live, view) {
     terminal && `Engine: ${isAcp(terminal.engine) ? acpName(terminal.engine) : agentIdentity(t, terminal.engine).name}`].filter(Boolean).join("\n");
   const mismatch = working && ticket.assignee !== "dev";
   const held = working && Boolean(ticket.paused_at || ticket.waiting_on?.length || ticket.status === "blocked");
-  return { terminal, member, number, label, displayLabel, tip, owner, working, lead, stale, mismatch, held,
+  return { terminal, member, number, label, tip, owner, working, lead, stale, mismatch, held,
     dim: terminal ? state === "unknown" : Boolean(slug || label || ticket?.status === "review") };
-}
-
-export function workWarnings(t, dev) {
-  const warnings = [];
-  if (dev.mismatch) warnings.push(pill(`Dev working on a ${dev.owner} ticket`, t.ansi3).tooltip(dev.tip));
-  if (dev.held) warnings.push(pill("still working", t.ansi3)
-    .tooltip("The dev is still working. The interrupt may have failed."));
-  return warnings;
-}
-
-export function progressTip(ticket, dev) {
-  const when = age(ticket.progress_at, true);
-  const reporter = ticket.progress_by === "lead" ? "Lead" : dev.label || "the dev";
-  return `Reported by ${reporter}` + (when ? ` ${when}` : "");
-}
-
-
-export function ownerLabel(t, assignee, label) {
-  const icon = assignee === "user" ? div().size(8).rounded_full().flex_none().bg(t.working)
-    : paneIcon(t, assignee === "lead" ? "lead" : "team");
-  return label ? h_flex().flex_none().items_center().gap(4).child(icon).child(label) : icon;
-}
-
-export function ticketIdentity(t, dev) {
-  const engine = dev.terminal?.engine, { member } = dev;
-  if (member && !(dev.number && dev.terminal && !dev.dim)) return h_flex().min_w(0).items_center().gap(4).child(avatar(t, member, 20))
-    .child(div().min_w(0).truncate().text_color(dev.dim && dev.displayLabel ? t.dim : t.text)
-      .child([member.name, dev.displayLabel].filter(Boolean).join(" · ")));
-  if (!dev.number && !engine) return ownerLabel(t, "dev", "Dev");
-  if (dev.number && dev.terminal && !dev.dim) return agentTile(t, dev.number, 20, { engine, member }).gap(4);
-  return h_flex().items_center().gap(4).child(engineIcon(t, engine))
-    .child(div().text_color(dev.dim ? t.dim : t.text).child(dev.displayLabel || "Dev"));
-}
-
-export function ticketOwner(t, assignee, dev) {
-  const { terminal, label, tip, owner, working, lead, stale } = dev;
-  const row = h_flex().min_w(0).items_center().flex_wrap().gap(4).text_size(12).text_color(t.secondary).tooltip(tip);
-  if (!(working && assignee === "dev")) {
-    if (assignee === "dev" && (label || terminal || dev.member)) row.child(ticketIdentity(t, dev));
-    else row.child(ownerLabel(t, assignee, dev.mismatch ? owner : null));
-  }
-  if (working) row.child(div().size(8).rounded_full().flex_none().bg(t.working)
-    .when(!t.reducedMotion, el => el.loop("opacity", { from: 0.4, to: 1, period: 1200 })))
-    .child(ticketIdentity(t, dev));
-  else if (lead) {
-    const color = stale ? t.dim : t.ansi5;
-    const icon = assignee !== "lead" ? directorIcon(t, "lead", color, 12) : null;
-    row.child(pill(lead, color, icon));
-  }
-  return row;
 }
 
 // A pending notification the user did not make in this Herdr (it came with the project files): never sent.
@@ -562,13 +502,10 @@ export const investigationReview = ticket => ticket?.kind === "investigation" &&
 export const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
   "ci.revision": "CI revision", "ci.pr": "CI pull request", member: "teammate" })[field] || field;
 
-// Same look as FilesPart.seg, with the keyboard support of the shared buttons. view owns the focus handles.
-export const segment = view => (t, id, label, on, tip, action) =>
-  smallButton(t, view, id, label, (_, cx) => action(cx), "ghost").font_normal()
-    .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
-    .when(Boolean(tip), el => el.tooltip(tip));
-// flex_wrap moves whole items. Bound the text too, including the node inside a segment,
-// so GPUI can wrap even a single long path and grow the button to fit all lines.
+const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5)
+  .border_1().border_color(t.border).text_size(11).text_color(t.dim).opacity(0.6).tooltip(tip).child(label);
+
+// flex_wrap moves whole items. Bound the text too, so GPUI can wrap even a single long path.
 export const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();
 
 export function ciBadge(t, ticket, location) {
@@ -674,16 +611,4 @@ export function devNumber(value) {
 // What waits for the user. The lead's own choices never count: they can be read any time.
 export function decisionCount(decisions) {
   return decisions.filter(d => d.status === "open").length;
-}
-
-// The same rule wherever this tab shows: highlighted only when a question waits for the user, plain otherwise.
-// count is null until the first read and "!" when tickets cannot be read.
-export function decisionTab(t, view, id, count, { active = false, click, compact } = {}) {
-  const waiting = count > 0;
-  const tip = count === "!" ? "Cannot read tickets. Open Director Board"
-    : waiting ? count === 1 ? "1 decision needs you" : `${count} decisions need you`
-    : count === 0 ? "Decisions · Nothing needs you" : "Decisions";
-  return navTab(t, view, id, "Decisions", active, click, count === "!" ? "!" : null,
-    { icon: directorIcon(t, "choice", waiting ? t.action : active ? t.text : t.secondary), compact, waiting })
-    .tooltip(tip).accessibility_label(tip.startsWith("Decisions") ? tip : "Decisions · " + tip);
 }

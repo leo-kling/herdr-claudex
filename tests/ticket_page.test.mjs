@@ -233,7 +233,7 @@ test("Pause, Resume and Force now are in the menu of the ticket", async () => {
 
 test("a report is read on the page and its go is a second click", async () => {
   const h = await start([ticket(1, "review", { kind: "investigation", dev: "fix" })], { layout: "panel" });
-  await h.click("T-1-edit");
+  await h.show("T-1");
   await h.click("T-1-report");
   assert.deepEqual(h.editor, { path: "/repo/.director/runs/fix/audit.md", ctx: { root: "/repo", folder: "/repo", space: "s" } });
   await h.click("T-1-implement");
@@ -242,7 +242,7 @@ test("a report is read on the page and its go is a second click", async () => {
   assert.deepEqual(sent(h, "implement"), [["T-1", "--root", "/repo", "--confirm", "snapshot", "--queue", QUEUE]]);
   h.items = [{ ...h.items[0], paused_at: today }];
   await h.open("panel");
-  await h.click("T-1-edit");
+  await h.show("T-1");
   assert.ok(!h.clicks.has("director-tickets-T-1-implement"));
 });
 
@@ -289,7 +289,7 @@ test("the teammate is chosen with the owner, once the project has a team", async
   h.now += 40000;
   h.part.poll(h.cx);
   await h.render();
-  await h.click("T-2-edit");
+  await h.show("T-2");
   h.part.openPageMenu("tickets-set-owner", h.cx);
   await h.render();
   assert.ok(!h.choices("tickets-set-owner").some(label => label.startsWith("Sam")), "an inactive teammate is not offered");

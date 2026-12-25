@@ -144,17 +144,19 @@ export function host({ width = 1300, height = 690 } = {}) {
     },
   };
   const { TicketsPart, layBoard } = load("tickets", "{ TicketsPart, layBoard }", imports), { openMenu } = imports;
-  const seg = load("files", "FilesPart.prototype.seg", imports);
   const newPart = () => new TicketsPart("/repo", { layout: "board" });
   const live = new Map([["fix", { engine: "codex", state: "idle", tint: "#4E8DEB" }]]);
-  const h = {
-    newPart, teamPath: imports.teamPath, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, items: tickets,
+  const h = { imports,
+    newPart, imports, teamPath: imports.teamPath, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, items: tickets,
     elements, live, cx, pulses, keys, copied: [], opened: [], focused: null, timers, reads: [], revision: "opaque-1", now: Date.parse(today) + 300000,
-    async open(layout, root = "/repo") {
+    async show(id) { h.part.openTicket(id, cx); await h.render(); },
+    // In the side panel Files draws the list: this part has something to show only once a ticket is open.
+    async open(layout, id, root = "/repo") {
       h.part = new TicketsPart(root, layout && { layout });
       h.part.poll(cx);
       await h.render();
       if (layout === "board") for (const id of ["tickets-viewport", "tickets-page"]) if (sizes.has(id)) await h.resize({ width: width * h.zoom, height: height * h.zoom }, id);
+      if (id) await h.show(id);
     },
     async render() {
       while (tasks.length) await tasks.shift();
@@ -164,19 +166,11 @@ export function host({ width = 1300, height = 690 } = {}) {
       nodeList.length = icons.length = pulses.length = labels.length = colors.length = scroll.length = tips.length = styles.length = widths.length = 0;
       sizes.clear(); fields.clear(); keys.clear();
       clicks.clear(); elements.clear();
-      h.part.render({ ...imports.directorTheme(null, h.reducedMotion), muted: "dim", danger: "red", working: "green", doing: "blue", attention: "warning", review: "purple", ansi1: "red", ansi3: "warning", ansi5: "purple", foreground: "fg", dim: "dim", accent: "accent" }, seg, live, cx);
+      if (h.part.layout === "board" || h.part.form) h.part.render({ ...imports.directorTheme(null, h.reducedMotion), muted: "dim", danger: "red", working: "green", doing: "blue", attention: "warning", review: "purple", ansi1: "red", ansi3: "warning", ansi5: "purple", foreground: "fg", dim: "dim", accent: "accent" }, live, cx);
     },
     async resize(size, id = "viewport") {
       (sizes.get(id) ?? sizes.get("director-tickets-" + id))(size, cx);
       await h.render();
-    },
-    async statusKey(key) {
-      keys.get(key === "enter" ? "director-tickets-status" : "director-tickets-status-options")({ key }, cx);
-      await h.render();
-    },
-    async status(status) {
-      await h.click("status-trigger");
-      await h.click("form-" + status);
     },
     async click(id) {
       assert.ok(clicks.has("director-tickets-" + id), id);
@@ -260,7 +254,6 @@ export function host({ width = 1300, height = 690 } = {}) {
     async tick() { for (const { fn } of timers.splice(0)) fn(cx); await h.render(); },
     middle(key) { const c = h.column(key); return c.left + c.width / 2; },
     writes() { return commands.filter(c => c[2] === "set").map(c => [c[3], ...c.slice(c.indexOf("--if-revision") + 2, c.includes("--queue") ? c.indexOf("--queue") : undefined)]); },
-    rows() { return [...elements.keys()].filter(k => /^director-tickets-T-\d+-edit$/.test(k)).map(k => k.slice("director-tickets-".length, -5)); },
   };
   return h;
 }

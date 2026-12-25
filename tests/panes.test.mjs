@@ -863,11 +863,15 @@ test("only the owned lead switches the bar, headers, devs, Files, board and sett
   assert.deepEqual(h.keys, []);
   assert.equal(h.spaces[0].folder, home);
   main.restartLead(h.cx, "test");
-  files.sub.tickets.form = {};
+  const typing = files.sub.tickets, title = () => typing.directorInputs.get("ticket-new-title");
+  typing.newTicket(h.cx);
+  title().set_value("Not saved yet");
   term.labels["director.project"] = two;
   await refresh();
-  assert.equal(files.sub.tickets.root, one, "a draft stays with its original board");
-  files.sub.tickets.form = null;
+  assert.equal(files.sub.tickets, typing);
+  assert.equal(typing.root, one, "a draft stays with its original board");
+  assert.equal(title().value(), "Not saved yet");
+  typing.keys.key({ key: "escape", keystroke: "escape", modifiers: {} }, { ...h.cx, stop_propagation() {} });
   await refresh();
   assert.equal(files.sub.tickets.root, two);
   assert.equal(main.restartPending, null);
@@ -1027,9 +1031,9 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   assert.equal(first.layout, "board");
   assert.deepEqual(board.devs(h.terms).map(d => d.address), ["t1"]);
   board.render();
-  assert.ok(h.labels.includes("Filters · 0"));
+  assert.ok(h.labels.includes("Backlog") && h.labels.includes("Doing"));
   assert.ok(h.labels.includes("Test card"));
-  assert.ok(h.labels.includes("Dev 07"));
+  assert.ok(h.tooltips.some(tip => tip.includes("Dev #7 · fix")));
   await tick();
   let notifications = 0;
   h.cx.notify = () => notifications++;
@@ -1054,7 +1058,8 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   h.spaces[0].active = true;
   await tick();
   assert.equal(reads.length, 3);
-  h.clicks["director-tickets-new"]({}, h.cx);
+  h.clicks["tickets-new"]({}, h.cx);
+  first.directorInputs.get("ticket-new-title").set_value("Not saved yet");
   term.labels = { "director.project": "/next" };
   h.tick(200);
   await h.drain();
@@ -1062,7 +1067,8 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   await tick();
   assert.equal(board.board, first);
   assert.deepEqual(board.devs(h.terms).map(d => d.address), ["t1"]);
-  first.closeForm();
+  assert.equal(first.directorInputs.get("ticket-new-title").value(), "Not saved yet");
+  first.pageDialog().escape(h.cx);
   first.saving = "new";
   await tick();
   assert.equal(board.board, first);
@@ -1075,10 +1081,12 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   assert.equal(reads.at(-1), "/next");
   assert.deepEqual(board.devs(h.terms).map(d => d.address), ["t4"]);
   board.render();
-  h.clicks["director-tickets-new"]({}, h.cx);
-  const title = board.board.form.title;
+  h.clicks["tickets-new"]({}, h.cx);
+  const title = board.board.directorInputs.get("ticket-new-title");
+  let released = 0;
+  title.release = () => released++;
   await board.close(h.cx);
-  assert.equal(title.released, true);
+  assert.equal(released, 1);
   assert.equal(board.board.form, null);
 });
 
@@ -1459,23 +1467,23 @@ test("Board and List show slot waits only for ready dev tickets, until exit or a
   h.terms.push(dev, { ...dev, address: "remote/t2" }, { ...dev, address: "t3", state: "exited" });
   const board = h.init({ ...space, part: "board" });
   await h.drain();
-  const check = async (label, count) => {
+  const check = async (slots, count) => {
     board.syncBoard(h.cx);
     await h.drain();
-    h.labels.length = 0;
+    h.labels.length = h.tooltips.length = 0;
     board.render();
-    assert.ok(h.labels.includes(label), h.labels.join(" "));
-    assert.ok(h.labels.includes("not sent"));
-    assert.equal(h.labels.filter(s => s === "waiting for a dev slot").length, count);
+    assert.ok(h.tooltips.some(tip => tip.includes(slots)), h.tooltips.join(" | "));
+    assert.ok(h.labels.includes("Not sent"));
+    assert.equal(h.labels.filter(s => s === "Waiting for a dev slot").length, count);
   };
-  await check("1/1 devs · 0 free", 1);
-  h.clicks["director-tickets-view-list"]({}, h.cx);
-  await check("1/1 devs · 0 free", 1);
+  await check("1 of 1 dev at work", 1);
+  board.board.setView({ boardView: "list" }, h.cx);
+  await check("1 of 1 dev at work", 1);
   dev.state = "exited";
-  await check("0/1 devs · 1 free", 0);
+  await check("0 of 1 dev at work", 0);
   dev.state = "live";
   limit(2);
-  await check("1/2 devs · 1 free", 0);
+  await check("1 of 2 devs at work", 0);
 });
 
 test("enabling choices or raising integration rechecks open lead questions once when idle", async () => {

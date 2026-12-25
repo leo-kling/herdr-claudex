@@ -10,11 +10,11 @@
 // While files keep changing, scans leave a pause (REST_MS, or as long as the last scan took). A change during a
 // scan or a pause stays in dirtyAt, so one more scan always follows the last one.
 // Must not import main.js: the view it gets is the main class's instance (devs(), folder(), space(), onScreen()).
-import { avatar, button, cell, createList, emptyState, engineIcon, hover, iconButton, initControls, line, menu, priorityIcon, progressBar, releaseControls, row, rowList, rowText, rowTitle, segmented, smallButton, statusIcon, statusName, syncControls, text, toastLayer, transition, uiIcon } from "./components.js";
+import { avatar, button, cell, createList, emptyState, engineIcon, iconButton, initControls, line, menu, priorityIcon, progressBar, releaseControls, row, rowList, rowText, rowTitle, segmented, smallButton, statusIcon, statusName, syncControls, text, toastLayer, transition, uiIcon } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, radius, size } from "./director.js";
 import { directorTheme } from "./theme.js";
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState } from "gpui-base";
+import { v_flex, Input, InputState } from "gpui-base";
 import { exec, props, run, terminals, watchFolder } from "herdr";
 import { READ, EMPTY_TREE, EMPTY_TREE_SHA256, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
@@ -612,15 +612,6 @@ export class FilesPart {
   }
 
   // ── Drawing ──
-  // The Board still draws its older choices with it.
-  seg(t, id, text, on, tip, action) {
-    const button = h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
-      .border_1().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim);
-    return hover(t, button, this, id, t.hover, 5)
-      .when(Boolean(tip), (el) => el.tooltip(tip))
-      .on_click((_e, cx) => action(cx)).child(text);
-  }
-
   counts(t, v) {
     if (!v || (!v.bin && !v.a && !v.d)) return null;
     if (v.bin) return rowText(t, "binary").flex_none();
@@ -811,7 +802,7 @@ export class FilesPart {
   }
   renderTickets(body, t, editing) {
     const { tickets } = this, live = TicketsPart.liveDevs(tickets.root, this.devs(), d => this.view.statusOf?.(d.address));
-    if (editing) return body.child(tickets.render(t, this.seg.bind(this), live));
+    if (editing) return body.child(tickets.render(t, live));
     const note = (words, color = t.muted) => body.child(text(t, words, "control", color).px(12).py(8).whitespace_normal());
     const told = (field, color) => tickets[field] && body.child(line(8).flex_none().pl(12).pr(8).py(4).child(text(t, tickets[field], "small", color).flex_1().min_w(0).whitespace_normal())
       .child(iconButton(t, this, "director-files-dismiss-" + field, uiIcon(t, "close", 14), "Dismiss", (_, cx) => { tickets[field] = null; cx.notify(); }, { small: true, quiet: true })));

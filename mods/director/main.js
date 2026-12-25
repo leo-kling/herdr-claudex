@@ -3679,7 +3679,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (page === "decisions") return frame(this.decisions.render(t, cx, liveDevs));
     if (page === "chat") return frame(this.chat.render(t, cx));
     if (page === "workflows") return frame(this.workflows.render(t, cx));
-    return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs, cx)); // Board and Decisions
+    return frame(this.board.render(t, liveDevs, cx));
   }
 
   // The tickets the navigation counts: this Board's own, or those the side panel has read.

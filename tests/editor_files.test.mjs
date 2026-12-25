@@ -723,64 +723,6 @@ test("Tab inserts a tab character in Makefiles, Go and files already indented wi
   }
 });
 
-test("dev startup expires two minutes from binding even with edits and no further board changes", () => {
-  const { imports, labels, tooltips, loops } = ui();
-  const ticket = { id: "T-1", title: "Fix login", status: "doing", assignee: "dev", dev: "fix", created_at: "2026-12-17T12:00:00Z" };
-  let now = Date.parse(ticket.created_at) + 119500;
-  const TicketsPart = load("tickets", "TicketsPart", { ...imports, Date: class extends Date { static now() { return now; } } });
-  const part = new TicketsPart("/repo"), live = new Map();
-  part.items = part.open = [ticket];
-  part.lastAt = now;
-  const render = () => {
-    labels.length = tooltips.length = loops.length = 0;
-    part.render(imports.directorTheme(), imports.div, live);
-    return labels.filter(label => ["dev starting", "dev stopped"].includes(label));
-  };
-  assert.deepEqual(render(), ["dev starting"]);
-  assert.ok(tooltips.some(tip => tip.includes("fix · starting")));
-  assert.deepEqual(loops, ["opacity"]);
-  let redraws = 0;
-  const cx = { notify() { redraws++; }, focus_handle: () => ({ focus() {}, release() {}, on() {} }) };
-  part.poll(cx);
-  assert.equal(redraws, 0);
-  now += 500;
-  ticket.updated_at = new Date(now).toISOString();
-  part.poll(cx);
-  assert.equal(redraws, 1);
-  assert.deepEqual(render(), ["dev stopped"]);
-  assert.deepEqual(loops, []);
-  assert.ok(tooltips.includes("Its dev is not running. Ask the lead, or move the ticket to review or todo."));
-  part.poll(cx);
-  assert.equal(redraws, 1);
-  for (const created of [undefined, "invalid", new Date(now + 60000).toISOString()]) {
-    ticket.created_at = created;
-    assert.deepEqual(render(), ["dev stopped"]);
-  }
-});
-
-test("queued requests and waits do not mask missing devs", () => {
-  const { imports, labels } = ui();
-  const TicketsPart = load("tickets", "TicketsPart", imports);
-  const part = new TicketsPart("/repo");
-  const ticket = { id: "T-1", title: "Fix login", status: "doing", assignee: "dev", dev: "fix", created_at: "2000-01-01T00:00:00Z" };
-  part.byId = new Map();
-  const badges = changes => {
-    labels.length = 0;
-    part.row(imports.directorTheme(), { ...ticket, ...changes }, new Map());
-    return labels.filter(label => ["queued", "dev starting", "dev stopped"].includes(label)).sort();
-  };
-  for (const notify_lead of ["new", "now", "reopen", "implement"]) {
-    const queued = { notify_lead, notify_queued: true };
-    assert.deepEqual(badges({ ...queued, dev: null }), ["queued"]);
-    assert.deepEqual(badges({ ...queued, waiting_on: ["T-4"] }), ["dev stopped", "queued"]);
-    assert.deepEqual(badges({ ...queued, paused_at: ticket.created_at }), []);
-    assert.deepEqual(badges({ ...queued, notify_queued: false }), ["dev stopped"]);
-  }
-  assert.deepEqual(badges({ status: "done", notify_lead: "close", notify_queued: true }), ["queued"]);
-  for (const changes of [{ paused_at: ticket.created_at }, { status: "review" }, { assignee: "lead" }, { dev: null }])
-    assert.deepEqual(badges(changes), []);
-});
-
 // The notes of a dev, as notes.js gives them to the panel.
 class Notes {
   constructor(owner, target) { Object.assign(this, target, { made: true }); Notes.all.push(this); }
@@ -1003,7 +945,7 @@ test("Files tracks live dev numbers in worktree tooltips and the ticket form", (
   part.tab = "tickets";
   part.tickets.form = {};
   let live;
-  part.tickets.render = (_t, _seg, devs) => { live = devs.get("auth"); return ui().imports.div(); };
+  part.tickets.render = (_t, devs) => { live = devs.get("auth"); return ui().imports.div(); };
   part.render();
   assert.equal(live.number, 5);
   assert.equal(live.task, "Fix login");
@@ -1619,6 +1561,16 @@ test("the Tickets tab groups open tickets, puts decisions first, and opens one i
   part.tickets.items = null;
   part.render();
   assert.ok(labels.includes("Loading tickets…"));
+});
+
+test("a row of the Tickets tab shows the engine of a live dev, the lead, or nobody", () => {
+  const { part, imports, icons } = files(), t = imports.directorTheme();
+  const live = new Map([["auth", { engine: "codex", address: "t1" }]]);
+  const drawn = ticket => { icons.length = 0; const mark = part.owner(t, ticket, live); return mark && [...icons]; };
+  assert.deepEqual(drawn({ id: "T-1", assignee: "dev", dev: "auth" }), ["mods/director/brand/slashes.svg"]);
+  assert.deepEqual(drawn({ id: "T-2", assignee: "lead" }), ["mods/director/brand/lead.svg"]);
+  assert.equal(drawn({ id: "T-3", assignee: "dev", dev: "gone" }), null);
+  assert.equal(drawn({ id: "T-4", assignee: "user" }), null);
 });
 
 test("Hide Inspector only closes a unique Files pane on screen and protects ticket drafts", () => {

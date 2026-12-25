@@ -1,4 +1,5 @@
-// The side panel, the ticket form and the Decisions page, with a fake Herdr host. The Board and the List: board.test.mjs.
+// How tickets are read, sorted and followed, and the ticket open in the side panel, with a fake Herdr host.
+// The Board and the List: board.test.mjs. The ticket page: ticket_page.test.mjs. The list of the side panel: editor_files.test.mjs.
 import test from "node:test";
 import { boardPages, devEngine, devTerminalName, motionMs, validDevSlug } from "../mods/director/director.js";
 import assert from "node:assert/strict";
@@ -59,66 +60,43 @@ test("NOW first, then status group, priority and the order of the file, without 
     "T-13", "T-2", "T-10", "T-11", "T-1", "T-4"]);
 });
 
-test("Files always shows the list and replaces it with the open ticket even with a saved Board selection", async () => {
+test("the side panel draws the open ticket or the new one, whatever page the Board shows", async () => {
   const h = host();
   h.storage.set("director.tickets.view./repo", JSON.stringify({ board: true, columns: [], onlyNow: true }));
   for (const layout of [undefined, "panel"]) {
-    await h.open(layout);
-    assert.deepEqual(h.labels.slice(0, 3), ["6 open", "+ New", "Show done"]);
-    assert.ok(!h.labels.includes("List") && !h.labels.includes("Board"));
-    assert.ok(!h.elements.has("director-tickets-filters") && !h.elements.has("director-tickets-viewport"));
-    assert.deepEqual(h.scroll, [["director-tickets-list", "overflow_y_scrollbar"]]);
-    assert.ok(!h.labels.includes("T-4"));
-    await h.click("T-1-edit");
-    assert.ok(h.elements.has("ticket-composer") && h.labels.includes("Task 1"));
-    assert.ok(!h.elements.has("tickets-page") && !h.elements.has("director-tickets-list"));
+    await h.open(layout, "T-1");
+    assert.ok(h.elements.has("ticket-composer") && h.labels.includes("Task 1") && !h.elements.has("tickets-page"));
     await h.key("escape");
+    assert.equal(h.part.form, null, "Files draws its list again");
+    h.part.newTicket(h.cx);
+    await h.render();
+    assert.ok(h.elements.has("ticket-new-title") && !h.elements.has("tickets-page"));
+    await h.key("escape");
+    assert.equal(h.part.form, null);
   }
-  await h.click("done");
-  assert.ok(h.labels.includes("T-4"));
-  assert.ok(!("board" in JSON.parse(h.storage.get(h.part.viewKey))));
-});
-
-test("the panel uses the pane icons for roles and a dot for You", async () => {
-  const h = host();
-  h.items = [ticket(1, "doing"), ticket(2, "todo", { assignee: "dev" }), ticket(3, "todo", { assignee: "user" }),
-    ticket(4, "review", { activity: { by: "lead", phase: "reviewing", at: today } })];
-  await h.open("panel");
-  const item = n => "T-" + n + "-edit";
-  const check = (id, icon) => {
-    const nodes = descendants(h.elements.get("director-tickets-" + id));
-    assert.deepEqual(nodes.map(n => n.icon).filter(Boolean), icon ? [`mods/director/brand/${icon}.svg`] : [], id);
-    assert.equal(nodes.some(n => n.bg === "green"), !icon, id);
-  };
-  check(item(1), "lead");
-  check(item(2), "team");
-  check(item(3), null);
-  check(item(4), "lead"); // The activity pill shares the adjacent owner's icon.
+  h.part.setView({ showDone: true }, h.cx);
+  const saved = JSON.parse(h.storage.get(h.part.viewKey));
+  assert.ok(saved.showDone && !("board" in saved));
 });
 
 test("an unnumbered dev uses the engine badge when known and the team icon otherwise", async () => {
   const h = host();
   h.items = [ticket(1, "doing", devReport)];
-  await h.open("panel");
+  await h.open("panel", "T-1");
   assert.ok(h.icons.includes("mods/director/brand/slashes.svg"));
   Object.assign(h.live.get("fix"), { engine: null, state: "working" });
   h.draw();
   assert.ok(h.icons.includes("mods/director/brand/team.svg"));
-  assert.ok(!h.icons.includes("mods/director/brand/grid.svg"));
-  assert.ok(h.pulses.includes(1200));
+  assert.ok(!h.icons.includes("mods/director/brand/slashes.svg"));
 });
 
-test("the panel and the open ticket prefer the live dev number and keep the ticket number after exit", async () => {
+test("the open ticket prefers the live dev number and keeps the ticket number after exit", async () => {
   const h = host();
   h.items = [ticket(1, "doing", { ...devReport, dev_number: 2, progress: 40, progress_at: today })];
   const terminal = h.live.get("fix");
   Object.assign(terminal, { number: "7", task: "Fix login" });
-  await h.open("panel");
-  assert.ok(h.labels.includes("Dev 07"));
-  assert.ok(!h.labels.includes("Dev 02") && !h.labels.includes("fix") && !h.labels.includes("Fix login"));
-  assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Codex"));
-  assert.ok(h.tips.includes("Reported by Dev #7 5 min ago"));
-  await h.click("T-1-edit");
+  await h.open("panel", "T-1");
+  assert.ok(!h.labels.includes("Dev 02") && !h.labels.includes("Fix login"));
   assert.equal(h.labels.filter(s => s === "Dev 07").length, 1);
   assert.equal(h.icons.filter(path => path.endsWith("/slashes.svg")).length, 1);
   assert.equal(h.tips.filter(s => s === "Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Codex").length, 1);
@@ -130,25 +108,16 @@ test("the panel and the open ticket prefer the live dev number and keep the tick
   await h.render();
   assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nlast: Dev #2 · fix · stopped"));
   assert.ok(h.has("Dev 02", "stopped"));
-  await h.key("escape");
-  assert.ok(h.labels.includes("Last Dev #2"));
-  assert.ok(h.tips.includes("Reported by Dev #2 5 min ago"));
+
 });
 
-test("Dev numbers preserve other owners and legacy tickets fall back to their slug", async () => {
-  const h = host();
-  h.items = [
-    ticket(1, "review", { assignee: "user", dev: "fix", dev_number: 4 }),
-    ticket(2, "review", { assignee: "dev", dev: "old", dev_number: -1 }),
-    ticket(3, "done", { assignee: "dev", dev: "archive", dev_number: 9 }),
-  ];
-  await h.open();
-  assert.ok(h.tips.includes("Owner: You\nNow: unknown\nLast dev: Dev #4 · fix · idle\nEngine: Codex"));
-  assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev · old · stopped"));
-  assert.ok(!h.labels.some(s => s.startsWith("Dev #")));
-  await h.click("done");
-  assert.ok(h.labels.includes("Last Dev #9"));
-  assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nlast: Dev #9 · archive · stopped"));
+test("dev numbers preserve other owners and legacy tickets fall back to their slug", async () => {
+  const h = host(), { ticketDev } = load("tickets", "({ ticketDev })", h.imports);
+  await h.open("board");
+  const tip = (...item) => ticketDev({}, ticket(...item), h.live, h.part).tip;
+  assert.equal(tip(1, "review", { assignee: "user", dev: "fix", dev_number: 4 }), "Owner: You\nNow: unknown\nLast dev: Dev #4 · fix · idle\nEngine: Codex");
+  assert.equal(tip(2, "review", { assignee: "dev", dev: "old", dev_number: -1 }), "Owner: Dev\nNow: unknown\nLast dev: Dev · old · stopped");
+  assert.equal(tip(3, "done", { assignee: "dev", dev: "archive", dev_number: 9 }), "Owner: Dev\nNow: unknown\nlast: Dev #9 · archive · stopped");
 });
 
 test("the time of the last good read is written like the other dates", async () => {
@@ -199,29 +168,6 @@ test("Board names pending wake-ups and shows the age of the last delivery", () =
     "2 pending events · lead woken 2 min ago");
 });
 
-const leadChoice = (n, extra = {}) => ({ ...decision, id: "D-" + n, question: "Choice " + n, status: "decided_by_lead",
-  answer: "CSV", answered_at: today, wait: false, ...extra });
-
-test("the side panel's Decisions entry is plain until a question waits and opens the page", async () => {
-  const h = host(), opened = [];
-  const entry = () => h.elements.get("director-tickets-decisions-open");
-  h.items = [ticket(4, "doing", { decisions: [leadChoice(2)] })];
-  await h.open("panel");
-  assert.equal(entry(), undefined);
-  h.part.owner = { openBoard: page => opened.push(page) };
-  h.draw();
-  assert.equal(entry().tooltip, "Decisions · Nothing needs you");
-  assert.ok(!entry().bg && !entry().children.some(child => child.bg === entry().color));
-  h.items = [ticket(4, "doing", { decisions: [leadChoice(2), decision] })];
-  h.part.refresh(h.cx);
-  await h.render();
-  assert.equal(entry().tooltip, "1 decision needs you");
-  assert.equal(entry().accessibility_label, "Decisions · 1 decision needs you");
-  assert.ok(entry().bg && entry().children.some(child => child.bg === entry().color)); // a dot, never colour alone
-  await h.click("decisions-open");
-  assert.deepEqual(opened, ["decisions"]);
-});
-
 test("Pause snapshots a verified full slug and launch, then rechecks both at the same address", async () => {
   const { devTerminal, interruptPaused, TicketsPart } = load("tickets", "({ devTerminal, interruptPaused, TicketsPart })", { devEngine, devTerminalName, validDevSlug });
   const expected = devTerminal("fix", "/repo", [worker], "first");
@@ -260,17 +206,13 @@ test("Pause snapshots a verified full slug and launch, then rechecks both at the
   assert.deepEqual(calls, [["hc", ["interrupt", "t2"]]]);
 });
 
-test("the lead chip expires at 30 minutes even without a ticket write, including on the open ticket", async () => {
+test("the lead chip expires at 30 minutes even without a ticket write, on the open ticket", async () => {
   const h = host();
   h.now = Date.parse(today) + 1800000 - 1;
   const activity = { by: "lead", phase: "reviewing", at: today };
   h.items = [ticket(1, "review", { assignee: "dev", dev: "gone", dev_number: 3, activity })];
-  await h.open("panel");
-  assert.ok(h.styles.some(([s, color]) => s === "Lead · reviewing" && color === "purple"));
-  assert.ok(h.icons.includes("mods/director/brand/lead.svg"));
-  assert.ok(h.styles.some(([s, color]) => s === "Last Dev #3" && color === "dim") && !h.pulses.length);
+  await h.open("panel", "T-1");
   assert.ok(h.tips.includes("Owner: Dev\nNow: Lead · reviewing\nlast: Dev #3 · gone · stopped"));
-  await h.click("T-1-edit");
   assert.ok(h.labels.includes("Lead · reviewing"));
   let redraws = 0;
   h.now++;
@@ -288,13 +230,13 @@ test("startup uses the latest dev assignment, survives comments and ends on the 
   const item = ticket(1, "doing", { dev: "other", assignee: "dev", created_at: earlier, updated_at: recent,
     history: [{ field: "dev", to: "other", at: earlier }] });
   h.items = [item];
-  await h.open("panel");
-  assert.ok(h.labels.includes("dev stopped"));
+  await h.open("board");
+  assert.ok(h.labels.includes("Dev stopped"));
   item.dev = "next";
   item.history.push({ field: "dev", to: "next", at: recent });
   h.part.refresh(h.cx);
   await h.render();
-  assert.ok(h.labels.includes("dev starting"));
+  assert.ok(h.labels.includes("Dev starting"));
   assert.equal(h.part.nextDevDeadline, Date.parse(recent) + 120000);
   const reads = h.reads.length;
   item.comments = [{ by: "lead", text: "checking", at: new Date(h.now).toISOString() }];
@@ -305,22 +247,63 @@ test("startup uses the latest dev assignment, survives comments and ends on the 
   assert.equal(h.part.nextDevDeadline, Date.parse(recent) + 120000);
   h.live.set("next", { state: null, instance: "one" });
   h.draw();
-  assert.ok(!h.labels.includes("dev starting"));
+  assert.ok(!h.labels.includes("Dev starting"));
   h.live.clear();
   h.draw();
-  assert.ok(h.labels.includes("dev stopped"));
-  assert.ok(!h.pulses.length);
+  assert.ok(h.labels.includes("Dev stopped"));
   item.dev_instance = "two";
   h.part.refresh(h.cx);
   await h.render();
-  assert.ok(h.labels.includes("dev starting"));
+  assert.ok(h.labels.includes("Dev starting"));
+});
+
+test("dev startup expires two minutes from binding even with edits and no further board changes", async () => {
+  const h = host(), item = ticket(1, "doing", { assignee: "dev", dev: "gone" }), said = () => h.labels.filter(label => /^Dev st/.test(label));
+  item.created_at = new Date(h.now - 119500).toISOString();
+  h.items = [item];
+  await h.open("board");
+  assert.deepEqual(said(), ["Dev starting"]);
+  let redraws = 0;
+  h.part.lastAt = h.now;
+  const poll = () => h.part.poll({ ...h.cx, notify() { redraws++; } });
+  poll();
+  assert.equal(redraws, 0);
+  h.now += 500;
+  item.updated_at = new Date(h.now).toISOString();
+  poll();
+  assert.equal(redraws, 1);
+  h.draw();
+  assert.deepEqual(said(), ["Dev stopped"]);
+  poll();
+  assert.equal(redraws, 1);
+  for (const created of [undefined, "invalid", new Date(h.now + 60000).toISOString()]) {
+    item.created_at = created;
+    h.draw();
+    assert.deepEqual(said(), ["Dev stopped"]);
+  }
+});
+
+test("queued requests and waits do not mask missing devs", () => {
+  const { TicketsPart, ticketNotes } = load("tickets", "({ TicketsPart, ticketNotes })", host().imports), view = new TicketsPart("/repo");
+  view.byId = new Map();
+  const notes = changes => ticketNotes({}, view, ticket(1, "doing", { assignee: "dev", dev: "fix", created_at: "2000-01-01T00:00:00Z", ...changes }), new Map())
+    .map(note => note.text).filter(text => ["Queued", "Dev starting", "Dev stopped"].includes(text)).sort();
+  for (const notify_lead of ["new", "now", "reopen", "implement"]) {
+    const queued = { notify_lead, notify_queued: true };
+    assert.deepEqual(notes({ ...queued, dev: null }), ["Queued"]);
+    assert.deepEqual(notes({ ...queued, waiting_on: ["T-4"] }), ["Dev stopped", "Queued"]);
+    assert.deepEqual(notes({ ...queued, paused_at: today }), []);
+    assert.deepEqual(notes({ ...queued, notify_queued: false }), ["Dev stopped"]);
+  }
+  assert.deepEqual(notes({ status: "done", notify_lead: "close", notify_queued: true }), ["Queued"]);
+  for (const changes of [{ paused_at: today }, { status: "review" }, { assignee: "lead" }, { dev: null }]) assert.deepEqual(notes(changes), []);
 });
 
 test("CI distinguishes a target from a checked SHA and explains review only while in review", async () => {
   const h = host();
   const ci = { revision: "1234567" + "a".repeat(33), started_at: today, state: "pending" };
   h.items = [ticket(1, "review", { ci })];
-  await h.open("panel");
+  await h.open("panel", "T-1");
   assert.ok(h.tips.some(t => t.includes("Target 1234567 · not checked yet · added 5 min ago") && t.includes("Waiting for GitHub checks")));
   ci.checked_at = earlier;
   for (const [state, reason] of [["pending", "Waiting for GitHub checks"], ["failed", "failing checks"],
@@ -331,8 +314,7 @@ test("CI distinguishes a target from a checked SHA and explains review only whil
     assert.ok(h.tips.some(t => t.includes("Checked 1234567 · 1 d ago") && t.includes("In review") && t.includes(reason)));
   }
   h.items[0].status = "done";
-  await h.open("panel");
-  await h.click("done");
+  await h.open("panel", "T-1");
   assert.ok(h.tips.some(t => t.includes("Checked 1234567 · 1 d ago") && !t.includes("In review")));
 });
 
@@ -371,41 +353,24 @@ test("a failed read of the block reason is retried after a pause and List shows 
   assert.ok(h.labels.includes("Waiting for a quote") && !h.labels.includes("Reminder"));
 });
 
-test("a failed read keeps the last tickets under the error and disables edits until it recovers", async () => {
-  const h = host(), items = [ticket(1, "backlog"), ticket(2, "todo")], edits = ["T-1-edit", "new"];
+test("a failed read keeps the last tickets and refuses edits until it recovers", async () => {
+  const h = host(), items = [ticket(1, "backlog"), ticket(2, "todo")];
   h.items = items;
   await h.open("panel");
-  const before = h.rows();
-  for (const id of edits) assert.ok(h.clicks.has("director-tickets-" + id), id);
+  assert.equal(h.part.locked, null);
   h.items = null;
   h.part.refresh(h.cx);
   await h.render();
-  assert.deepEqual(h.rows(), before);
-  assert.ok(h.labels.some(s => s.startsWith("Cannot read tickets.json:")));
-  for (const id of edits) assert.ok(!h.clicks.has("director-tickets-" + id), id);
+  assert.deepEqual(ids(h.part.items), ["T-2", "T-1"]);
+  assert.match(h.part.error, /^Cannot read tickets\.json:/);
+  assert.equal(h.part.locked, "Wait until tickets can be read again");
   h.part.newTicket(h.cx);
   assert.equal(h.part.form ?? null, null);
   h.items = items;
   h.part.refresh(h.cx);
   await h.render();
-  assert.ok(!h.labels.some(s => s.startsWith("Cannot read")));
-  for (const id of edits) assert.ok(h.clicks.has("director-tickets-" + id), id);
+  assert.ok(!h.part.error && h.part.locked === null);
 });
-
-test("save errors and close notices can be dismissed", async () => {
-  const h = host();
-  h.items = [ticket(1, "backlog")];
-  await h.open("panel");
-  h.part.saveError = "Disk full";
-  h.part.closeNotice = "T-9 closed";
-  h.draw();
-  assert.ok(h.labels.includes("Disk full") && h.labels.includes("T-9 closed"));
-  await h.click("dismiss-error");
-  assert.ok(!h.labels.includes("Disk full") && h.labels.includes("T-9 closed"));
-  await h.click("dismiss-notice");
-  assert.ok(!h.labels.includes("T-9 closed"));
-});
-
 
 // The Board on real files: the CLI output comes from h.items, the change signals from h.files.
 async function idleBoard(items = [ticket(1, "todo")]) {

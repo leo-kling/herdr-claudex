@@ -364,7 +364,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      letter (M `ansi3`, A `ansi2`, D `ansi1`, R `ansi6`, U conflict in `ansi9`). Outside Git, a plain tree of the folder.
    - **Tickets** shows the open count, **Display** (Show done) and **+** above a list in groups: **Needs you**, **In review**, **Doing**,
      **Blocked**, **To do** and **Backlog**. A row has the icon of its status with its progress, the title, the priority when it is high or
-     **NOW**, and who does it. Hover over it for the ID, details, time and comments. Click it to open the ticket here.
+     **NOW**, and who does it. Hover over it for the ID, the full title, a pause and what it waits for. Click it to open the ticket here.
    - **Notes** shows the inbox of the dev of the selected worktree, and a field to leave an instruction. Without a dev it says so.
      The same notes open in a dialog from the row of a dev.
    - **Plan usage** is one line at the bottom: each agent with its highest share used, the fullest first. Click it to unfold every account
@@ -462,26 +462,25 @@ the lead does now, a dev that starts or stopped, a request not sent yet, a missi
 During **I'm away**, new flags on selected tickets appear under **Flagged for review** in the return summary.
 
 Tickets use attention for `blocked`, review for `review` and doing for `doing`.
-The assignee remains the owner. Board, List, side rows and the ticket's **Dev** row show
-who is working alongside the owner. Hover for the owner, current activity, last dev, slug and task.
+The assignee remains the owner. The Board, the List and the ticket's **Dev** row show who is working alongside the owner.
+Hover for the owner, current activity, last dev, slug and task. A row of the side panel shows only who has the ticket.
 
-- A working dev has a numbered tile and a pulsing dot. Director checks the local terminal's project and full slug,
+- A working dev has a green dot on the owner's mark. Director checks the local terminal's project and full slug,
   plus the launch instance when known. The live number takes precedence over the saved number.
-  Until a live terminal reports its state, the dot is dim, the card has no engine tint and the
-  state reads **unknown**. A closed ticket or a ticket without a matching live dev shows its saved
-  number in dim text as **Last Dev #N**. Hover for `last: Dev #N · <slug>`. A later launch can reuse the number.
-- Otherwise, **Lead · preparing**, **reviewing**, **integrating** or **fixing** appears in the lead
+  Until a live terminal reports its state, the state reads **unknown**. A closed ticket or a ticket without a matching live dev
+  keeps its saved number: hover for `last: Dev #N · <slug>`. A later launch can reuse the number.
+- Otherwise, **Lead · preparing**, **reviewing**, **integrating** or **fixing** appears in the review
   color for 30 minutes. Then it dims and gains a question mark. Hover to see how many minutes
   ago the lead set the activity.
-- **Dev working on a Lead ticket** or **Dev working on a You ticket** flags a different owner.
-  **still working** warns when the dev is active despite a pause, block, dependency or decision wait.
+- **A dev works on a lead ticket** or **A dev works on a ticket of yours** flags a different owner.
+  **Its dev is still working** warns when the dev is active despite a pause, block, dependency or decision wait.
 
 Hover over a **CI** badge to see the short commit SHA and how long ago Director checked it.
 Before the first check the tooltip gives the target and its registration age. In review it also
 explains whether the ticket awaits checks, failure verification, a manual check or final confirmation.
 
-In the side panel, a canceled dependency appears in red with instructions on hover, and **Show done** includes done and
-canceled tickets with struck-through titles. **All** does so on the Board. Both remember their settings for each project.
+In the side panel, **Display** › **Show done and canceled** adds the closed tickets, with dim titles. **All** does so on the Board.
+Both remember their settings for each project.
 
 **Settings** is a dialog of 960×680 (at most 90% by 86% of the window) with a 200 px list of sections: **General**,
 **Tech lead**, **Autonomy**, **Automation** · **Dev team**, **Agents** · **Appearance**, **Connections**, **Keyboard**,

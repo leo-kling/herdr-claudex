@@ -3,21 +3,19 @@
  * ticket-board.js, the top of their page in ticket-toolbar.js, what one can do to a ticket in ticket-actions.js, the open ticket
  * in ticket-page.js. Reading, sorting and saving are in ticket-model.js.
  * Keep one new TicketsPart(root, { layout: "board" }) per Board tab. Files uses
- * layout: "panel" (default), whose list is drawn here. root is the project's absolute main checkout or local folder.
- * render(t, seg, live, cx) returns the full tab or a flex child for Files. Pass the Director palette,
- * FilesPart.prototype.seg (t, id, text, selected, tooltip, action(cx)) and a Map of
- * live devs keyed by full slug from TicketsPart.liveDevs().
+ * layout: "panel" (default): it draws the list, this the open ticket. root is the project's absolute main checkout or local folder.
+ * render(t, live, cx) returns the full tab, or a flex child for Files while its form is set. Pass the Director palette and
+ * a Map of live devs keyed by full slug from TicketsPart.liveDevs().
  * Call poll(cx) on mount and every 500 ms while visible (checks the files every 2 s, see readBoard in ticket-model.js).
  * Notify on dev changes, defer project switches during edits and call close() on Board teardown.
  * The tab's key router asks pageKeys(), pageList() and pageDialog(), and its command menu pageCommands().
  */
 import { div } from "gpui-kit";
-import { h_flex, v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { terminals } from "herdr";
-import { buttonSize } from "./director.js";
-import { badge, commandMenu, createList, data, directorIcon, iconButton, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
+import { commandMenu, createList, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
 import { readTeam } from "./team.js";
-import { OWNERS, STATUSES, age, blockedReason, canUndo, ciBadge, closed, day, decisionCount, decisionTab, devNumber, disabledButton, expectsDev, forgetChanges, formatMinutes, investigationReview, listTickets, liveDevs, matchDev, message, needsReason, notSent, nowBadge, overEstimate, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, savedChanges, sortTickets, statusColor, termState, ticketCommand, ticketDev, ticketOwner, ticketProgress, ticketQueue, workWarnings } from "./ticket-model.js";
+import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, day, decisionCount, devNumber, expectsDev, forgetChanges, investigationReview, listTickets, liveDevs, matchDev, message, readBoard, reportActions, savedChanges, sortTickets, termState, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
@@ -310,87 +308,8 @@ export class TicketsPart {
     return ticket;
   }
 
-  activityBadge(t, ticket, live, compact = false) {
-    const queued = queuedRequest(ticket);
-    const request = queued && pill("queued", t.dim).tooltip(queued);
-    if (expectsDev(ticket) && !matchDev(ticket, live)) {
-      const badge = this.starting(ticket)
-        ? div().flex_none().text_size(11).text_color(t.ansi3).tooltip("Waiting for its dev to start")
-          .when(!t.reducedMotion, el => el.loop("opacity", { from: 0.3, to: 1, period: 900 })).child("dev starting")
-        : pill("dev stopped", t.dim).tooltip("Its dev is not running. Ask the lead, or move the ticket to review or todo.");
-      return request ? h_flex().gap(4).items_center().flex_wrap().child(request).child(badge) : badge;
-    }
-    if (request) return request;
-    if (ticket.assignee !== "user" && notSent(ticket) && !closed(ticket.status)) {
-      return div().flex_none().text_size(11).text_color(t.dim)
-        .tooltip("This request came with the project files, not from you in this Herdr: it is not sent to the lead")
-        .child(compact ? "↛" : "not sent");
-    }
-    return null;
-  }
-
-  waitingBadge(t, ticket) {
-    const waiting = ticket.waiting_on;
-    const canceled = waiting.find((id) => this.byId.get(id)?.status === "canceled");
-    if (canceled) return pill(`${canceled} canceled`, t.ansi1)
-      .tooltip(`Remove the dependency or reopen ${canceled}`);
-    const tip = [...new Set([...(ticket.depends_on || []), ...waiting])].map((id) => {
-      if (id.startsWith("D-")) return `Decisions · ${id} · ${this.decisions.find(d => d.id === id)?.question || ""}`;
-      const dep = this.byId.get(id);
-      return dep ? `${id} · ${dep.title} (${dep.status})` : `${id} (unknown)`;
-    }).join("\n");
-    const more = waiting.length > 1 ? ` +${waiting.length - 1}` : "";
-    return pill(`waits ${waiting[0]}${more}`, t.dim).tooltip(tip);
-  }
-
-  // A row of the side panel's list.
-  row(t, ticket, live) {
-    const { id, status, title, detail, updated_at, paused_at } = ticket;
-    const dev = ticketDev(t, ticket, live, this);
-    const narrow = dev.held || dev.mismatch || dev.lead
-      || (expectsDev(ticket) && !dev.terminal && (ticket.waiting_on?.length || queuedRequest(ticket)));
-    const badge = this.activityBadge(t, ticket, live, Boolean(ticket.waiting_on?.length));
-    const progress = ticketProgress(ticket);
-    const estimate = formatMinutes(ticket.estimate_min), spent = formatMinutes(ticket.spent_min);
-    const count = ticket.comments?.length;
-    const info = [estimate && `est ${estimate}`, spent && `Time in doing ${spent} (excluding pauses)`,
-      count && `${count} comment${count > 1 ? "s" : ""}`, age(updated_at)].filter(Boolean).join(" · ");
-    const tip = [title, detail, info, needsReason(status) && reasonText(ticket, this)].filter(Boolean).join("\n");
-    // The panel owns no focus handles: there a tab stop would do nothing.
-    const row = (narrow ? v_flex().py(8).gap(4) : h_flex().items_center().h(32).gap(5))
-      .id(`director-tickets-${id}-edit`).flex_none().px(8).border_b_1().border_color(t.divider)
-      .when(!this.locked, el => el.hover(s => s.bg(t.hover)).cursor_pointer().on_click((_, cx) => this.startForm(ticket, cx)));
-    const heading = narrow ? h_flex().items_center().gap(5) : row;
-    heading
-      .when(ticket.priority === "now", (el) => el.child(nowBadge(t)))
-      .child(data(t, id, 11).flex_none().text_color(t.muted))
-      .when(ticket.kind === "investigation", el => el.child(pill("INV", t.ansi5).tooltip("Investigation · Markdown report")))
-      .child(div().flex_1().min_w(0).truncate().tooltip(tip)
-        .when(Boolean(paused_at) || closed(status), (el) => el.text_color(t.dim))
-        .when(closed(status), (el) => el.line_through()).child(title))
-      .when(Boolean(paused_at), (el) => el.child(div().text_color(t.ansi3).tooltip("Paused").child("Ⅱ")));
-    const details = narrow ? h_flex().items_center().flex_wrap().gap(5) : row;
-    details.children(workWarnings(t, dev))
-      .when(Boolean(this.pendingDecision(ticket)), el => el.child(this.decisionTag(t, ticket)))
-      .when(Boolean(ticket.ci), el => el.child(ciBadge(t, ticket, "row")))
-      .when(Boolean(ticket.waiting_on?.length), (el) => el.child(this.waitingBadge(t, ticket)))
-      .when(Boolean(badge), (el) => el.child(badge))
-      .child(pill(status, statusColor(t, status)))
-      .child(ticketOwner(t, ticket.assignee, dev))
-      .when(progress != null, (el) => el.child(div().flex_none().font_family(t.type?.data).text_size(11).text_color(t.doing)
-        .tooltip(progressTip(ticket, dev)).child(`${progress}%`)))
-      .when(progress == null && Boolean(estimate || spent), (el) => el.child(div().flex_none().text_size(11)
-        .text_color(overEstimate(ticket) ? t.ansi3 : t.dim).tooltip(info).child(estimate ? `est ${estimate}` : spent)));
-    return narrow ? row.child(heading).child(details) : row;
-  }
-
   pendingDecision(ticket) {
     return this.pendingByTicket?.get(ticket.id);
-  }
-
-  decisionTag(t, ticket) {
-    const d = this.pendingDecision(ticket);
-    return badge(t, "Decision", t.action).bg(t.action + "20").tooltip(d.question);
   }
 
   // Board omits history. Only fetch it when multiple comments could obscure
@@ -413,31 +332,14 @@ export class TicketsPart {
     });
   }
 
-  emptyMessage() {
-    return this.items.length ? "No open tickets. Show done or canceled tickets to see them here." : "No tickets yet.";
-  }
-
-  // The header of the side panel's list.
-  header(t, seg, doneTip) {
-    const { showDone } = this.view, busy = this.locked;
-    return h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8).px(8).py(8).border_b_1().border_color(t.divider)
-      .child(div().id("director-tickets-open").text_color(t.secondary).tooltip(this.path).child(`${this.open.length} open`).flex_1().min_w(0).truncate().text_size(12))
-      .child(busy ? disabledButton(t, "director-tickets-new", "+ New", busy)
-        : seg(t, "director-tickets-new", "+ New", true, "Add a ticket", cx => this.startForm(null, cx)))
-      .child(seg(t, "director-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, cx => this.setView({ showDone: !showDone }, cx)))
-      .when(this.owner?.openBoard, el => el.child(decisionTab(t, this, "director-tickets-decisions-open",
-        this.error ? "!" : this.items ? decisionCount(this.decisions) : null,
-        { click: () => this.owner.openBoard("decisions"), compact: true }).h(buttonSize.small)));
-  }
-
-  render(t, seg, live, cx) {
+  render(t, live, cx) {
     this.reducedMotion = t.reducedMotion;
     this.nextDevDeadline = Infinity;
     if (this.items?.some(ticket => ticket.ci)) this.nextDevDeadline = Date.now() + 60000;
     for (const ticket of this.open || []) {
       if (matchDev(ticket, live)) this.binding(ticket).seen = true;
     }
-    if (this.layout !== "board") return this.panel(t, seg, live);
+    if (this.layout !== "board") return this.panel(t, live);
     if (!this.list) return div().size_full().bg(t.panel);
     const page = boardPage(t, this, live);
     if (this.keys) this.keys.root(page).when(this.onTickets, el => el.child(commandMenu(t, this, { commands: () => this.pageCommands() })));
@@ -445,29 +347,10 @@ export class TicketsPart {
     return page;
   }
 
-  // The list of the side panel, or the ticket opened in it.
-  panel(t, seg, live) {
-    const root = v_flex().id("director-tickets-panel").min_h(0).min_w(0).flex_1();
-    const note = (text, color) => div().p(10).text_size(12).text_color(color || t.dim).child(text);
-    if (this.draft || this.current) return this.keys.root(root.relative().text_color(t.text).font_family(t.type.ui)
-      .child(this.draft ? draftForm(t, this, { back: "the tickets" }) : ticketSheet(t, this, live, { back: "the tickets" })).child(toastLayer(t, this)));
-    this.notices(t, root, note);
-    if (!this.items) return this.error ? root : root.child(note("Loading tickets…"));
-    const omitted = this.omitted ? ` (${this.omitted} older tickets omitted: director-ticket list --all)` : "";
-    const shown = listTickets(this.items, this.view.showDone);
-    return root.child(this.header(t, seg, "Include done and canceled tickets" + omitted))
-      .child(v_flex().id("director-tickets-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .children(shown.map((item) => this.row(t, item, live)))
-        .when(!shown.length, (el) => el.child(note(this.emptyMessage())))).relative().child(toastLayer(t, this));
-  }
-
-  // What went wrong, above the list.
-  notices(t, root, note) {
-    const notice = (key, text, color, clear) => h_flex().flex_none().items_center().pr(8)
-      .child(note(text, color).flex_1().min_w(0))
-      .child(iconButton(t, this, "director-tickets-dismiss-" + key, directorIcon(t, "close"), "Dismiss", (_, cx) => { clear(); cx.notify(); }));
-    if (this.closeNotice) root.child(notice("notice", this.closeNotice, t.ansi3, () => { this.closeNotice = null; }));
-    if (this.saveError) root.child(notice("error", this.saveError, t.ansi1, () => { this.saveError = null; }));
-    if (this.error) root.child(note(this.error, t.ansi1));
+  // The ticket open in the side panel, or the one being written. The list is drawn in files.js.
+  panel(t, live) {
+    const back = "the tickets";
+    return this.keys.root(v_flex().id("director-tickets-panel").min_h(0).min_w(0).flex_1().relative().text_color(t.text).font_family(t.type.ui)
+      .child(this.draft ? draftForm(t, this, { back }) : ticketSheet(t, this, live, { back })).child(toastLayer(t, this)));
   }
 }
