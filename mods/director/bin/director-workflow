@@ -29,12 +29,15 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 sys.dont_write_bytecode = True  # the installed mod is a link to files Director does not own
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+MOD = Path(__file__).resolve().parents[1]
+if not (MOD / "workflow/bridge.py").is_file():  # this is the copy in ~/.local/bin
+    MOD = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app") / "mods/director"
+sys.path.insert(0, str(MOD))
 from workflow import bridge, graph, n8n, store  # noqa: E402  pylint: disable=wrong-import-position
 
 log = logging.getLogger("director-workflow")
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "workflow/examples"
+EXAMPLES = MOD / "workflow/examples"
 FILE_BYTES = 5 * 1024 * 1024
 RECENT = 250
 CREDENTIAL = "httpHeaderAuth"

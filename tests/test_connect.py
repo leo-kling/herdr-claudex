@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import runpy
+import shutil
 import signal
 import socket
 import ssl
@@ -195,6 +196,23 @@ def test_accepted_addresses(connect, url):
 
 
 # ---------------------------------------------------------------- secrets
+
+
+def test_a_copy_alone_uses_the_installed_mod(connect, tmp_path):
+    """install.sh also copies the commands to ~/.local/bin, where nothing else of the mod is beside them."""
+    skip = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(BIN, tmp_path / "bin", ignore=skip)
+    shutil.copytree(BIN.parent, tmp_path / "app/mods/director", ignore=skip)
+    connect.web.pages["/v1"] = (200, {}, {"ok": True})
+
+    def run(*args, text=None):
+        ran = subprocess.run([sys.executable, str(tmp_path / "bin/director-connect"), *args, "--json"], input=text, capture_output=True, text=True, check=False,
+                             env={**os.environ, "HOME": str(tmp_path), "HERDR_APP_HOME": str(tmp_path / "app"), "DIRECTOR_SECRETS": "file"})
+        assert ran.returncode == 0, ran.stderr
+        return json.loads(ran.stdout)
+    assert run("check", run("add", "http", "--name", "Shop", "--config", json.dumps({"url": connect.web.url + "/v1"}))["id"])["state"] == "ok"
+    mcp = run("add", "mcp", "--name", "Tools", "--config", json.dumps({"url": connect.web.url + "/v1"}))["id"]
+    assert "No such file" not in run("check", mcp)["error"]
 
 
 def test_secrets_stay_in_a_private_file(connect):

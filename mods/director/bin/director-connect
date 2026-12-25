@@ -130,7 +130,10 @@ class Unreachable(ValueError):
 @lru_cache(maxsize=None)
 def load(path: str) -> SimpleNamespace:
     """Another part of Director, by its path from this folder."""
-    return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().parent / path)))
+    file = Path(__file__).resolve().parent / path
+    if path.startswith("../") and not file.is_file():  # this is the copy in ~/.local/bin
+        file = load("director-ticket").data_dir().parents[1] / "mods/director/bin" / path
+    return SimpleNamespace(**runpy.run_path(str(file)))
 
 
 def clean(value: object, limit: int = 300) -> str:
