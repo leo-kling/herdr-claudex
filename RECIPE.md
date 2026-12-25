@@ -133,8 +133,9 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   With a teammate in `member`, it shows their picture and **Mia · Dev 02** instead.
 - `avatar(t, { id, name, avatar }, size)` draws a teammate's picture, a shipped character or their initials.
   `image()` cannot crop, so the Team page cuts a photo to a square in `data/director/team-drafts/` before saving it.
-  Use `engineIcon(t, engine, size)` in compact rows. Claude Code uses the coral asterisk, Codex the
-  blue slashes, Antigravity the amber sparkle and other or unknown engines the purple grid.
+- Use `engineIcon(t, engine, size)` in compact rows. Claude Code uses the coral asterisk, Codex the
+  blue slashes, Antigravity the amber sparkle and other or unknown engines the purple grid. An added agent takes
+  Herdr's own icon when it has one, else a gray grid.
   Resolve the engine from session status, then the terminal label. Never infer it from the dev
   number or a role default. Resolve the live number before the saved ticket number.
 - `statusPill(t, state, label)` accepts working, doing, waiting, blocked (Needs lead), review,
@@ -142,7 +143,7 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   Unknown states use a neutral style. Get the matching color from `statusPillColor(t, state)`.
   Use `progressBar(t, percent, color)`
   for measured 0–100 progress and pair it with the numeric value. Use `activitySignal(t, state)`
-  for live work only. Its six bars share a 1.65 s native loop while working.
+  for live work only. Its ring turns natively while working and stands still otherwise.
 
 ### Interaction and verification
 

@@ -524,7 +524,8 @@ It is on by default: only the boolean `false` disables it. It is per project onl
 It applies when `director-dev start` or `run` launches a new dev without `--engine`, `--model`, `--effort`
 or `--account`. The last three belong to one engine, so any of them keeps the default engine.
 
-- Candidates are the allowed engines that are installed and have full support, plus the default engine.
+- Candidates are the allowed engines that are installed and have full support, the allowed added agents (see ACP
+  agents) except those waiting for sign-in or with nothing to run, plus the default engine.
   It never widens what is allowed. A candidate whose settings do not resolve for the request (for example
   `--mode auto` unsupported or unavailable) is skipped. If none resolves, the default's error is reported.
 - When the default is the only candidate left there is nothing to choose: no usage lookup, no line, the
@@ -534,7 +535,7 @@ or `--account`. The last three belong to one engine, so any of them keeps the de
 - **Score** = used + 10 per live dev on that engine, in every project, on any account. Unknown usage,
   including a failed or timed out lookup (5 s), counts as 50 and never fails the launch.
 - An engine at 95 % used or more is skipped unless all are. The lowest score wins. A tie goes to the
-  default engine, then `codex`, `claude`, `agy`.
+  default engine, then `codex`, `claude`, `agy`, then added agents in the order added.
 - Usage is read before `dev-number.lock`, the choice and the dev count under it, so starts launched together
   in one project count each other. Starts launched at the same moment in different projects may not.
 - A live dev of the same name keeps its engine: it is reused, with no new choice.
@@ -765,7 +766,8 @@ of objects like this one.
 ```json
 {
   "key": "opencode", "name": "OpenCode", "installed": true, "allowed": true, "default": false,
-  "support": "basic", "command": ["opencode"], "yolo_flags": [],
+  "support": "basic", "supports": { "model": false, "effort": false, "account": false },
+  "command": ["opencode"], "yolo_flags": [],
   "settings": { "model": "", "effort": "", "mode": "yolo", "account": "", "command": "opencode" }
 }
 ```
@@ -1008,8 +1010,9 @@ issues pause delivery. Network errors are temporary. Resume without changing con
 `director-issue report --component NAME --summary TEXT --expected TEXT --actual TEXT` accepts
 a known component (see `--help`) and three generic single lines of at most 240 characters each.
 Off is a no-op. Refuse unsafe text or unreadable project context with exit 2. Report the rule
-locally without echoing the input. Private names are the project, ticket, dev and branch names, the owner
-and repository of each Git remote, the Git user name and mailbox name, the login and the host name.
+locally without echoing the input. Private names are the project, ticket, dev and branch names,
+the names in this project's team, the agents added with a custom command, the owner and repository of each Git
+remote, the Git user name and mailbox name, the login and the host name.
 Skip a remote, Git, login or host name shorter than three characters or generic (`admin`, `github`, `macbook`).
 Match private names at word boundaries, ignoring case and internal separators. Refuse numbers of eight digits
 or more. Exempt the project names `director` and `herdr-director`, the default branch names `main`,
@@ -1976,6 +1979,10 @@ rollout is read only from where it stopped. Earlier releases can read the file a
   `tokens`, `cost_usd`, `session_id` and `skill` stay `null`. `account` = the one account
   (`{"dir": "~/.gemini/antigravity-cli" resolved, "label": <email of the newest applyAuthResult line of
   log/cli-*.log, else "default">, "default": true}`). `limits` as in `--profile agy`.
+
+- An added agent (`acp:<id>`): what `director-acp` wrote in `live/<terminal>.json` for that engine gives `model`,
+  `context`, `cost_usd` (US dollars only) and `session_id`. Labels come from the options the agent offered, `mode` and
+  `effort` from the launch. `account` and `limits` stay null.
 
 ### `director-status defaults --engine claude|codex|agy [--account DIR|default] [--no-identity] [--json]`
 
