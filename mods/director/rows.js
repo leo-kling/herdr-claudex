@@ -137,7 +137,8 @@ class ListState {
   // From the row where the selection began to this one, in one column.
   extend(id, cx, ring = true) {
     const [column] = this.spot, list = this.columns[column] || [], from = list.indexOf(this.from ?? this.cursor), to = list.indexOf(id);
-    if (from < 0 || to < 0) return;
+    // From another column, or from nowhere: this row alone, and the next range starts there.
+    if (from < 0 || to < 0) { if (this.place(id)) { this.focus(id, cx, { ring }); this.checked.add(id); this.from = id; this.range = null; } return; }
     const start = list[from];
     for (const other of this.range || []) this.checked.delete(other);
     this.range = list.slice(Math.min(from, to), Math.max(from, to) + 1);

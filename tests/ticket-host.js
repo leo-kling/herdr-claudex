@@ -125,6 +125,7 @@ export function host({ width = 1300, height = 690 } = {}) {
         return item ? { code: 0, stdout: JSON.stringify({ ...item, revision }) } : { code: 3, stderr: "unknown ticket" };
       }
       commands.push([cmd, ...args]);
+      if (h.hold && args[1] !== "board") await h.hold; // a promise: the command takes its time
       if (args[1] === "set" && args.includes("--if-revision")) {
         h.beforeSet?.();
         if (args[args.indexOf("--if-revision") + 1] !== h.revision)
@@ -160,7 +161,7 @@ export function host({ width = 1300, height = 690 } = {}) {
       if (id) await h.show(id);
     },
     async render() {
-      while (tasks.length) await tasks.shift();
+      while (tasks.length) await Promise.race([tasks.shift(), ...(h.hold ? [new Promise(setImmediate)] : [])]);
       h.draw();
     },
     draw() {

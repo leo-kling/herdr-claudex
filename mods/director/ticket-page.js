@@ -6,7 +6,7 @@ import { size } from "./director.js";
 import { avatar, button, closePopover, createInput, crumbs, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
 import { teammate } from "./team.js";
 import { viewHeader } from "./shell.js";
-import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, typedSince } from "./ticket-model.js";
+import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, typedSince, writtenSince } from "./ticket-model.js";
 import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
 import { ownerKey } from "./ticket-filters.js";
 import { boardOrder, boardStrips, ticketNotes } from "./ticket-board.js";
@@ -82,7 +82,9 @@ export function readCurrent(view, cx) {
       const full = await view.readTicket(current.id);
       Object.assign(current, { full, error: null });
       if (!view.byId?.get(full.id)?.created_at) view.byId?.set(full.id, full);
-      const { unsaved } = keptOf(view, current.id);
+      const { unsaved, sent } = keptOf(view, current.id);
+      // Sent as its page closed: the answer never came.
+      if (sent && !view.posting?.has(current.id) && full.comments?.some(({ by, at, text }) => by === "user" && text === sent.typed.trim() && writtenSince(at, sent.at))) dropSent(view, current.id);
       for (const key of Object.keys(unsaved)) if ((full[key] ?? "") === unsaved[key]) delete unsaved[key];
     } catch (e) { current.error = message(e); }
     current.reading = false;
@@ -155,22 +157,34 @@ function unsavedTexts(view, ticket) {
   return Object.keys(unsaved).filter(key => !saving.has(key) && (ticket[key] ?? "") !== unsaved[key]);
 }
 
-function postComment(view, cx) {
-  const { current } = view, typed = view.directorInputs?.get(COMMENT)?.value(), words = typed?.trim();
-  if (!current || view.error || !words || view.posting || commentError(words)) return;
-  view.posting = current.id;
+// The comments of a ticket leave one after the other. One sent meanwhile waits for its turn, as it was then: view.posting has it by ticket.
+function postComment(view, cx, id = view.current?.id, typed = id ? keptOf(view, id).comment ?? "" : "") {
+  const words = typed.trim(), posting = view.posting ??= new Map();
+  if (view.error || !words || commentError(words)) return;
+  if (posting.has(id)) { posting.set(id, typed); return; }
+  posting.set(id, "");
+  keptOf(view, id).sent = { typed, at: Date.now() };
   cx.notify();
   cx.spawn(async cx => {
+    let next = "";
     try {
-      await ticketCommand(["comment", current.id, "--root", view.root, "--by", "user", "--json", "--queue", ticketQueue(), "--", words]);
-      const kept = keptOf(view, current.id), rest = kept.comment = typedSince(kept.comment ?? "", typed);
-      if (view.current?.id === current.id) { view.directorInputs.get(COMMENT).set_value(rest); view.current.toEnd = true; }
+      await ticketCommand(["comment", id, "--root", view.root, "--by", "user", "--json", "--queue", ticketQueue(), "--", words]);
+      next = typedSince(posting.get(id), typed);
+      dropSent(view, id);
+      if (view.current?.id === id) view.current.toEnd = true;
     } catch (e) { view.tell({ text: `Not sent: ${message(e)}`, failed: true }, cx); }
-    view.posting = null;
+    posting.delete(id);
+    postComment(view, cx, id, next);
     view.refresh(cx);
-    if (view.current === current) readCurrent(view, cx);
+    if (view.current?.id === id) readCurrent(view, cx);
     cx.notify();
   });
+}
+function dropSent(view, id) {
+  const kept = keptOf(view, id);
+  kept.comment = typedSince(kept.comment ?? "", kept.sent.typed);
+  kept.sent = null;
+  if (view.current?.id === id) view.directorInputs.get(COMMENT).set_value(kept.comment);
 }
 
 // ── Properties ──
@@ -361,7 +375,7 @@ function composer(t, view, ticket) {
   const words = view.directorInputs.get(COMMENT)?.value() ?? "", error = words && commentError(words), empty = !words.trim();
   return v_flex().id("ticket-composer").w_full().flex_none().gap(6).pt(8).pb(16)
     .child(line(8).w_full().items_end().child(div().flex_1().min_w(0).child(textarea(t, view, COMMENT, { label: "Write a comment", step: "control", error: Boolean(error) })))
-      .child(button(t, view, "ticket-send", "Comment", empty || error || view.error ? null : (_, cx) => postComment(view, cx), "secondary", null, { loading: view.posting === ticket.id, tip: empty ? "Write a comment first" : "⌘Enter" }).h(34).flex_none()))
+      .child(button(t, view, "ticket-send", "Comment", empty || error || view.error ? null : (_, cx) => postComment(view, cx), "secondary", null, { loading: Boolean(view.posting?.has(ticket.id)), tip: empty ? "Write a comment first" : "⌘Enter" }).h(34).flex_none()))
     .when(error, el => el.child(text(t, error, "small", t.danger)));
 }
 

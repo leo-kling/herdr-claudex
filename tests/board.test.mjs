@@ -469,3 +469,13 @@ test("taking the last value out of a filter closes its menu, which has no place 
   await h.key("down", "s");
   assert.equal(h.part.directorMenu.open, "tickets-set-status");
 });
+
+test("a Shift click in another column checks that card, and the next range starts there", async () => {
+  const h = await board(["todo", "todo", "doing", "doing", "doing"].map((status, i) => ticket(i + 1, status)), { version: 3, layout: "board", boardView: "board" });
+  const checked = () => [...h.part.list.checked].sort();
+  await h.key("down", "x");
+  await h.clickCard("T-3", 60, 20, { shift: true });
+  assert.deepEqual([checked(), h.part.list.cursor], [["T-1", "T-3"], "T-3"]);
+  await h.clickCard("T-5", 60, 20, { shift: true });
+  assert.deepEqual(checked(), ["T-1", "T-3", "T-4", "T-5"]);
+});

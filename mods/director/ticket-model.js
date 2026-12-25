@@ -27,6 +27,8 @@ export const overEstimate = ({ estimate_min, spent_min }) => estimate_min > 0 &&
 export const commentRequired = (before, after) => before !== after && needsReason(after);
 // What was typed in a field after sent left it, while the command ran.
 export const typedSince = (now, sent) => now.startsWith(sent) ? now.slice(sent.length) : now;
+// When the file has a moment in whole seconds and the view in milliseconds.
+export const writtenSince = (at, ms) => Date.parse(at) >= ms - 1000;
 export function commentError(text, before, after) {
   const comment = text.trim();
   if (!comment && commentRequired(before, after)) return `Add a comment to mark this ticket ${after}`;

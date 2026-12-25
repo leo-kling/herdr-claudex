@@ -447,3 +447,63 @@ test("a kept ticket outlives another one that is created, kept or typed before C
   await h.tap("ticket-new-discard");
   assert.ok(h.has("Not created yet: Idea"));
 });
+
+// The commands wait until the returned function is called.
+const hold = h => { let go; h.hold = new Promise(done => { go = done; }); return async () => { h.hold = null; go(); await new Promise(setImmediate); await h.render(); }; };
+
+test("a comment sent while another one leaves goes after it, also on another ticket", async () => {
+  const h = await start(some, { open: "T-1" }), go = hold(h);
+  await h.type("ticket-comment", "First");
+  await h.key("mod-enter", "mod-enter");
+  h.field("ticket-comment").set_value("First and second");
+  await h.key("mod-enter");
+  h.field("ticket-comment").set_value("First and second, not sent");
+  assert.equal(sent(h, "comment").length, 1, "one at a time");
+  await h.show("T-2");
+  await h.type("ticket-comment", "Elsewhere");
+  await h.key("mod-enter");
+  await go();
+  assert.deepEqual(sent(h, "comment").map(args => [args[0], args.at(-1)]).sort(), [["T-1", "First"], ["T-1", "and second"], ["T-2", "Elsewhere"]]);
+  assert.equal(h.field("ticket-comment").value(), "");
+  await h.show("T-1");
+  assert.equal(h.field("ticket-comment").value(), ", not sent");
+});
+
+test("a comment that was not sent keeps the one that waited after it", async () => {
+  const h = await start(some, { open: "T-1" }), go = hold(h);
+  await h.type("ticket-comment", "First");
+  await h.key("mod-enter");
+  h.field("ticket-comment").set_value("First and second");
+  await h.key("mod-enter");
+  h.saveError = "Disk full";
+  await go();
+  assert.equal(sent(h, "comment").length, 1);
+  assert.equal(h.field("ticket-comment").value(), "First and second");
+});
+
+test("what was sent as the page closed is not offered again once it is seen on the Board", async () => {
+  const at = new Date(Date.parse(today) + 300000).toISOString().replace(/\.\d+/, "");
+  for (const saved of [true, false]) {
+    const h = await start(some, { open: "T-1" });
+    hold(h); // the answer never comes: Herdr drops it with the page
+    await h.type("ticket-comment", "On its way");
+    await h.key("mod-enter");
+    h.part.close();
+    h.hold = null;
+    if (saved) h.items = [{ ...some[0], comments: [{ at, by: "user", text: "On its way" }] }, ...some.slice(1)];
+    await h.open("board", "T-1");
+    assert.equal(h.field("ticket-comment").value(), saved ? "" : "On its way");
+
+    const n = await compose(some);
+    hold(n);
+    await n.type("ticket-new-title", "Gift  cards");
+    await n.tap("ticket-new-create");
+    n.part.close();
+    n.hold = null;
+    if (saved) n.items = [...some, ticket(9, "backlog", { title: "Gift cards", created_by: "user", created_at: at })];
+    await n.open("board");
+    n.part.newTicket(n.cx);
+    await n.render();
+    assert.equal(n.has("Not created yet: Gift  cards"), !saved);
+  }
+});

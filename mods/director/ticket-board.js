@@ -192,7 +192,7 @@ function openCard(view, id, press, cx) {
   const { list } = view, mods = press?.mods || {};
   if (view.dragged) { view.dragged = false; return; } // the release that ends a drag over the card it started on
   const hit = press?.hit;
-  if (mods.shift && list.cursor != null) return list.extend(id, cx, false);
+  if (mods.shift) return list.extend(id, cx, false);
   if (mods.platform || mods.control || (list.checked.size && hit && hit.x < 32 && hit.y < 32)) { list.focus(id, cx, { ring: false }); return list.toggle(id, cx); }
   list.focus(id, cx, { ring: false });
   if (onMore(hit, view)) return cardMenu(view, id, cx);

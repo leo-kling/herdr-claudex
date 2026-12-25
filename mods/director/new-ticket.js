@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { radius, size } from "./director.js";
 import { button, createInput, iconButton, keyText, line, menu, removeInput, smallButton, text, textarea, toggle, uiIcon } from "./components.js";
-import { commentError, message, needsReason, saveTicket, typedSince } from "./ticket-model.js";
+import { commentError, message, needsReason, saveTicket, typedSince, writtenSince } from "./ticket-model.js";
 import { PROPERTY_LABEL, keysOf, propertyMenu } from "./ticket-actions.js";
 import { MENU_WIDTH, propertyValue } from "./ticket-page.js";
 
@@ -23,6 +23,7 @@ export function openDraft(view, cx, preset = {}) {
   if (view.draft || view.error) return;
   const kept = readKept(view);
   view.draft = { values: { ...START, ...preset }, more: false, offer: kept && (kept.title || kept.detail) ? kept : null };
+  checkOffer(view);
   createInput(view, NEW_TITLE, { placeholder: "Title", rows: [1, 4], onChange: () => { view.draft.error = null; } }).on("submit", (_, cx) => createTicket(view, cx));
   createInput(view, NEW_DETAIL, { placeholder: "What to do, and how you will know it is done", rows: [4, 12] }).on("submit", (e, cx) => { if (e?.secondary) createTicket(view, cx); });
   view.directorInputs.get(NEW_TITLE).focus();
@@ -35,7 +36,14 @@ export function closeDraft(view, cx) {
 }
 // The view closes with the dialog still open, such as on Herdr's own Esc.
 export const keepDraft = view => { if (draftDirty(view)) keep(view, keptNow(view, view.draft.offer)); };
-const keptNow = (view, older) => ({ ...typed(view), values: view.draft.values, ...(older && { older }) });
+const keptNow = (view, older) => ({ ...typed(view), values: view.draft.values, ...(view.draft.saving && { sent: view.draft.saving }), ...(older && { older }) });
+const oneLine = title => title.replace(/\s+/g, " ").trim();
+// Sent as its page closed, the answer never came: it is not offered once the Board has it.
+export function checkOffer(view) {
+  const offer = view.draft?.offer;
+  if (offer?.sent && view.file?.some(ticket => ticket.created_by === "user" && ticket.title === oneLine(offer.title) && writtenSince(ticket.created_at, offer.sent)))
+    keep(view, view.draft.offer = offer.older ?? null);
+}
 // id: the ticket that was created, if one was.
 function endDraft(view, cx, id) {
   view.draft = null;
@@ -79,9 +87,9 @@ function createTicket(view, cx) {
   const error = draftError(view), { title, detail } = typed(view);
   if (error) { draft.error = error; cx.notify(); return; }
   const { priority, labels, estimate_min, depends_on, member, kind, ...rest } = draft.values;
-  const changes = { ...rest, title: title.replace(/\s+/g, " ").trim(), detail: detail.trimEnd(), ...(kind !== "change" && { kind }), ...(priority && { priority }), ...(labels?.length && { labels }), ...(estimate_min && { estimate_min }),
+  const changes = { ...rest, title: oneLine(title), detail: detail.trimEnd(), ...(kind !== "change" && { kind }), ...(priority && { priority }), ...(labels?.length && { labels }), ...(estimate_min && { estimate_min }),
     ...(depends_on?.length && { depends_on }), ...(member && { member }), ...(needsReason(rest.status) && { comment: detail.trim() }) };
-  draft.saving = true;
+  draft.saving = Date.now();
   cx.notify();
   cx.spawn(async cx => {
     try {
@@ -118,7 +126,7 @@ const shownMore = (values, name) => name === "kind" ? values.kind === "investiga
 // back: the words of the button that leaves it in the side panel. Without it, it is the dialog.
 export function draftForm(t, view, { back, project } = {}) {
   const { draft } = view, { offer, values, saving } = draft, blocked = draftError(view), pad = back ? 12 : 16, error = draft.error || view.error;
-  const create = button(t, view, "ticket-new-create", "Create", blocked || view.error ? null : (_, cx) => createTicket(view, cx), "primary", null, { loading: saving, tip: blocked || `Create (${keyText("mod-enter")})` });
+  const create = button(t, view, "ticket-new-create", "Create", blocked || view.error ? null : (_, cx) => createTicket(view, cx), "primary", null, { loading: Boolean(saving), tip: blocked || `Create (${keyText("mod-enter")})` });
   const field = (id, label, step) => textarea(t, view, id, { label, step, bare: true });
   const head = line(6).flex_none().w_full().h(back ? size.paneHeader : size.viewHeader).pl(back ? 8 : pad).pr(8)
     .when(back, el => el.border_b_1().border_color(t.divider).child(iconButton(t, view, "ticket-new-back", uiIcon(t, "back"), `Back to ${back} (Esc)`, (_, cx) => closeDraft(view, cx))))

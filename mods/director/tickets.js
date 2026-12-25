@@ -23,7 +23,7 @@ import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
 import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
-import { closeDraft, draftDirty, draftForm, draftKeys, keepDraft, openDraft } from "./new-ticket.js";
+import { checkOffer, closeDraft, draftDirty, draftForm, draftKeys, keepDraft, openDraft } from "./new-ticket.js";
 import { dateTime } from "./terms.js";
 const POLL_MS = 2000;
 const REASON_RETRY_MS = 10000;
@@ -287,6 +287,7 @@ export class TicketsPart {
               action: { label: "Open", run: cx => this.openTicket(created.id, cx) } }, cx);
           }
           if (this.current) readCurrent(this, cx);
+          checkOffer(this);
           cx.notify();
         }
         // Names and pictures on cards. One small file, no process.
