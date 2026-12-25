@@ -187,6 +187,37 @@ test("Chat has a dot while a conversation waits for the user, from the file the 
   assert.match(await tip(box()), /What your agents say/, "a file from an older version has no such list");
 });
 
+test("the keys of the app work on every page: G and a letter, C, ? and Cmd K", async () => {
+  const letters = { o: "overview", d: "decisions", b: "board", c: "chat", t: "team", w: "workflows" };
+  for (const page of Object.keys(NAV)) {
+    const n = await navHost({ page }), { tab } = n;
+    const key = (name, more = {}) => tab.keys.key({ key: name, keystroke: name, key_char: name.length === 1 ? name : undefined, modifiers: {}, ...more }, n.cx);
+    for (const [letter, next] of Object.entries(letters)) {
+      if (next === page) continue;
+      n.calls.length = 0;
+      assert.ok(key("g") && key(letter), `${page}: G ${letter}`);
+      if (next === "overview") assert.ok(n.calls.some(([cmd, { id }]) => cmd === "tab.select" && id === "tab"), "Overview is the other tab");
+      else assert.deepEqual(n.frame(), { on: next, drawn: next });
+      tab.showPage(page, n.cx);
+      await n.settle();
+    }
+    n.overlay = null;
+    key("g"); key("s");
+    assert.equal(n.overlay?.props.part, "settings", page);
+    n.overlay = null;
+    key("?", { modifiers: { shift: true } });
+    assert.equal(n.overlay?.props.part, "settings", page);
+    key("k", { keystroke: "cmd-k", key_char: undefined, modifiers: { platform: true } });
+    n.frame();
+    assert.ok(n.labels.includes("Go to") || n.commands(tab).length, "the command menu is open");
+    assert.equal(key("c"), false, "an open menu keeps the letters");
+    tab.directorMenu = null;
+    key("c");
+    assert.ok(tab.board.form && !tab.board.form.ticket, page);
+    assert.equal(n.frame().on, "board");
+  }
+});
+
 test("folding the sidebar is remembered on this computer", async () => {
   const n = await navHost();
   n.frame();
