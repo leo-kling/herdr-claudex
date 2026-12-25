@@ -181,9 +181,10 @@ class Acp:
         while time.monotonic() < end:
             if check():
                 return
-            if self.code is not None:
-                break
-            self.pump(0.05)
+            if self.code is None:
+                self.pump(0.05)
+            else:
+                time.sleep(0.05)  # what the program left running, its last report for one, can still end
         assert check(), f"{what or 'not seen'} (exit {self.code}, states {self.vt.states})\n{self.vt.text()}"
 
     def see(self, text, seconds=15):
