@@ -33,6 +33,11 @@ export function decisionButton(view, t, compact) {
     { active: view.page === "decisions", click: (_event, cx) => view.goTo("decisions", cx), compact });
 }
 
+function chatButton(view, t, compact) {
+  const active = view.page === "chat", deciding = view.deciding();
+  return navTab(t, view, "director-chat", "Chat", active, deciding ? null : (_event, cx) => view.goTo("chat", cx), null, { icon: directorIcon(t, "chat", active ? t.text : t.secondary), compact })
+    .tooltip(deciding ? "Send or cancel the open decision first" : "Chat · What your agents say to each other");
+}
 function teamButton(view, t, compact) {
   const active = view.page === "team", deciding = view.deciding();
   return navTab(t, view, "director-team", "Team", active, deciding ? null : (_event, cx) => view.goTo("team", cx), null, { icon: directorIcon(t, "team", active ? t.text : t.secondary), compact })
@@ -65,7 +70,7 @@ export function navigation(view, t, roles) {
     .child(navTab(t, view, "director-overview", "Overview", !inBoard,
       overview ? () => run("tab.select", { id: overview.tab }) : null, null,
       { icon: directorIcon(t, "overview", inBoard ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-    .child(view.boardButton(t, compact)).child(view.decisionButton(t, compact)).child(teamButton(view, t, compact));
+    .child(view.boardButton(t, compact)).child(view.decisionButton(t, compact)).child(chatButton(view, t, compact)).child(teamButton(view, t, compact));
   const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
   if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
     .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));

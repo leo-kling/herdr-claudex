@@ -25,7 +25,7 @@ export default class UiTest extends Director {
         const base = { space: next.space, folder: next.folder, uitest: next };
         if (next.view === "gallery") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: 900, height: 0.88, props: { ...base, part: "gallery" } });
-        } else if (next.view === "board" || next.view === "team") {
+        } else if (["board", "team", "chat"].includes(next.view)) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
         } else if (next.view === "files") {
@@ -122,6 +122,17 @@ export default class UiTest extends Director {
         if (u.picture) team.useImage([u.picture], cx);
         if (u.menu) { team.menu = "team-menu-" + u.menu; cx.notify(); }
         if (u.scroll) cx.timer.after(600, cx => { team.form?.scroll.scroll_to_bottom?.(); cx.notify(); });
+        return;
+      }
+      if (u.view === "chat" && this.board) {
+        this.showPage("chat", cx);
+        this.chat.poll(cx);
+        if (!this.chat.chats || this.chatSet) return;
+        this.chatSet = true;
+        const chat = u.chat && this.chat.chats.find(c => c.id === u.chat);
+        if (chat) this.chat.select(chat, cx);
+        if (u.mode) this.chat.setMode(u.mode, cx);
+        if (u.type) { this.chat.composer.focus(); this.chat.composer.set_value(u.type); this.chat.composer.set_selected_range({ start: u.type.length, end: u.type.length }); this.chat.typed(u.type, cx); if (u.send) this.chat.send(cx); }
         return;
       }
       if (!tickets?.items) return;

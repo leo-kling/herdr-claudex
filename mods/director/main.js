@@ -51,6 +51,7 @@ import { TicketsPart } from "./tickets.js";
 import { ticketCommand } from "./ticket-model.js";
 import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
+import { ChatPart } from "./chat.js";
 import { TeamPart, teamPath } from "./team.js";
 import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, CARD_H, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
@@ -459,7 +460,7 @@ export default class Director extends View {
     const P = props() || {};
     this.part = P.part || (!P.space && !P.folder ? "launcher" : "main");
     if (cx.focus_handle && !checking()) {
-      const tabs = ["overview", "board", "decisions", "team", "preferences"].map(key => "director-" + key);
+      const tabs = ["overview", "board", "decisions", "chat", "team", "preferences"].map(key => "director-" + key);
       const ids = {
         main: [...tabs, ...["check", "update", "update-restart", "start", "outdated", "reread", "lead-restart",
           "integration", "lead-decisions", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
@@ -3472,7 +3473,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   boardNeedsProject() {
     return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.decisionDraft && !this.board.saving
-      && !this.team?.busy);
+      && !this.team?.busy && !this.chat?.busy);
   }
   // Only the full Board shows project capacity. A dev exit changes the hint without a ticket write.
   createBoard(root) {
@@ -3514,6 +3515,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // ── Team: a page of the Board tab. Settings keeps the rules, so the page only reads them. ──
   closeTeam() {
     this.team?.close();
+    this.chat?.close();
+    this.chat = null;
     // An opened menu also holds its highlighted value and its confirm action.
     for (const { trigger, list, scroll, search } of Object.values(this.teamRules?.view?.menus || {}))
       for (const handle of [trigger, list, scroll, search]) handle.release();
@@ -3646,6 +3649,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           this.boardFolder = folder;
           this.board = this.createBoard(root);
           this.team = new TeamPart(root, this);
+          this.chat = new ChatPart(root, this);
           this.takePage(cx);
           this.pollBoard(cx);
           this.pollTeam(cx); // read once ahead, so that Team opens on its cards
@@ -3715,6 +3719,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     this.pollBoard(cx);
     if (this.page === "team") this.pollTeam(cx);
+    if (this.page === "chat") this.chat.poll(cx);
     const sig = TicketsPart.devSig(this.devs(terminals()));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
@@ -3723,7 +3728,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const frame = content => v_flex().size_full().min_h(0).bg(t.backdrop).on_size_change((size, cx) => measureBar(this, size, cx))
       .child(navigation(this, t)).child(div().flex_1().min_h(0).child(content));
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
-    if (this.boardNeedsProject()) return frame(page === "team" && !this.boardError ? TeamPart.loading(t)
+    if (this.boardNeedsProject()) return frame(["team", "chat"].includes(page) && !this.boardError ? (page === "team" ? TeamPart : ChatPart).loading(t)
       : div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim).child(this.boardError || (page ? "Loading tickets…" : "Loading…")));
     const devs = this.devs(terminals());
     this.board.limit = awayLimit(this.board.projectLimit, live.get(this.spaceId)?.away);
@@ -3733,6 +3738,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const work = this.teamWork(devs, liveDevs);
       return frame(this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) }));
     }
+    if (page === "chat") return frame(this.chat.render(t, cx));
     return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs)); // Board and Decisions
   }
 

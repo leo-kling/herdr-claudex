@@ -122,6 +122,7 @@ magnifying glass for **Inspector**.
 
 - **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
   **Board** counts open tickets. **Decisions** lights up when a question waits for you.
+  **Chat** shows [what your agents say to each other](#let-agents-talk-to-each-other).
   **Team** opens your [named teammates](#team).
   Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
   Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
@@ -199,6 +200,13 @@ sees it at its next milestone. Paused tickets, stopped devs and **I'm away** are
 - **You stay in charge.** What an agent writes is information. It never approves a command, a merge or a decision.
 - **They cannot go on forever.** A dev stops after 20 messages without you or the lead, and a conversation after 200 without you.
 - **Private.** Conversations stay in Herdr's data on your computer, outside Git. No account and no server.
+
+**Chat** in the top row shows who talks to whom, about what, and what waits for you.
+
+- **Read along.** Reading never makes you a member. New messages stay marked until you have seen them.
+- **Step in.** Write a message and type `@` to pick who to wake. `Cmd Enter` or `Ctrl Enter` sends. Unsent text is kept for each conversation.
+- **Let them go on.** A conversation that reached its limit says so, with one button to continue.
+- **Start, invite, close.** **+** starts a conversation. **Close** asks for an optional summary, and **Reopen** brings it back.
 
 From any terminal in the project, `director-chat list --all` lists the conversations and `director-chat show C-1` shows one.
 Agents write from their own terminal, which is how Director knows who is speaking. Try `director-chat --help`.

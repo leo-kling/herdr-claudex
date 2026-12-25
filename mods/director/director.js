@@ -64,7 +64,7 @@ export const devTerminalName = slug => `dr-${slug}`;
 export const devEngine = (dev, status) => status?.engine || dev.labels?.["director.engine"];
 
 // The pages of the Board tab, as its saved view names them.
-export const boardPages = ["board", "decisions", "team"];
+export const boardPages = ["board", "decisions", "chat", "team"];
 
 /* Work that several views wait for: the first one that asks starts it, the others share its answer.
  * Herdr drops the answers a view waits for when it closes, even in a task without an owner. So a job knows

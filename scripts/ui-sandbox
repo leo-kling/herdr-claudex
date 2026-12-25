@@ -14,6 +14,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox open settings --connections [list|add|PROVIDER|NAME] [--bottom]   the Connections page
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
        scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--runs-on ENGINE] [--bottom] | --menu ID | --import]
+       scripts/ui-sandbox open chat [--chat C-n] [--mode new|invite|close] [--type TEXT [--send]]
                               (board: [--form T-n | --decision T-n]; any open: [--width PX] [--height FRACTION])
        scripts/ui-sandbox restart                  quit and reopen the sandbox window (terminals keep running)
        scripts/ui-sandbox do <command> [args]      herdr-app do, in the sandbox window
@@ -24,7 +25,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox stop                     close the window, end its core and delete the sandbox
 
 start   installs Director with ./install.sh --link --no-bin into a private HERDR_APP_HOME, makes a Git project
-        "acme-shop" with worktrees, 4 teammates and ~26 tickets (through director-ticket), opens Herdr on its own
+        "acme-shop" with worktrees, 4 teammates, ~26 tickets and 5 conversations (through Director's own tools), opens Herdr on its own
         herdr-core (HC_SESSION) and opens the Director tab on the project. The lead (a short demo conversation)
         and four devs on Claude Code, Codex and Antigravity are stand-ins (scripts/ui-sandbox-lib/fake-agent):
         no model is called. ACP agents come from a small registry on loopback, in every state, and npx and uvx are
@@ -37,7 +38,7 @@ view    what the Files column shows: Files, or Tickets as List or Board with the
         show "Unverified panes" for a while: for Tickets shots, `open tickets` avoids the restart.
 open    a view only a click reaches, through mods/director-uitest (sandbox only): Director's own code in a dialog.
         Settings (an agent's detail, the Changelog tab), the side panel's Tickets view with a ticket form open,
-        the Director Board (Board or List, in a dialog: no tab is opened) or its Team page.
+        the Director Board (Board or List, in a dialog: no tab is opened) or its Team or Chat page.
 size    narrow: a 1280x800 window at zoom 1. wide: the window maximized at zoom 0.56, laid out like a
         2560x1440 screen. demo: a 1240x775 (16:10) window at zoom 0.8, for the README pictures; reaching or
         leaving it reopens the window (terminals keep running). demo hides Herdr's sidebar.
@@ -437,9 +438,9 @@ open_harness() { # settings [--agent KEY] [--changelog] | form T-n|new | tickets
   python3 - "$home/data/director-uitest/next.json" "$(cat "$sb/space.id")" "$project" "$@" <<'PY'
 import json, sys
 path, space, folder, what, *rest = sys.argv[1:]
-if what not in ("settings", "form", "tickets", "board", "team", "gallery"):
-    sys.exit("open: settings, form, tickets, board, team or gallery")
-spec = {"space": space, "folder": folder, "view": what if what in ("settings", "board", "team", "gallery") else "files"}
+if what not in ("settings", "form", "tickets", "board", "team", "chat", "gallery"):
+    sys.exit("open: settings, form, tickets, board, team, chat or gallery")
+spec = {"space": space, "folder": folder, "view": what if what in ("settings", "board", "team", "chat", "gallery") else "files"}
 if what == "form":
     target = rest.pop(0) if rest and not rest[0].startswith("--") else "new"
     spec["form"] = None if target == "new" else target
@@ -465,6 +466,10 @@ while rest:
     elif flag == "--import": spec["import"] = True
     elif flag == "--picture": spec["picture"] = rest.pop(0)
     elif flag == "--menu": spec["menu"] = rest.pop(0)
+    elif flag == "--chat": spec["chat"] = rest.pop(0)
+    elif flag == "--mode": spec["mode"] = rest.pop(0)
+    elif flag == "--type": spec["type"] = rest.pop(0)
+    elif flag == "--send": spec["send"] = True
     elif flag == "--bottom": spec["scroll"] = True
     elif flag == "--set": spec.setdefault("set", {}).update(json.loads(rest.pop(0)))
     else: sys.exit(f"open: unknown option {flag}")
@@ -548,6 +553,8 @@ start() {
   seed_team > "$sb/team.log" 2>&1 || { cat "$sb/team.log" >&2; die "team setup failed"; }
   sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
+  sx python3 "$lib/seed-chats" "$home/mods/director/bin/director-chat" "$project" > "$sb/chats.log" \
+    || die "chat seeding failed (see $sb/chats.log)"
   # Antigravity's model labels, cached as Settings would ask for them (from the stand-in agy).
   sx env XDG_CACHE_HOME="$sb/cache" python3 "$home/mods/director/bin/director-status" models --engine agy --json \
     > /dev/null 2>&1 || true

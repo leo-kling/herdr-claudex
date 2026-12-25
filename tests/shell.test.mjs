@@ -95,7 +95,7 @@ test("Director selects the current destination and New ticket preserves an open 
 });
 
 // The first frame after a click, as Herdr draws it: the tab is selected and drawn before any timer runs.
-const NAV = { board: "director-board", decisions: "director-decisions", team: "director-team" };
+const NAV = { board: "director-board", decisions: "director-decisions", chat: "director-chat", team: "director-team" };
 async function navHost({ page = "board", mounted = true } = {}) {
   const h = host(), { view } = await h.main();
   h.git = () => noGit;
@@ -114,7 +114,7 @@ async function navHost({ page = "board", mounted = true } = {}) {
       from.render(h.cx);
       const on = Object.keys(NAV).filter(key => h.controls[NAV[key]]?.aria_selected);
       const drawn = [h.childIds["director-tickets-viewport"] && (h.childIds["director-tickets-decisions"] ? "decisions" : "board"),
-        h.childIds["team-page"] && "team"].filter(Boolean);
+        h.childIds["team-page"] && "team", h.childIds["chat-page"] && "chat"].filter(Boolean);
       return { on: on.join(), drawn: drawn.join() };
     },
     async settle() { for (let i = 0; i < 3; i++) { h.now += 500; tab.syncBoard(h.cx); await h.drain(); } },
@@ -137,7 +137,7 @@ async function navHost({ page = "board", mounted = true } = {}) {
   return n;
 }
 
-test("the first frame after a click on Board, Decisions or Team shows that page, from every page", async () => {
+test("the first frame after a click on Board, Decisions, Chat or Team shows that page, from every page", async () => {
   for (const page of Object.keys(NAV)) for (const next of Object.keys(NAV)) {
     const inside = await navHost({ page });
     inside.clickIn(inside.tab, NAV[next]);
@@ -455,7 +455,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
     view.renderBar(ui);
     return h.labels;
   };
-  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "Team", "v1.2.3", "Check for updates", "⋯",
+  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "Chat", "Team", "v1.2.3", "Check for updates", "⋯",
     "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
@@ -472,7 +472,7 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
   assert.equal(h.controls["director-more"].border_color, "#00000000");
   assert.equal(h.controls["director-files"].bg, "filled");
   const open = value => h.controls["director-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 10), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(10)];
+  const actions = [...bar.slice(0, 11), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(11)];
   open(true);
   assert.deepEqual(render(), actions);
   assert.equal(h.tips["director-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");

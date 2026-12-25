@@ -169,7 +169,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board, **Decisions** shows the questions and the lead's choices and **Team** shows the named
+   the project Board, **Decisions** shows the questions and the lead's choices, **Chat** what the agents say to each other and **Team** the named
    teammates. The current destination is underlined. Board and Decisions show **!** when the tickets cannot be read.
    Board counts open tickets. Decisions has no count: with open questions it takes the accent color, a soft
    accent background and a dot, and its tooltip and accessibility label say **2 decisions need you**. Otherwise it
@@ -345,6 +345,19 @@ The narrow stacked layout does not change.
   Confirmation creates a linked Dev ticket in `todo` and notifies the lead. **Show all** includes
   acknowledged choices that can still be reverted and reverted choices with their follow-up IDs. Deferred,
   answered and dropped questions appear under **Postponed or closed**.
+- **Chat** (`chat.js`) opens from its navigation tab: a 340 px list on the left, the conversation on the right with its people in the
+  header. Under 900 px it shows one part at a time, with **‹** to go back. Text is at most 720 px wide.
+  - The list has **Waiting for you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. The open
+    conversation keeps its place although it is read by now. A color always comes with a word: **Paused**, **Asks you**, **3 new**.
+  - Messages of one person within 5 minutes share one name and time. The user's own sit on the right on a filled surface. A line marks
+    each day and the first new message. Code between fences keeps its lines, scrolls sideways and has **Copy**.
+  - Text from agents is drawn as text. Only fences, `` `code` `` and known mentions change its look. No link, no Markdown, and no
+    control or direction character.
+  - Under the messages: the composer, or the same place asks for a summary, offers who to invite, or says who closed it. A paused
+    conversation shows why and **Let them go on**, which sends a message that wakes the devs who were stopped.
+  - While the page shows, it compares the text of `index.json` every 2 s and runs `director-chat` only after a change, for the list and
+    the messages it does not have. Hidden, it does nothing. New messages follow a reader who is at the end. Else the page stays
+    where it is and shows **3 new messages ↓**.
 - **Team** opens from its navigation tab, with the same margins and header as Decisions, up to 1360 px wide.
   Without a teammate it offers three ready teams and **Start from scratch**. With one, **Who takes the tickets** comes
   first (**Team only**, **Team and lead**, **Lead decides**), then the lead's card, then the teammates in as many
@@ -582,7 +595,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
-  `{…, part: "board"}` the Board tab (`tickets.js`), its Decisions page (`decisions.js`) and its Team page (`team.js`);
+  `{…, part: "board"}` the Board tab (`tickets.js`), its Decisions page (`decisions.js`), its Chat page (`chat.js`) and its Team page (`team.js`);
   `agents.js` draws the Add agent pages inside Settings;
   `connections.js` draws Settings' Connections page: the list, the forms (built only from `director-connect providers`)
   and the servers found on this computer. It never stores or shows a secret;
@@ -603,7 +616,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `pane.focus`, `pane.zoom`, `pane.close`, `terminal.show`.
 - **Programs it runs**: `python3` (its tools: `director-status` for the headers, `director-accounts` for the
   Account lists, `director-issue` for opt-in public reports, `director-statusline` as Claude Code's
-  status line, `director-ticket` for the Tickets view, `director-team` for the Team page, `director-agents` for the
+  status line, `director-ticket` for the Tickets view, `director-team` for the Team page, `director-chat` for the Chat page, `director-agents` for the
   agents to add),
   `git` (read-only), `sh`, `grep`, `test`, `mkdir`, `mktemp`, `bash`, `hc send` / `hc keys` / `hc interrupt` /
   `hc get`, and `claude` or `codex` in the lead pane. The lead itself runs `director-dev` (starts devs as
@@ -611,7 +624,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `director.lead`, `director.project`), `director-ticket`, `director-restart-lead` and, for GitHub issues,
   `director-github`.
 - **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
-  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `restart-<terminal>.json`, `ticket-queue.json`, `agents.json`, `team/`
+  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `restart-<terminal>.json`, `ticket-queue.json`, `agents.json`, `chat/`, `team/`
   with the pictures, `acp/` with the added agents and their downloads), the project's
   `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
   `worktrees/`), project files through the editor, and `~/.claude*` / `~/.codex*` (session status, usage,
