@@ -656,7 +656,7 @@ def dispatch(flows: Flows, args: argparse.Namespace) -> object:
     if cmd == "save":
         return flows.save(load(args.file), args.id, args.if_revision)
     if cmd == "edit":
-        return flows.edit(args.id, load(args.file), args.if_revision)
+        return flows.edit(args.id, load(args.file) if args.file else args.ops, args.if_revision)
     if cmd in ("on", "off"):
         return flows.turn(args.id, cmd == "on")
     if cmd == "rm":
@@ -730,7 +730,10 @@ def parser() -> argparse.ArgumentParser:
         if cmd in ("run-show", "cancel", "retry"):
             p.add_argument("run", metavar="RUN")
         if cmd in ("save", "edit"):
-            p.add_argument("--file", required=True, metavar="FILE")
+            given = p.add_mutually_exclusive_group(required=True)
+            given.add_argument("--file", metavar="FILE")
+            if cmd == "edit":
+                given.add_argument("--ops", metavar="JSON", help="the changes themselves, instead of a file")
             p.add_argument("--if-revision", metavar="R", required=cmd == "edit", help="refuse if it changed since")
         if cmd == "save":
             p.add_argument("--id", metavar="ID", help="replace this workflow instead of adding one")

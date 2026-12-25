@@ -472,9 +472,10 @@ class Bridge:
         if call.get("ticket"):
             return call["ticket"]
         mark = f"Workflow call {call['id']}"
-        run = f" (run {call['run']})" if call.get("run") else ""
+        # The lead leaves a followed ticket's dispatch to the workflow, and takes the others like any ticket.
+        note = f"{mark} (run {call['run']}). Director's bridge follows it." if call.get("resume") else f"{mark}."
         old = next((t for t in self.tickets(call["root"]) if mark in (t.get("detail") or "")), None)
-        found = old or self.ticket(call["root"], "add", title, "--detail", f"{detail}\n\n{mark}{run}. Director's bridge follows it.".strip(), *args)
+        found = old or self.ticket(call["root"], "add", title, "--detail", f"{detail}\n\n{note}".strip(), *args)
         self.note(call, ticket=found["id"])
         return found["id"]
 
@@ -717,7 +718,11 @@ class Bridge:
                 path.unlink(missing_ok=True)
 
     def unused(self) -> bool:
-        if time.monotonic() - self.last < IDLE or self.store.open_calls():
+        if self.store.open_calls():
+            return False
+        if not self.store.read()["connection"]:  # n8n was removed
+            return True
+        if time.monotonic() - self.last < IDLE:
             return False
         if time.monotonic() - self.looked > 300:
             self.looked, settings = time.monotonic(), self.store.read()

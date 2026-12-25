@@ -525,8 +525,9 @@ def test_save_show_edit_and_archive(world):
     assert shown["revision"] == saved["revision"] and all(n["problem"] for n in shown["nodes"][1:])
     assert "Unrecognized node type" in world.run("on", saved["id"], code=4)
 
-    ops = world.file([{"op": "delete", "node": "odd"}, {"op": "rename", "node": "rows", "name": "Orders"}])
-    edited = world.run("edit", saved["id"], "--file", ops, "--if-revision", saved["revision"])
+    ops = [{"op": "delete", "node": "odd"}, {"op": "rename", "node": "rows", "name": "Orders"}]
+    edited = world.run("edit", saved["id"], "--ops", json.dumps(ops), "--if-revision", saved["revision"])
+    ops = world.file(ops)
     assert [n["name"] for n in edited["nodes"]] == ["Start", "Orders"] and edited["mine"]
     assert "changed in n8n" in world.run("edit", saved["id"], "--file", ops, "--if-revision", saved["revision"], code=4)
     assert world.run("on", saved["id"])["active"] and not world.run("off", saved["id"])["active"]
@@ -655,7 +656,7 @@ def test_a_ticket_is_added_once(team):
         answers = list(pool.map(lambda _: team.call("ticket", body), range(4)))
     assert answers == [(200, {"ok": True, "ticket": "T-1"})] * 4
     [ticket] = team.tickets().values()
-    assert (ticket["status"], ticket["assignee"]) == ("backlog", "lead") and '{"p95": 4}' in ticket["detail"]
+    assert (ticket["status"], ticket["assignee"]) == ("backlog", "lead") and '{"p95": 4}' in ticket["detail"] and "follows it" not in ticket["detail"]
     assert team.call("ticket", {"title": "Another", "status": "todo", "assignee": "user"})[1]["ticket"] == "T-2"
 
 

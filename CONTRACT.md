@@ -517,7 +517,7 @@ one they already have. Say it in one line on the setup screen, with a link to th
 | `list` | `[{id, name, active, mine, project, trigger, updated_at, last_run, live}]`. `trigger` is a sentence ("Every day at 02:00"). Workflows of this project carry one n8n tag (below). `--all` lists the others too |
 | `show ID` | the normalized graph below |
 | `save --file F [--id ID] [--if-revision R]` | uploads an n8n workflow (its own JSON format, as exported by n8n or found online), new or in place. Always inactive when new. Prints `{id, name, revision, missing: [{node, type, name}], unknown: [{node, type}], dropped}` |
-| `edit ID --file OPS.json --if-revision R` | small changes from the page: `[{op: "move", node, x, y}, {op: "set", node, path, value}, {op: "rename", node, name}, {op: "disable", node, value}, {op: "delete", node}, {op: "connect"\|"disconnect", from, out, to, in}]`, all or nothing. Prints the new graph |
+| `edit ID (--file OPS.json \| --ops JSON) --if-revision R` | small changes from the page: `[{op: "move", node, x, y}, {op: "set", node, path, value}, {op: "rename", node, name}, {op: "disable", node, value}, {op: "delete", node}, {op: "connect"\|"disconnect", from, out, to, in}]`, all or nothing. Prints the new graph |
 | `on ID` · `off ID` · `rm ID` · `copy ID` · `export ID` | `rm` archives |
 | `run ID [--input JSON]` | runs the saved version now, on or off, and prints `{run}` |
 | `runs [ID] [--limit N]` · `run-show RUN` | runs, and one run with the state, duration, output (first 64 KB) and error of each node |
