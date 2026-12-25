@@ -481,3 +481,399 @@ def test_unreadable_settings_of_other_tools_are_skipped(connect, text):
     (connect.home / ".codex").mkdir()
     (connect.home / ".codex/config.toml").write_text("mcp_servers = 3\n[[")
     assert len(connect("found")["servers"]) == ("command" in text)
+
+
+# ---------------------------------------------------------------- Postgres
+
+
+class Postgres:
+    """The server side of protocol 3.0, as strict as the real one about sign-in and as wrong as a test asks."""
+
+    def __init__(self, mode="scram", tls=True, password=KEY, answer=None):
+        self.mode, self.tls, self.password, self.answer, self.seen, self.errors = mode, tls, password, answer, [], []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                sock = self.listener.accept()[0]
+            except OSError:
+                return
+            try:
+                self.talk(sock)
+            except (OSError, struct.error, ValueError) as exc:
+                self.errors.append(exc)
+            finally:
+                sock.close()
+
+    @staticmethod
+    def message(kind, body=b""):
+        return kind + struct.pack("!i", len(body) + 4) + body
+
+    def talk(self, sock):
+        if self.tls is not None:
+            assert struct.unpack("!ii", sock.recv(8, socket.MSG_WAITALL)) == (8, 80877103)
+            sock.sendall(b"S" if self.tls else b"N")
+            if not self.tls:
+                return
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*certificate())
+            sock = context.wrap_socket(sock, server_side=True)
+        file = sock.makefile("rb")
+
+        def take():
+            kind, size = struct.unpack("!ci", file.read(5))
+            return kind, file.read(size - 4)
+        start = file.read(struct.unpack("!i", file.read(4))[0] - 4)
+        self.seen.append((b"start", start))
+        ready = self.message(b"R", struct.pack("!i", 0)) + self.message(b"S", b"server_version\x0017.2\0") + self.message(b"Z", b"I")
+        if self.mode in ("scram", "liar", "skips"):
+            sock.sendall(self.message(b"R", struct.pack("!i", 10) + b"SCRAM-SHA-256-PLUS\0SCRAM-SHA-256\0\0"))
+            first = take()[1].split(b"\0", 1)[1][4:].decode()
+            assert first.startswith("n,,")
+            salt, nonce = b"0123456789abcdef", first.split("r=")[1] + "server"
+            challenge = f"r={nonce},s={base64.b64encode(salt).decode()},i=4096"
+            sock.sendall(self.message(b"R", struct.pack("!i", 11) + challenge.encode()))
+            final = take()[1].decode()
+            salted = hashlib.pbkdf2_hmac("sha256", self.password.encode(), salt, 4096)
+            key, signed = hmac.digest(salted, b"Client Key", "sha256"), f"{first[3:]},{challenge},{final.rsplit(',p=', 1)[0]}".encode()
+            proof = bytes(a ^ b for a, b in zip(key, hmac.digest(hashlib.sha256(key).digest(), signed, "sha256")))
+            if self.mode == "scram" and base64.b64encode(proof).decode() != final.rsplit(",p=", 1)[1]:
+                sock.sendall(self.message(b"E", b"SFATAL\0C28P01\0Mpassword authentication failed for user \"reader\"\0\0"))
+                return
+            proven = base64.b64encode(hmac.digest(hmac.digest(salted, b"Server Key", "sha256"), signed, "sha256")).decode()
+            if self.mode != "skips":
+                sock.sendall(self.message(b"R", struct.pack("!i", 12) + f"v={proven if self.mode == 'scram' else 'AAAA'}".encode()))
+        elif self.mode == "gss":
+            sock.sendall(self.message(b"R", struct.pack("!i", 7)))
+        sock.sendall(ready)
+        while True:
+            kind, body = take()
+            self.seen.append((kind, body))
+            if kind == b"X":
+                return
+            if kind == b"Q":
+                sock.sendall(self.message(b"C", body.split(b";")[0].split(b"\0")[0].split(b" ")[0] + b"\0") + self.message(b"Z", b"T"))
+            if kind == b"S":
+                sock.sendall((self.answer or self.table(["version"], [25], [["PostgreSQL 17.2 on somewhere"]])) + self.message(b"Z", b"T"))
+
+    @classmethod
+    def table(cls, names, kinds, rows):
+        """What a query answers: its columns, then its rows."""
+        head = b"".join(name.encode() + bytes(7) + struct.pack("!ihih", kind, -1, -1, 0) for name, kind in zip(names, kinds))
+        body = [b"".join(struct.pack("!i", -1) if v is None else struct.pack("!i", len(v.encode())) + v.encode() for v in row) for row in rows]
+        return (cls.message(b"T", struct.pack("!h", len(names)) + head) + b"".join(cls.message(b"D", struct.pack("!h", len(names)) + row) for row in body)
+                + cls.message(b"C", f"SELECT {len(rows)}\0".encode()))
+
+
+@pytest.fixture
+def server():
+    made = []
+
+    def start(**how):
+        made.append(Postgres(**how))
+        return made[-1]
+    yield start
+    for one in made:
+        one.listener.close()
+
+
+def database(connect, server, secrets=None, code=0, **config):
+    return connect.add("postgres", {"host": "localhost", "port": server.port, "database": "shop", "user": "reader", **config},
+                       {"password": KEY} if secrets is None else secrets, code=code)
+
+
+def test_postgres_signs_in_reads_and_leaves_nothing_open(connect, server):
+    db = server(answer=Postgres.table(["id", "price", "ok", "ratio", "tags", "note", "id"], [20, 1700, 16, 701, 3802, 25, 23],
+                                      [["7", "12.50", "t", "0.5", '["a"]', "é\t", None], ["8", "NaN", "f", "NaN", "null", "", "1"]]))
+    database(connect, db)
+    out = connect.ask("shop", {"query": " -- why\n/* a /* nested */ note */ (SELECT $1, $2, $3, $4)", "params": ["it's", None, 3, {"a": [True]}], "limit": 2})
+    assert out["json"] == {"columns": ["id", "price", "ok", "ratio", "tags", "note", "id"], "command": "SELECT 2", "truncated": False,
+                           "rows": [[7, "12.50", True, 0.5, ["a"], "é\t", None], [8, "NaN", False, "NaN", None, "", 1]]}
+    assert out["text"].splitlines()[0] == "id\tprice\tok\tratio\ttags\tnote\tid"
+    kinds = [kind for kind, _ in db.seen]
+    assert kinds == [b"start", b"Q", b"P", b"B", b"D", b"E", b"S", b"Q", b"X"]
+    sent = dict(zip(kinds[1:], [body for _, body in db.seen[1:]]))
+    assert db.seen[1][1].startswith(b"BEGIN READ ONLY; SET LOCAL statement_timeout = 30000; SELECT 1") and sent[b"Q"] == b"ROLLBACK\0"
+    assert sent[b"B"].endswith(struct.pack("!i", 4) + b"it's" + struct.pack("!i", -1) + struct.pack("!i", 1) + b"3" + struct.pack("!i", 13) + b'{"a": [true]}' + bytes(2))
+    assert not db.errors
+
+
+@pytest.mark.parametrize("how, config, reason", [
+    ({"mode": "liar"}, {}, "The server could not prove that it knows this password."), ({"mode": "skips"}, {}, "The server could not prove that it knows this password."),
+    ({"mode": "gss"}, {}, "The server asks for a way to sign in that Director does not know."),
+    ({"password": "other"}, {}, 'Password authentication failed for user "reader".'),
+    ({"tls": False}, {}, "The server does not offer an encrypted connection."),
+    ({}, {"ssl": "verify"}, "Its certificate could not be verified: self")])
+def test_postgres_problems_are_said_plainly(connect, server, how, config, reason):
+    database(connect, server(**how), **config)
+    row = connect("check", "shop")
+    assert row["state"] == "failed" and row["error"].startswith(reason)
+
+
+def test_postgres_verifies_the_server_when_asked(connect, server):
+    connect.env["SSL_CERT_FILE"] = str(certificate()[0])
+    database(connect, server(), ssl="verify")
+    detail = connect("check", "shop")["detail"]
+    assert detail.startswith("PostgreSQL 17.2 · ") and "not verified" not in detail
+    connect("set", "shop", "--config", '{"ssl": "require"}')
+    assert connect("check", "shop")["detail"].endswith("ms · encrypted, server not verified")
+    connect("rm", "shop")
+    database(connect, server(tls=None), ssl="off")
+    assert connect("check", "shop")["state"] == "ok"
+
+
+@pytest.mark.parametrize("sql", ["delete from orders", "COPY orders TO PROGRAM 'sh'", "/* select */ drop table orders", "do $$ begin end $$", "set role admin", "", "-- select"])
+def test_postgres_only_starts_reads_until_changes_are_allowed(connect, server, sql):
+    db = server()
+    database(connect, db)
+    assert "only reads" in connect.ask("shop", {"query": sql}, code=1)["error"]
+    assert not db.seen
+
+
+def test_postgres_answers_are_bounded(connect, server):
+    big = Postgres.table(["a"], [25], [["x" * 1000]] * 6000)
+    database(connect, server(answer=big))
+    assert "larger than 5 MB. Ask for fewer rows" in connect.ask("shop", {"query": "select 1"}, code=1)["error"]
+    for request in ({"query": "select 1", "limit": 5001}, {"query": 3}, {"query": "select 1", "params": {}}, {"query": "select 1", "path": "/x"}):
+        connect.ask("shop", request, code=2)
+
+
+@pytest.mark.parametrize("sent", [b"", b"HTTP/1.1 400 Bad Request\r\n\r\n", b"Z\0\0\0\0", b"D\x7f\xff\xff\xff", b"R\0\0\0\x05x"])
+def test_postgres_nonsense_is_an_error(connect, sent):
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def answer():
+        with listener.accept()[0] as sock:
+            sock.recv(1000)
+            sock.sendall(sent)
+    threading.Thread(target=answer, daemon=True).start()
+    connect.add("postgres", {"host": "127.0.0.1", "port": listener.getsockname()[1], "database": "a", "user": "b", "ssl": "off"}, {"password": KEY})
+    assert connect("check", "shop")["state"] == "failed"
+    listener.close()
+
+
+def test_scram_matches_the_published_example():
+    scram = PG.Scram("pencil")  # RFC 7677, section 3
+    scram.nonce, scram.first = "rOprNGfwEbeRWgbNEkqO", "n=user,r=rOprNGfwEbeRWgbNEkqO"
+    challenge = "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
+    assert scram.answer(challenge).endswith(",p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+    scram.verify("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
+    for bad in ("r=other,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096", "", challenge.replace("4096", "0"), challenge.replace("4096", "99999999999")):
+        with pytest.raises(ValueError):
+            PG.Scram("pencil").answer(bad)
+    assert PG.prepared("I\u00adX") == "IX" and PG.prepared("\u2168") == "IX" and PG.prepared("a\x07b") == "a\x07b"
+
+
+@pytest.fixture(scope="module")
+def container():
+    """A throwaway Postgres. Asked for by name, because it needs Docker."""
+    if os.environ.get("DIRECTOR_PG_TEST") != "1":
+        pytest.skip("set DIRECTOR_PG_TEST=1 to use a real Postgres in Docker")
+    name, (cert, key) = f"director-pg-test-{os.getpid()}", certificate()
+    script = ('printf %s "$CERT" > /tmp/c.pem; printf %s "$KEY" > /tmp/k.pem; chown postgres /tmp/?.pem; chmod 600 /tmp/k.pem; '
+              "exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/c.pem -c ssl_key_file=/tmp/k.pem")
+
+    def docker(*args, **more):
+        return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=120, **more).stdout
+    docker("run", "-d", "--rm", "--name", name, "-e", f"POSTGRES_PASSWORD={KEY}", "-e", f"CERT={cert.read_text()}", "-e", f"KEY={key.read_text()}",
+           "-p", "127.0.0.1::5432", "--entrypoint", "sh", "postgres:17-alpine", "-c", script)
+    try:
+        def sql(text):
+            return docker("exec", name, "psql", "-qAt", "-d", "host=127.0.0.1 user=postgres dbname=postgres sslmode=disable", "-c", text)
+        for _ in range(120):  # over TCP: the server that prepares the folder listens on its socket only
+            try:
+                sql("select 1")
+                break
+            except subprocess.CalledProcessError:
+                time.sleep(0.25)
+        sql(f"""create table orders (id int primary key, note text); insert into orders select n, 'order ' || n from generate_series(1, 9000) n;
+                create role scram login password '{KEY}é\u00ad'; set password_encryption = 'md5'; create role old login password '{KEY}';
+                create role plain login password '{KEY}'; grant all on orders to scram, old, plain;""")
+        docker("exec", name, "sh", "-c", "printf 'hostssl all scram all scram-sha-256\nhostssl all old all md5\nhostssl all plain all password\nhostssl all postgres all scram-sha-256\n"
+               "host all all 127.0.0.1/32 trust\n' > /var/lib/postgresql/data/pg_hba.conf")
+        sql("select pg_reload_conf()")
+        yield SimpleNamespace(port=int(docker("port", name, "5432").split(":")[-1]), sql=sql)
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60, check=False)
+
+
+def test_a_real_postgres(connect, container):
+    connect.env["SSL_CERT_FILE"] = str(certificate()[0])
+
+    def use(user, password=KEY, **config):
+        added = connect.add("postgres", {"host": "localhost", "port": container.port, "database": "postgres", "user": user, **config}, {"password": password}, name=user)
+        return connect("check", added["id"])
+    for user, password in (("scram", KEY + "é\u00ad"), ("old", KEY), ("plain", KEY)):
+        assert use(user, password, ssl="verify")["detail"].startswith("PostgreSQL 17."), user
+    assert use("scram", "wrong-password")["error"] == 'Password authentication failed for user "scram".'
+    assert "no encryption" in use("old", ssl="off")["error"]
+
+    out = connect.ask("scram", {"query": "select id, note, id > $1 as late, null, 1.50::numeric, '{\"a\": 1}'::jsonb, 'infinity'::float8 from orders order by id", "params": [1], "limit": 2})
+    assert out["json"]["rows"] == [[1, "order 1", False, None, "1.50", {"a": 1}, "Infinity"], [2, "order 2", True, None, "1.50", {"a": 1}, "Infinity"]]
+    assert out["json"]["truncated"] is True
+    assert connect.ask("scram", {"query": "select count(*) from orders;"})["json"]["rows"] == [[9000]]
+    assert connect.ask("scram", {"query": "show transaction_read_only"})["text"] == "transaction_read_only\non"
+
+    # A connection that only reads, even for a database user that may write.
+    for sql in ("with gone as (delete from orders returning 1) select * from gone", "select set_config('transaction_read_only', 'off', false)",
+                "explain analyze delete from orders", "select 1; delete from orders", "select * into copy from orders", "select nope"):
+        connect.ask("scram", {"query": sql}, code=1)
+    assert "timeout" in connect.ask("scram", {"query": "select pg_sleep(5)", "timeout": 1}, code=1)["error"]
+    assert container.sql("select count(*) from orders").strip() == "9000"
+
+    connect("set", "scram", "--config", '{"writes": true}')
+    assert connect.ask("scram", {"query": "delete from orders where id > $1", "params": [8000]})["json"]["command"] == "DELETE 1000"
+    assert connect.ask("scram", {"query": "insert into orders values (1, 'twice')"}, code=1)["error"].startswith("scram: duplicate key")
+    assert "COPY is not supported" in connect.ask("scram", {"query": "copy orders to stdout"}, code=1)["error"]
+    assert "nothing was changed" in connect.ask("scram", {"query": "update orders set note = repeat('x', 1000) returning note || repeat('y', 3000)", "limit": 5000}, code=1)["error"]
+    assert container.sql("select count(*), count(*) filter (where note like 'x%') from orders").strip() == "8000|0"
+    assert container.sql("select count(*) from pg_stat_activity where application_name = 'Director'").strip() == "0"
+
+
+# ---------------------------------------------------------------- MCP
+
+
+SERVER = r"""
+import json, os, subprocess, sys, time
+mode, folder = sys.argv[1], sys.argv[2]
+open(folder + "/pids", "a").write(f"{os.getpid()}\n")
+if mode in ("family", "stubborn", "silent"):
+    code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+    open(folder + "/pids", "a").write(f"{subprocess.Popen([sys.executable, '-c', code]).pid}\n")
+if mode == "stubborn":
+    import signal
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if mode == "dies":
+    sys.exit("Error: SHOP_KEY=" + os.environ.get("SHOP_KEY", "") + " was refused")
+print("Starting, this is not JSON")
+def say(message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    if mode == "silent":
+        continue
+    if m["method"] == "initialize":
+        say({"id": "ask-1", "method": "ping"})
+        assert json.loads(sys.stdin.readline())["result"] == {}
+        say({"id": "ask-2", "method": "roots/list"})
+        assert json.loads(sys.stdin.readline())["error"]["code"] == -32601
+        say({"id": m["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "shop", "version": "1.2"}}})
+    elif m["method"] == "tools/list":
+        say({"method": "notifications/message", "params": {}})
+        more = m["params"].get("cursor")
+        say({"id": m["id"], "result": {"tools": [{"name": "b", "description": "Second"}] if more else [{"name": "a", "description": "First\ntool"}], **({} if more else {"nextCursor": "x"})}})
+    elif m["method"] == "tools/call":
+        name, given = m["params"]["name"], m["params"]["arguments"]
+        if name == "missing":
+            say({"id": m["id"], "error": {"code": -32602, "message": "Unknown tool"}})
+        else:
+            say({"id": m["id"], "result": {"isError": name == "b", "content": [{"type": "text", "text": f"{given} {os.getcwd()} {os.environ.get('SHOP_KEY')}"}, {"type": "image", "data": ""}]}})
+while mode == "stubborn":
+    time.sleep(1)
+"""
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+@pytest.fixture
+def child(connect, tmp_path):
+    """Adds an MCP server that is a child process, then checks that nothing it started is left."""
+    (tmp_path / "server.py").write_text(SERVER)
+    connect.env["PATH"] = f"{Path(sys.executable).parent}:/usr/bin:/bin"
+
+    def add(mode="plain", **more):
+        config = {"transport": "stdio", "command": [sys.executable, str(tmp_path / "server.py"), mode, str(tmp_path)], **more}
+        return connect.add("mcp", config, {"env": {"SHOP_KEY": KEY}})
+    add.pids = lambda: [int(pid) for pid in (tmp_path / "pids").read_text().split()] if (tmp_path / "pids").exists() else []
+    yield add
+    for _ in range(100):
+        if not any(map(alive, add.pids())):
+            break
+        time.sleep(0.05)
+    assert add.pids() and not any(map(alive, add.pids()))
+
+
+def test_mcp_child_is_checked_and_called(connect, child):
+    child(folder=str(connect.project))
+    assert connect("check", "shop")["detail"].startswith("shop 1.2 · 2 tools · ")
+    out = connect.ask("shop", {"tools": True})
+    assert out["text"] == "a: First tool\nb: Second" and [t["name"] for t in out["json"]] == ["a", "b"]
+    out = connect.ask("shop", {"tool": "a", "arguments": {"n": 1}})
+    assert out["text"] == f"{{'n': 1}} {connect.project.resolve()} •••" and out["ok"]
+    assert connect.ask("shop", {"tool": "b"}, code=1)["error"].startswith("{} ")
+    assert connect.ask("shop", {"tool": "missing"}, code=1)["error"] == "Shop: Unknown tool."
+    connect.ask("shop", {"tool": 3}, code=2)
+
+
+@pytest.mark.parametrize("mode", ["family", "stubborn"])
+def test_mcp_leaves_no_process_behind(connect, child, mode):
+    child(mode)
+    assert connect("check", "shop")["state"] == "ok"
+    assert len(child.pids()) == 2
+
+
+def test_mcp_that_never_answers_is_stopped(connect, child):
+    child("silent")
+    assert connect.ask("shop", {"tools": True, "timeout": 1}, code=5)["error"] == "Shop: no answer in time."
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_stopped_check_ends_the_server(connect, child, number):
+    child("silent")
+    env = {**os.environ, "HOME": str(connect.home), "HERDR_APP_HOME": str(connect.home / "app"), "DIRECTOR_SECRETS": "file"}
+    with subprocess.Popen([sys.executable, BIN / "director-connect", "check", "shop"], env=env, stderr=subprocess.DEVNULL) as command:
+        while len(child.pids()) < 2:
+            time.sleep(0.02)
+        command.send_signal(number)
+        assert command.wait(15) == 128 + number
+
+
+def test_mcp_that_stops_says_why_without_its_secret(connect, child):
+    child("dies")
+    assert connect("check", "shop")["error"] == "The server stopped before it answered: Error: SHOP_KEY=••• was refused."
+
+
+def test_mcp_program_that_is_not_here(connect):
+    connect.add("mcp", {"transport": "stdio", "command": "no-such-program --x"})
+    assert connect("check", "shop")["error"] == "No-such-program is not on this machine."
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_mcp_over_http(connect, stream):
+    def answer(seen):
+        if seen.method == "DELETE":
+            return 200, {}, b""
+        asked = json.loads(seen.body)
+        if "id" not in asked:
+            return 202, {}, b""
+        result = {"initialize": {"protocolVersion": "2025-03-26", "serverInfo": {"name": "web", "title": "Web tools"}}, "tools/list": {"tools": [{"name": "a"}]},
+                  "tools/call": {"content": [{"type": "text", "text": "done"}], "structuredContent": {"n": 1}}}[asked["method"]]
+        message = json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result})
+        extra = {"Mcp-Session-Id": "s-1"} if asked["method"] == "initialize" else {}
+        return (200, {**extra, "Content-Type": "text/event-stream"}, f"event: message\r\ndata: {message}\r\n\r\n".encode()) if stream else (200, extra, message.encode())
+    connect.web.pages["/mcp"] = answer
+    connect.add("mcp", {"transport": "http", "url": f"{connect.web.url}/mcp"}, {"token": KEY})
+    assert connect("check", "shop")["detail"].startswith("Web tools · 1 tool · ")
+    assert [s.method for s in connect.web.seen] == ["POST", "POST", "POST", "DELETE"]
+    assert all(s.headers["Authorization"] == f"Bearer {KEY}" for s in connect.web.seen)
+    assert all((s.headers["Mcp-Session-Id"], s.headers["MCP-Protocol-Version"]) == ("s-1", "2025-03-26") for s in connect.web.seen[1:])
+    assert connect.ask("shop", {"tool": "a"}) == {"ok": True, "text": "done", "json": {"n": 1}, "error": None}
+
+
+def test_mcp_over_http_problems(connect):
+    connect.add("mcp", {"transport": "http", "url": f"{connect.web.url}/mcp", "header": "X-Key"}, {"token": KEY})
+    for page, reason in (((401, {}, b""), "The server refused the sign-in (HTTP 401)."), ((200, {}, b"<html>"), "This address does not answer like an MCP server."),
+                         ((500, {}, b""), "The server answered HTTP 500."), ((200, {"Content-Type": "text/event-stream"}, b": bye\n\n"), "The server stopped before it answered."),
+                         ((307, {"Location": "https://elsewhere.example.com/mcp"}, b""), "It redirects to")):
+        connect.web.pages["/mcp"] = page
+        assert connect("check", "shop")["error"].startswith(reason), connect("show", "shop")["error"]
+    assert all(s.headers["X-Key"] == KEY for s in connect.web.seen)

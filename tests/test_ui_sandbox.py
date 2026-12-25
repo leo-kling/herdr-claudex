@@ -104,6 +104,15 @@ def test_sandbox_offers_the_newer_release(tmp_path):
         assert result["available"] and result["error"] is None
         team = subprocess.check_output([update.with_name("director-team"), "--root", folder / "acme-shop", "list", "--json"],
                                        env=env, text=True)
+        connect = [update.with_name("director-connect"), "--json"]
+        rows = json.loads(subprocess.check_output([*connect, "list"], env=env, text=True))["connections"]
+        assert [(r["provider"], r["state"], r["enabled"]) for r in rows] == [
+            ("n8n", "ok", True), ("postgres", "failed", True), ("mcp", "ok", True), ("mcp", "unchecked", True), ("linear", "unchecked", True), ("http", "ok", False)]
+        assert (folder / "home/data/director/secrets/shop-automations.json").exists()
+        env.update(DIRECTOR_SECRETS="file", CODEX_HOME="", CLAUDE_CONFIG_DIR="")
+        assert json.loads(subprocess.check_output([*connect, "check", "local-catalog"], env=env, text=True))["detail"].startswith("Shop tools 2.4.0 · 3 tools")
+        found = json.loads(subprocess.check_output([*connect, "found"], env=env, text=True, cwd=folder / "acme-shop"))["servers"]
+        assert [(r["name"], bool(r["problem"])) for r in found] == [("catalog", False), ("orders", False), ("reports", True)]
         members = json.loads(team)["members"]
         assert [m["active"] for m in members] == [True, True, True, False]
         assert [[a["engine"] for a in m["agents"]] for m in members] == [["claude", "acp:opencode", "codex"], ["claude"], [], ["agy"]]

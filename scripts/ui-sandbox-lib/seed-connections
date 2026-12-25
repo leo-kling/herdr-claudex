@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Fill the UI sandbox with a connection of each kind, in every state (scripts/ui-sandbox).
+
+    seed-connections TOOL FAKE_TOOLS PORT CODEX_CONFIG
+
+TOOL is the installed director-connect, FAKE_TOOLS the stand-in that already serves on PORT. CODEX_CONFIG gets MCP servers to copy.
+Every key is invented, and kept in the sandbox's files: the sandbox sets DIRECTOR_SECRETS=file.
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+tool, fake, port, codex = sys.argv[1:]
+web = f"http://127.0.0.1:{port}"
+if os.environ.get("DIRECTOR_SECRETS") != "file":
+    sys.exit("seed-connections: refusing to run without DIRECTOR_SECRETS=file")
+
+
+def run(*args, secrets=None):
+    done = subprocess.run([sys.executable, tool, *args, "--json"], input=json.dumps(secrets or {}), capture_output=True, text=True, check=False)
+    if done.returncode:
+        sys.exit(f"seed-connections: director-connect {args[0]} exited {done.returncode}: {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+def add(provider, name, config, secrets=None, check=True):
+    row = run("add", provider, "--name", name, "--config", json.dumps(config), "--secrets-file", "-", secrets=secrets)
+    return run("check", row["id"]) if check else row
+
+
+add("n8n", "Shop automations", {"url": web}, {"api_key": "demo-key"})
+add("postgres", "Shop database", {"host": "127.0.0.1", "port": 1, "database": "shop", "user": "reader"}, {"password": "demo-password"})  # nothing answers
+add("mcp", "Shop tools", {"transport": "http", "url": f"{web}/mcp"}, {"token": "demo-token"})
+add("mcp", "Local catalog", {"transport": "stdio", "command": [sys.executable, fake, "stdio"]}, {"env": {"CATALOG_KEY": "demo-key", "REGION": "eu"}}, check=False)
+add("linear", "Linear", {}, check=False)  # its key is still to enter
+run("off", add("http", "Status page", {"url": f"{web}/status"}, {"value": "Bearer demo-key"})["id"])
+Path(codex).write_text(f"""[mcp_servers.catalog]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(fake)}, "stdio"]
+[mcp_servers.catalog.env]
+CATALOG_KEY = "demo-key"
+
+[mcp_servers.orders]
+url = "{web}/mcp"
+bearer_token_env_var = "ORDERS_TOKEN"
+
+[mcp_servers.reports]
+command = "reports-server"
+args = ["--api-key", "demo-key-0001"]
+""")

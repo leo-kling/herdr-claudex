@@ -27,7 +27,8 @@ start   installs Director with ./install.sh --link --no-bin into a private HERDR
         herdr-core (HC_SESSION) and opens the Director tab on the project. The lead (a short demo conversation)
         and four devs on Claude Code, Codex and Antigravity are stand-ins (scripts/ui-sandbox-lib/fake-agent):
         no model is called. ACP agents come from a small registry on loopback, in every state, and npx and uvx are
-        stand-ins too (seed-agents, fake-acp): nothing is installed. --no-devs leaves the Devs list empty (start them later with `devs start`).
+        stand-ins too (seed-agents, fake-acp): nothing is installed. So are the outside tools of
+        Settings → Connections (seed-connections, fake-tools), on loopback, with invented keys kept in the sandbox. --no-devs leaves the Devs list empty (start them later with `devs start`).
         --wide / --demo start at that size. A newer Director release is published to the sandbox's update
         source, so the bar shows "Update to v…"; --up-to-date publishes none (the bar shows Check for updates).
 view    what the Files column shows: Files, or Tickets as List or Board with these filters. Director reads its
@@ -94,7 +95,9 @@ sxenv=(-u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID -u HC_SCOPE -u HC_SOCKET -u CLAUD
   -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME
   HOME="$userhome" PATH="$sb/fakebin:$PATH"
   HERDR_APP_HOME="$home" HC_SESSION="$session" DIRECTOR_BIN="$sb/bin" CLAUDE_SKILLS="$sb/skills"
-  XDG_RUNTIME_DIR="$runtime" XDG_CACHE_HOME="$sb/cache" HERDR_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1)
+  XDG_RUNTIME_DIR="$runtime" XDG_CACHE_HOME="$sb/cache" HERDR_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1
+  DIRECTOR_SECRETS=file) # never the login Keychain
+[[ -s $sb/tools.log ]] && sxenv+=(DIRECTOR_LINEAR_URL="http://127.0.0.1:$(sed -n 's/^port //p' "$sb/tools.log" | head -1)") # after a start
 # On Linux, resolve a relative Wayland display before replacing XDG_RUNTIME_DIR.
 display=${WAYLAND_DISPLAY:-wayland-0}
 if [[ -n ${XDG_RUNTIME_DIR:-} && $display != /* && -S $XDG_RUNTIME_DIR/$display ]]; then
@@ -283,6 +286,17 @@ for name, change in (
     open(path, "w").write(json.dumps(data, indent=2) + "\n")
 PY
   sx python3 "$lib/seed-agents" "$tool" "$sb/registry/registry.json"
+}
+
+seed_connections() { # stand-in outside tools on loopback, and a connection in every state
+  local tool="$home/mods/director/bin/director-connect"
+  [[ -f $tool ]] || return 0
+  python3 -u "$lib/fake-tools" < /dev/null > "$sb/tools.log" 2>&1 &
+  echo $! > "$sb/tools.pid"
+  wait_for 20 grep -q 'port [0-9]' "$sb/tools.log" || return 1
+  local port; port="$(sed -n 's/^port //p' "$sb/tools.log" | head -1)"
+  sxenv+=(DIRECTOR_LINEAR_URL="http://127.0.0.1:$port")
+  sx python3 "$lib/seed-connections" "$tool" "$lib/fake-tools" "$port" "$userhome/.codex/config.toml"
 }
 
 seed_team() { # four teammates: two working, one free, one without work for now
@@ -528,6 +542,7 @@ start() {
   make_update_source "$newer" > "$sb/update-source.log" 2>&1 || { cat "$sb/update-source.log" >&2; die "update source failed"; }
   (make_project) > "$sb/project.log" 2>&1 || { cat "$sb/project.log" >&2; die "project setup failed"; }
   seed_agents > "$sb/agents.log" 2>&1 || { cat "$sb/agents.log" >&2; die "agent setup failed"; }
+  seed_connections > "$sb/connections.log" 2>&1 || { cat "$sb/connections.log" >&2; die "connection setup failed"; }
   seed_team > "$sb/team.log" 2>&1 || { cat "$sb/team.log" >&2; die "team setup failed"; }
   sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
@@ -556,6 +571,7 @@ start() {
 stop() {
   quit_app
   alive "$sb/registry.pid" && kill "$(cat "$sb/registry.pid")" 2>/dev/null || true
+  alive "$sb/tools.pid" && kill "$(cat "$sb/tools.pid")" 2>/dev/null || true
   if [[ -S $socket ]]; then
     # End every terminal of the sandbox core, then the core. Never `hc server status` here: it starts one.
     local t

@@ -845,7 +845,8 @@ It installs this checkout into a private Herdr home under `/tmp/director-ui-sand
 creates a sample "acme-shop" Git project with worktrees and about 25 tickets in every status, and starts a
 stand-in lead and four stand-in devs on Claude Code, Codex, Antigravity and an added agent that call no model. Every
 command runs with the sandbox's own `HOME` and fake `claude`, `codex`, `agy`, `npx` and `uvx`, so your accounts, keyring and
-Herdr window are never read or touched and nothing is installed. The agents to add come from a small registry on this computer.
+Herdr window are never read or touched and nothing is installed. The agents to add come from a small registry on this computer,
+and the outside tools of Settings → Connections are stand-ins with invented keys.
 
 ```bash
 scripts/ui-sandbox start

@@ -31,6 +31,7 @@ import signal
 import socket
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -43,7 +44,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 try:
     import tomllib
@@ -556,6 +557,18 @@ def within(seconds: float, work: Callable[[], object], late: str = "no answer in
     return value
 
 
+OPEN: list = []  # the sessions to end, whichever thread gives up first
+
+
+def end_sessions() -> None:
+    while OPEN:
+        try:
+            session = OPEN.pop()
+        except IndexError:  # the other thread took it
+            return
+        session.close()
+
+
 @contextmanager
 def mcp(entry: dict, values: dict):
     """A session with an MCP server. A child process never outlives it."""
@@ -575,10 +588,11 @@ def mcp(entry: dict, values: dict):
             raise ValueError(f"{clean(config['command'][0], 100)} is not on this machine")
         env = {**os.environ, **{name[4:]: value for name, value in values.items()}}
         session = api.Stdio([program, *config["command"][1:]], env, folder)
+    OPEN.append(session)
     try:
         yield session
     finally:
-        session.close()
+        end_sessions()
 
 
 def postgres(entry: dict, values: dict, sql: str, params: list, limit: int, seconds: int) -> dict:
@@ -728,7 +742,7 @@ def call(entry: dict, values: dict, asked: dict) -> dict:
     """One request, as {ok, text, json, error}."""
     provider = entry["provider"]
     if provider == "postgres":
-        params, limit = asked.get("params") or [], asked.get("limit", ROWS)
+        params, limit = asked.get("params", []), asked.get("limit", ROWS)
         if not isinstance(asked["query"], str) or not isinstance(params, list) or type(limit) is not int or not 1 <= limit <= MAX_ROWS:
             raise Invalid(f'"query" must be text, "params" a list and "limit" a number from 1 to {MAX_ROWS}.')
         found = postgres(entry, values, asked["query"], params, limit, wait_of(asked))
@@ -769,9 +783,11 @@ def attempt(entry: dict, seconds: float, work: Callable[[], object]):
         raise
     except (OSError, http.client.HTTPException) as exc:
         raise Unreachable(f"{entry['name']}: {why(exc)}.") from exc
-    except (ValueError, LookupError, TypeError, AttributeError) as exc:
+    except (ValueError, LookupError, TypeError, AttributeError, RecursionError, struct.error) as exc:
         text = clean(exc) if isinstance(exc, ValueError) else "the answer cannot be read"
         raise ValueError(f"{entry['name']}: {text.rstrip('.')}.") from exc
+    finally:
+        end_sessions()  # also after the time is up, or when this command is stopped
 
 
 # ---------------------------------------------------------------- servers already set up elsewhere
@@ -1068,7 +1084,7 @@ def use(store: Store, args: argparse.Namespace) -> dict:
     wait_of(asked)
     values = store.values(entry)
     try:
-        result = attempt(entry, wait_of(asked) + 10, lambda: call(entry, values, asked))
+        result = attempt(entry, wait_of(asked) + (0 if entry["provider"] == "mcp" else 5), lambda: call(entry, values, asked))
         code = 0 if result["ok"] else 1
     except (Invalid, Unknown, Refused):
         raise
