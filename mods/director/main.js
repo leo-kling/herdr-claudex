@@ -3127,9 +3127,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       () => {
         localStorage.setItem("director.layout", LAYOUT);
         this.saveSize(); // only once every pane has its size: a cut pass starts again
-        // A header that was just made has the keyboard, and nothing to type in. The side panel keeps it.
+        // A header that was just made has the keyboard, and nothing to type in. The side panel and an open menu keep it.
         const l = lead(), current = focused()?.pane;
-        if (!this.live.brief && l && t().some((p) => p.pane === current && p.mod === MOD && (firstLayout || p.pane !== files()?.pane))) run("pane.focus", { pane: l.pane });
+        if (!this.live.brief && l && !menuOpen(this) && !popoverOpen(this) && t().some((p) => p.pane === current && p.mod === MOD && (firstLayout || p.pane !== files()?.pane))) run("pane.focus", { pane: l.pane });
       }, null);
     const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown") };
     this.publishBuild(d, cx);

@@ -960,8 +960,8 @@ dev, teammate, conversation or connection. The bar then has nothing to say eithe
 The window must be on screen, so keep your desktop unlocked. Run `scripts/ui-sandbox --help` for every option.
 
 To refresh the images in `docs/screenshots/`, set `export DIRECTOR_UI_SANDBOX=/tmp/acme` before
-starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Capture Overview, then the
-**Board**, **Decisions**, **Chat** and **Team** pages of the Board tab. For the list, choose **List** in the
+starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Capture Overview, then
+`scripts/ui-sandbox page board`, `decisions`, `chat` and `team`. For the list, choose **List** in the
 display menu and press `Space` on T-11. The workflow is
 `scripts/ui-sandbox open workflows --n8n ready --flow wNightly --step n5`. Set `"appearance": "light"` in the
 sandbox's `home/settings.json` before `scripts/ui-sandbox open settings --section lead`.

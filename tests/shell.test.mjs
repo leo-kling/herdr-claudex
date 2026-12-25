@@ -131,6 +131,21 @@ test("a menu of the bar gives the keyboard back to the page under it", async () 
   }
 });
 
+test("after a repair the lead has the keyboard, unless a menu of the bar is open", async () => {
+  for (const open of [false, true]) {
+    const h = host(), { view } = await settledTab(h);
+    view.builtAt = h.now;
+    view.render(h.cx);
+    view.ensure(true, h.cx);
+    assert.ok(view.building);
+    if (open) h.clicks["director-project"]({}, h.cx);
+    h.focus = { pane: view.mine().pane, tab: view.mine().tab };
+    await elapse(h, 30000);
+    assert.ok(!view.building);
+    assert.equal(h.focus.pane === "lead", !open);
+  }
+});
+
 test("a menu of the bar closes when the page turns, whoever turns it", async () => {
   const h = host(), { view } = await settledTab(h);
   view.builtAt = h.now;
