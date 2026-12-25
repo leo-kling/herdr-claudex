@@ -93,3 +93,25 @@ test("a project folder that is gone is named in the bar until it is back", async
   await tick(12);
   assert.equal(view.notice, null);
 });
+
+test("hundreds of tickets that wait for a slot do not make Dev team draw hundreds of rows, and no live dev is left out", async () => {
+  const h = host(), { view } = await settledTab(h), head = h.init({ ...space, part: "head", slot: "feed" });
+  const ticket = i => ({ id: "T-" + (i + 1), title: "Ticket " + i, status: "todo", pending: "queued", queueTip: "Waiting for a dev slot" });
+  for (let i = 0; i < 25; i++) h.terms.push({ address: "d" + i, created_ms: i, state: "live", status: "working", argv: [],
+    labels: { "director.role": "dev", "director.project": "/project", "director.task": "Dev " + i, "director.slug": "x" + i } });
+  await h.drain();
+  await null;
+  const draw = count => {
+    head.reviewState().cards = { root: "/project", progress: {}, reviews: [], numbers: {}, tasks: Array.from({ length: count }, (_, i) => ticket(i)) };
+    const labels = drawn(h, () => head.renderHead(ui, h.cx));
+    return { labels, tickets: labels.filter(label => /^Ticket \d/.test(label)).length };
+  };
+  const { labels, tickets } = draw(250);
+  assert.equal(tickets, 20);
+  assert.equal(labels.filter(label => /^Dev \d+$/.test(label)).length, 25);
+  assert.ok(labels.includes("230 more on the Board") && labels.includes("250"), "the header still counts them all");
+  h.clicks["director-more-waiting"]({}, h.cx);
+  await h.drain();
+  assert.equal(view.page, "board");
+  assert.ok(draw(20).tickets === 20 && !drawn(h, () => head.renderHead(ui, h.cx)).some(label => /more on the Board/.test(label)));
+});

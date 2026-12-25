@@ -299,7 +299,7 @@ Director types your ticket actions into the lead terminal once the lead is idle,
 
 With a dev limit set, Dev team shows how many slots are in use, for example **3/4 devs**, and so does the title of the Board on hover.
 When all slots are taken, ready Dev tickets stay in
-`todo` with **Waiting for a dev slot** in both Board and List. The lead rechecks the queue when
+`todo` with **Waiting for a dev slot** in both Board and List. Dev team lists the first 20 of them. The lead rechecks the queue when
 a dev exits. **Force now** gives a ready ticket priority within the limit.
 
 With **Wake on events** on, the lead also checks back when a dev finishes, writes a report, needs an

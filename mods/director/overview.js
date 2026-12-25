@@ -353,11 +353,13 @@ export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, r
 const reviewExtra = (view, t, review) => review.kind === "investigation" ? TicketsPart.reportActions(t, view, view.folder(), review, cx => view.pollDevCards(cx))
   : review.ci ? TicketsPart.ciBadge(t, review, "dev") : null;
 // A ticket whose dev has no live terminal: in review, queued, stopped or lost. A click shows its files.
+// Hundreds can wait for a slot, and Herdr stops a slow draw: a group draws the first ones only, the Board has them all.
+const TICKET_ROWS = 20;
 function ticketRow(view, t, review, task) {
   const { id, title, branch, dev, dev_number } = review, state = task?.pending || "review", root = view.reviewState()?.cards?.root;
   const number = TicketsPart.devNumber(dev_number), member = teammate(root, task?.member), progress = ticketProgress(task);
   const last = number && `Last: Dev #${number}${dev ? " · " + dev : ""}`, show = branch && (() => pickReview(view, branch));
-  return { state, element: devRow(view, t, { key: `director-review-${id}`, title, titleTip: `${id} · ${title}`,
+  return { state, ticket: true, element: () => devRow(view, t, { key: `director-review-${id}`, title, titleTip: `${id} · ${title}`,
     icon: statusIcon(t, state, { pct: progress?.pct }), face: faceOf(t, member, task?.engine, review.kind === "investigation" ? "note" : "branch"),
     state: said(t, state, (state === "external" ? task.waiting : task?.queueTip) || undefined),
     words: [member?.name, id, dev], wordsTip: last, selected: Boolean(branch && view.reviewState()?.cards?.selectedBranch === branch),
@@ -409,7 +411,11 @@ function renderDevs(view, t, devs, status, head, roles, cx) {
     const open = groups.length === 1 || !folded.has(id);
     if (groups.length > 1) list.child(v_flex().flex_none().px(4).pt(id === groups[0].id ? 0 : 4).child(groupHeader(t, view, "director-devs-" + id, { label, count: rows.length, open,
       onToggle: (_, cx) => { if (!folded.delete(id)) folded.add(id); cx.notify(); } })));
-    if (open) list.children(rows.map(({ element }) => element));
+    if (!open) continue;
+    const shown = rows.filter((row, i) => !row.ticket || i < TICKET_ROWS), more = rows.length - shown.length;
+    list.children(shown.map(({ ticket, element }) => ticket ? element() : element));
+    if (more) list.child(line(0).flex_none().px(8).py(4).child(smallButton(t, view, "director-more-" + id, `${more} more on the Board`,
+      () => view.openBoard(), "ghost", null, { quiet: true })));
   }
   return root.child(list);
 }
