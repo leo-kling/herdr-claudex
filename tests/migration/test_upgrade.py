@@ -26,6 +26,13 @@ def publish(lab, *, rename, revision=None):
     # Synthetic post-rename commit in another checkout. Never touch the live clone or any remote.
     origin = lab.base / "origin.git"
     seed = lab.base / (revision or ("future" if rename else "preparation"))
+    head = lab.git("rev-parse", "main", cwd=origin)
+    lab.repositories(f"{seed.name} after {head}", commit_release, lab, origin, seed, rename, revision)
+    lab.git("fetch", "-q", seed, "main:main", cwd=origin)
+    return lab.git("rev-parse", "HEAD", cwd=seed)
+
+
+def commit_release(lab, origin, seed, rename, revision):
     lab.git("clone", "--no-local", "-q", origin, seed)
     if revision:
         lab.git("fetch", "-q", "--depth=1", "--no-tags", REPO, revision, cwd=seed)
@@ -46,8 +53,7 @@ def publish(lab, *, rename, revision=None):
                 "install.sh", "hooks", "migration", "mods/claudex", "skill", cwd=seed)
     lab.git("add", ".", cwd=seed)
     lab.git("commit", "-qm", seed.name, cwd=seed)
-    lab.git("fetch", "-q", seed, "main:main", cwd=origin)
-    return lab.git("rev-parse", "HEAD", cwd=seed)
+    return [seed]
 
 
 def preparation(lab, mode="link"):

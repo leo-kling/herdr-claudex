@@ -1,6 +1,7 @@
 """Run director-update with a local bare origin and a stub installer."""
 import json
 import os
+import shutil
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -39,11 +40,46 @@ def update(*args, exit_code=0):
     return json.loads(result.stdout)
 
 
-@pytest.fixture
-def clone(tmp_path, monkeypatch):
+def private_git(monkeypatch):
+    """Nothing of the user's Git settings, and the local origin only."""
     for name in list(os.environ):
         if name.startswith("GIT_"):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.org")
+
+
+@pytest.fixture(scope="session")
+def repositories(tmp_path_factory):
+    """The seed, its origin and the user's clone, made once: each test gets a copy of the three."""
+    base = tmp_path_factory.mktemp("repositories")
+    seed, origin, repo = (base / name for name in ("seed", "origin.git", "my clone"))
+    with pytest.MonkeyPatch.context() as patch:
+        private_git(patch)
+        git(base, "init", "-q", "-b", "main", seed)
+        (seed / "VERSION").write_text("1.0.9\n")
+        (seed / "CHANGELOG.md").write_text(INITIAL)
+        installer = seed / "install.sh"
+        installer.write_text("""#!/bin/sh
+echo "installer output"
+echo "$*" >> "$HERDR_APP_HOME/calls"
+""")
+        installer.chmod(0o755)
+        git(seed, "add", ".")
+        git(seed, "commit", "-qm", "base")
+        git(seed, "tag", "-a", "v1.0.9", "-m", "base")
+        git(base, "clone", "-q", "--bare", seed, origin)
+        git(base, "clone", "-q", origin, repo)
+    return base
+
+
+@pytest.fixture
+def clone(tmp_path, monkeypatch, repositories):
+    private_git(monkeypatch)
     app = tmp_path / "herdr app"
     data = app / "data/director"
     data.mkdir(parents=True)
@@ -62,28 +98,12 @@ else:
     hc.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("HERDR_APP_HOME", str(app))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
-    for role in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
-        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.org")
-
     seed, origin, repo = (tmp_path / name for name in ("seed", "origin.git", "my clone"))
-    git(tmp_path, "init", "-q", "-b", "main", seed)
-    (seed / "VERSION").write_text("1.0.9\n")
-    (seed / "CHANGELOG.md").write_text(INITIAL)
-    installer = seed / "install.sh"
-    installer.write_text("""#!/bin/sh
-echo "installer output"
-echo "$*" >> "$HERDR_APP_HOME/calls"
-""")
-    installer.chmod(0o755)
-    git(seed, "add", ".")
-    git(seed, "commit", "-qm", "base")
-    git(seed, "tag", "-a", "v1.0.9", "-m", "base")
-    git(tmp_path, "clone", "-q", "--bare", seed, origin)
-    git(tmp_path, "clone", "-q", origin, repo)
+    for folder in (seed, origin, repo):
+        shutil.copytree(repositories / folder.name, folder, symlinks=True)
+    git(repo, "remote", "set-url", "origin", origin)
+    for folder in (seed, repo):
+        git(folder, "update-index", "-q", "--refresh")
     manifest = data / "install.json"
     manifest.write_text(json.dumps({"source": str(repo), "version": "1.0.9", "mode": "copy",
                                     "commit": git(repo, "rev-parse", "--short", "HEAD"), "options": {"bin": True}}))

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ui-sandbox"
 
@@ -94,66 +95,68 @@ def test_start_after_a_failed_start_points_to_stop(tmp_path):
     assert "choose an unused" in sandbox("start").stderr
 
 
-def test_sandbox_offers_the_newer_release(tmp_path):
-    folder, sandbox, first = start_without_herdr(tmp_path, "exit 0")
-    try:
-        assert "could not confirm the window" in first.stderr, first.stderr
-        env = dict(os.environ, HOME=str(folder / "userhome"), HERDR_APP_HOME=str((folder / "home").resolve()))
-        update = SCRIPT.parents[1] / "mods/director/bin/director-update"
-        result = json.loads(subprocess.check_output([update, "check", "--max-age", "0"], env=env, text=True))
-        assert result["current"] == (SCRIPT.parents[1] / "VERSION").read_text().strip()
-        assert result["available"] and result["error"] is None
-        team = subprocess.check_output([update.with_name("director-team"), "--root", folder / "acme-shop", "list", "--json"],
-                                       env=env, text=True)
-        connect = [update.with_name("director-connect"), "--json"]
-        rows = json.loads(subprocess.check_output([*connect, "list"], env=env, text=True))["connections"]
-        assert [(r["provider"], r["state"], r["enabled"]) for r in rows] == [
-            ("n8n", "ok", True), ("postgres", "failed", True), ("mcp", "ok", True), ("mcp", "unchecked", True), ("linear", "unchecked", True), ("http", "ok", False)]
-        assert (folder / "home/data/director/secrets/shop-automations.json").exists()
-        env.update(DIRECTOR_SECRETS="file", CODEX_HOME="", CLAUDE_CONFIG_DIR="", PATH=f"{folder / 'fakebin'}:{os.environ['PATH']}")
-        assert "/" not in next(r for r in rows if r["id"] == "local-catalog")["address"], "pictures show no path of this machine"
-        assert json.loads(subprocess.check_output([*connect, "check", "local-catalog"], env=env, text=True))["detail"].startswith("Shop tools 2.4.0 · 3 tools")
-        found = json.loads(subprocess.check_output([*connect, "found"], env=env, text=True, cwd=folder / "acme-shop"))["servers"]
-        assert [(r["name"], bool(r["problem"])) for r in found] == [("catalog", False), ("orders", False), ("reports", True)]
-        members = json.loads(team)["members"]
-        assert [m["active"] for m in members] == [True, True, True, False]
-        assert [[a["engine"] for a in m["agents"]] for m in members] == [["claude", "acp:opencode", "codex"], ["claude"], [], ["agy"]]
-    finally:
-        assert sandbox("stop").returncode == 0
+@pytest.fixture(scope="module")
+def started(tmp_path_factory):
+    """One start for the tests that only look at what it leaves. It takes most of their time."""
+    folder, sandbox, first = start_without_herdr(tmp_path_factory.mktemp("started"), "exit 0")
+    yield folder, sandbox, first
+    assert sandbox("stop").returncode == 0
 
 
-def test_view_reaches_the_side_panel_and_the_pages(tmp_path):
-    folder, sandbox, _ = start_without_herdr(tmp_path, "exit 0")
-    try:
-        root, stores = str(folder.resolve() / "acme-shop"), folder.resolve() / "home/data/director"
-        (folder / "space.id").write_text("sp1")
-        bar = stores / "store-0000000000000001.json"  # another copy's: view leaves it alone
-        bar.write_text('{"director.layout": "x"}')
+def test_sandbox_offers_the_newer_release(started):
+    folder, _, first = started
+    assert "could not confirm the window" in first.stderr, first.stderr
+    env = dict(os.environ, HOME=str(folder / "userhome"), HERDR_APP_HOME=str((folder / "home").resolve()))
+    update = SCRIPT.parents[1] / "mods/director/bin/director-update"
+    result = json.loads(subprocess.check_output([update, "check", "--max-age", "0"], env=env, text=True))
+    assert result["current"] == (SCRIPT.parents[1] / "VERSION").read_text().strip()
+    assert result["available"] and result["error"] is None
+    team = subprocess.check_output([update.with_name("director-team"), "--root", folder / "acme-shop", "list", "--json"],
+                                   env=env, text=True)
+    connect = [update.with_name("director-connect"), "--json"]
+    rows = json.loads(subprocess.check_output([*connect, "list"], env=env, text=True))["connections"]
+    assert [(r["provider"], r["state"], r["enabled"]) for r in rows] == [
+        ("n8n", "ok", True), ("postgres", "failed", True), ("mcp", "ok", True), ("mcp", "unchecked", True), ("linear", "unchecked", True), ("http", "ok", False)]
+    assert (folder / "home/data/director/secrets/shop-automations.json").exists()
+    env.update(DIRECTOR_SECRETS="file", CODEX_HOME="", CLAUDE_CONFIG_DIR="", PATH=f"{folder / 'fakebin'}:{os.environ['PATH']}")
+    assert "/" not in next(r for r in rows if r["id"] == "local-catalog")["address"], "pictures show no path of this machine"
+    assert json.loads(subprocess.check_output([*connect, "check", "local-catalog"], env=env, text=True))["detail"].startswith("Shop tools 2.4.0 · 3 tools")
+    found = json.loads(subprocess.check_output([*connect, "found"], env=env, text=True, cwd=folder / "acme-shop"))["servers"]
+    assert [(r["name"], bool(r["problem"])) for r in found] == [("catalog", False), ("orders", False), ("reports", True)]
+    members = json.loads(team)["members"]
+    assert [m["active"] for m in members] == [True, True, True, False]
+    assert [[a["engine"] for a in m["agents"]] for m in members] == [["claude", "acp:opencode", "codex"], ["claude"], [], ["agy"]]
 
-        def saved():
-            found = {path.stem: json.loads(path.read_text()) for path in stores.glob("store-*.json") if path != bar}
-            panel = [name for name, data in found.items() if "director.files.view" in data]
-            assert len(found) == 2 and len(panel) == 1
-            return found, panel[0]
 
-        sandbox("view", "files", "--worktree", "auth", "--uncommitted", "--all-files")
-        found, panel = saved()
-        assert found[panel]["director.files.tab.sp1"] == "files"
-        assert json.loads(found[panel]["director.files.view"]) == {
-            root: {"sel": f"{root}/.director/worktrees/auth", "filter": "all", "base": "head"}}
-        if sys.version_info >= (3, 11):  # without a seed, Python hashes bytes the way Herdr names its stores
-            props = [json.dumps({"folder": root, **part, "space": "sp1"}, separators=(",", ":"), ensure_ascii=False)
-                     for part in ({"part": "files"}, {})]
-            out = subprocess.check_output([sys.executable, "-c", "import sys\nfor p in sys.argv[1:]:"
-                                           "print(f'store-{hash(p.encode() + bytes([255])) % 2 ** 64:016x}')", *props],
-                                          env=dict(os.environ, PYTHONHASHSEED="0"), text=True).split()
-            assert out[0] == panel and set(out) == set(found)
-        sandbox("view", "list", "--done")
-        found, panel = saved()
-        assert found[panel]["director.files.tab.sp1"] == "tickets"
-        for data in found.values():
-            view = json.loads(data[f"director.tickets.view.{root}"])
-            assert view["showDone"] and not view["board"] and "done" in view["columns"]
-        assert json.loads(bar.read_text()) == {"director.layout": "x"}
-    finally:
-        assert sandbox("stop").returncode == 0
+def test_view_reaches_the_side_panel_and_the_pages(started):
+    folder, sandbox, _ = started
+    root, stores = str(folder.resolve() / "acme-shop"), folder.resolve() / "home/data/director"
+    (folder / "space.id").write_text("sp1")
+    bar = stores / "store-0000000000000001.json"  # another copy's: view leaves it alone
+    bar.write_text('{"director.layout": "x"}')
+
+    def saved():
+        found = {path.stem: json.loads(path.read_text()) for path in stores.glob("store-*.json") if path != bar}
+        panel = [name for name, data in found.items() if "director.files.view" in data]
+        assert len(found) == 2 and len(panel) == 1
+        return found, panel[0]
+
+    sandbox("view", "files", "--worktree", "auth", "--uncommitted", "--all-files")
+    found, panel = saved()
+    assert found[panel]["director.files.tab.sp1"] == "files"
+    assert json.loads(found[panel]["director.files.view"]) == {
+        root: {"sel": f"{root}/.director/worktrees/auth", "filter": "all", "base": "head"}}
+    if sys.version_info >= (3, 11):  # without a seed, Python hashes bytes the way Herdr names its stores
+        props = [json.dumps({"folder": root, **part, "space": "sp1"}, separators=(",", ":"), ensure_ascii=False)
+                 for part in ({"part": "files"}, {})]
+        out = subprocess.check_output([sys.executable, "-c", "import sys\nfor p in sys.argv[1:]:"
+                                       "print(f'store-{hash(p.encode() + bytes([255])) % 2 ** 64:016x}')", *props],
+                                      env=dict(os.environ, PYTHONHASHSEED="0"), text=True).split()
+        assert out[0] == panel and set(out) == set(found)
+    sandbox("view", "list", "--done")
+    found, panel = saved()
+    assert found[panel]["director.files.tab.sp1"] == "tickets"
+    for data in found.values():
+        view = json.loads(data[f"director.tickets.view.{root}"])
+        assert view["showDone"] and not view["board"] and "done" in view["columns"]
+    assert json.loads(bar.read_text()) == {"director.layout": "x"}

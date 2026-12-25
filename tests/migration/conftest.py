@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ def write(path, value):
 
 
 class Lab:
+    kept = tempfile.TemporaryDirectory(prefix="director-migration-")
     TIMEOUT = 300  # a full install on a busy machine; only a hang takes longer
 
     def __init__(self, base):
@@ -104,9 +106,23 @@ class Lab:
         write(self.core / "core.json", self.fixture("core"))
         write(self.core / "terminals.json", [])
 
-    def install(self, mode="copy", *, revision=REVISION):
-        """Materialize the pinned Git object in a private clone, even after the source moves."""
-        assert mode in ("copy", "link")
+    made = {}  # name: the folders a first test made, kept for the next ones of this process
+
+    def repositories(self, name, make, *args):
+        """Run make(*args) once. It returns the folders it created, and later tests get a copy of them."""
+        if name not in Lab.made:
+            folders = make(*args)
+            keep = Path(tempfile.mkdtemp(dir=Lab.kept.name))
+            for folder in folders:
+                if (folder / ".git").exists() or (folder / "HEAD").exists():
+                    self.git("repack", "-adq", cwd=folder)
+                shutil.copytree(folder, keep / folder.name, symlinks=True)
+            Lab.made[name] = keep
+        else:
+            for folder in Lab.made[name].iterdir():
+                shutil.copytree(folder, self.base / folder.name, symlinks=True)
+
+    def fetch_old(self, revision):
         repo = HERE.parents[1]
         if subprocess.run(["git", "cat-file", "-e", revision + "^{commit}"], cwd=repo,
                           env=self.env, capture_output=True).returncode:
@@ -115,6 +131,14 @@ class Lab:
         self.git("init", "-q", "--bare", "-b", "main", origin)
         self.git("fetch", "-q", "--depth=1", "--no-tags", repo, revision + ":refs/heads/main", cwd=origin)
         self.git("clone", "-q", "--no-local", origin, self.source)
+        return origin, self.source
+
+    def install(self, mode="copy", *, revision=REVISION):
+        """Materialize the pinned Git object in a private clone, even after the source moves."""
+        assert mode in ("copy", "link")
+        self.repositories("old-" + revision, self.fetch_old, revision)
+        self.git("remote", "set-url", "origin", self.base / "origin.git", cwd=self.source)
+        self.git("update-index", "-q", "--refresh", cwd=self.source)
         assert self.git("rev-parse", "HEAD", cwd=self.source) == revision
         self.run("./install.sh", "--hooks", *(["--link"] if mode == "link" else []), cwd=self.source)
         return json.loads((self.data / "install.json").read_text())
