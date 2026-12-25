@@ -2454,7 +2454,7 @@ def test_protect_report_and_input(fake, tmp_path, cmd, kind):
         report = Path(brief)
     if kind == "hardlink":
         report = tmp_path / "hardlink"
-        report.hardlink_to(brief)
+        os.link(brief, report)
     if kind == "send":
         hc.fail_send = ["rejected"]
     args = [cmd, "x", "--file", brief, "--expect", str(report)]
