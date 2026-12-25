@@ -22,7 +22,7 @@ The invoice export is ready for review.*
   or send a [note](#leave-a-note-for-a-busy-dev) to a running dev. Ask for an [investigation](#investigations)
   when you want evidence before committing to a change.
 - **Product decisions in context.** Should an empty invoice export still include column headers?
-  Answer on the ticket’s [decision card](#to-decide) or delegate **Product choices** in [Decisions](#decisions).
+  Answer in [Decisions](#to-decide) or delegate **Product choices** in [Decisions](#decisions).
   Integration is a separate setting.
 - **Review in the same workspace.** Watch a dev’s terminal, inspect changed files and line counts in the
   Inspector, and open a file in the editor. The lead reviews diffs, reruns checks and can [follow GitHub CI](#follow-github-ci).
@@ -334,28 +334,30 @@ Choose **Resume normal dispatch** to lift the hold or **New mandate** to select 
 
 #### To decide
 
-Click **Decisions** in the top row. The tab lights up with a dot when questions wait for you, including those
-on closed tickets. Hover for how many. A plain tab means nothing needs you, even when the lead made choices.
-**Needs you** comes first. **Decided by your lead** lists its choices below, or beside it in a wide window: **OK**
-keeps one, **OK to all** keeps them all, **Revert** asks the lead to undo one and **Details** shows the other options.
-The **Board** tab takes you back to the Board or List, whichever you used last.
-Each question lists the affected tickets. Choose **Make decision** to review the options and their
-trade-offs. You can change the recommended selection, add a note or choose **Text only** for your own answer.
-Scroll through long questions and options while **Cancel** and **Send decision** stay in view. With an
-option focused, use ↑ and ↓ to change your selection. In very small panes, scroll the whole form to
-reach the buttons. **Send decision** saves your answer and tells the lead when idle. Merge and push
-approvals stay separate.
+Open **Decisions** in the sidebar. Its count is the number of questions that wait for you, including those on
+closed tickets. No count means nothing needs you, even when the lead made choices.
+**Needs you** comes first, then what the **lead chose**, what you put off for **later** and what is **done**.
+
+Select a question to read who asked, which tickets wait, what the lead recommends and what each option costs. Choose an
+option, add a note if you like, and click **Send answer**. A note alone is an answer in your own words. The lead gets it when
+idle and the next question opens. Merge and push approvals stay separate.
+
+An answer you have not sent waits for you, even if you change page or close the tab. If the question changes in the meantime,
+Director says so and sends nothing until you have read it again.
+
+With the keyboard: `↑` `↓` to move, `1` to `9` to choose, `Cmd Enter` to send, `H` for later, `/` to search.
 
 ![The lead asks what an empty invoice export should contain and recommends keeping the column headers](docs/screenshots/decision.png)
 
-Use **Open ticket** to see the first linked ticket in the drawer. **Add text** opens the dialog in **Text only** mode.
-**Later** hides a question until the date you enter (YYYY-MM-DD, local time). **Show all** includes
-deferred questions and past answers. **Drop** removes the question without granting approval.
+**Later** puts a question off until tomorrow, next Monday or any day you type. In **⋯**, **Ask the lead** sends a question about it as a
+comment on its ticket, and **Drop question** closes it without approving anything.
 Comments and ticket closure leave questions unresolved.
 
-Use **+ Decision** to ask a question yourself. Enter the ticket IDs, options and trade-offs, then choose
-the recommendation and explain why. Select **External wait** when work depends on someone else.
-With **Wait for answer** selected, each linked ticket shows a wait until the question is answered or
+For a choice the lead made, **OK** keeps it, **OK to all** keeps them all and **Revert** asks the lead to undo it.
+
+Use **+** at the top of the list to ask a question yourself. Enter the ticket IDs, options and what each one costs, then choose
+the recommendation and explain why. Select **A step only you can do** when an account or a person outside the project is needed.
+With **Its tickets wait for the answer** checked, each linked ticket waits until the question is answered or
 dropped. Other waits, pauses and manual blocks stay in place.
 
 #### Decisions
@@ -374,18 +376,18 @@ Run `director-dev decisions` from any project folder to see each setting.
   public actions such as publishing or deploying to production, all off by default.
 
 When all applicable categories are checked, the lead chooses the safest option that meets
-your request, records it under **Decisions → Decided by your lead** or flags the action on
+your request, records it under **Decisions → Lead chose** or flags the action on
 the ticket, and proceeds without asking in chat or on the Board. If a necessary category
 is off, the lead can hold the affected tickets and continue unrelated work.
 
 Enable a category or raise **Integration** and Director prompts the idle lead to revisit
 open questions. It can adopt its recommendation and release the wait. Your own questions,
 explicit limits and steps only you can perform (such as signing in) stay with you.
-Decision cards show the categories and any quoted limit. Assignments, pauses, cancellations,
+Each decision shows the categories and any quoted limit. Assignments, pauses, cancellations,
 away mandates and integration permissions still apply.
 
-- Click **OK** to mark a choice reviewed. **Show all** brings it back for later review.
-- Click **Revert** and **Confirm revert** to create a linked `todo` ticket and notify the lead.
+- Click **OK** to mark a choice reviewed. It moves to **Done**, where you can still revert it.
+- Click **Revert…** and **Revert choice** to create a linked `todo` ticket and notify the lead.
   The original choice stays in the history. Code stays unchanged until the follow-up is done.
   A new ticket stays outside any active away mandate.
 
@@ -900,7 +902,7 @@ The window must be on screen, so keep your desktop unlocked. Run `scripts/ui-san
 To refresh the images in `docs/screenshots/`, set `export DIRECTOR_UI_SANDBOX=/tmp/acme` before
 starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Capture Overview, then
 `scripts/ui-sandbox open board --board` and `scripts/ui-sandbox open board --list --form T-11`.
-Use `scripts/ui-sandbox open board --decision T-11` for the seeded invoice question.
+Use `scripts/ui-sandbox open decisions --decision T-11` for the seeded invoice question.
 Set `"appearance": "light"` in the sandbox's `home/settings.json` before
 `scripts/ui-sandbox open settings --agent codex`. Use `scripts/ui-sandbox shot` with a PNG path for each view.
 Crop to the relevant panel and scale large captures to 1600 px wide (`sips -Z 1600`).

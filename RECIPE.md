@@ -309,8 +309,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    - Brief shows recent plain-text exchanges, the latest report’s check totals, Board decisions,
      CI, integration evidence, waits, live dev states and the handoff. Each update names its source.
      Closed tickets contribute their results only while among the ten most recently updated.
-     **Make decision** opens the Board’s answer form. Empty projects offer **Open terminal**.
-     If the Board is editing another ticket, it keeps that edit, asks you to finish it first and drops the request.
+     **Answer** opens the question in Decisions. Empty projects offer **Open terminal**.
+     If the Board is editing another ticket, it keeps that edit, asks you to finish it first and drops the request. A decision always opens.
      If the tickets cannot be read, the Board says so and opens the latest request at the next good read. Leaving the
      Board or changing project cancels it.
      Keep the last sync and **Message your lead…** below the scrolling updates. In a short Brief
@@ -395,28 +395,22 @@ The narrow stacked layout does not change.
   the columns. The list starts at the left and uses up to 1060 px. Rows show the ID, title, owner,
   estimate, time spent, progress, comment count and pending dependencies. Below 700 px the details
   wrap under the title.
-- **Decisions** opens from the navigation tab, or from the icon beside **Show done** in the side panel's Tickets view,
-  which follows the same highlight. It has no **Board | List** switch: the **Board** tab returns to the one used last.
-  Its header shows **Decisions**, what waits (**2 questions need you** or **Nothing needs you**), **Show all** and
-  **+ Decision**. **Needs you** lists open questions first, including on closed tickets.
-  From 1100 px, **Needs you** and **Decided by your lead** sit side by side, up to 1360 px together and centered.
-  Below that, or with only one of them, the page is one centered column of up to 820 px.
-  A card starts with its linked tickets (ID, title and status) and a quiet decision ID. Text wraps inside each card,
-  including linked tickets, costs and long paths. Show categories, the required integration level and
-  any quoted user limit below the question. **Make decision** opens the options with their trade-offs.
-  The answer and **+ Decision** dialogs grow with their content up to 820 px wide and the available
-  pane height. Reduce padding in small panes. Keep the title, close button and actions outside the
-  scrolling body. When those controls would leave too little reading space, scroll the entire form.
-  **Send decision** confirms the selection and optional note, or a **Text only** answer.
-  **Open ticket** opens the first linked ticket in the drawer.
-  Under **Decided by your lead**, each compact row shows the question, chosen option and reason.
-  **Details** adds the linked tickets, categories and read-only options with costs.
-  **OK** acknowledges in one click. With several, **OK to all** acknowledges them one by one and names any that
-  changed meanwhile. **Revert** offers **Confirm revert** and **Cancel**.
-  Confirmation creates a linked Dev ticket in `todo` and notifies the lead. **Show all** includes
-  acknowledged choices that can still be reverted and reverted choices with their follow-up IDs. Deferred,
-  answered and dropped questions appear under **Postponed or closed**.
-- **Chat** (`chat.js`) opens from its navigation tab: a 340 px list on the left, the conversation on the right with its people in the
+- **Decisions** (`decisions.js`) reads like an inbox: a 340 px list, and the decision beside it, its text at most 720 px wide.
+  Under 900 px it shows one part at a time, with an arrow to go back.
+  - The list has **Needs you** (the oldest first), **Lead chose** with **OK to all**, **Later** and **Done**, which starts folded. A row of 56 px
+    has the question, its tickets, the dev and how long ago it was asked. **Draft** marks an answer that was not sent.
+  - The page opens on the oldest question, and so does every answer sent: the next one is already there. With nothing left it says so.
+  - The header names the first ticket, one click away. Under it: the question at 20 px, who asked and when, the recommendation with its reason,
+    the categories, any quoted limit, and each option with what it costs and its number.
+  - Nothing is chosen in advance. A click or `1`…`9` chooses, a second one takes it back, and **Send answer** or `mod Enter` sends. A note goes with
+    the option, or is the answer by itself. `H` opens **Later** with days ahead. **Ask the lead…** comments on the ticket and leaves the question open.
+  - A draft belongs to its decision and its revision. It outlives another decision, another page and the tab. When the question changes, the
+    page says **This question changed** and sends nothing until **Keep my answer** or a new choice.
+  - A choice of the lead has its options to read, **OK** (`Enter`) and **Revert…**, which asks first and creates a ticket.
+  - **New question** opens a form in the same place. Esc or another decision leaves it as it is, **Cancel** throws it away.
+  - Coral is for the questions that wait, the chosen option, the one filled button and the focus. Lead choices and done ones are quiet.
+  - The page reads what the Board read and writes through its queue: no process of its own.
+- **Chat** (`chat.js`) opens from the sidebar: a 340 px list on the left, the conversation on the right with its people in the
   header. Under 900 px it shows one part at a time, with an arrow to go back. Text is at most 720 px wide.
   - The list has **Waiting for you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. It is a `rowList` with rows of 56 px. The open
     conversation keeps its place although it is read by now. A color always comes with a word: **Paused**, **Asks you**, **3 new**.
@@ -434,7 +428,7 @@ The narrow stacked layout does not change.
   - While the page shows, it compares the text of `index.json` every 2 s and runs `director-chat` only after a change, for the list and
     the messages it does not have. Hidden, it does nothing. New messages follow a reader who is at the end. Else the page stays
     where it is and shows **3 new messages ↓**.
-- **Team** opens from its navigation tab, with the same margins and header as Decisions, up to 1360 px wide.
+- **Team** opens from the sidebar, up to 1360 px wide.
   Without a teammate it offers three ready teams and **Start from scratch**. With one, **Who takes the tickets** comes
   first (**Team only**, **Team and lead**, **Lead decides**), then the lead's card, then the teammates in as many
   280 px columns as fit. **Team only** warns when no teammate can take a ticket.
@@ -444,7 +438,7 @@ The narrow stacked layout does not change.
   Editing opens a drawer of up to 480 px on the right, or the whole page below 760 px. **Runs on** lists up to six agents,
   best first, with arrows to reorder and one model and effort open at a time. **Tickets at once** is **Unique** or **Reusable**. A change made elsewhere meanwhile
   is named and needs a second **Save**. **Esc** works as in the ticket editor.
-- **Workflows** opens from its navigation tab and reads everything through `director-workflow`.
+- **Workflows** opens from the sidebar and reads everything through `director-workflow`.
   Without n8n it offers **Start n8n on this computer** and **Use an n8n I already have**, then shows the setup step by step.
   The list has one line per workflow: the state of its last run, its name, its trigger in words, when it last ran, its switch and **▷** to run it.
   **↑ ↓** move, **Enter** opens, **⌘Enter** runs, **O** turns it on or off, **N** opens it in n8n, and a right click shows the same as a menu.
@@ -642,8 +636,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   warns before replacing a read-only file or separating hard links. Text that is not UTF-8 is refused. Files over 1 MB and binary files are refused.
 - **Tickets**. Click a row or card to edit it, or **+ New** to create a ticket. In the side panel, the editor
   replaces the list. In Board, it opens in a drawer about 420 px wide to the right of the cards.
-  Save or cancel before opening another ticket. **Esc** closes an untouched form or decision dialog at once.
-  After a change it shows **Discard changes?** and only a second **Esc** discards. Both forms have a title, detail, estimate in minutes,
+  Save or cancel before opening another ticket. **Esc** closes an untouched form at once.
+  After a change it shows **Discard changes?** and only a second **Esc** discards. It has a title, detail, estimate in minutes,
   dependencies, a status menu and **Lead / Dev / You** assignment. Each known dependency shows its title
   and status below the field. **+ New** defaults to **Dev** and `backlog` (no lead notification); **▶** on a backlog card moves it to `todo`. Creating a `blocked` or `canceled`
   ticket uses the required detail as its reason. Existing tickets show a counted, scrollable comment
@@ -688,7 +682,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
-  `{…, part: "board"}` the Board tab (`tickets.js`), its Decisions page (`decisions.js`), its Chat page (`chat.js`) and its Team page (`team.js`);
+  `{…, part: "board"}` the Board tab (`tickets.js`), the Decisions page (`decisions.js`), its Chat page (`chat.js`) and its Team page (`team.js`);
   `agents.js` draws the Add agent pages inside Settings;
   `connections.js` draws Settings' Connections page: the list, the forms (built only from `director-connect providers`)
   and the servers found on this computer. It never stores or shows a secret;

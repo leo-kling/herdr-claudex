@@ -6,7 +6,7 @@ import { h_flex } from "gpui-base";
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, terminals } from "herdr";
 import { agentIdentity, boardPages, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
-import { acpName, isAcp, agentTile, avatar, data, directorIcon, engineIcon, paneIcon, progressBar, smallButton, statusPillColor } from "./components.js";
+import { acpName, isAcp, agentTile, avatar, data, directorIcon, engineIcon, paneIcon, navTab, progressBar, smallButton, statusPillColor } from "./components.js";
 import { teammate } from "./team.js";
 import { openEditor } from "./editor.js";
 
@@ -30,7 +30,6 @@ export function ticketView(view) {
     boardView: view?.boardView === "list" || boardPages.includes(view?.boardView) ? view.boardView : "board",
     // The layout the Board tab returns to from another page.
     ticketsView: (["board", "list"].includes(view?.boardView) ? view.boardView : view?.ticketsView) === "list" ? "list" : "board",
-    showDecisions: view?.showDecisions === true,
     // Older views saved "default" even when the user never chose a layout.
     widthVersion: 1,
     boardWidth: view?.widthVersion === 1 && view.boardWidth === "default" ? "default" : "auto",
@@ -359,7 +358,6 @@ export function progressTip(ticket, dev) {
 }
 
 export const commentBadge = (t, count) => pill(`💬 ${count}`, t.dim).tooltip(count === 1 ? "1 comment" : `${count} comments`);
-export const leadDecision = d => d.status === "decided_by_lead" || d.status === "reverted";
 
 export function flaggedBadge(t, ticket) {
   const flags = ticket.comments?.filter(c => c?.by === "lead" && typeof c.text === "string" && c.text.startsWith("Flagged:"));
@@ -536,8 +534,6 @@ export const reportControls = id => ["report", "implement", "confirm-implement",
 // flex_wrap moves whole items. Bound the text too, including the node inside a segment,
 // so GPUI can wrap even a single long path and grow the button to fit all lines.
 export const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();
-export const decisionSegment = seg => (t, id, label, on, tip, action) =>
-  seg(t, id, decisionText().child(label), on, tip, action).min_w(0).max_w("100%").h_auto().min_h(buttonSize.small);
 
 export function ciBadge(t, ticket, location) {
   const ci = ticket.ci, failed = ci.state === "failed", passed = ci.state === "passed";
@@ -637,4 +633,21 @@ export function matchDev(ticket, live) {
 export function devNumber(value) {
   if (typeof value === "string" && /^[1-9]\d*$/.test(value)) value = Number(value);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+// What waits for the user. The lead's own choices never count: they can be read any time.
+export function decisionCount(decisions) {
+  return decisions.filter(d => d.status === "open").length;
+}
+
+// The same rule wherever this tab shows: highlighted only when a question waits for the user, plain otherwise.
+// count is null until the first read and "!" when tickets cannot be read.
+export function decisionTab(t, view, id, count, { active = false, click, compact } = {}) {
+  const waiting = count > 0;
+  const tip = count === "!" ? "Cannot read tickets. Open Director Board"
+    : waiting ? count === 1 ? "1 decision needs you" : `${count} decisions need you`
+    : count === 0 ? "Decisions · Nothing needs you" : "Decisions";
+  return navTab(t, view, id, "Decisions", active, click, count === "!" ? "!" : null,
+    { icon: directorIcon(t, "choice", waiting ? t.action : active ? t.text : t.secondary), compact, waiting })
+    .tooltip(tip).accessibility_label(tip.startsWith("Decisions") ? tip : "Decisions · " + tip);
 }

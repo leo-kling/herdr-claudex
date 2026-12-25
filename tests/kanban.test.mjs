@@ -219,7 +219,6 @@ function host() {
       if (cmd === "hc") return { code: h.interruptError ? 1 : 0 };
       if (args[1] === "set" && args.includes("--paused") && args.includes("yes")) return { code: 0,
         stdout: JSON.stringify({ notify: { kind: "pause", revision: 3 }, root: "/repo", dev: "fix" }) };
-      if (args[1] === "decide" && h.refuseDecision && args.includes(h.refuseDecision)) return { code: 4, stderr: "changed" };
       if (args[1] !== "board" && h.saveError) return { code: 2, stderr: h.saveError };
       if (args[1] === "report") return { code: 0, stdout: JSON.stringify({
         root: "/repo", report: "/repo/.director/runs/fix/audit.md", token: "snapshot"
@@ -292,11 +291,6 @@ function host() {
     column(status) { const c = h.part.columns().find(c => c.status === status); return c.left + c.width / 2; },
     lit() { return [...elements].filter(([k, n]) => k.startsWith("director-tickets-drop-") && n.opacity === 1).map(([k]) => k.slice(22)); },
     writes() { return commands.filter(c => c[2] === "set"); },
-    // The navigation's Decisions tab opens this page.
-    async decisions() {
-      h.part.setView({ boardView: "decisions" }, cx);
-      await h.render();
-    },
     cards() { return [...elements.keys()].filter(k => k.startsWith("director-tickets-card-")).map(k => k.slice("director-tickets-card-".length)); },
     rows() { return [...elements.keys()].filter(k => /^director-tickets-T-\d+-edit$/.test(k)).map(k => k.slice("director-tickets-".length, -5)); },
   };
@@ -1328,247 +1322,18 @@ const decision = { id: "D-1", question: "Which format?", kind: "user_choice", st
   options: [{ label: "CSV", cost: "Plain text" }, { label: "XLSX", cost: "Two days" }],
   recommended: "CSV", why: "Already supported", linked_tickets: ["T-4"], wait: true };
 
-test("a question names its ticket once, keeps its own ID quiet and the dialog title tracks letters inside words", async () => {
-  const h = host();
-  h.items = [ticket(4, "doing", { decisions: [decision, { ...decision, id: "D-2", kind: "external_wait" }] })];
-  await h.open("board");
-  await h.decisions();
-  await h.resize({ width: 320 });
-  const texts = id => descendants(h.elements.get("director-tickets-decision-" + id)).filter(node => node.text);
-  assert.deepEqual(texts("D-1").filter(node => node.text.includes("T-4")).map(node => node.text), ["T-4 Task 4 (Doing)"]);
-  assert.equal(texts("D-1").find(node => node.text === "D-1").color, "dim");
-  assert.ok(!texts("D-1").some(node => node.text === "External wait") && texts("D-2").some(node => node.text === "External wait"));
-  assert.ok(h.elements.get("director-tickets-decision-D-1").children[0].flexWrap);
-  await h.click("D-1-make");
-  const label = descendants(h.elements.get("director-tickets-answer")).find(node => node.accessibility_label === "Your decision / T-4");
-  assert.equal(label.children.map(word => word.children.map(letter => letter.text).join("")).join(" "), "YOUR DECISION / T-4");
-  assert.ok(label.children.every(word => word.gap === 1));
-});
-
-test("Decisions bounds long text and grows answer buttons without changing the saved option", async () => {
-  const h = host();
-  const label = "/src/" + "LongFileName".repeat(30) + ".ts";
-  const cost = "Rebase onto main and resolve the conflict. ".repeat(6);
-  const open = { ...decision, question: "Keep " + label, options: [{ label, cost }], recommended: label, why: cost };
-  const lead = { ...open, id: "D-2", status: "decided_by_lead", answer: label, answered_at: today };
-  h.items = [ticket(4, "doing", { title: label, decisions: [open, lead] })];
-  await h.open("board");
-  await h.decisions();
-  await h.resize({ width: 320 });
-  await h.click("D-2-details");
-  for (const id of ["D-1", "D-2"]) {
-    const texts = descendants(h.elements.get("director-tickets-decision-" + id)).filter(n => n.text?.includes(label) || n.text === cost);
-    assert.equal(texts.length, id === "D-1" ? 3 : 5); // Linked ticket, question, recommendation/choice, option, cost.
-    for (const node of texts) {
-      assert.equal(node.minWidth, 0);
-      assert.equal(node.maxWidth, "100%");
-      assert.ok(node.wrap && !node.truncate);
-    }
-  }
-  await h.click("D-1-make");
-  const button = h.elements.get("director-tickets-D-1-option-0");
-  assert.ok(descendants(button).some(node => node.text === label && node.wrap));
-  assert.ok(descendants(button).some(node => node.text === cost && node.wrap));
-  assert.equal(button.maxWidth, "100%");
-  assert.ok(button.autoHeight);
-  await h.click("D-1-option-0");
-  assert.equal(h.commands.filter(c => c[2] === "decide").length, 0);
-  await h.click("answer-send");
-  assert.ok(h.commands.find(c => c[2] === "decide").includes("--option=" + label));
-});
-
-test("decision dialogs keep actions outside the scrolling options and follow focus across resizes", async () => {
-  const h = host(), path = "https://example.test/" + "x".repeat(300);
-  const options = Array.from({ length: 4 }, (_, i) => ({ label: i + path, cost: "Extra work ".repeat(40) }));
-  const d = { ...decision, question: "Keep " + path, options, recommended: options[0].label, why: path };
-  h.items = [ticket(4, "doing", { decisions: [d] })];
-  await h.open("board");
-  await h.decisions();
-  await h.click("D-1-make");
-  const get = id => h.elements.get("director-tickets-" + id);
-  const dialog = get("answer");
-  assert.equal(dialog.h, undefined);
-  assert.equal(dialog.max_h, "100%");
-  assert.ok(dialog.width > 512);
-  const { scroll } = h.part.decisionDraft;
-  for (const [width, height] of [[1100, 900], [680, 210], [280, 600]]) {
-    await h.resize({ width, height }, "panel");
-    const [head, body, actions] = get("answer").children;
-    assert.equal(body, get("answer-body"));
-    assert.equal(body.min_h, 0);
-    assert.equal(body.track_scroll, scroll);
-    assert.ok(h.scroll.some(([id]) => id === "director-tickets-answer-body"));
-    assert.ok(!h.scroll.some(([id]) => id === "director-tickets-answer"));
-    assert.ok(head.flex === "flex_none" && head.children.includes(get("answer-close")));
-    assert.equal(actions.flex, "flex_none");
-    assert.deepEqual(actions.children, [get("decision-cancel"), get("answer-send")]);
-    assert.equal(body.children[0].text, d.question);
-    assert.ok(body.children.every(child => child.flex === "flex_none"));
-    for (let i = 0; i < options.length; i++) {
-      const radio = get("D-1-option-" + i);
-      assert.equal(body.children[i + 1], radio);
-      assert.ok(radio.autoHeight && radio.children.every(child => child.flex === "flex_none"));
-    }
-  }
-  assert.ok(get("answer").p < dialog.p);
-  h.keys.get("director-tickets-D-1-option-0")({ key: "up" }, h.cx);
-  assert.equal(h.part.decisionDraft.selected, options[3].label);
-  assert.equal(h.jumps.at(-1), 4);
-  get("D-1-option-1").keyUp({ key: "tab" }, h.cx);
-  assert.equal(h.jumps.at(-1), 2);
-  await h.resize({ width: 165, height: 95 }, "panel");
-  assert.ok(get("answer-body").children.includes(get("D-1-option-3")));
-  assert.ok(get("answer-body").children.at(-1).children.includes(get("answer-send")));
-  await h.click("answer-close");
-  await h.click("new-decision");
-  await h.resize({ width: 280, height: 300 }, "panel");
-  await h.click("add-option");
-  assert.ok(get("answer").children.at(-1).children.includes(get("create-decision")));
-  assert.ok(get("answer-body").children.every(row => row.flex === "flex_none"));
-  await h.click("decision-cancel");
-});
-
-test("another card's Later, Drop or Revert never removes the open question's actions", async () => {
-  for (const action of ["later", "drop", "revert"]) {
-    const h = host();
-    const other = { ...decision, id: "D-2", status: action === "revert" ? "decided_by_lead" : "open" };
-    h.items = [ticket(4, "doing", { decisions: [decision, other] })];
-    await h.open("board");
-    await h.decisions();
-    await h.click("D-2-" + action);
-    assert.ok(h.clicks.has("director-tickets-decision-cancel"));
-    await h.click("D-1-make");
-    assert.equal(h.part.decisionDraft.d.id, "D-1");
-    assert.ok(h.clicks.has("director-tickets-D-1-option-1"));
-    await h.click("decision-cancel");
-    assert.ok(h.clicks.has("director-tickets-D-1-make"));
-    assert.ok(!h.commands.some(c => c[2] === "decide"));
-  }
-});
-
-test("returning to Decisions cannot strand an inline form or lose a typed answer", async () => {
-  const h = host();
-  h.items = [ticket(4, "doing", { decisions: [decision] })];
-  await h.open("board");
-  await h.decisions();
-  await h.click("D-1-later");
-  h.part.showTickets(h.cx);
-  await h.render();
-  assert.equal(h.part.decisionDraft, null);
-  await h.decisions();
-  await h.click("D-1-text");
-  h.part.decisionDraft.text.set_value("My answer");
-  h.part.setView({ boardView: "board" }, h.cx);
-  await h.render();
-  assert.equal(h.part.decisionDraft.text.value(), "My answer");
-  await h.click("decision-cancel");
-  assert.ok(h.clicks.has("director-tickets-D-1-make"));
-});
-
-test("a missing or changed decision leaves current questions actionable and stale writes unavailable", async () => {
-  for (const status of ["missing", "open", "decided_by_lead"]) {
-    const h = host();
-    const other = { ...decision, id: "D-2", status: status === "missing" ? "open" : status };
-    h.items = [ticket(4, "doing", { decisions: [decision, other] })];
-    await h.open("board");
-    await h.decisions();
-    await h.click(status === "decided_by_lead" ? "D-2-revert" : "D-2-drop");
-    h.items[0].decisions = status === "missing" ? [decision] : [decision, { ...other, status: "open", revision: 4 }];
-    h.part.refresh(h.cx);
-    await h.render();
-    assert.ok(!h.clicks.has("director-tickets-D-2-confirm"));
-    assert.ok(h.clicks.has("director-tickets-decision-cancel"));
-    assert.ok(h.clicks.has("director-tickets-D-1-make"));
-    if (status !== "missing") assert.ok(h.clicks.has("director-tickets-D-2-make"));
-    await h.click("decision-cancel");
-    assert.ok(!h.commands.some(c => c[2] === "decide"));
-  }
-});
-
-test("Decisions bypasses filters and sends a single revision-bound answer with exact optional text", async () => {
-  const h = host();
-  h.items = [ticket(4, "done", { decisions: [decision] })];
-  await h.open("board");
-  await h.decisions();
-  assert.ok(h.labels.includes("Which format?") && h.labels.includes("Make decision"));
-  assert.ok(h.labels.includes("Recommended · CSV — Already supported"));
-  await h.click("D-1-text");
-  assert.ok(h.labels.includes("Two days"));
-  h.part.decisionDraft.text.set_value("   extra  detail ");
-  h.saveError = "D-1 changed";
-  await h.click("D-1-option-0");
-  assert.equal(h.commands.filter(c => c[2] === "decide").length, 0);
-  await h.click("answer-send");
-  assert.ok(h.labels.includes("D-1 changed"));
-  assert.deepEqual(h.commands[1].slice(2), ["decide", "answer", "--root", "/repo", "--json", "D-1",
-    "--revision", "3", "--queue", "/app/data/director/ticket-queue.json", "--text=   extra  detail ", "--option=CSV"]);
-  assert.equal(h.commands.filter(c => c[2] === "decide").length, 1);
-  h.items[0].decisions = [{ ...decision, revision: 4 }];
-  h.saveError = null;
-  await h.click("decision-cancel");
-  await h.open("board");
-  await h.click("D-1-make");
-  await h.click("D-1-option-1");
-  await h.click("answer-send");
-  assert.ok(h.commands.at(-2).includes("4"));
-  assert.ok(h.commands.at(-2).includes("--option=XLSX"));
-});
-
-test("Later, deferred history, dropping, closing and comments are separate from answering", async () => {
-  const h = host();
+test("a card says what it waits for, opens its decision, and closing the ticket leaves the question", async () => {
+  const h = host(), shown = [];
   h.items = [ticket(4, "todo", { decisions: [decision], waiting_on: ["D-1"] })];
   await h.open("board");
+  h.part.owner = { ...h.part.owner, showDecision: id => shown.push(id) };
   assert.ok(h.tips.some(x => x?.includes("Which format?")));
+  await h.click("T-4-more");
+  await h.click("menu-decision");
+  assert.deepEqual(shown, ["D-1"]);
   await h.click("card-T-4");
   await h.status("done");
   assert.ok(h.labels.some(s => s.includes("Closing leaves") && s.includes("D-1")));
-  await h.click("cancel");
-  await h.decisions();
-  await h.click("D-1-later");
-  h.part.decisionDraft.date.set_value("2028-12-08");
-  h.items[0].decisions = [{ ...decision, revision: 4, status: "deferred", defer_until: "2028-12-08" }];
-  await h.click("D-1-defer");
-  assert.ok(h.commands.at(-2).includes("--defer-until=2028-12-08"));
-  assert.ok(h.labels.includes("Nothing needs you") && !h.labels.includes(decision.question));
-  await h.click("all-decisions");
-  assert.ok(h.labels.some(x => x.startsWith("Later · Dec 8")));
-  await h.click("D-1-drop");
-  await h.click("D-1-confirm");
-  assert.equal(h.commands.at(-2)[3], "drop");
-});
-
-test("the Board shows the categories and exact user limit on a decision", async () => {
-  const h = host();
-  h.items = [ticket(4, "doing", { decisions: [{ ...decision, categories: ["public", "integration"],
-    integration: "push", user_limit: "Wait until Friday" }] })];
-  await h.open("board");
-  await h.decisions();
-  assert.ok(h.labels.includes("Categories · public, integration (push)"));
-  assert.ok(h.labels.includes("User limit · Wait until Friday"));
-});
-
-test("the Board can ask a linked decision without the CLI terminal", async () => {
-  const h = host();
-  await h.open("board");
-  await h.decisions();
-  await h.click("new-decision");
-  const draft = h.part.decisionDraft;
-  draft.tickets.set_value("T-2, T-3");
-  draft.question.set_value("Format?");
-  draft.why.set_value("Ready");
-  for (const [i, pair] of draft.options.entries()) {
-    pair[0].set_value(["CSV", "JSON"][i]);
-    pair[1].set_value("Free");
-  }
-  await h.click("kind-1");
-  await h.click("recommend-1");
-  await h.click("create-decision");
-  const args = h.commands.at(-2);
-  assert.deepEqual(args.slice(2, 4), ["decide", "add"]);
-  assert.equal(args[args.indexOf("--by") + 1], "user");
-  for (const flag of ["--link=T-3", "--wait", "--recommend=JSON", "external_wait", "T-2", "Format?"])
-    assert.ok(args.includes(flag), flag);
-  assert.equal(h.part.decisionDraft, null);
 });
 
 test("Board and panel let the user create and edit the ticket kind", async () => {
@@ -1667,121 +1432,8 @@ test("CI targets save atomically with edits and GitHub failures stay linked in r
   assert.ok(h.labels.includes("CI failed"));
 });
 
-test("lead choices have read-only options, one-click OK and a revision-bound Revert confirmation", async () => {
-  const h = host();
-  const choice = { ...decision, status: "decided_by_lead", answer: "CSV", answered_at: today, wait: false };
-  h.items = [ticket(4, "done", { decisions: [choice] })];
-  await h.open("board");
-  await h.decisions();
-  assert.ok(h.labels.includes("Nothing needs you") && !h.labels.includes("No questions or choices to review"));
-  assert.ok(h.labels.includes("Decided by your lead") && h.labels.includes("Chosen · CSV — Already supported"));
-  assert.ok(!h.labels.includes("XLSX") && !h.clicks.has("director-tickets-ack-all"));
-  await h.click("D-1-details");
-  assert.ok(h.labels.includes("XLSX") && h.labels.includes("Two days") && !h.clicks.has("director-tickets-D-1-option-1"));
-  await h.click("D-1-details");
-  assert.ok(!h.labels.includes("XLSX"));
-  await h.click("D-1-revert");
-  assert.ok(h.labels.includes("Confirm revert"));
-  await h.click("decision-cancel");
-  assert.equal(h.commands.filter(c => c[2] === "decide").length, 0);
-  h.items[0].decisions = [{ ...choice, acknowledged_at: today, revision: 4 }];
-  await h.click("D-1-ack");
-  assert.equal(h.commands.at(-2)[3], "ack");
-  assert.ok(!h.labels.includes(decision.question));
-  await h.click("all-decisions");
-  assert.ok(h.labels.includes("Acknowledged") && !h.clicks.has("director-tickets-D-1-ack"));
-  await h.click("D-1-revert");
-  h.items[0].decisions = [{ ...choice, status: "reverted", revision: 5, revert_ticket: "T-5" }];
-  await h.click("D-1-confirm");
-  assert.deepEqual(h.commands.at(-2).slice(2), ["decide", "revert", "--root", "/repo", "--json",
-    "D-1", "--revision", "4", "--queue", "/app/data/director/ticket-queue.json"]);
-  assert.ok(h.labels.includes("Reverted · Follow-up T-5") && !h.clicks.has("director-tickets-D-1-revert"));
-});
-
 const leadChoice = (n, extra = {}) => ({ ...decision, id: "D-" + n, question: "Choice " + n, status: "decided_by_lead",
   answer: "CSV", answered_at: today, wait: false, ...extra });
-
-test("Decisions puts what needs the user first and names the owner once per section", async () => {
-  const h = host();
-  h.items = [ticket(4, "doing", { decisions: [leadChoice(2), { ...decision, id: "D-3", status: "answered", answer: "CSV", answered_at: today },
-    leadChoice(5, { acknowledged_at: today }), decision, leadChoice(6)] })];
-  await h.open("board");
-  await h.decisions();
-  const at = text => h.labels.indexOf(text);
-  assert.ok(at("Needs you") >= 0 && at("Needs you") < at("Which format?"));
-  assert.ok(at("Which format?") < at("Decided by your lead") && at("Decided by your lead") < at("Choice 2"));
-  assert.ok(!h.labels.includes("Nothing needs you") && !h.labels.includes("Postponed or closed") && !h.labels.includes("Choice 5"));
-  assert.ok(!h.labels.some(label => /by lead|User choice|open$/.test(label)));
-  await h.click("all-decisions");
-  assert.ok(at("Choice 6") < at("Choice 5") && at("Choice 5") < at("Postponed or closed"));
-  assert.ok(h.clicks.has("director-tickets-D-5-revert") && !h.clicks.has("director-tickets-D-5-ack"));
-});
-
-test("Decisions has its own header and leads back to the Board or List used last, even after a reload", async () => {
-  const h = host();
-  h.items = [ticket(4, "doing", { decisions: [decision, { ...decision, id: "D-2" }] })];
-  await h.open("board");
-  for (const last of ["list", "board"]) {
-    await h.click("view-" + last);
-    await h.decisions();
-    assert.deepEqual(h.labels.slice(0, 4), ["Decisions", "2 questions need you", "Show all", "Decision"]);
-    assert.ok(!h.clicks.has("director-tickets-view-board") && !h.clicks.has("director-tickets-view-list"));
-    await h.click("all-decisions"); // another change of the view keeps the way back
-    await h.click("all-decisions");
-    await h.open("board");
-    assert.equal(h.part.view.boardView, "decisions");
-    h.part.showTickets(h.cx);
-    await h.render();
-    assert.equal(h.part.view.boardView, last);
-  }
-  await h.decisions();
-  await h.click("D-1-later"); // the header keeps its place while a form is open
-  assert.ok(h.labels.includes("Show all") && !h.clicks.has("director-tickets-all-decisions"));
-  h.items[0].decisions = [];
-  h.part.refresh(h.cx);
-  await h.render();
-  await h.click("decision-cancel");
-  assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("No questions or choices to review"));
-  h.items = null;
-  h.part.refresh(h.cx);
-  await h.render();
-  assert.ok(!h.labels.includes("Nothing needs you"), "an unreadable board is not calm");
-});
-
-test("a wide Decisions page shows questions and lead choices side by side, one centred column otherwise", async () => {
-  const h = host();
-  const show = async (width, decisions) => {
-    h.items = [ticket(4, "doing", { decisions })];
-    await h.open("board");
-    await h.decisions();
-    await h.resize({ width });
-    const body = h.elements.get("director-tickets-decisions").children.at(-1).children[0];
-    const columns = body.children.find(node => node.children.some(child => child.flex === "flex_1"
-      && descendants(child).includes(h.elements.get("director-tickets-lead-choices"))));
-    return { width: body.maxWidth, columns: columns?.children.map(node => descendants(node).some(n => n.text === "Needs you")) };
-  };
-  assert.deepEqual(await show(1100, [decision, leadChoice(2)]), { width: 1360, columns: [true, false] });
-  assert.deepEqual(await show(1099, [decision, leadChoice(2)]), { width: 820, columns: undefined });
-  assert.deepEqual(await show(1800, [decision]), { width: 820, columns: undefined });
-  assert.deepEqual(await show(1800, [leadChoice(2)]), { width: 820, columns: undefined });
-});
-
-test("OK to all sends the revision on screen for each lead choice and lists the refused ones", async () => {
-  const h = host();
-  h.items = [ticket(4, "doing", { decisions: [decision, leadChoice(2), leadChoice(3, { revision: 7 }), leadChoice(5, { acknowledged_at: today })] })];
-  await h.open("board");
-  await h.decisions();
-  await h.click("all-decisions");
-  await h.click("D-2-revert");
-  assert.ok(!h.clicks.has("director-tickets-ack-all"));
-  await h.click("decision-cancel");
-  h.refuseDecision = "D-2";
-  await h.click("ack-all");
-  assert.deepEqual(h.commands.filter(c => c[2] === "decide").map(c => c.slice(3, 9)), [
-    ["ack", "--root", "/repo", "--json", "D-2", "--revision"], ["ack", "--root", "/repo", "--json", "D-3", "--revision"]]);
-  assert.deepEqual(h.commands.filter(c => c[2] === "decide").map(c => c[9]), ["3", "7"]);
-  assert.ok(h.labels.includes("Changed meanwhile, review again: D-2"));
-});
 
 test("the side panel's Decisions entry is plain until a question waits and opens the page", async () => {
   const h = host(), opened = [];
@@ -1814,23 +1466,6 @@ test("Board and List keep the lead flag visible after other comments", async () 
     assert.equal(h.labels.filter(x => x === "Flagged").length, 1);
     assert.ok(h.tips.includes(flag.text));
   }
-});
-
-test("a refreshed decision cannot silently retarget an open Revert confirmation", async () => {
-  const h = host();
-  const choice = { ...decision, status: "decided_by_lead", answer: "CSV", answered_at: today, wait: false };
-  h.items = [ticket(4, "review", { decisions: [choice] })];
-  await h.open("board");
-  await h.decisions();
-  await h.click("all-decisions");
-  await h.click("D-1-revert");
-  h.items[0].decisions = [{ ...choice, acknowledged_at: today, revision: 4 }];
-  h.part.refresh(h.cx);
-  await h.render();
-  assert.ok(h.labels.includes("This decision has changed.") && !h.labels.includes("Confirm revert"));
-  await h.click("decision-cancel");
-  assert.ok(h.labels.includes("Revert"));
-  assert.equal(h.commands.filter(c => c[2] === "decide").length, 0);
 });
 
 test("Pause snapshots a verified full slug and launch, then rechecks both at the same address", async () => {
@@ -2307,53 +1942,6 @@ test("only a saved move animates between scrolled columns, unless motion is redu
   }
 });
 
-test("decision cards link other tickets, preserve a pending answer across a stale revision and cancel via Esc", async () => {
-  const h = host();
-  h.items = [ticket(4, "review", { decisions: [{ ...decision, linked_tickets: ["T-4", "T-5"] }] }), ticket(5, "doing")];
-  await h.open("board");
-  assert.equal(h.labels.filter(label => label === "Decision").length, 2);
-  await h.click("T-5-more");
-  await h.click("menu-decision");
-  await h.click("D-1-open");
-  assert.equal(h.part.form.ticket.id, "T-4");
-  await h.click("cancel");
-  await h.click("D-1-make");
-  assert.ok(h.elements.get("director-tickets-D-1-option-0").checked);
-  assert.ok(h.labels.includes("This answers the product question only. No merge or push."));
-  await h.click("D-1-option-1");
-  assert.ok(!h.elements.get("director-tickets-D-1-option-0").checked && h.elements.get("director-tickets-D-1-option-1").checked);
-  h.part.decisionDraft.text.set_value("Still editing");
-  h.items[0].decisions = [{ ...decision, revision: 4 }];
-  h.part.refresh(h.cx);
-  await h.render();
-  assert.ok(!h.clicks.has("director-tickets-answer-send"));
-  assert.equal(h.part.decisionDraft.text.value(), "Still editing");
-  const escape = () => { h.keys.get("director-tickets-answer")({ key: "escape" }, h.cx); h.draw(); };
-  escape();
-  assert.equal(h.part.decisionDraft.text.value(), "Still editing");
-  escape();
-  assert.equal(h.part.decisionDraft, null);
-  assert.ok(!h.commands.some(c => c[2] === "decide"));
-});
-
-test("text-only answers omit the recommendation and confirm after success", async () => {
-  const h = host();
-  h.items = [ticket(4, "review", { decisions: [decision] })];
-  await h.open("board");
-  await h.decisions();
-  await h.click("D-1-make");
-  await h.click("answer-custom");
-  assert.ok(!h.clicks.has("director-tickets-answer-send"));
-  h.part.decisionDraft.text.set_value("Neither");
-  h.draw();
-  h.items[0].decisions = [{ ...decision, status: "answered", answer: "Neither", revision: 4 }];
-  await h.click("answer-send");
-  const [cmd] = h.commands.filter(c => c[2] === "decide");
-  assert.ok(cmd.includes("--text=Neither") && !cmd.some(s => s.startsWith("--option=")));
-  assert.equal(h.elements.get("director-tickets-sent").transitions.opacity, motionMs.confirm);
-  assert.ok(h.labels.includes("Nothing needs you") && h.labels.includes("Decision sent"));
-});
-
 test("the Board uses the comment from the latest block, even after a later note", async () => {
   const h = host();
   const blocked = ticket(1, "blocked", { comments: [
@@ -2365,22 +1953,6 @@ test("the Board uses the comment from the latest block, even after a later note"
   for (let i = 0; i < 2; i++) { h.part.poll(h.cx); await h.render(); }
   assert.equal(h.reads.length, 1);
   assert.ok(h.styles.some(([label, color]) => label === "Waiting for a quote" && color === "warning"));
-});
-
-test("a note of only spaces does not block the selected option, and other notes stay exact", async () => {
-  for (const [note, expected] of [["   ", []], [" Keep it ", ["--text= Keep it "]]]) {
-    const h = host();
-    h.items = [ticket(4, "review", { decisions: [decision] })];
-    await h.open("board");
-    await h.decisions();
-    await h.click("D-1-make");
-    h.part.decisionDraft.text.set_value(note);
-    h.draw();
-    await h.click("answer-send");
-    const cmd = h.commands.find(c => c[2] === "decide");
-    assert.ok(cmd.some(s => s.startsWith("--option=")));
-    assert.deepEqual(cmd.filter(s => s.startsWith("--text")), expected);
-  }
 });
 
 test("a comment from an unknown author keeps the editor open and shows the stored name", async () => {
@@ -2461,20 +2033,6 @@ test("an open draft survives a failed read and cannot be saved until tickets can
   assert.ok(h.commands.some(c => c[2] === "set" && c.includes("--title=Draft")));
 });
 
-test("decision actions wait for a readable board", async () => {
-  const h = host();
-  h.items = [ticket(4, "review", { decisions: [decision] })];
-  await h.open("board");
-  await h.decisions();
-  h.items = null;
-  h.part.refresh(h.cx);
-  await h.render();
-  assert.ok(h.labels.includes(decision.question));
-  for (const id of ["D-1-make", "D-1-text", "D-1-later", "D-1-drop", "D-1-open", "new-decision"])
-    assert.ok(!h.clicks.has("director-tickets-" + id), id);
-  assert.ok(h.clicks.has("director-tickets-all-decisions"));
-});
-
 test("save errors and close notices can be dismissed", async () => {
   for (const layout of ["board", "panel"]) {
     const h = host();
@@ -2535,31 +2093,6 @@ test("Esc closes an untouched editor at once and asks before discarding each kin
     assert.equal(h.part.form, null);
     assert.equal(h.commands.length, 1);
   }
-});
-
-test("Esc in a decision dialog asks only after an answer or question was changed", async () => {
-  const h = host();
-  h.items = [ticket(4, "review", { decisions: [decision] })];
-  await h.open("board");
-  await h.decisions();
-  const escape = () => { h.keys.get("director-tickets-answer")({ key: "escape" }, h.cx); h.draw(); };
-  for (const id of ["D-1-make", "D-1-text", "new-decision"]) {
-    await h.click(id);
-    escape();
-    assert.equal(h.part.decisionDraft, null, id);
-  }
-  const edits = { "D-1-make": () => h.click("D-1-option-1"), "D-1-text": () => h.part.decisionDraft.text.set_value("Neither"),
-    "new-decision": () => h.click("add-option") };
-  for (const [id, edit] of Object.entries(edits)) {
-    await h.click(id);
-    await edit();
-    h.draw();
-    escape();
-    assert.ok(h.part.decisionDraft && h.labels.includes(discardHint), id);
-    escape();
-    assert.equal(h.part.decisionDraft, null, id);
-  }
-  assert.ok(!h.commands.some(c => c[2] === "decide"));
 });
 
 test("clearing a CI target explains that it can only be replaced and keeps the other edits", async () => {

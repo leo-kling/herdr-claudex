@@ -913,8 +913,8 @@ test("the Team page gets every live dev of a teammate, by number, with its ticke
 test("a decision opens for reading while tickets cannot be read", async () => {
   const b = await unreadableBoard();
   b.ask("D-1");
-  assert.equal(b.board.view.boardView, "decisions");
-  assert.equal(b.board.firstDecision, "D-1");
+  assert.equal(b.tab.page, "decisions");
+  assert.equal(b.tab.decisions.selected, "D-1");
   assert.equal(b.board.closeNotice ?? null, null);
 });
 

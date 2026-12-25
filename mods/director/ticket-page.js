@@ -347,7 +347,7 @@ export function editor(view, t, seg, live) {
     .rounded(4).cursor_pointer().hover((s) => s.bg(t.hover)).child(label);
   const cancel = cx => {
     view.closeForm();
-    view.directorFocus?.get("director-tickets-" + (view.view.boardView === "decisions" ? "all-decisions" : "view-" + view.view.boardView))?.focus();
+    view.directorFocus?.get("director-tickets-view-" + view.view.boardView)?.focus();
     cx.notify();
   };
   const escape = cx => {

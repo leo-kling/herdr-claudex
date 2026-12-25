@@ -108,6 +108,12 @@ export function host() {
     owns.set(el, own);
     return el;
   }
+  // A field of the shared components: what it holds, and the events a user causes.
+  const Field = { new: ({ value = "" } = {}) => {
+    const on = {}, fire = name => on[name]?.({}, cx);
+    return { on(name, run) { on[name] = scope.bind(run); }, value: () => value, set_value(words) { value = words; fire("change"); }, type(words) { this.set_value(words); },
+      set_auto_grow() {}, set_selected_range() {}, selected_range: () => ({ start: value.length, end: value.length }), focus() { fire("focus"); }, blur() { fire("blur"); }, release() {} };
+  } };
   const imports = {
     ...terms,
     svg: element, image: element, div: element, h_flex: element, v_flex: element,
@@ -125,7 +131,7 @@ export function host() {
     openOverlay(options) { h.overlay = options; },
     View: class {}, checking: () => h.checking ?? false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => h.terms, panes: () => h.panes, focused: () => h.focus,
-    ...directorHost(element, k => shared[k]), settings: () => ({ zoom: h.zoom }), window: () => ({ visible: h.visible ?? true }), Date: class extends Date { static now() { return h.now; } },
+    ...directorHost(element, k => shared[k], undefined, { ui: { InputState: Field, TextareaState: Field } }), settings: () => ({ zoom: h.zoom }), window: () => ({ visible: h.visible ?? true }), Date: class extends Date { static now() { return h.now; } },
     home: () => "/home/test", appHome: () => "/app",
     shared: (k) => shared[k], setShared(k, v) { published.push([k, v]); shared[k] = v; },
     localStorage: { getItem: (k) => storage[k] ?? null, setItem(k, v) { storage[k] = v; } },
@@ -178,7 +184,7 @@ export function host() {
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, ticketCommand, readBoard, listTickets, saveArgs, ticketQueue }", { TextareaState: imports.InputState });
+  const tickets = load("tickets", "{ TicketsPart, age, day, listTickets, message, readBoard, saveArgs, ticketCommand, ticketQueue, write }", { TextareaState: imports.InputState });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
   const FilesPart = load("files", "FilesPart", { ...tickets, ...git, ...load("notes", "{ NotesPart, notesDialog }", { ...tickets, ...git }) });

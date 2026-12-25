@@ -52,6 +52,7 @@ import { ticketCommand } from "./ticket-model.js";
 import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
 import { ChatPart } from "./chat.js";
+import { DecisionsPart } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
@@ -3424,7 +3425,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   // What draws that page, for its keys, its commands and its toast.
   get pagePart() {
-    return this.part === "board" && !this.boardNeedsProject() ? { board: this.board, decisions: this.board, chat: this.chat, team: this.team, workflows: this.workflows }[this.page] : null;
+    return this.part === "board" && !this.boardNeedsProject() ? { board: this.board, decisions: this.decisions, chat: this.chat, team: this.team, workflows: this.workflows }[this.page] : null;
   }
   // A click on a page in the navigation, in either tab.
   goTo(page, cx) {
@@ -3436,9 +3437,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   showPage(page, cx) {
     if (page === this.page) return;
-    // The Board refuses while an answer is open: it stays on that dialog.
     if (page === "board") this.board.showTickets(cx);
-    else this.board.setView({ boardView: page, showDecisions: false }, cx);
+    else this.board.setView({ boardView: page }, cx);
+    if (page === "decisions") this.decisions.poll(cx); // it opens on the question that waits
     if (this.page === "team" && this.teamRules?.error) this.teamRulesRev = null; // try again
   }
   // Shows the page asked for in Overview. A new ticket or a link never turns the page under an unfinished edit.
@@ -3447,9 +3448,15 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!page || this.boardNeedsProject()) return;
     data.page = null;
     this.dropRequest(cx);
-    const { form, prompt, saving, decisionDraft } = this.board;
-    const editing = (data.newTicketFolder || data.awayTarget) && (form || prompt || saving || decisionDraft);
-    this.showPage(!editing ? page : this.page === "decisions" ? "decisions" : "board", cx);
+    const { form, prompt, saving } = this.board;
+    const editing = (data.newTicketFolder || data.awayTarget) && (form || prompt || saving);
+    this.showPage(editing && page === "board" ? "board" : page, cx);
+  }
+  // One decision, or the page alone without an ID.
+  showDecision(id, cx) {
+    if (this.boardNeedsProject()) return;
+    this.showPage("decisions", cx);
+    if (id) this.decisions.open(id, cx);
   }
   visibleBoard(space = this.space()) {
     if (window()?.visible === false) return;
@@ -3458,7 +3465,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return tab && panes().find(p => p.tab === tab.id && isBoard(p, tab) && (!tab.zoomed || p.zoomed));
   }
   boardNeedsProject() {
-    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.decisionDraft && !this.board.saving
+    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.saving
       && !this.team?.busy && !this.chat?.busy && !this.workflows?.busy);
   }
   // Only the full Board shows project capacity. A dev exit changes the hint without a ticket write.
@@ -3466,7 +3473,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     class ProjectBoard extends TicketsPart {
       header(t, seg, doneTip) {
         const row = super.header(t, seg, doneTip, { showTitle: false }); // navigation owns the title
-        if (!this.limit || this.view.boardView === "decisions") return row;
+        if (!this.limit) return row;
         return row.child(div().flex_none().text_size(11.5).text_color(t.dim)
           .tooltip("Each live dev uses one slot until it exits.")
           .child(`${slotLabel(this.used, this.limit)} · ${freeSlots(this.used, this.limit)}`));
@@ -3502,7 +3509,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   closeTeam() {
     this.team?.close();
     this.chat?.close();
-    this.chat = null;
+    this.decisions?.close();
+    this.chat = this.decisions = null;
     // An opened menu also holds its highlighted value and its confirm action.
     for (const { trigger, list, scroll, search } of Object.values(this.teamRules?.view?.menus || {}))
       for (const handle of [trigger, list, scroll, search]) handle.release();
@@ -3638,9 +3646,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           this.board = this.createBoard(root);
           this.team = new TeamPart(root, this);
           this.chat = new ChatPart(root, this);
+          this.decisions = new DecisionsPart(this.board, this);
           const open = (id, cx) => { live.get(this.spaceId).awayTarget = { folder: this.boardFolder, id }; this.syncBoard(cx); };
           this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings({ connections: true }),
-            openDecision: (id, cx) => id ? open(id, cx) : this.goTo("decisions", cx) });
+            openDecision: (id, cx) => this.showDecision(id, cx) });
           this.workflows.init(cx); // it reads nothing before its page is shown
           this.takePage(cx);
           this.pollBoard(cx);
@@ -3666,17 +3675,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       Object.assign(data, waiting.asked);
     }
     const target = data?.awayTarget;
-    // A Brief action can replace an inline confirmation just like a click on the Board.
-    if (target && (board.items || board.error) && !board.saving && !board.form && !board.prompt && this.boardFolder === target.folder
-      && (!board.decisionDraft || (target.mode && !board.decisionModal))) {
+    if (target?.id.startsWith("D-") && (board.items || board.error) && this.boardFolder === target.folder) {
       data.awayTarget = null;
-      if (target.id.startsWith("D-")) {
-        board.firstDecision = target.id;
-        board.setView({ boardView: "decisions", showDecisions: true }, cx);
-        const decision = board.decisions?.find(d => d.id === target.id && d.status === "open");
-        if (target.mode && board.error) wait({ awayTarget: target });
-        else if (target.mode && decision && decision.revision === target.revision) board.startDecision(target.mode, decision, cx);
-      } else if (board.error) wait({ awayTarget: target });
+      this.showDecision(target.id, cx);
+    } else if (target && (board.items || board.error) && !board.saving && !board.form && !board.prompt && this.boardFolder === target.folder) {
+      data.awayTarget = null;
+      if (board.error) wait({ awayTarget: target });
       else {
         const ticket = board.items.find(item => item.id === target.id);
         if (ticket) {
@@ -3691,11 +3695,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     else if (target && board.items && !board.saving && this.boardFolder === target.folder) {
       // Say why nothing opened. A request kept behind an edit would open by itself much later.
       data.awayTarget = null;
-      if (target.id !== (board.form?.ticket?.id ?? board.decisionDraft?.d?.id)) {
+      if (target.id !== board.form?.ticket?.id) {
         board.closeNotice = BOARD_EDITING;
         cx.notify();
       }
-    } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.prompt && !board.decisionDraft) {
+    } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.prompt) {
       board.closeNotice = null;
       cx.notify();
     }
@@ -3703,7 +3707,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (data?.newTicketFolder) {
       const folder = data.newTicketFolder;
       data.newTicketFolder = null;
-      if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.decisionDraft && !board.saving) {
+      if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.saving) {
         this.showPage("board", cx);
         if (board.error) wait({ newTicketFolder: folder });
         else board.startForm(null, cx);
@@ -3716,6 +3720,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     this.pollBoard(cx);
     this.pollRules(cx);
+    if (this.page === "decisions") this.decisions.poll(cx);
     if (this.page === "team") this.team.poll(cx);
     if (this.page === "chat") this.chat.poll(cx);
     if (this.page === "workflows") this.workflows.poll(cx);
@@ -3736,15 +3741,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const work = this.teamWork(devs, liveDevs);
       return frame(this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) }));
     }
+    if (page === "decisions") return frame(this.decisions.render(t, cx, liveDevs));
     if (page === "chat") return frame(this.chat.render(t, cx));
     if (page === "workflows") return frame(this.workflows.render(t, cx));
-    return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs)); // Board and Decisions
+    return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs));
   }
 
   // The tickets the navigation counts: this Board's own, or those the side panel has read.
   navTickets() { return (this.part === "board" && !this.boardNeedsProject() && this.board) || this.reviewState()?.files?.tickets; }
-  // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
-  deciding() { return Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving)); }
 
   // Keep the existing actions that only take cx while using Director controls.
   actionButton(t, id, label, tip, action, variant = "secondary", icon) {

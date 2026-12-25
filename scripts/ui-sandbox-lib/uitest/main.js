@@ -27,7 +27,7 @@ export default class UiTest extends Director {
         const base = { space: next.space, folder: next.folder, uitest: next };
         if (next.view === "gallery") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "gallery" } });
-        } else if (["board", "team", "chat"].includes(next.view) || next.real) {
+        } else if (["board", "decisions", "team", "chat"].includes(next.view) || next.real) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
         } else if (next.view === "workflows" && !next.real) {
@@ -220,13 +220,14 @@ export default class UiTest extends Director {
         return;
       }
       if (!tickets?.items) return;
-      if (u.decision && !this.decisionSet) {
-        const d = tickets.decisions?.find(d => d.linked_tickets.includes(u.decision) && d.status === "open");
-        if (d) {
+      if (u.view === "decisions") {
+        if (!this.decisionSet) {
           this.decisionSet = true;
-          tickets.setView({ boardView: "decisions" }, cx);
-          tickets.startDecision("answer", d, cx);
+          this.showDecision(tickets.decisions.find(d => d.id === u.decision || d.linked_tickets.includes(u.decision))?.id, cx);
+          if (u.mode === "new") this.decisions.newForm(cx);
+          else if (u.mode) this.decisions.setMode(u.mode, cx);
         }
+        return;
       }
       const boardView = u.board == null ? null : u.board ? "board" : "list"; // the Board tab's own Board | List
       if (boardView && tickets.view.boardView !== boardView) tickets.setView({ boardView }, cx);

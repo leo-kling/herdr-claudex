@@ -1,451 +1,495 @@
-// Decisions: the page, the cards, the answer dialog and the tab with its count.
-// view is the TicketsPart that owns the draft and the saved state.
+/*
+ * The Decisions page, read like an inbox: the list at the left, one decision at the right. An answer takes two steps, choose
+ * then send, and a write carries the revision on screen: a decision that changed meanwhile is refused.
+ * It reads the board of its TicketsPart and has no file of its own. Keep one a Board tab, call poll(cx) while the page shows.
+ * Questions and choices are written by agents: they are only ever drawn as text.
+ */
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, Radio, ScrollHandle } from "gpui-base";
-import { buttonSize, radius, type } from "./director.js";
-import { badge, button, card, chip, data, directorIcon, emptyState, focusRing, iconButton, initControls, navTab, releaseControls, sectionLabel, smallButton } from "./components.js";
-import { STATUS_LABEL, age, decisionText, discardHint, leadDecision, ticketCommand, ticketQueue } from "./ticket-model.js";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { settings } from "herdr";
+import { radius, size } from "./director.js";
+import { button, checkbox, closeMenu, createInput, createList, emptyState, focusKey, iconButton, initControls, input, keyText, line, menu, openMenu, own, releaseControls, removeInput, rowList, rowText, rowTitle, segmented, showToast, statusIcon, syncControls, text, textarea, toastLayer, uiIcon } from "./components.js";
+import { LEAD_DECISIONS } from "./common.js";
+import { age, day, message, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { write } from "./ticket-page.js";
+import { TicketsPart } from "./tickets.js";
+import { viewHeader } from "./shell.js";
 
-function decisionDate(iso) {
-  const [year, month, day] = iso.split("-").map(Number);
-  const label = `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[month - 1]} ${day}`;
-  return year === new Date().getFullYear() ? label : `${label}, ${year}`;
-}
-const linkedTickets = (d, byId) => d.linked_tickets.map(id => {
-  const linked = byId.get(id);
-  return linked ? `${id} ${linked.title} (${STATUS_LABEL[linked.status]})` : id;
-}).join("  ·  ");
-const unreviewed = d => d.status === "decided_by_lead" && !d.acknowledged_at;
-const decisionState = draft => JSON.stringify([draft.selected, Boolean(draft.external), draft.wait, draft.recommended,
-  draft.fields.map(field => field.value())]);
+const INBOX = { wide: 900, list: 340, row: 56 }; // under wide, one part at a time
+const LATER = "decision-later", MORE = "decision-more"; // the menus
+// What the user chose or typed and did not send, by project and decision. It outlives the page.
+const answers = new Map();
+const toReview = d => d.status === "decided_by_lead" && !d.acknowledged_at;
+const pending = d => d.status === "open" || d.status === "deferred";
+const number = d => Number(d.id.slice(2));
 
-// What waits for the user. The lead's own choices never count: they can be read any time.
-export function decisionCount(decisions) {
-  return decisions.filter(d => d.status === "open").length;
-}
-
-// The same rule wherever this tab shows: highlighted only when a question waits for the user, plain otherwise.
-// count is null until the first read and "!" when tickets cannot be read.
-export function decisionTab(t, view, id, count, { active = false, click, compact } = {}) {
-  const waiting = count > 0;
-  const tip = count === "!" ? "Cannot read tickets. Open Director Board"
-    : waiting ? count === 1 ? "1 decision needs you" : `${count} decisions need you`
-    : count === 0 ? "Decisions · Nothing needs you" : "Decisions";
-  return navTab(t, view, id, "Decisions", active, click, count === "!" ? "!" : null,
-    { icon: directorIcon(t, "choice", waiting ? t.action : active ? t.text : t.secondary), compact, waiting })
-    .tooltip(tip).accessibility_label(tip.startsWith("Decisions") ? tip : "Decisions · " + tip);
-}
-
-// A draft always owns the exact revision and option labels that the user saw.
-export function closeDecision(view) {
-  for (const field of view.decisionDraft?.fields || []) { field.blur(); field.release(); }
-  view.decisionDraft?.scroll?.release();
-  if (view.decisionDraft?.directorFocus) releaseControls(view.decisionDraft);
-  view.decisionDraft = null;
-}
-
-export function decisionModal(view) {
-  return ["answer", "add"].includes(view.decisionDraft?.mode);
-}
-
-export function startDecision(view, mode, d, cx) {
-  if (view.decisionModal || view.saving || view.error) return;
-  // Switching questions replaces an inline confirmation, never a typed answer.
-  if (view.decisionDraft) view.closeDecision();
-  view.saveError = null;
-  const fields = [];
-  const input = (placeholder, value = "") => {
-    const field = InputState.new({ placeholder, value });
-    fields.push(field);
-    return field;
-  };
-  const draft = view.decisionDraft = { mode, d, fields };
-  if (["add", "answer", "text"].includes(mode)) {
-    draft.scroll = ScrollHandle.new();
-    // In the smallest panes the header becomes the first scroll item.
-    draft.reveal = index => {
-      if (view.decisionDraft === draft) draft.scroll.scroll_to_item(index + Number(tinyDecision(view)));
-    };
-    initControls(draft, cx, ["director-tickets-answer", "director-tickets-decision-cancel", "director-tickets-answer-close",
-      "director-tickets-answer-send", "director-tickets-create-decision", "director-tickets-answer-custom",
-      ...(d?.options || []).map((_, i) => `director-tickets-${d.id}-option-${i}`)]);
-  }
-  if (mode === "add") {
-    draft.tickets = input("Linked tickets, e.g. T-2, T-3", view.form?.ticket?.id || "");
-    draft.question = input("What needs deciding?");
-    draft.why = input("Why recommend this option?");
-    draft.tickets.on("focus", (_, cx) => { draft.reveal(1); cx.notify(); });
-    draft.question.on("focus", (_, cx) => { draft.reveal(2); cx.notify(); });
-    draft.wait = true;
-    draft.recommended = 0;
-    draft.options = [];
-    draft.addOption = () => {
-      const index = draft.options.length + 3; // Kind, tickets, question.
-      const pair = [input("Option"), input("Cost or trade-off")];
-      for (const field of pair) field.on("focus", (_, cx) => { draft.reveal(index); cx.notify(); });
-      draft.options.push(pair);
-    };
-    draft.why.on("focus", (_, cx) => { draft.reveal(draft.options.length + 4); cx.notify(); });
-    draft.addOption();
-    draft.addOption();
-  } else if (mode === "later") {
-    const tomorrow = new Date(Date.now());
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, "0");
-    draft.date = input("YYYY-MM-DD", [tomorrow.getFullYear(), pad(tomorrow.getMonth() + 1), pad(tomorrow.getDate())].join("-"));
-  } else if (mode === "answer" || mode === "text") {
-    draft.mode = "answer";
-    draft.selected = mode === "text" ? null : d.recommended;
-    draft.text = input("Optional note or your own answer");
-    draft.text.on("change", (_, cx) => cx.notify());
-    draft.text.on("focus", (_, cx) => { draft.reveal(d.options.length + 1); cx.notify(); });
-  }
-  draft.initial = decisionState(draft);
-  if (mode === "answer") draft.directorFocus.get("director-tickets-answer").focus();
-  else fields[0]?.focus();
-  cx.notify();
-}
-
-function changeDecision(view, d, action, args, cx) {
-  if (view.saving) return;
-  const draft = view.decisionDraft;
-  if (draft && (draft.d?.id !== d?.id || draft.d?.revision !== d?.revision)) {
-    view.saveError = "Finish editing the current decision first.";
-    cx.notify(); return;
-  }
-  const options = ["--root", view.root, "--json"];
-  if (d) options.push(d.id, "--revision", String(d.revision), "--queue", ticketQueue());
-  if (draft?.text?.value().trim()) options.push(`--text=${draft.text.value()}`);
-  write(view, d?.id || "decision", cx, async () => {
-    await ticketCommand(["decide", action, ...options, ...args]);
-    view.closeDecision();
-    if (draft?.mode === "answer") {
-      const confirmation = view.confirmation = { visible: false };
-      cx.timer.after(16, cx => {
-        if (view.confirmation === confirmation) { confirmation.visible = true; cx.notify(); }
-      });
-      cx.timer.after(2400, cx => {
-        if (view.confirmation === confirmation) { view.confirmation = null; cx.notify(); }
-      });
-    }
-  });
-}
-
-function decisionField(view, t, state) {
-  return div().h(36).min_w(0).flex_1().flex_basis(120).px(8).rounded(radius.action).border_1().border_color(t.input).bg(t.background)
-    .cursor_text().child(Input.new(state).h_full().w_full().text_size(12.5)
-      .text_color(state.value() ? t.foreground : t.dim));
-}
-
-function newDecision(view, t, seg, draft, body) {
-  const field = (state) => decisionField(view, t, state);
-  const row = () => h_flex().flex_none().items_center().gap(6).flex_wrap();
-  const save = (_, cx) => {
-    const links = draft.tickets.value().split(",").map(s => s.trim());
-    const options = draft.options.map(pair => pair.map(s => s.value().trim()));
-    const args = ["--by", "user", "--kind", draft.external ? "external_wait" : "user_choice",
-      `--recommend=${options[draft.recommended][0]}`, `--why=${draft.why.value().trim()}`];
-    if (!links.every(id => /^T-\d+$/.test(id)) || !draft.question.value().trim() || !draft.why.value().trim()
-      || options.some(([label, cost]) => !label || !cost)) {
-      view.saveError = "Enter ticket IDs, a question, each option and cost, and a reason for the recommendation.";
-      draft.reveal(draft.options.length + 5);
-      cx.notify(); return;
-    }
-    if (draft.wait) args.push("--wait");
-    if (links.length > 1) args.push(`--link=${links.slice(1).join(",")}`);
-    for (const pair of options) args.push("--option", ...pair);
-    changeDecision(view, null, "add", [...args, "--", links[0], draft.question.value().trim()], cx);
-  };
-  body.child(row().children(["User choice", "External wait"].map((label, i) =>
-    seg(t, `director-tickets-kind-${i}`, label, Boolean(draft.external) === Boolean(i), null,
-      cx => { draft.external = Boolean(i); cx.notify(); }))))
-    .child(row().child(field(draft.tickets))
-      .child(seg(t, "director-tickets-decision-wait", draft.wait ? "✓ Wait for answer" : "Wait for answer", draft.wait,
-        "Mark each linked ticket as waiting", cx => { draft.wait = !draft.wait; cx.notify(); })))
-    .child(row().child(field(draft.question)))
-    .children(draft.options.map(([label, cost], i) => row().child(field(label)).child(field(cost))
-      .child(seg(t, `director-tickets-recommend-${i}`, i === draft.recommended ? "Recommended" : "Recommend",
-        i === draft.recommended, null, cx => { draft.recommended = i; cx.notify(); }))))
-    .child(row().child(seg(t, "director-tickets-add-option", "+ Option", false, null, cx => { draft.addOption(); cx.notify(); }))
-      .when(draft.options.length > 1, el => el.child(seg(t, "director-tickets-remove-option", "Remove last", false, null, cx => {
-        draft.options.pop();
-        draft.fields.splice(-2).forEach(field => field.release());
-        draft.recommended = Math.min(draft.recommended, draft.options.length - 1);
-        cx.notify();
-      }))))
-    .child(row().child(field(draft.why)));
-  return save;
-}
-
-function answerDialog(view, t, draft, body, compact) {
-  const { d, selected } = draft;
-  const fresh = view.decisions.some(item => item.id === d.id && item.revision === d.revision
-    && ["open", "deferred"].includes(item.status));
-  const choose = (label, cx) => { draft.selected = label; cx.notify(); };
-  const send = (_, cx) => changeDecision(view, d, "answer", selected == null ? [] : [`--option=${selected}`], cx);
-  const enabled = fresh && (selected != null || draft.text.value().trim());
-  const option = ({ label, cost }, i) => {
-    const key = `director-tickets-${d.id}-option-${i}`, checked = selected === label, recommended = label === d.recommended;
-    const radio = Radio.new(key).track_focus(draft.directorFocus.get(key)).checked(checked)
-      .accessibility_label(label).disabled(!fresh || Boolean(view.saving)).on_change((_, cx) => choose(label, cx))
-      .on_key_up((e, cx) => {
-        if (e.key === "tab") { draft.reveal(i + 1); cx.notify(); }
-      })
-      .on_key_down((e, cx) => {
-        if (!["up", "down"].includes(e.key)) return;
-        cx.stop_propagation();
-        const next = (i + (e.key === "up" ? -1 : 1) + d.options.length) % d.options.length;
-        choose(d.options[next].label, cx);
-        draft.reveal(next + 1);
-        draft.directorFocus.get(`director-tickets-${d.id}-option-${next}`).focus();
-      });
-    return focusRing(t, radio).flex().flex_col().flex_none().min_w(0).max_w("100%").h_auto().gap(4)
-      .border_1().border_color(checked ? t.action : t.stroke).rounded(radius.card).px(compact ? 8 : 16).py(compact ? 8 : 12)
-      .bg(checked ? t.action + "18" : t.tile).cursor_pointer().hover(s => s.border_color(t.action))
-      .child(h_flex().flex_none().min_w(0).items_center().gap(compact ? 8 : 12)
-        .child(div().size(16).flex_none().rounded_full().border_2().border_color(checked ? t.action : t.muted)
-          .when(checked, el => el.bg(t.action).p(2).child(div().size_full().rounded_full().bg(t.panel))))
-        .child(decisionText().flex_1().font_semibold().text_size(type.body).child(label)))
-      .when(recommended, el => el.child(decisionText().flex_none().text_color(t.action).child("Recommended · " + d.why)))
-      .child(decisionText().flex_none().text_color(t.secondary).child(cost));
-  };
-  // ScrollHandle can only reveal direct children. Keep each option after the question.
-  body.role("radio_group")
-    .child(decisionText().flex_none().font_bold().text_size(compact ? type.section : type.title).child(d.question))
-    .children(d.options.map(option))
-    .child(h_flex().flex_none().items_center().flex_wrap().gap(8)
-      .child(decisionField(view, t, draft.text))
-      .child(button(t, draft, "director-tickets-answer-custom", selected == null ? "✓ Text only" : "Text only",
-        view.saving ? null : (_, cx) => { choose(null, cx); draft.text.focus(); }, "ghost")
-        .text_color(selected == null ? t.action : t.secondary)))
-    .child(decisionText().flex_none().text_color(t.secondary).child("This answers the product question only. No merge or push."))
-    .when(!fresh, el => el.child(decisionText().flex_none().text_color(t.danger).child("Decision changed. Cancel and review it again.")));
-  return enabled ? send : null;
-}
-
-function tinyDecision(view) {
-  return view.panelWidth < 144 || view.panelHeight < (view.panelWidth < 220 ? 210 : 140);
-}
-
-export function decisionDialog(view, t, seg, draft) {
-  const adding = draft.mode === "add", tiny = tinyDecision(view);
-  const compact = view.panelWidth < 480 || view.panelHeight < 420;
-  const action = compact ? smallButton : button;
-  const cancel = (_, cx) => {
-    if (view.saving) return;
-    view.closeDecision();
-    view.saveError = null;
-    // Back to the button that opened it, or to Show all if that decision has gone.
-    (view.directorFocus.get(adding ? "director-tickets-new-decision" : `director-tickets-${draft.d.id}-make`)
-      ?? view.directorFocus.get("director-tickets-all-decisions"))?.focus();
-    cx.notify();
-  };
-  const title = adding ? "New decision" : "Your decision / " + draft.d.linked_tickets[0];
-  const head = h_flex().flex_none().items_center()
-    .child(sectionLabel(t, title).flex_1().min_w(0).flex_wrap().text_color(t.action))
-    .child(iconButton(t, draft, "director-tickets-answer-close", directorIcon(t, "close"), "Close (Esc)", view.saving ? null : cancel));
-  // If even the controls would crowd out the text, scroll the whole form.
-  const body = v_flex().id("director-tickets-answer-body").min_h(0).min_w(0).flex_initial().gap(compact ? 8 : 12)
-    .track_scroll(draft.scroll).overflow_y_scrollbar().when(tiny, el => el.child(head));
-  const submit = adding ? newDecision(view, t, seg, draft, body) : answerDialog(view, t, draft, body, compact);
-  if (view.saveError || view.error) body.child(decisionText().flex_none().text_color(t.danger).child(view.saveError || view.error));
-  const asking = draft.discard === decisionState(draft);
-  const actions = h_flex().flex_none().items_center().flex_wrap().justify_end().gap(8)
-    .when(asking, el => el.child(decisionText().flex_1().text_color(t.attention).child(discardHint)))
-    .child(action(t, draft, "director-tickets-decision-cancel", "Cancel", view.saving ? null : cancel))
-    .child(action(t, draft, adding ? "director-tickets-create-decision" : "director-tickets-answer-send",
-      view.saving ? "Sending…" : adding ? "Add decision" : "Send decision", view.saving || view.error ? null : submit, "primary"));
-  if (tiny) body.child(actions);
-  const dialog = v_flex().id("director-tickets-answer").role("dialog").track_focus(draft.directorFocus.get("director-tickets-answer"))
-    .w(820).max_w("100%").max_h("100%").min_h(0).when(tiny, el => el.min_w(144))
-    .rounded(radius.dialog).shadow_md().p(tiny ? 4 : compact ? 8 : 24).gap(compact ? 8 : 16)
-    .border_1().border_color(t.stroke).bg(t.panel).text_size(type.control)
-    .on_key_down((e, cx) => {
-      if (e.key !== "escape") return;
-      cx.stop_propagation();
-      const state = decisionState(draft);
-      if (view.saving || state === draft.initial || state === draft.discard) return cancel(e, cx);
-      draft.discard = state;
-      cx.notify();
-    })
-    .when(!tiny, el => el.child(head)).child(body).when(!tiny, el => el.child(actions));
-  return v_flex().absolute().inset_0().p(tiny ? 0 : compact ? 4 : 16).items_center().justify_center().bg(t.scrim)
-    .when(view.panelWidth < 144, el => el.id("director-tickets-answer-pan").items_start().overflow_x_scrollbar())
-    .on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => cx.stop_propagation())
-    .on_scroll_wheel((_, cx) => cx.stop_propagation()).child(dialog);
-}
-
-// Categories and quoted limits, the same for a question and for a choice of the lead.
-function decisionLimits(t, d) {
-  const line = (text, color) => decisionText().flex_none().text_color(color).child(text);
+// The four groups of the list. The oldest question first, the latest choice first.
+export function inbox(decisions, found = () => true) {
+  const shown = decisions.filter(found), of = (test, order) => shown.filter(test).sort(order);
   return [
-    Array.isArray(d.categories) && line(`Categories · ${d.categories.join(", ")}${d.integration ? " (" + d.integration + ")" : ""}`, t.secondary),
-    d.user_limit && line(`User limit · ${d.user_limit}`, t.attention),
-  ].filter(Boolean);
+    { key: "needs", title: "Needs you", items: of(d => d.status === "open", (a, b) => number(a) - number(b)) },
+    { key: "lead", title: "Lead chose", items: of(toReview, (a, b) => number(b) - number(a)) },
+    { key: "later", title: "Later", items: of(d => d.status === "deferred", (a, b) => a.defer_until.localeCompare(b.defer_until)) },
+    { key: "done", title: "Done", items: of(d => !pending(d) && !toReview(d), (a, b) => number(b) - number(a)) },
+  ].filter(group => group.items.length);
+}
+// argparse prints its usage before what went wrong.
+const reason = e => /^usage:/.test(e?.message) ? message(e.message.trim().split("\n").at(-1).replace(/^.*?error: /, "")) : message(e);
+const isoDate = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+const localDay = iso => {
+  const [year, month, date] = iso.split("-").map(Number), at = new Date(year, month - 1, date);
+  return year === new Date(Date.now()).getFullYear() ? day(at) : `${day(at)}, ${year}`;
+};
+function laterDays() {
+  const after = days => { const d = new Date(Date.now()); d.setDate(d.getDate() + days); return d; };
+  const monday = (8 - new Date(Date.now()).getDay()) % 7 || 7;
+  return [["Tomorrow", 1], ["In 3 days", 3], ["Next Monday", monday], ["In a month", 30]]
+    .filter(([, days], i, all) => all.findIndex(other => other[1] === days) === i)
+    .map(([label, days]) => ({ label, date: isoDate(after(days)), hint: day(after(days)) }));
 }
 
-export function decisionCard(view, t, d, cancel) {
-  const draft = view.decisionDraft, editing = draft?.d?.id === d.id;
-  const open = d.status === "open", resolved = d.status === "answered" || d.status === "dropped";
-  const row = () => h_flex().min_w(0).flex_none().items_center().flex_wrap().gap(8);
-  const actionButton = view.width < 480 ? smallButton : button;
-  const act = (key, label, action, primary = false) => actionButton(t, view, `director-tickets-${d.id}-${key}`, label,
-    view.saving || view.error ? null : (_, cx) => action(cx), primary ? "primary" : "secondary");
-  const ticket = view.byId.get(d.linked_tickets[0]);
-  const pattern = open && view.width >= 680;
-  // The section above says who decides. The card starts with the ticket it is about.
-  const item = card(t, open).id(`director-tickets-decision-${d.id}`).flex_none().w_full().bg(t.panel)
-    .p(view.width < 260 ? 8 : view.width < 480 ? 12 : 20).text_size(type.control)
-    .when(pattern, el => el.relative()
-      .child(directorIcon(t, "decision", t.action, 172).absolute().top(8).right(12).h(45)))
-    .child(row().when(pattern, el => el.min_h(28).pr(180))
-      .child(decisionText().text_color(t.secondary).child(linkedTickets(d, view.byId)))
-      .child(data(t, d.id, 12).flex_none().text_color(t.muted))
-      .when(d.kind === "external_wait", el => el.child(chip(t, "External wait").max_w("100%").whitespace_normal()))
-      .when(d.status === "deferred", el => el.child(badge(t, `Later · ${decisionDate(d.defer_until)}`, t.attention).max_w("100%").whitespace_normal())))
-    .child(decisionText().flex_none().text_size(type.section).font_semibold().child(d.question))
-    .children(decisionLimits(t, d));
-  if (resolved) return item.child(decisionText().flex_none().text_color(t.muted).child(d.status === "dropped" ? "Dropped"
-    : `Answered ${age(d.answered_at)} · ${d.answer}${d.answer_text ? " · " + d.answer_text : ""}`));
-  item.child(decisionText().flex_none().text_color(t.text).child(`Recommended · ${d.recommended} — ${d.why}`));
-  if (view.decisionModal) return item;
-  const inline = editing && draft.d.revision === d.revision && (draft.mode === "drop" || draft.date);
-  if (!inline) return item.child(row().when(view.width < 480, el => el.gap(buttonSize.gap))
-    .child(act("make", "Make decision", cx => view.startDecision("answer", d, cx), true))
-    .child(actionButton(t, view, `director-tickets-${d.id}-open`, "Open ticket", ticket?.id && !view.locked
-      ? (_, cx) => view.startForm(ticket, cx) : null).tooltip(view.locked || d.linked_tickets[0]))
-    .child(act("text", "Add text", cx => view.startDecision("text", d, cx)))
-    .child(act("later", "Later", cx => view.startDecision("later", d, cx)))
-    .child(div().flex_1())
-    .child(act("drop", "Drop", cx => view.startDecision("drop", d, cx))));
-  if (draft.mode === "drop") return item.child(row().child(decisionText().child("Remove this wait without giving approval?"))
-    .child(act("confirm", "Drop decision", cx => changeDecision(view, d, "drop", [], cx))).child(cancel()));
-  return item.child(row().child(decisionText().child("Show again on (YYYY-MM-DD)"))
-    .child(decisionField(view, t, draft.date).max_w(130))
-    .child(act("defer", "Defer", cx => changeDecision(view, d, "answer", [`--defer-until=${draft.date.value()}`], cx), true))
-    .child(cancel()));
-}
+export class DecisionsPart {
+  constructor(board, owner) {
+    Object.assign(this, { board, owner, selected: null, mode: null, searching: false, failed: null, width: null, folds: new Map([["done", true]]) });
+  }
+  // Handles and fields are made here, never in a render.
+  init(cx) {
+    initControls(this, cx, [], true);
+    this.rows = createList(this, "decision-rows");
+    this.scroll = own(this, ScrollHandle.new());
+    this.query = createInput(this, "decision-search", { placeholder: "Search decisions" });
+    this.note = createInput(this, "decision-note", { placeholder: "Add a note, or answer in your own words", rows: [2, 10], onChange: words => this.typed(words) });
+    this.ask = createInput(this, "decision-ask", { placeholder: "What do you want to know?", rows: [2, 10] });
+    this.until = createInput(this, "decision-until", { placeholder: "YYYY-MM-DD", onSubmit: (_, cx) => this.submit(cx) });
+  }
+  close() {
+    if (!this.directorFocus) return;
+    this.directorInputs.get(this.directorTyping)?.blur();
+    releaseControls(this);
+    this.directorFocus = this.draft = null;
+  }
 
-// A choice the lead already made: a quiet row, with the options and costs on demand.
-function leadChoice(view, t, d, cancel) {
-  const draft = view.decisionDraft, stacked = view.width < 560, shown = view.openChoices.has(d.id);
-  const small = (key, label, tip, click, variant) => smallButton(t, view, `director-tickets-${d.id}-${key}`, label, click, variant)
-    .tooltip(tip).accessibility_label(`${label} · ${d.question}`);
-  const act = (key, label, tip, action, variant) => small(key, label, tip,
-    view.saving || view.error || (draft && key !== "confirm") ? null : (_, cx) => action(cx), variant);
-  const reverted = d.status === "reverted";
-  const reverting = draft?.mode === "revert" && draft.d.id === d.id && draft.d.revision === d.revision;
-  const actions = h_flex().flex_none().max_w("100%").items_center().flex_wrap().gap(buttonSize.gap)
-    .when(!reverted && Boolean(d.acknowledged_at), el => el.child(decisionText().text_color(t.muted).child("Acknowledged")))
-    .when(!reverted && !d.acknowledged_at, el => el.child(act("ack", "OK", "Keep this choice", cx => changeDecision(view, d, "ack", [], cx))))
-    .when(!reverted, el => el.child(act("revert", "Revert", "Ask the lead to undo this choice", cx => view.startDecision("revert", d, cx), "ghost")))
-    .child(small("details", shown ? "Hide details" : "Details", "Linked tickets, options and costs", (_, cx) => {
-      if (!view.openChoices.delete(d.id)) view.openChoices.add(d.id);
-      cx.notify();
-    }, "ghost"));
-  const text = v_flex().min_w(0).gap(4).when(!stacked, el => el.flex_1())
-    .child(decisionText().font_semibold().child(d.question))
-    .child(decisionText().text_color(t.secondary).child(`Chosen · ${d.answer} — ${d.why}`))
-    .when(reverted, el => el.child(decisionText().text_color(t.muted).child(`Reverted · Follow-up ${d.revert_ticket}`)));
-  return v_flex().id(`director-tickets-decision-${d.id}`).flex_none().w_full().min_w(0).gap(8).py(8).text_size(type.control)
-    .border_t_1().border_color(t.divider)
-    .child((stacked ? v_flex() : h_flex().items_start()).min_w(0).gap(stacked ? 4 : 16).child(text).child(actions))
-    .when(reverting, el => el.child(h_flex().min_w(0).items_center().flex_wrap().gap(8)
-      .child(decisionText().child(`Create a todo ticket to undo “${d.answer}” and notify the lead? No code changes now.`))
-      .child(act("confirm", "Confirm revert", "Create the ticket", cx => changeDecision(view, d, "revert", [], cx), "primary")).child(cancel())))
-    .when(shown, el => el.child(v_flex().min_w(0).gap(4).p(8).rounded(radius.action).bg(t.tile)
-      .child(decisionText().text_color(t.muted).child(`${d.id} · ${age(d.answered_at)}`))
-      .child(decisionText().text_color(t.secondary).child(linkedTickets(d, view.byId)))
-      .children(decisionLimits(t, d))
-      .children(d.options.map(option => h_flex().min_w(0).items_center().flex_wrap().gap(8)
-        .child(decisionText().font_semibold().child(option.label))
-        .child(decisionText().text_color(t.secondary).child(option.cost))))));
-}
+  get wide() { return (this.width || 1000) >= INBOX.wide; }
+  get decisions() { return this.board.decisions || []; }
+  get decision() { return this.decisions.find(d => d.id === this.selected) ?? null; }
+  get locked() { return Boolean(this.board.saving || this.board.error); }
+  // A confirmation belongs to the revision it was opened on.
+  get step() { return this.mode && this.mode.id === this.decision?.id && this.mode.revision === this.decision.revision ? this.mode.name : null; }
+  key(id) { return this.board.root + "\n" + id; }
+  // revision: the one the user was reading. A new one keeps the words and asks the user to read again.
+  get answer() { return answers.get(this.key(this.selected)); }
+  get changed() { const { answer, decision } = this; return Boolean(answer && decision && pending(decision) && answer.revision !== decision.revision); }
+  keep(change) {
+    const { decision } = this;
+    if (!decision) return;
+    const next = { option: null, words: "", ...this.answer, ...change, revision: decision.revision };
+    if (next.option == null && !next.words) answers.delete(this.key(decision.id));
+    else answers.set(this.key(decision.id), next);
+  }
 
-// One command per choice, each with the revision on screen: one that changed meanwhile is refused and stays listed.
-function acknowledgeAll(view, choices, cx) {
-  if (view.saving || view.error || view.decisionDraft) return;
-  write(view, "decision", cx, async () => {
-    const refused = [];
-    for (const d of choices) {
-      try {
-        await ticketCommand(["decide", "ack", "--root", view.root, "--json", d.id, "--revision", String(d.revision), "--queue", ticketQueue()]);
-      } catch (e) {
-        if (e.code !== 4) throw e;
-        refused.push(d.id);
+  // ── Reading and moving ──
+  poll(cx) {
+    if (!this.directorFocus) this.init(cx);
+    const { decisions } = this.board, minute = Math.floor(Date.now() / 60000);
+    if (this.minute !== minute) { this.minute = minute; cx.notify(); } // "5 min ago"
+    if (!decisions) return;
+    for (const d of decisions) if (!pending(d)) answers.delete(this.key(d.id));
+    if (this.selected && !this.decision) this.selected = this.mode = null;
+    if (!this.selected && !this.form && this.wide) this.next(cx);
+  }
+  // The next question that waits. Without one: "Nothing needs you".
+  next(cx, status = "open") {
+    const found = inbox(this.decisions).find(group => group.key === (status === "open" ? "needs" : "lead"))?.items[0];
+    if (found) this.show(found.id, cx);
+    else if (this.selected) { this.selected = this.mode = null; cx.notify(); }
+  }
+  show(id, cx) {
+    if (this.selected === id && !this.form) return;
+    this.asking = false;
+    closeMenu(this, cx, false);
+    this.selected = id;
+    this.mode = this.failed = null;
+    this.rows.cursor = id;
+    const words = this.answer?.words || "";
+    this.note.set_value(words);
+    this.scroll.scroll_to_item(0);
+    cx.notify();
+  }
+  // From a link: a ticket, the Brief, a workflow, the return summary. confirm: open its Revert question too.
+  open(id, cx) {
+    if (!this.directorFocus) this.init(cx);
+    this.show(id, cx);
+    const group = inbox(this.decisions).find(group => group.items.some(d => d.id === id));
+    if (group) this.folds.delete(group.key);
+    cx.notify();
+  }
+  // Escape and the arrow of a narrow page. False when there is nothing to leave.
+  back(cx) {
+    if (this.directorTyping && this.directorTyping !== "decision-search") { /* only leave the field */ }
+    else if (this.searching) {
+      this.searching = false;
+      this.query.set_value("");
+    } else if (this.form) this.asking = false;
+    else if (this.mode) this.mode = null;
+    else if (!this.wide && this.selected) this.selected = null;
+    else return false;
+    this.owner.keys?.focus();
+    cx.notify();
+    return true;
+  }
+  setMode(name, cx) {
+    const { decision } = this;
+    this.failed = null;
+    this.mode = { name, id: decision.id, revision: decision.revision };
+    if (name === "later") { this.until.set_value(laterDays()[0].date); this.until.focus(); }
+    if (name === "ask") { this.ask.set_value(""); this.ask.focus(); }
+    cx.notify();
+  }
+  search(cx) {
+    this.searching = true;
+    if (!this.wide) this.selected = null;
+    this.query.focus();
+    cx.notify();
+  }
+
+  // ── What the shell asks: the keys and the commands of the page ──
+  pageList() { return !this.form && this.rows?.shown().length && (this.wide || !this.selected) ? this.rows : null; }
+  pageKeys() {
+    const d = this.form ? null : this.decision, asks = d && pending(d) && !this.step;
+    return {
+      "/": cx => this.search(cx), escape: cx => this.back(cx), "mod-enter": cx => this.submit(cx),
+      ...asks ? { h: cx => { if (!this.locked) openMenu(this, LATER, cx, { back: this.owner.keys?.handle }); } } : {},
+      ...asks ? Object.fromEntries(d.options.slice(0, 9).map((option, i) => [String(i + 1), cx => this.choose(option.label, cx)])) : {},
+      ...d && toReview(d) && !this.step ? { enter: cx => this.acknowledge(d, cx) } : {},
+    };
+  }
+  pageCommands() {
+    const d = this.form ? null : this.decision, section = d ? "This decision" : "", choices = this.decisions.filter(toReview), off = this.locked;
+    const step = name => cx => this.setMode(name, cx), ticket = d && this.board.byId?.get(d.linked_tickets[0]);
+    return [
+      ...d && pending(d) ? [
+        { id: "decision-ask", label: "Ask the lead…", icon: "comment", section, disabled: off, run: step("ask") },
+        { id: "decision-drop", label: "Drop the question…", icon: "close", section, danger: true, disabled: off, run: step("drop") }] : [],
+      ...d && d.status === "decided_by_lead" ? [{ id: "decision-revert", label: "Revert this choice…", icon: "undo", section, disabled: off, run: step("revert") }] : [],
+      ...ticket?.id ? [{ id: "decision-ticket", label: `Open ${ticket.id}`, icon: "external", section, run: cx => this.openTicket(ticket.id, cx) }] : [],
+      ...choices.length > 1 ? [{ id: "decision-ok-all", label: `OK to all ${choices.length} choices of the lead`, icon: "check", section: section || "Decisions", disabled: off, run: cx => this.acknowledgeAll(cx) }] : [],
+      { id: "decision-new", label: "New question", icon: "choice", section: "Create", disabled: off, run: cx => this.newForm(cx) },
+    ];
+  }
+  openTicket(id, cx) { this.owner.openItem?.({ id, folder: this.owner.boardFolder }, cx); }
+
+  // ── Writing, one command at a time, shared with the Board ──
+  choose(label, cx) {
+    if (this.locked || !this.decision) return;
+    this.failed = null;
+    // A second click on it goes back to an answer in words.
+    this.keep({ option: !this.changed && this.answer?.option === label ? null : label });
+    cx.notify();
+  }
+  typed(words) { if (words !== (this.answer?.words || "")) this.keep({ words }); }
+  get ready() { const { answer } = this; return Boolean(answer && !this.changed && !this.locked && (answer.option != null || answer.words.trim())); }
+  submit(cx) {
+    if (this.form) return this.create(cx);
+    const d = this.decision, { step } = this;
+    if (!d || this.locked) return false;
+    if (step === "drop") return this.decide(d, "drop", [], cx, () => { this.next(cx); showToast(this, cx, { text: `${d.id} dropped` }); });
+    if (step === "revert") return this.decide(d, "revert", [], cx, () => showToast(this, cx, { text: "The lead will undo it" }));
+    if (step === "later") return this.later(d, this.until.value().trim(), cx);
+    if (step === "ask") return this.askLead(d, cx);
+    if (!pending(d) || !this.ready) return false;
+    const { option, words } = this.answer;
+    this.decide(d, "answer", [...words.trim() ? [`--text=${words}`] : [], ...option != null ? [`--option=${option}`] : []], cx, () => {
+      answers.delete(this.key(d.id));
+      this.next(cx);
+      showToast(this, cx, { text: "Answer sent" });
+    });
+  }
+  run(id, action, cx, done) {
+    if (this.locked) return;
+    this.failed = null;
+    write(this.board, id, cx, async () => {
+      try { await action(); } catch (e) { this.failed = reason(e); return; }
+      this.mode = null;
+      done?.();
+    });
+  }
+  decide(d, action, args, cx, done) {
+    this.run(d.id, async () => this.put(await ticketCommand(["decide", action, "--root", this.board.root, "--json", d.id, "--revision", String(d.revision),
+      "--queue", ticketQueue(), ...args])), cx, done);
+  }
+  // The answer of the command is what is stored now. Show it without waiting for the next read.
+  put(out) {
+    let d;
+    try { d = JSON.parse(out); } catch { return null; }
+    if (!d?.id) return null;
+    this.board.decisions = this.decisions.some(old => old.id === d.id) ? this.decisions.map(old => old.id === d.id ? d : old) : [...this.decisions, d];
+    return d;
+  }
+  later(d, date, cx) {
+    this.decide(d, "answer", [`--defer-until=${date}`], cx, () => { this.next(cx); showToast(this, cx, { text: `${d.id} comes back ${localDay(date)}` }); });
+  }
+  acknowledge(d, cx) { this.decide(d, "ack", [], cx, () => this.next(cx, "lead")); }
+  // One command a choice, each with the revision on screen: one that changed meanwhile is refused and stays listed.
+  acknowledgeAll(cx) {
+    const choices = this.decisions.filter(toReview);
+    this.run("decision", async () => {
+      const refused = [];
+      for (const d of choices) {
+        try { this.put(await ticketCommand(["decide", "ack", "--root", this.board.root, "--json", d.id, "--revision", String(d.revision), "--queue", ticketQueue()])); }
+        catch (e) {
+          if (e.code !== 4) throw e;
+          refused.push(d.id);
+        }
       }
+      if (refused.length) throw new Error(`Changed meanwhile, review again: ${refused.join(", ")}`);
+    }, cx, () => showToast(this, cx, { text: `${choices.length} choices kept` }));
+  }
+  // A question about the question goes to its ticket as a comment, which wakes the lead. The decision stays open.
+  askLead(d, cx) {
+    const words = this.ask.value().trim();
+    if (!words) return false;
+    this.run(d.id, () => ticketCommand(["comment", d.linked_tickets[0], "--root", this.board.root, "--by", "user", "--json", "--queue", ticketQueue(),
+      "--", `About ${d.id}: ${words}`]), cx, () => showToast(this, cx, { text: "Sent to the lead" }));
+  }
+
+  // ── A question of the user ──
+  // The question being written. Esc or another decision leaves it for later; only Cancel throws it away.
+  get form() { return this.asking ? this.draft : null; }
+  newForm(cx) {
+    if (this.form || this.locked) return;
+    closeMenu(this, cx, false);
+    this.failed = this.mode = null;
+    this.asking = true;
+    if (this.draft) {
+      this.draft.question.focus();
+      cx.notify();
+      return;
     }
-    if (refused.length) throw new Error(`Changed meanwhile, review again: ${refused.join(", ")}`);
-  });
-}
+    const field = (id, placeholder, value) => createInput(this, "decision-new-" + id, { placeholder, value, onChange: () => { this.failed = null; } });
+    this.draft = { tickets: field("tickets", "T-2, T-3", this.decision?.linked_tickets[0]), question: field("question", "What needs deciding?"),
+      why: field("why", "Why you lean this way"), options: [], made: 0, recommended: 0, wait: true, external: false };
+    this.addOption();
+    this.addOption();
+    this.form.question.focus();
+    cx.notify();
+  }
+  addOption() {
+    const { form } = this, n = form.made++, field = (id, placeholder) => createInput(this, `decision-new-${id}-${n}`, { placeholder, onChange: () => { this.failed = null; } });
+    form.options.push({ n, label: field("option", `Option ${form.options.length + 1}`), cost: field("cost", "What it costs or changes") });
+  }
+  removeOption(at) {
+    const { form } = this, [{ n }] = form.options.splice(at, 1);
+    for (const id of ["option", "cost"]) removeInput(this, `decision-new-${id}-${n}`);
+    if (form.recommended >= at && form.recommended) form.recommended--;
+  }
+  dropForm() {
+    if (!this.draft) return;
+    this.asking = true;
+    while (this.draft.options.length) this.removeOption(0);
+    for (const id of ["tickets", "question", "why"]) removeInput(this, "decision-new-" + id);
+    this.draft = this.failed = null;
+    this.asking = false;
+  }
+  create(cx) {
+    const { form } = this, value = field => field.value().trim(), links = value(form.tickets).split(/[\s,]+/).filter(Boolean);
+    const options = form.options.map(({ label, cost }) => [value(label), value(cost)]);
+    this.failed = !links.length || !links.every(id => /^T-\d+$/.test(id)) ? "Name the ticket, such as T-2."
+      : !value(form.question) ? "Write the question." : options.some(([label, cost]) => !label || !cost) ? "Give each option a name and what it costs."
+      : !value(form.why) ? "Say why you recommend this option." : null;
+    if (this.failed) return void cx.notify();
+    this.run("decision", async () => {
+      const made = this.put(await ticketCommand(["decide", "add", "--root", this.board.root, "--json", "--by", "user", "--kind", form.external ? "external_wait" : "user_choice",
+        `--recommend=${options[form.recommended][0]}`, `--why=${value(form.why)}`, ...form.wait ? ["--wait"] : [],
+        ...links.length > 1 ? [`--link=${links.slice(1).join(",")}`] : [], ...options.flatMap(pair => ["--option", ...pair]), "--", links[0], value(form.question)]));
+      this.dropForm();
+      if (made) this.show(made.id, cx);
+    }, cx, () => showToast(this, cx, { text: "Question added" }));
+  }
 
-// The navigation's own tab opens this page and its Board tab leads back.
-export function decisionHeader(view, t) {
-  const open = decisionCount(view.decisions), busy = view.decisionDraft || view.saving;
-  const waiting = open === 1 ? "1 question needs you" : open ? `${open} questions need you` : "Nothing needs you";
-  return h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(12).p(16).py(24)
-    .child(v_flex().min_w(0).gap(4)
-      .child(decisionText().text_size(type.title).font_bold().child("Decisions"))
-      // An unreadable board has its own message. Never call that one calm.
-      .when(!view.error, el => el.child(decisionText().id("director-tickets-waiting").text_size(type.control).text_color(t.secondary).child(waiting))))
-    .child(div().flex_1())
-    .child(button(t, view, "director-tickets-all-decisions", view.view.showDecisions ? "✓ Show all" : "Show all",
-      busy ? null : (_, cx) => view.setView({ showDecisions: !view.view.showDecisions }, cx))
-      .tooltip("Include deferred, answered, dropped, acknowledged and reverted decisions"))
-    .child(button(t, view, "director-tickets-new-decision", "Decision",
-      busy || view.error ? null : (_, cx) => view.startDecision("add", null, cx), "primary", directorIcon(t, "plus", t.ink))
-      .tooltip(view.error ? view.locked : "Ask a question about one or more tickets"));
-}
+  // ── Drawing ──
+  render(t, cx, live) {
+    this.live = live;
+    const { wide } = this, root = v_flex().id("decisions-page").relative().size_full().min_h(0).min_w(0).overflow_hidden().bg(t.panel).text_color(t.text)
+      .on_size_change(({ width }, cx) => {
+        const logical = Math.round(width / (settings().zoom || 1));
+        if (this.width !== logical) { this.width = logical; cx.notify(); }
+      });
+    if (!this.board.items || !this.directorFocus) return root.child(viewHeader(t, this, { title: "Decisions" }))
+      .child(this.board.error ? this.middle(emptyState(t, { title: "The decisions cannot be read", text: this.board.error }))
+        : div().p(16).child(text(t, "Loading decisions…", "control", t.muted)));
+    const aside = this.form || this.decision, content = this.form ? this.newQuestion(t) : this.decision ? this.detail(t, this.decision) : this.nothing(t);
+    root.child(h_flex().flex_1().w_full().min_h(0).min_w(0).items_stretch().when(wide || !aside, el => el.child(this.list(t, wide))).when(wide || aside, el => el.child(content)))
+      .child(toastLayer(t, this));
+    syncControls(this, cx);
+    return root;
+  }
+  middle(el) { return v_flex().flex_1().min_w(0).min_h(0).items_center().justify_center().child(el); }
+  nothing(t) {
+    const choices = this.decisions.filter(toReview).length;
+    return this.middle(emptyState(t, { icon: "check", title: "Nothing needs you",
+      text: choices ? `The lead made ${choices === 1 ? "a choice" : choices + " choices"} for you. Keep or revert ${choices === 1 ? "it" : "them"} from the list.`
+        : "Questions from your lead show here. The rest of the work goes on meanwhile." }));
+  }
+  problem(t, id, words, color = t.danger) {
+    return line().id(id).flex_none().w_full().px(12).py(8).rounded(radius.card).bg(color + "18").role("alert").child(text(t, words, "control", color).flex_1().min_w(0).whitespace_normal());
+  }
 
-export function decisionPage(view, t, seg, header, scrollHeader) {
-  const draft = view.decisionDraft;
-  const cancel = () => seg(t, "director-tickets-decision-cancel", "Cancel", false, null, cx => {
-    view.closeDecision(); view.saveError = null; cx.notify();
-  });
-  const decisions = view.decisions.filter(d => d.status === "open" || unreviewed(d) || view.view.showDecisions)
-    .sort((a, b) => Number(b.id === view.firstDecision) - Number(a.id === view.firstDecision)
-      || Number(unreviewed(b)) - Number(unreviewed(a)));
-  const open = decisions.filter(d => d.status === "open"), lead = decisions.filter(leadDecision);
-  const past = decisions.filter(d => d.status !== "open" && !leadDecision(d));
-  const toReview = lead.filter(unreviewed);
-  const current = draft?.d && decisions.find(d => d.id === draft.d.id);
-  const stale = draft?.d && !view.decisionModal && (!current || current.revision !== draft.d.revision ||
-    (draft.mode === "revert" ? current.status !== "decided_by_lead" : !["open", "deferred"].includes(current.status)));
-  // Only "Needs you" stands out.
-  const heading = (text, quiet) => decisionText().text_size(quiet ? type.body : type.section).font_semibold()
-    .text_color(quiet ? t.secondary : t.text).child(text);
-  const pad = view.width < 260 ? 4 : view.width < 480 ? 8 : 16;
-  // Side by side once both have something and a comfortable width: yours on the left, the lead's on the right.
-  const two = Boolean(view.width >= 1100 && (open.length || past.length) && lead.length);
-  // One height for every heading, so that both columns start on the same lines.
-  const headRow = (...children) => h_flex().flex_none().min_w(0).min_h(buttonSize.height).items_center().flex_wrap().gap(8).children(children);
-  const cards = (title, items, quiet) => items.length ? [headRow(heading(title, quiet)), ...items.map(d => view.decisionCard(t, d, cancel))] : [];
-  const questions = cards("Needs you", open, false);
-  const choices = lead.length ? [v_flex().id("director-tickets-lead-choices").flex_none().w_full().min_w(0).pt(two ? 0 : 8)
-    .child(headRow(heading("Decided by your lead", true).flex_1()).mb(pad)
-      .when(toReview.length > 1, el => el.child(smallButton(t, view, "director-tickets-ack-all", "OK to all",
-        view.saving || view.error || draft ? null : (_, cx) => acknowledgeAll(view, toReview, cx), "secondary")
-        .tooltip(`Keep these ${toReview.length} choices. Show all still lets you revert them`))))
-    .children(lead.map(d => leadChoice(view, t, d, cancel)))] : [];
-  // A link to one choice of the lead opens on it.
-  const leadFirst = lead.length && lead[0].id === view.firstDecision;
-  const closed = cards("Postponed or closed", past, true);
-  const page = view.width < 160 ? 160 : two ? 1360 : 820;
-  // The header lines up with the text under it.
-  const centred = el => v_flex().flex_none().w_full().min_w(160).items_center()
-    .child(el.w_full().min_w(160).max_w(page));
-  const column = items => v_flex().flex_1().min_w(0).gap(pad).children(items);
-  const body = v_flex().gap(pad).px(pad).pb(pad)
-    .when(Boolean(stale),
-      el => el.child(h_flex().flex_wrap().gap(6).child(decisionText().child("This decision has changed.")).child(cancel())))
-    .when(!stale && !decisions.length, el => el.child(emptyState(t, "No questions or choices to review",
-      view.view.showDecisions ? "Your lead's questions will show here." : "Show all to see previous answers.").px(pad)));
-  if (two) body.child(h_flex().items_start().gap(32).child(column([...questions, ...closed])).child(column(choices)));
-  else body.children(leadFirst ? [...choices, ...questions] : [...questions, ...choices]).children(closed);
-  const list = v_flex().id("director-tickets-decisions").flex_1().min_h(0).min_w(0).overflow_y_scrollbar()
-    .when(view.width < 160, el => el.overflow_scrollbar())
-    .when(scrollHeader, el => el.child(centred(header.p(8).px(pad))))
-    .child(centred(body));
-  return scrollHeader ? list : v_flex().flex_1().min_h(0).min_w(0).child(centred(header.px(pad))).child(list);
+  list(t, wide) {
+    const { board } = this, query = this.searching ? this.query.value().trim().toLowerCase() : "";
+    const found = d => [d.id, d.question, d.answer, ...d.linked_tickets.flatMap(id => [id, board.byId?.get(id)?.title])].join(" ").toLowerCase().includes(query);
+    const groups = inbox(this.decisions, query ? found : undefined), open = this.decisions.filter(d => d.status === "open").length;
+    const items = groups.flatMap(({ key, title, items }) => {
+      const folded = !query && this.folds.get(key), all = key === "lead" && items.length > 1 && !this.locked;
+      return [{ group: key, label: title, count: items.length, open: !folded, action: all ? "OK to all" : null }, ...folded ? [] : items];
+    });
+    const box = v_flex().id("decision-list").min_h(0).min_w(0).when(wide, el => el.flex_none().w(INBOX.list).border_r_1().border_color(t.divider)).when(!wide, el => el.flex_1())
+      .child(viewHeader(t, this, { title: "Decisions", count: open || null, right: [
+        iconButton(t, this, "decision-find", uiIcon(t, "search"), "Search  /", (_, cx) => this.searching ? this.back(cx) : this.search(cx), { active: this.searching }),
+        iconButton(t, this, "decision-new", uiIcon(t, "plus"), "New question", this.locked ? null : (_, cx) => this.newForm(cx), { active: Boolean(this.form) })] }));
+    if (this.searching) box.child(div().flex_none().p(8).border_b_1().border_color(t.divider).child(input(t, this, "decision-search", { label: "Search decisions", icon: "search" })));
+    if (board.error) box.child(div().flex_none().p(8).child(this.problem(t, "decision-error", board.error, t.attention)));
+    if (!items.length) return box.child(this.middle(emptyState(t, query ? { title: "No match", text: "Try a ticket, a word of the question or an answer." }
+      : { icon: "choice", title: "No questions yet", text: "When your lead needs you to choose, the question shows here." })));
+    return box.child(rowList(t, this, "decision-rows", { items, height: INBOX.row, label: "Decisions", selected: this.form ? null : this.selected,
+      row: d => this.row(t, d), onToggle: (key, cx) => { this.folds.set(key, !this.folds.get(key)); cx.notify(); }, onAdd: (_, cx) => this.acknowledgeAll(cx),
+      onOpen: (id, cx, click) => {
+        const d = this.decision;
+        // Enter on the choice already shown keeps it.
+        if (!click && d?.id === id && toReview(d) && !this.step) return this.acknowledge(d, cx);
+        this.show(id, cx);
+      },
+      // Beside the list, the detail follows the arrows.
+      onMove: (id, cx) => { if (this.wide) this.show(id, cx); } }));
+  }
+  // Who works on its ticket.
+  who(ticket) {
+    if (ticket?.assignee !== "dev") return { lead: "Lead", user: "You" }[ticket?.assignee];
+    const dev = TicketsPart.matchDev(ticket, this.live || [])?.number || TicketsPart.devNumber(ticket.dev_number);
+    return dev && `Dev ${String(dev).padStart(2, "0")}`;
+  }
+  row(t, d) {
+    const waits = d.status === "open", draft = pending(d) && answers.has(this.key(d.id)), at = d.answered_at || d.created_at;
+    const meta = [d.linked_tickets.slice(0, 3).join(", "), this.who(this.board.byId?.get(d.linked_tickets[0])),
+      d.status === "deferred" ? localDay(d.defer_until) : d.status === "dropped" ? "Dropped" : d.status === "reverted" ? "Reverted" : d.status === "answered" ? d.answer : age(at)];
+    return [line(0).flex_none().size(16).justify_center().child(uiIcon(t, "choice", 14, waits ? t.action : t.muted)),
+      v_flex().flex_1().min_w(0).gap(2).child(rowTitle(t, d.question, d.status === "open" || toReview(d) || d.id === this.selected ? t.text : t.secondary).flex_none().w_full())
+        .child(line(8).child(rowText(t, meta.filter(Boolean).join(" · ")).flex_1().min_w(0)).when(draft, el => el.child(rowText(t, "Draft", t.secondary).flex_none())))];
+  }
+
+  ticketLink(t, id, wide) {
+    const ticket = this.board.byId?.get(id), words = ticket?.title ? `${id}  ${ticket.title}` : id;
+    return button(t, this, "decision-ticket-" + id, "", ticket?.id ? (_, cx) => this.openTicket(id, cx) : null, "ghost", null, { small: true, tip: "Open the ticket" })
+      .min_w(0).when(wide, el => el.flex_initial()).max_w("100%").child(ticket?.status ? statusIcon(t, ticket.status) : div())
+      .child(text(t, words, "control", t.secondary).min_w(0).truncate()).accessibility_label(`Open ${words}`);
+  }
+  // Where the decision comes from and where it stands, in one muted line.
+  story(d) {
+    const who = d.created_by === "user" ? "you" : "the lead", ago = age(d.answered_at || d.created_at), at = ago ? " " + ago : "";
+    return [d.id, d.status === "answered" ? `You answered${at}` : d.status === "dropped" ? "Dropped without an answer" : d.status === "reverted" ? `Chosen by the lead, reverted ${age(d.reverted_at)}`
+      : d.status === "decided_by_lead" ? `Chosen by the lead${at}` : `Asked by ${who}${at}`,
+    d.status === "deferred" && `Comes back ${localDay(d.defer_until)}`, d.kind === "external_wait" && "Only you can do this",
+    pending(d) && d.wait && "Its tickets wait for the answer"].filter(Boolean).join(" · ");
+  }
+  detail(t, d) {
+    const { step } = this, asks = pending(d), words = value => text(t, value, "body", t.secondary).flex_none().w_full().whitespace_normal();
+    const limits = [Array.isArray(d.categories) && d.categories.length && `About: ${d.categories.map(key => key === "integration" ? `Integration (${d.integration})` : LEAD_DECISIONS.find(item => item.key === key)?.label ?? key).join(", ")}`,
+      d.user_limit && `Your limit: “${d.user_limit}”`].filter(Boolean);
+    const actions = this.pageCommands().filter(item => item.section === "This decision" && item.id !== "decision-ticket" && item.id !== "decision-ok-all");
+    const body = v_flex().flex_none().w_full().max_w(size.readMax).min_w(0).gap(16)
+      .child(v_flex().w_full().gap(8)
+        .child(text(t, d.question, "title", t.text).font_semibold().whitespace_normal().role("heading"))
+        .child(text(t, this.story(d), "small", t.muted).whitespace_normal()))
+      .child(words(asks ? `Recommended: ${d.recommended}. ${d.why}` : d.why))
+      .children(limits.map(limit => text(t, limit, "small", t.muted).w_full().whitespace_normal()))
+      .when(d.linked_tickets.length > 1, el => el.child(line(4).w_full().flex_wrap().child(text(t, "Also for", "small", t.muted).flex_none()).children(d.linked_tickets.slice(1).map(id => this.ticketLink(t, id)))))
+      .child(v_flex().w_full().gap(8).role(asks ? "radio_group" : "list").accessibility_label("Options").children(d.options.map((option, i) => this.option(t, d, option, i, asks))));
+    if (d.status === "answered" && !d.options.some(option => option.label === d.answer)) body.child(this.quote(t, "Your answer", d.answer));
+    if (d.status === "answered" && d.answer_text) body.child(this.quote(t, "Your note", d.answer_text));
+    if (this.changed) body.child(this.problem(t, "decision-changed", "This question changed while you were answering. Read it again.", t.attention)
+      .child(button(t, this, "decision-keep", "Keep my answer", (_, cx) => {
+        this.keep({ option: d.options.some(option => option.label === this.answer.option) ? this.answer.option : null });
+        cx.notify();
+      }, "ghost", null, { small: true })));
+    if (step) body.child(this.confirm(t, d, step));
+    else if (asks) body.child(textarea(t, this, "decision-note", { label: "Note, or your own answer" }));
+    if (this.failed) body.child(this.problem(t, "decision-failed", this.failed));
+    if (!step) body.child(this.footer(t, d, asks));
+    return v_flex().id("decision-detail").flex_1().min_w(0).min_h(0)
+      .child(viewHeader(t, this, { title: this.ticketLink(t, d.linked_tickets[0], true).ml(-4), back: this.wide ? null : cx => this.back(cx),
+        right: [actions.length && menu(t, this, MORE, { label: "Decision", search: false, anchor: "right", items: () => actions.map(item => ({ ...item, section: null })),
+          trigger: (toggle, open) => iconButton(t, this, MORE, uiIcon(t, "more"), "More", toggle, { active: open }) })] }))
+      .child(v_flex().id("decision-scroll").flex_1().min_h(0).min_w(0).track_scroll(this.scroll).overflow_y_scrollbar().items_center().px(this.wide ? 32 : 16).py(24).child(body));
+  }
+  quote(t, title, words) {
+    return v_flex().w_full().gap(4).child(text(t, title, "small", t.muted)).child(text(t, words, "body", t.text).whitespace_normal());
+  }
+  option(t, d, { label, cost }, i, asks) {
+    const on = asks ? this.answer?.option === label : d.answer === label && d.status !== "dropped", id = `decision-option-${i}`, click = (_, cx) => this.choose(label, cx);
+    const tag = asks ? label === d.recommended && "Recommended" : on && (d.status === "answered" ? "Your answer" : "Chosen"), long = d.options.some(option => option.label.length + option.cost.length > 60);
+    const words = (long ? v_flex().gap(2) : line(12)).flex_1().min_w(0)
+      .child(text(t, label, "control", t.text).font_medium().whitespace_normal().when(!long, el => el.flex_none()))
+      .child(text(t, cost, "control", t.muted).min_w(0).whitespace_normal().when(!long, el => el.flex_1()));
+    // The ring is one pixel thicker than the border: take it off the padding, so nothing moves.
+    const ring = asks && on, el = line(12).id(id).relative().flex_none().w_full().min_h(44).px(ring ? 11 : 12).py(ring ? 8 : 9).rounded(radius.card)
+      .border_color(ring ? t.action : t.divider).when(ring, el => el.border_2()).when(!ring, el => el.border_1()).when(on, el => el.bg(t.selected))
+      .child(line(0).flex_none().size(16).justify_center().child(text(t, i + 1, "small", on ? t.text : t.muted))).child(words)
+      .when(tag, el => el.child(text(t, tag, "small", t.secondary).flex_none()));
+    if (!asks) return el;
+    if (this.locked) return el.opacity(0.6);
+    return el.cursor_pointer().when(!on, el => el.hover(s => s.bg(t.hover))).on_click(click)
+      .child(focusKey(t, this, id, click, `${label}. ${cost}${on ? ", chosen" : ""}`, { role: "radio_button", rounding: radius.card }));
+  }
+  footer(t, d, asks) {
+    const busy = Boolean(this.board.saving), row = line(8).w_full().flex_wrap(), hint = words => text(t, words, "small", t.muted).flex_1().min_w(160).whitespace_normal();
+    if (asks) return row.child(hint("Answers this question only. Nothing is merged or pushed."))
+      .child(menu(t, this, LATER, { label: "Later", search: false, anchor: "right", width: 240, items: () => [...laterDays().map(({ label, date, hint }) => ({ id: date, label, hint, run: cx => this.later(d, date, cx) })), "-",
+        { id: "date", label: "Another date…", run: cx => this.setMode("later", cx) }],
+      trigger: (toggle, open) => button(t, this, LATER, "Later", this.locked ? null : toggle, "ghost", uiIcon(t, "clock"), { tip: "Ask me again another day  H" }).when(open, el => el.bg(t.selected)) }))
+      .child(button(t, this, "decision-send", "Send answer", this.ready ? (_, cx) => this.submit(cx) : null, "primary", null, { loading: busy, tip: this.ready ? `Send answer  ${keyText("mod-enter")}` : "Choose an option or write an answer" }));
+    if (d.status === "reverted") return row.child(hint("The lead undoes it with a new ticket.")).child(this.ticketLink(t, d.revert_ticket));
+    if (d.status !== "decided_by_lead") return row;
+    return row.child(hint(d.acknowledged_at ? "You kept this choice." : "The lead already works with this choice."))
+      .child(button(t, this, "decision-revert", "Revert…", this.locked ? null : (_, cx) => this.setMode("revert", cx), d.acknowledged_at ? "secondary" : "ghost", null, { tip: "Ask the lead to undo this choice" }))
+      .when(!d.acknowledged_at, el => el.child(button(t, this, "decision-ok", "OK", this.locked ? null : (_, cx) => this.acknowledge(d, cx), "primary", null, { loading: busy, tip: `Keep this choice  ${keyText("enter")}` })));
+  }
+  // The second step of what cannot be taken back, and the two that need a word more.
+  confirm(t, d, step) {
+    const [words, label, look, field] = {
+      drop: ["Drop this question? Its tickets stop waiting. Nothing is approved.", "Drop question", "danger-solid"],
+      revert: [`Undo “${d.answer}”? This adds a to-do ticket and tells the lead. No code changes now.`, "Revert choice", "primary"],
+      later: ["Ask me again on", "Set the date", "primary", () => input(t, this, "decision-until", { label: "Date, YYYY-MM-DD" }).w(140).flex_none()],
+      ask: [`Your lead reads it as a comment on ${d.linked_tickets[0]}. The question stays open.`, "Ask the lead", "primary", () => textarea(t, this, "decision-ask", { label: "Your question to the lead" })],
+    }[step];
+    const buttons = line(8).flex_none().child(button(t, this, "decision-cancel", "Cancel", this.board.saving ? null : (_, cx) => { this.mode = this.failed = null; this.owner.keys?.focus(); cx.notify(); }, "ghost"))
+      .child(button(t, this, "decision-confirm", label, this.locked ? null : (_, cx) => this.submit(cx), look, null, { loading: Boolean(this.board.saving) }));
+    const box = v_flex().id("decision-step").w_full().gap(12).p(12).rounded(radius.card).bg(t.tile).border_1().border_color(t.divider), said = text(t, words, "control", t.text).min_w(0).whitespace_normal();
+    if (step === "ask") return box.child(said).child(field()).child(line().child(div().flex_1()).child(buttons));
+    return box.child(line(12).w_full().flex_wrap().child(field ? said.flex_none() : said.flex_1().min_w(200)).when(field, el => el.child(field()).child(div().flex_1())).child(buttons));
+  }
+
+  newQuestion(t) {
+    const { form } = this, free = !this.locked, group = (name, hint, content) => v_flex().w_full().min_w(0).gap(6)
+      .child(line().child(text(t, name, "control", t.text).font_medium()).when(hint, el => el.child(text(t, hint, "small", t.muted)))).child(content);
+    const field = (id, label) => input(t, this, "decision-new-" + id, { label });
+    const options = form.options.map(({ n }, i) => line(8).w_full()
+      .child(field("option-" + n, `Option ${i + 1}`).w("32%").flex_none()).child(field("cost-" + n, `Cost of option ${i + 1}`).flex_1())
+      .child(button(t, this, "decision-new-pick-" + i, form.recommended === i ? "Recommended" : "Recommend", (_, cx) => { form.recommended = i; cx.notify(); }, form.recommended === i ? "secondary" : "ghost").w(112))
+      .child(iconButton(t, this, "decision-new-remove-" + i, uiIcon(t, "close", 14), "Remove this option", form.options.length > 1 ? (_, cx) => { this.removeOption(i); cx.notify(); } : null)));
+    return v_flex().id("decision-form").flex_1().min_w(0).min_h(0)
+      .child(viewHeader(t, this, { title: "New question", back: this.wide ? null : cx => this.back(cx) }))
+      .child(v_flex().id("decision-form-scroll").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().items_center().px(this.wide ? 32 : 16).py(24)
+        .child(v_flex().flex_none().w_full().max_w(size.readMax).min_w(0).gap(16)
+          .child(group("Question", "", field("question", "Question")))
+          .child(group("Tickets", "The first one keeps the question", field("tickets", "Tickets")))
+          .child(group("Kind", "", line().child(segmented(t, this, "decision-new-kind", { label: "Kind", value: form.external, onChange: (value, cx) => { form.external = value; cx.notify(); },
+            options: [{ value: false, label: "A choice" }, { value: true, label: "A step only you can do" }] }))))
+          .child(group("Options", "Each with what it costs or changes", v_flex().w_full().gap(8).children(options)
+            .child(line().ml(-8).child(button(t, this, "decision-new-add", "Add an option", (_, cx) => { this.addOption(); cx.notify(); }, "ghost", uiIcon(t, "plus"))))))
+          .child(group("Why the recommended one", "", field("why", "Why the recommended one")))
+          .child(checkbox(t, this, "decision-new-wait", { label: "Its tickets wait for the answer", checked: form.wait, onChange: (value, cx) => { form.wait = value; cx.notify(); } }))
+          .when(this.failed, el => el.child(this.problem(t, "decision-failed", this.failed)))
+          .child(line().w_full().child(div().flex_1())
+            .child(button(t, this, "decision-new-cancel", "Cancel", (_, cx) => { this.dropForm(); this.owner.keys?.focus(); cx.notify(); }, "ghost"))
+            .child(button(t, this, "decision-create", "Add question", free ? (_, cx) => this.create(cx) : null, "primary", null, { loading: Boolean(this.board.saving), tip: `Add question  ${keyText("mod-enter")}` })))));
+  }
 }

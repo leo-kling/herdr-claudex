@@ -137,8 +137,6 @@ test("Brief attributes evidence and opens the linked decision without assuming a
   assert.match(render().join(" "), /Nothing merged.* T-1 · Lead comment/);
   h.clicks["lead-brief-D-1"]({}, h.cx);
   assert.equal(view.live.awayTarget.id, "D-1");
-  assert.equal(view.live.awayTarget.mode, "answer");
-  assert.equal(view.live.awayTarget.revision, 2);
   h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [
     { ...view.live.brief.tickets[0], assignee: "dev", created_at: "2026-01-01" }] }) } : { code: 1 };
@@ -146,16 +144,8 @@ test("Brief attributes evidence and opens the linked decision without assuming a
   const tab = h.init({ ...space, part: "board" });
   await h.drain();
   tab.syncBoard(h.cx);
-  assert.equal(tab.board.decisionDraft.mode, "answer");
-  assert.equal(tab.board.decisionDraft.d.id, "D-1");
-  // A second visit from a short Brief must not wait behind a Board confirmation.
-  tab.board.closeDecision();
-  tab.board.startDecision("drop", tab.board.decisions[0], h.cx);
-  h.controls["lead-brief-content"].on_size_change({ height: 110 }, h.cx);
-  assert.ok(render().includes("Include headers?"));
-  h.clicks["lead-brief-D-1"]({}, h.cx);
-  tab.syncBoard(h.cx);
-  assert.equal(tab.board.decisionDraft.mode, "answer");
+  assert.equal(tab.page, "decisions");
+  assert.equal(tab.decisions.selected, "D-1");
   assert.equal(view.live.awayTarget, null);
   assert.deepEqual(h.keys, []);
 });

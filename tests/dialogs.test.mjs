@@ -262,7 +262,8 @@ test("away bar expires locally, Stop names the revision and the summary links in
   const actions = [];
   h.exec = (_, args) => {
     if (args[1] === "board") return { code: 0, stdout: JSON.stringify({ tickets: [
-      { id: "T-1", title: "Test", status: "done", created_at: "2026-01-01", assignee: "dev" }] }) };
+      { id: "T-1", title: "Test", status: "done", created_at: "2026-01-01", assignee: "dev",
+        decisions: [{ id: "D-4", question: "Q?", status: "open", revision: 1, linked_tickets: ["T-1"], options: [] }] }] }) };
     if (args[3] !== "away") return;
     actions.push([...args].slice(4));
     if (args[4] === "stop") Object.assign(m, { stopped_at: 20, revision: 2,
@@ -287,8 +288,8 @@ test("away bar expires locally, Stop names the revision and the summary links in
   const tab = h.init({ ...space, part: "board" });
   await h.drain();
   tab.syncBoard(h.cx);
-  assert.equal(tab.board.view.boardView, "decisions");
-  assert.equal(tab.board.firstDecision, "D-4");
+  assert.equal(tab.page, "decisions");
+  assert.equal(tab.decisions.selected, "D-4");
   h.clicks["away-M-1-T-1"]({}, h.cx);
   tab.syncBoard(h.cx);
   assert.equal(tab.board.form.ticket.id, "T-1");

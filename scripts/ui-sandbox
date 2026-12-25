@@ -17,7 +17,8 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox open chat [--chat C-n] [--mode new|invite|close] [--type TEXT [--send]]
        scripts/ui-sandbox open workflows [--n8n none|no-docker|starting|stopped|failed|ready] [--examples]
                               [--flow ID [--step ID] [--runs] [--run] [--edit JSON [--clash]] [--leave] [--drag]] [--real]
-                              (board: [--form T-n | --decision T-n]; any open: [--width PX] [--height FRACTION])
+       scripts/ui-sandbox open decisions [--decision D-n|T-n] [--mode new|ask|later|drop|revert]
+                              (board: [--form T-n]; any open: [--width PX] [--height FRACTION])
        scripts/ui-sandbox restart                  quit and reopen the sandbox window (terminals keep running)
        scripts/ui-sandbox do <command> [args]      herdr-app do, in the sandbox window
        scripts/ui-sandbox shot FILE.png            herdr-app shot, of the sandbox window
@@ -444,9 +445,9 @@ open_harness() { # settings [--agent KEY] [--changelog] | form T-n|new | tickets
   python3 - "$home/data/director-uitest/next.json" "$(cat "$sb/space.id")" "$project" "$lib/fake-workflow" "$@" <<'PY'
 import json, sys
 path, space, folder, cli, what, *rest = sys.argv[1:]
-if what not in ("settings", "form", "tickets", "board", "team", "chat", "workflows", "gallery"):
-    sys.exit("open: settings, form, tickets, board, team, chat, workflows or gallery")
-spec = {"space": space, "folder": folder, "view": what if what in ("settings", "board", "team", "chat", "workflows", "gallery") else "files"}
+if what not in ("settings", "form", "tickets", "board", "decisions", "team", "chat", "workflows", "gallery"):
+    sys.exit("open: settings, form, tickets, board, decisions, team, chat, workflows or gallery")
+spec = {"space": space, "folder": folder, "view": what if what in ("settings", "board", "decisions", "team", "chat", "workflows", "gallery") else "files"}
 if what == "workflows":
     spec["cli"] = cli
 if what == "form":

@@ -15,8 +15,7 @@ import { settings, terminals } from "herdr";
 import { buttonSize, motionMs, radius, type } from "./director.js";
 import { activitySignal, badge, button, card, countPill, data, directorIcon, directorMark, iconButton, initControls, menuList, navTab, pressable, releaseControls, titleLines, toast, transition } from "./components.js";
 import { readTeam } from "./team.js";
-import { OWNERS, STATUSES, STATUS_LABEL, age, alreadyLeft, ciBadge, closed, commentBadge, commentError, commentPreview, commentRequired, conflictAuthors, day, decisionSegment, devNumber, disabledButton, discardHint, estimateLabel, expectsDev, filterCount, flaggedBadge, formatMinutes, investigationReview, leadDecision, listTickets, liveDevs, loadView, matchDev, mergeForm, message, needsReason, notSent, nowBadge, overEstimate, ownerLabel, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, reportControls, segment, sortTickets, statusColor, termState, ticketColumns, ticketCommand, ticketDev, ticketFooter, ticketOwner, ticketProgress, ticketQueue, ticketView, watchLabel, workWarnings } from "./ticket-model.js";
-import { closeDecision, decisionCard, decisionCount, decisionDialog, decisionHeader, decisionModal, decisionPage, decisionTab, startDecision } from "./decisions.js";
+import { OWNERS, STATUSES, STATUS_LABEL, age, alreadyLeft, ciBadge, closed, commentBadge, commentError, commentPreview, commentRequired, conflictAuthors, day, decisionCount, decisionTab, devNumber, disabledButton, discardHint, estimateLabel, expectsDev, filterCount, flaggedBadge, formatMinutes, investigationReview, listTickets, liveDevs, loadView, matchDev, mergeForm, message, needsReason, notSent, nowBadge, overEstimate, ownerLabel, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, reportControls, segment, sortTickets, statusColor, termState, ticketColumns, ticketCommand, ticketDev, ticketFooter, ticketOwner, ticketProgress, ticketQueue, ticketView, watchLabel, workWarnings } from "./ticket-model.js";
 import { blurForm, closeForm, editor, keepsRunning, postComment, save, startForm, submit } from "./ticket-page.js";
 const columnWidth = (width, count) => (width - 32 - 8 * (count - 1)) / count;
 const POLL_MS = 2000;
@@ -27,7 +26,6 @@ const DRAG_PX = 5, DRAG_FRAME_MS = 34, DRAG_STEP_MS = 200, DRAG_EDGE = 48;
 
 export class TicketsPart {
   static decisionCount(decisions) { return decisionCount(decisions); }
-  static decisionTab(...args) { return decisionTab(...args); }
   static ciBadge(t, ticket, location) { return ciBadge(t, ticket, location); }
 
   // A report survives worktree cleanup and remains reviewable while its dev waits for another brief.
@@ -112,11 +110,6 @@ export class TicketsPart {
   }
 
   setView(changes, cx) {
-    if (changes.boardView && changes.boardView !== "decisions" && this.decisionDraft) {
-      if (this.decisionModal || this.saving) return;
-      this.closeDecision();
-      this.saveError = null;
-    }
     this.menuId = this.move = this.drag = this.landing = null;
     // A page without tickets hides a move and its typed comment. It does not end them.
     if (![this.view.boardView, changes.boardView].some(page => page && !["board", "list", "decisions"].includes(page))) this.closePrompt();
@@ -133,17 +126,13 @@ export class TicketsPart {
     this.setView({ boardView: this.view.ticketsView }, cx);
   }
 
-  // Reuse keyboard focus across polls. Only the cards and decisions in the
+  // Reuse keyboard focus across polls. Only the cards in the
   // bounded board snapshot can own dynamic controls.
   syncControls(cx) {
     if (!this.scroll) return;
     const ids = new Set(this.items.flatMap(item => [...["more", "edit"].map(name => `director-tickets-${item.id}-${name}`),
       ...(item.status === "backlog" ? [`director-tickets-${item.id}-todo`] : []),
       ...(investigationReview(item) ? reportControls(item.id) : [])]));
-    for (const d of this.decisions) {
-      const actions = leadDecision(d) ? ["ack", "revert", "confirm", "details"] : ["make", "open", "text", "later", "drop", "confirm", "defer"];
-      for (const name of actions) ids.add(`director-tickets-${d.id}-${name}`);
-    }
     for (const key of this.dynamicIds || []) {
       if (ids.has(key)) continue;
       this.directorFocus.get(key).release();
@@ -157,7 +146,6 @@ export class TicketsPart {
     this.drag = this.landing = null;
     this.closeForm();
     this.closePrompt();
-    this.closeDecision();
     if (this.directorFocus) releaseControls(this);
     for (const handle of this.scroll?.values() || []) handle.release();
     this.scroll = this.dynamicIds = null;
@@ -166,8 +154,8 @@ export class TicketsPart {
   poll(cx) {
     if (this.layout === "board" && !this.scroll) {
       this.scroll = new Map([...STATUSES, "horizontal", "stack", "list"].map(key => [key, ScrollHandle.new()]));
-      initControls(this, cx, ["view-board", "view-list", "new", "ack-all", "done", "filters",
-        "menu-edit", "menu-comment", "menu-move", "menu-decision", "drag", "move-cancel", "move-save", "add-backlog", "add-todo", "new-decision", "all-decisions", "width-auto", "width-default",
+      initControls(this, cx, ["view-board", "view-list", "new", "done", "filters",
+        "menu-edit", "menu-comment", "menu-move", "menu-decision", "drag", "move-cancel", "move-save", "add-backlog", "add-todo", "width-auto", "width-default",
         "dismiss-notice", "dismiss-error", "now", "paused", "waiting",
         ...STATUSES.flatMap(s => ["columns-" + s, "section-" + s, "menu-to-" + s]), ...OWNERS.map(([key]) => "owners-" + key)].map(key => "director-tickets-" + key));
     }
@@ -287,10 +275,6 @@ export class TicketsPart {
   closeForm() { return closeForm(this); }
   submit(cx, confirmed) { return submit(this, cx, confirmed); }
   postComment(cx) { return postComment(this, cx); }
-  closeDecision() { return closeDecision(this); }
-  get decisionModal() { return decisionModal(this); }
-  startDecision(mode, d, cx) { return startDecision(this, mode, d, cx); }
-  decisionCard(t, d, cancel) { return decisionCard(this, t, d, cancel); }
 
   activityBadge(t, ticket, live, compact = false) {
     const queued = queuedRequest(ticket);
@@ -477,8 +461,7 @@ export class TicketsPart {
         cx.notify();
       }))
       .when(Boolean(d), el => el.child(action("decision", "View decision", cx => {
-        this.firstDecision = d.id;
-        this.setView({ boardView: "decisions", showDecisions: this.view.showDecisions || d.status === "deferred" }, cx);
+        this.owner?.showDecision?.(d.id, cx);
       })));
     return content(list);
   }
@@ -937,7 +920,6 @@ export class TicketsPart {
 
   header(t, seg, doneTip, { showTitle = true } = {}) {
     const board = this.layout === "board";
-    if (board && this.view.boardView === "decisions") return decisionHeader(this, t);
     const count = board ? filterCount(this.view) : 0;
     const showDone = board ? this.view.columns.some(closed) : this.view.showDone;
     const toggleDone = (cx) => {
@@ -946,7 +928,6 @@ export class TicketsPart {
       const columns = STATUSES.filter((s) => closed(s) ? !showDone : this.view.columns.includes(s));
       this.setView({ columns }, cx);
     };
-    const modal = this.decisionModal;
     const header = h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8);
     const inBoard = board && this.view.boardView === "board";
     const wake = board && this.watch && watchLabel(this.watch);
@@ -976,7 +957,7 @@ export class TicketsPart {
         .children(["board", "list"].map(boardView => {
           const label = boardView === "board" ? "Board" : "List";
           const selected = this.view.boardView === boardView;
-          return navTab(t, this, "director-tickets-view-" + boardView, label, selected, modal ? null : (_, cx) => {
+          return navTab(t, this, "director-tickets-view-" + boardView, label, selected, (_, cx) => {
             if (!selected) this.setView({ boardView }, cx);
           }).when(selected, el => el.bg(t.tile));
         })))
@@ -1030,18 +1011,14 @@ export class TicketsPart {
       .child(note(text, color).flex_1().min_w(0))
       .child(iconButton(t, this, "director-tickets-dismiss-" + key, directorIcon(t, "close"), "Dismiss", (_, cx) => { clear(); cx.notify(); }));
     if (this.closeNotice) root.child(notice("notice", this.closeNotice, t.ansi3, () => { this.closeNotice = null; }));
-    const modal = this.decisionModal;
-    if (!modal && (!editing || (board && this.view.boardView === "decisions")) && !this.prompt && this.saveError)
+    if (!editing && !this.prompt && this.saveError)
       root.child(notice("error", this.saveError, t.ansi1, () => { this.saveError = null; }));
-    if (this.error && (!this.items || (!editing && !modal))) root.child(note(this.error, t.ansi1));
+    if (this.error && (!this.items || !editing)) root.child(note(this.error, t.ansi1));
     if (!this.items) return this.error ? root : root.child(note("Loading tickets…"));
 
     const omitted = this.omitted ? ` (${this.omitted} older tickets omitted: director-ticket list --all)` : "";
     const header = this.header(t, seg, "Include done and canceled tickets" + omitted);
-    // A wrapping toolbar can otherwise leave no viewport for decision cards.
-    const scrollHeader = this.panelHeight < 300 || this.width < 260;
-    const deciding = board && this.view.boardView === "decisions";
-    if (!deciding) root.child(header);
+    root.child(header);
     if (!board) {
       const shown = listTickets(this.items, this.view.showDone);
       return root.child(v_flex().id("director-tickets-list").flex_1().min_h(0).overflow_y_scrollbar()
@@ -1049,7 +1026,7 @@ export class TicketsPart {
         .when(!shown.length, (el) => el.child(note(this.emptyMessage()))));
     }
 
-    if (!deciding && this.filtersOpen) root.child(this.filters(t, segment(this), "Show or hide done tickets" + omitted));
+    if (this.filtersOpen) root.child(this.filters(t, segment(this), "Show or hide done tickets" + omitted));
     // Measure the space left for tickets after the drawer has taken its share.
     const viewport = v_flex().id("director-tickets-viewport").flex_1().min_w(0).min_h(0).overflow_hidden()
       .on_size_change(({ width }, cx) => {
@@ -1059,7 +1036,7 @@ export class TicketsPart {
         this.width = logical;
         this.wide = logical >= 700;
         cx.notify();
-      }).child(deciding ? decisionPage(this, t, decisionSegment(seg), header, scrollHeader) : this.board(t, live));
+      }).child(this.board(t, live));
     if (this.move && !t.reducedMotion) viewport.relative().child(this.movingCard(t, live));
     const drag = this.drag;
     if (drag) viewport.on_window_mouse_move((e, cx) => this.moveDrag(e, cx)).on_window_mouse_up("left", (e, cx) => this.releaseDrag(e, cx));
@@ -1075,14 +1052,11 @@ export class TicketsPart {
     } else if (this.landing) viewport.relative().child(this.liftedCard(t, this.landing));
     const form = this.form;
     root.child(h_flex().flex_1().min_w(0).min_h(0).items_stretch().child(viewport)
-      .when(Boolean(this.form) && !modal, (el) => el.child(v_flex().id("director-tickets-drawer").flex_none().w(420).max_w("65%").min_w(280)
+      .when(Boolean(this.form), (el) => el.child(v_flex().id("director-tickets-drawer").flex_none().w(420).max_w("65%").min_w(280)
         .min_h(0).overflow_hidden().border_l_1().border_color(t.stroke).bg(t.panel)
         .when(!t.reducedMotion, drawer => transition(t, drawer.relative().left(form.entered ? 0 : 420), "left", "drawer"))
         .child(formView()))));
     if (this.prompt) root.child(this.movePrompt(t, live));
-    if (modal) root.child(decisionDialog(this, t, decisionSegment(seg), this.decisionDraft));
-    if (this.confirmation && !modal) root.child(transition(t, toast(t, "Decision sent").id("director-tickets-sent").absolute().right(16).bottom(16)
-      .opacity(this.confirmation.visible || t.reducedMotion ? 1 : 0), "opacity", "confirm"));
     return root;
   }
 }

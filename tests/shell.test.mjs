@@ -111,7 +111,7 @@ async function navHost({ page = "board", mounted = true } = {}) {
       h.labels.length = 0;
       from.render(h.cx);
       const on = Object.keys(NAV).filter(key => h.controls[NAV[key]]?.aria_selected);
-      const drawn = [h.childIds["director-tickets-viewport"] && (h.childIds["director-tickets-decisions"] ? "decisions" : "board"),
+      const drawn = [h.childIds["director-tickets-viewport"] && "board", h.childIds["decisions-page"] && "decisions",
         h.childIds["team-page"] && "team", h.childIds["chat-page"] && "chat", h.childIds["workflows-page"] && "workflows"].filter(Boolean);
       return { on: on.join(), drawn: drawn.join() };
     },
@@ -240,20 +240,7 @@ test("a click while another project loads is the page that project opens on", as
   assert.deepEqual(n.frame(), { on: "team", drawn: "team" }, "each project keeps its own page");
 });
 
-test("an open answer keeps its page when another one is asked for in Overview, and a ticket draft survives the trip", async () => {
-  for (const next of ["board", "team"]) {
-    const n = await navHost({ page: "decisions" });
-    n.tab.board.startDecision("answer", n.tab.board.decisions[0], n.cx);
-    n.overview();
-    n.clickIn(n.view, NAV[next]);
-    assert.equal(n.frame().on, "decisions");
-    await n.settle();
-    assert.equal(n.frame().on, "decisions");
-    assert.equal(n.tab.board.decisionDraft.mode, "answer");
-    n.tab.board.closeDecision();
-    await n.settle();
-    assert.equal(n.frame().on, "decisions", "the refused page does not open later");
-  }
+test("a ticket draft survives a trip to another page", async () => {
   const n = await navHost();
   n.tab.board.startForm(null, n.cx);
   n.tab.board.form.title.type("Keep this draft");
@@ -327,19 +314,18 @@ const unreadable = "Wait until tickets can be read again";
 test("a Board request made while tickets cannot be read says why and opens at the next good read", async () => {
   for (const first of [false, true]) for (const [ask, opened] of [
     [b => b.ask("T-2"), b => b.board.form?.ticket?.id === "T-2"],
-    [b => b.add(), b => b.board.form && !b.board.form.ticket],
-    [b => b.ask("D-1", "answer"), b => b.board.decisionDraft?.mode === "answer"]]) {
+    [b => b.add(), b => b.board.form && !b.board.form.ticket]]) {
     const b = await unreadableBoard({ first });
     ask(b);
     assert.equal(b.board.closeNotice, unreadable);
     await b.poll();
-    assert.ok(!b.board.form && !b.board.decisionDraft);
+    assert.ok(!b.board.form);
     await b.repair();
     assert.ok(opened(b));
     assert.equal(b.board.closeNotice, null);
-    if (b.board.form) b.board.closeForm(); else b.board.closeDecision();
+    b.board.closeForm();
     await b.poll();
-    assert.ok(!b.board.form && !b.board.decisionDraft, "it opens once");
+    assert.ok(!b.board.form, "it opens once");
   }
 });
 
@@ -361,7 +347,7 @@ test("only the newest Board request opens once tickets can be read", async () =>
   decisions.view.live.page = "decisions";
   await decisions.repair();
   assert.ok(!decisions.board.form);
-  assert.equal(decisions.board.view.boardView, "decisions");
+  assert.equal(decisions.tab.page, "decisions");
   assert.equal(decisions.board.closeNotice, null);
 });
 
