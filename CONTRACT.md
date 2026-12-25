@@ -1344,6 +1344,8 @@ engine, working directory and launch settings.
   tab-separated terminal name, address, state, engine, task, cwd and number (`Dev #N`, or `-`
   for an older terminal without a number), with a teammate's name before it (`Mia · Dev #2`).
 - `ask` accepts only idle or done devs. A busy or starting dev receives no input and keeps its report.
+  One command types into a dev at a time: `ask`, `reply`, `run` and the inbox reminder hold `inboxes/<key>/<slug>.lock`
+  from the send to the first poll. A second one exits 1 and sends nothing (the reminder waits for its next pass).
   For every engine, `hc send` submits a single line pointing to the brief with Enter. A timed-out send to an
   idle dev is repeated (3 attempts, under 30 s) only while it stays idle on the same turn without the text on
   its last screen lines; a reaction counts as delivery, anything else exits 1. Herdr reports state via OSC 7501.
@@ -1387,7 +1389,9 @@ engine, working directory and launch settings.
   fails instead and keeps the dev. Stage an existing report beside the original before sending. Restore it on
   failed delivery unless a concurrent writer has taken the path. On a failed turn, keep the previous
   report under the reported `.director-previous-*` name so `wait` cannot accept stale output. SIGTERM follows
-  the same rules, then exits 143.
+  the same rules, then exits 143. A `reply` to a dev that stopped to ask leaves a report written since its turn began:
+  the slug's `.lock` holds that turn's number, and its modification time is when it was sent.
+- `stop` succeeds when another command has already removed the terminal.
 
 ### Per-dev inbox
 

@@ -1040,6 +1040,85 @@ def test_ask_waits_past_idle_before_the_turn_starts(fake, tmp_path):
     assert not hc.states
 
 
+def test_a_report_written_before_a_question_is_kept(fake, tmp_path):
+    """The dev writes its report, then asks in the same turn: the answer must not set that report aside."""
+    out = tmp_path / "out.json"
+    hc = fake([("idle", 2)])
+    out.write_text("of an earlier turn")
+    hc.states = [("idle", 2), ("idle", 2), ("blocked", 2)]
+    assert cd.ask("x", _brief(tmp_path), expect=str(out)) == 3
+    out.write_text("fresh")
+    hc.states = [("blocked", 2), ("idle", 3)]
+    assert cd.reply("x", "yes", expect=str(out)) == 0
+    assert out.read_text() == "fresh"
+    # The next turn starts without --expect, then asks: the report on disk is the previous turn's.
+    hc.states = [("idle", 3), ("idle", 3), ("blocked", 3)]
+    time.sleep(0.01)
+    assert cd.ask("x", _brief(tmp_path)) == 3
+    hc.states = [("blocked", 3), ("idle", 4)]
+    assert cd.reply("x", "yes", expect=str(out)) == 1
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("state, send", [("idle", lambda brief: cd.ask("x", brief)), ("blocked", lambda _: cd.reply("x", "yes"))])
+def test_two_sends_at_once_type_once(fake, tmp_path, state, send):
+    hc = fake([(state, 0)])
+    with cd.sole_sender(cd.DevTerminal("x", str(tmp_path))):
+        with pytest.raises(RuntimeError, match="another command is sending to .*director-dev wait x"):
+            send(_brief(tmp_path))
+    assert not hc.sent("send")
+    hc.states = [(state, 0), (state, 0), ("working", 0), ("idle", 1)] if state == "idle" else [(state, 0), ("idle", 1)]
+    assert send(_brief(tmp_path)) == 0
+    assert len(hc.sent("send")) == 1
+
+
+def test_the_way_is_free_once_the_agent_had_time_to_react(fake, tmp_path, monkeypatch):
+    """A long turn does not hold the dev: its question can be answered while the first command waits."""
+    fake([("idle", 0), ("idle", 0), ("working", 0), ("working", 0), ("idle", 1)])
+    free, sleep = [], cd.time.sleep
+
+    def look(seconds):
+        try:
+            with cd.sole_sender(cd.DevTerminal("x", str(tmp_path))):
+                free.append(True)
+        except cd.SenderBusy:
+            free.append(False)
+        sleep(seconds)
+    monkeypatch.setattr(cd.time, "sleep", look)
+    assert cd.ask("x", _brief(tmp_path)) == 0
+    assert free[0] is False and free[-1] is True
+
+
+def test_two_stops_at_once_both_say_stopped(fake, monkeypatch):
+    hc = fake([("idle", 1)])
+    run = cd.subprocess.run
+
+    def gone(argv, **kwargs):
+        done = run(argv, **kwargs)
+        if argv[:2] in (["hc", "kill"], ["hc", "rm"]):
+            done.returncode = 3
+        return done
+    monkeypatch.setattr(cd.subprocess, "run", gone)
+    assert cd.main(["stop", "x"]) == 0
+    assert hc.sent("rm")
+
+
+def test_a_name_held_by_another_project_says_which(fake, tmp_path, caplog):
+    hc = fake([("idle", 0)])
+    hc.labels["director.project"] = "/other/acme-shop"
+    assert cd.main(["stop", "x"]) == 1
+    assert "/other/acme-shop" in caplog.text and "another name" in caplog.text
+    assert all(c[1] == "get" for c in hc.calls)
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"]])
+def test_a_missing_folder_is_named(fake, settings, tmp_path, caplog, extra):
+    hc = fake([None])
+    assert cd.main(["run", "x", "--cwd", str(tmp_path / "gone"), "--file", _brief(tmp_path), *extra]) == 1
+    assert f"no such folder: {tmp_path / 'gone'}" in caplog.text
+    assert not hc.sent("run") and not (tmp_path / "gone").exists()
+
+
 def test_ask_missing_output_is_1(fake, tmp_path):
     """The turn ended but the expected file is missing: 1 (a stale file was removed first)."""
     fake([("idle", 0), ("idle", 1)])

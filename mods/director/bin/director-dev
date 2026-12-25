@@ -168,6 +168,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TextIO
 
 log = logging.getLogger("director-dev")
 PREFIX = "dr-"
@@ -320,6 +321,8 @@ def decision_policy(root: str) -> tuple[dict[str, bool], str, str]:
 
 def project_root(cwd: str) -> str:
     """The repository's main checkout (also from a worktree), or cwd itself outside git."""
+    if not os.path.isdir(cwd):
+        raise ValueError(f"no such folder: {cwd}")
     return str(ticket_api().project_root(Path(cwd)).resolve())
 
 
@@ -1198,10 +1201,10 @@ def hc_call(*args: str, timeout: float = 2) -> subprocess.CompletedProcess:
         raise HcTimeout(f"hc {args[0]} timed out") from exc
 
 
-def hc(*args: str, strict: bool = True, timeout: float = 2) -> dict:
-    """Run an hc command and return its JSON answer ({} when it printed nothing)."""
+def hc(*args: str, gone: bool = False, timeout: float = 2) -> dict:
+    """Run an hc command and return its JSON answer ({} when it printed nothing). gone: a missing terminal is fine."""
     res = hc_call(args[0], "--json", *args[1:], timeout=timeout)
-    if strict and res.returncode != 0:
+    if res.returncode != 0 and not (gone and res.returncode == 3):
         # hc may echo argv, environment assignments and prompt contents in either stream.
         reason = "still starting" if "still starting" in (res.stderr or res.stdout) else f"exit {res.returncode}"
         raise HcFailure(f"hc {args[0]} failed: {reason}")
@@ -1262,6 +1265,10 @@ class DevTerminal:
             return None
         labels = info.get("labels") or {}
         address = info.get("address")
+        other = labels.get("director.project") if isinstance(labels, dict) else None
+        if other and other != self.root and not self.address and labels.get("director.slug") == self.name:
+            raise RuntimeError(f"{term} is a dev of another project, {other}. Use another name here, or stop that one "
+                               f"from its folder: director-dev stop {self.name}")
         if (not isinstance(labels, dict) or not info.get("state")
                 or not isinstance(address, str) or not address or address == term or address.startswith("-")
                 or (self.address and address != self.address) or info.get("name") != term
@@ -1389,13 +1396,14 @@ def keep_log(term: str, path: str | None) -> None:
         log.warning("Log unchanged: %s", exc)
 
 
-def dispatch_turn(expect: str, send: Callable[[], None], finish: Callable[[], int]) -> int:
-    """Stage a stale report so an immediate reply cannot be mistaken for the previous turn."""
+def dispatch_turn(expect: str, send: Callable[[], None], finish: Callable[[], int], since: float | None = None) -> int:
+    """Stage a stale report so an immediate reply cannot be mistaken for the previous turn. since: the turn goes on,
+    and a report written from then on (epoch seconds) is its own."""
     if not expect:
         send()
         return finish()
     with output_file(expect) as (parent, name, previous):
-        exists = previous is not None
+        exists = previous is not None and (since is None or previous.st_mtime < since)
         backup = ".director-previous-" + secrets.token_hex(16)
         if exists:
             os.rename(name, backup, src_dir_fd=parent, dst_dir_fd=parent)
@@ -2772,7 +2780,7 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
             why = entry.missing() if entry and entry.acp else f"engine {spec.engine} is not installed."
             raise EngineMismatch(f"director-dev: {why} Check director-dev engines.")
         if old:
-            hc("rm", dev.address)
+            hc("rm", dev.address, gone=True)
             items = check_dispatch(dev, mandate, len(peers))  # removal can outlast the remaining mandate
         # A concurrent creator could acquire the name between lookup and run.
         dev = DevTerminal(name, root, launch=launch, instance=instance, fresh=True)
@@ -2884,7 +2892,8 @@ def observe_turn(dev: DevTerminal, info: dict | None) -> None:
         log.debug("cannot record dev transition: %s", exc)
 
 
-def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: str = "", before: str = "") -> int:
+def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: str = "", before: str = "",
+               landed: Callable[[], None] = lambda: None) -> int:
     """Poll until the dev's turn ends: 0 done, 2 timeout, 3 blocked/error, 4 gone.
 
     turn0=None: any idle state ends the wait (the caller saw the dev busy). Otherwise the turn counter must move
@@ -2899,6 +2908,7 @@ def await_turn(dev: DevTerminal, turn0: int | None, timeout: float, log_path: st
     while True:
         time.sleep(POLL_S)
         info = dev.poll()
+        landed()
         st = state(info)
         if answered and st in STUCK and ((info or {}).get("turn") or 0) == turn0:
             answered = False
@@ -3078,6 +3088,27 @@ def finish_turn(dev: DevTerminal, code: int, expect: str, *, missing_at_start: b
     return code
 
 
+class SenderBusy(RuntimeError):
+    """Another command is typing into the dev."""
+
+
+@contextmanager
+def sole_sender(dev: DevTerminal, data: Path | None = None) -> Iterator[TextIO]:
+    """One command types into a dev at a time, until its agent had time to react: close what this yields then.
+
+    Two that both saw it idle would each paste a brief, and take the first turn's end for their own. The file holds
+    the turn of the last send that began one."""
+    folder = inbox_dir(data or SETTINGS_DIR, dev.root)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(os.open(folder / f"{dev.name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SenderBusy(f"another command is sending to {dev.display()}: nothing was sent. "
+                             f"Follow it with director-dev wait {dev.name}") from None
+        yield lock
+
+
 def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: str, timeout: float,
               mandate: str, keys: list[str] | None = None, *, role: bool = False) -> int:
     """Use the last pre-send snapshot only after hc confirms delivery."""
@@ -3099,10 +3130,20 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
         if role:
             mark_briefed(dev)
         handoff_tickets(dev, items)
-        code = await_turn(dev, info.get("turn") or 0, timeout, log_path, before=state(info))
+        code = await_turn(dev, info.get("turn") or 0, timeout, log_path, before=state(info), landed=lock.close)
         return finish_turn(dev, code, expect, since=began)
 
-    return dispatch_turn(expect, send, finish)
+    turn = str(info.get("turn") or 0)
+    with sole_sender(dev) as lock:
+        since = None
+        if state(info) not in STUCK:
+            lock.truncate(0)
+            lock.write(turn)
+            lock.flush()
+        elif lock.read() == turn:  # its turn goes on: it may have written its report before it stopped to ask
+            since = os.fstat(lock.fileno()).st_mtime
+            since = since if since * 1000 >= (info.get("created_ms") or 0) else None
+        return dispatch_turn(expect, send, finish, since)
 
 
 def check_prompt(prompt_file: str) -> Path | None:
@@ -3406,7 +3447,12 @@ def inbox_command(args: argparse.Namespace) -> int:
     if getattr(args, "deliver", None) is not None:
         for key in ("HC_TERMINAL_ID", "HC_SCOPE"):
             os.environ.pop(key, None)
-        print(json.dumps({"sent": inbox.deliver(json.loads(args.deliver), args.mandate)}))
+        try:
+            with sole_sender(DevTerminal(slug, root), data):
+                sent = inbox.deliver(json.loads(args.deliver), args.mandate)
+        except SenderBusy:
+            sent = False
+        print(json.dumps({"sent": sent}))
         return 0
     result = inbox.change(args)
     if args.cmd == "note" and args.cancel is None and result["id"] == 1:
@@ -3455,10 +3501,10 @@ def stop(name: str, log_path: str = "", *, finished: DevTerminal | None = None) 
         return
     if info.get("state") == "live":
         save_log(dev.address, log_path)
-        hc("kill", dev.address)
+        hc("kill", dev.address, gone=True)
     if not finished:
         review_tickets(dev, "Dev stopped")
-    hc("rm", dev.address)
+    hc("rm", dev.address, gone=True)  # another stop can come first
 
 
 def list_devs(root: str | None = None) -> list[dict]:
