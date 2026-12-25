@@ -6,6 +6,7 @@ import { engineReview, modelPicker } from "./terms.js";
 import { props, settings, shared, setShared, closeOverlay } from "herdr";
 import { acpAgents, button, createInput, data, engineIcon, focusKey, groupHeader, iconButton, input, keycap, keyRouter, line, popover, row, rowText, rowTitle, segmented, select, settingGroup, settingRow, smallButton, text, toggle, typing, uiIcon, viewport } from "./components.js";
 import { buttonSize, radius } from "./director.js";
+import { dialogBox } from "./dialogs.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
 import { layoutAction } from "./layout.js";
@@ -60,7 +61,7 @@ const PRESET_HINTS = { Cautious: "The lead asks you about all of these.", Produc
   Free: "The lead decides everything, sensitive actions included." };
 const presetHint = lead => {
   const on = LEAD_DECISIONS.filter(d => decisionEnabled(lead, d.key));
-  return PRESET_HINTS[presetOf(lead)?.label] || `${on.length} of ${LEAD_DECISIONS.length} decisions${on.some(d => d.sensitive) ? ", some of them sensitive" : ""} without asking you.`;
+  return PRESET_HINTS[presetOf(lead)?.label] || `${on.length} of ${LEAD_DECISIONS.length} decisions${on.some(d => d.sensitive) ? ", some of them sensitive" : ""}, without asking you.`;
 };
 const decisionToggle = (t, lead, d, change) => toggle(t, "autonomy-" + d.key, d.label, decisionEnabled(lead, d.key),
   (on, cx) => change(cx, { decisions: { [d.key]: on } }), false, true);
@@ -676,7 +677,7 @@ function sectionList(view, t) {
     cx.stop_propagation();
     if (sectionKeys[next]) go(sectionKeys[next], cx);
   };
-  return v_flex().id("s-sections").role("tab_list").flex_none().w(NAV).h_full().min_h(0).overflow_y_scroll().bg(t.backdrop).border_r_1().border_color(t.divider).px(8).py(12).gap(16)
+  return v_flex().id("s-sections").role("tab_list").flex_none().w(NAV).h_full().min_h(0).overflow_y_scroll().bg(t.backdrop).rounded_bl(radius.dialog - 1).border_r_1().border_color(t.divider).px(8).py(12).gap(16)
     .children(SECTIONS.map(([title, items]) => v_flex().w_full().gap(1).child(line(0).h(24).px(8).child(text(t, title, "small", t.muted)))
       .children(items.map(([key, label]) => {
         const on = key === view.section;
@@ -713,7 +714,7 @@ export function renderSettings(view, t, cx) {
         .child(v_flex().w_full().max_w(PAGE).flex_none().pt(24).pb(32).gap(24).child(top).children(page.parts)))
       .when(page.foot, el => el.child(page.foot));
   }
-  const root = v_flex().id("director-settings").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).text_size(t.type.control)
+  const root = dialogBox(t, v_flex().id("director-settings")).size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).text_size(t.type.control)
     .on_size_change((s, cx) => {
       if (Math.abs((view.sw || 0) - s.width) > 4 || Math.abs((view.sh || 0) - s.height) > 4) { view.sw = s.width; view.sh = s.height; cx.notify(); }
     }).child(head).child(h_flex().flex_1().min_h(0).items_stretch().when(!narrow, el => el.child(sectionList(view, t))).child(content));

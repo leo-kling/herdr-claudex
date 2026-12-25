@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { exec, hc, appHome, readTextFile, terminals, run, props, openOverlay, closeOverlay, notify } from "herdr";
-import { button, checkMark, createInput, data, directorIcon, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
+import { button, checkMark, createInput, data, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
 import { buttonSize, devTerminalName, radius, type, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
 import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, commitDate, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
@@ -16,12 +16,14 @@ export const awayTime = seconds => {
 
 // ── The frame of a small dialog: a 44 px title, what it says, and a 52 px foot. It is as tall as its content, up to most of the window. ──
 const AWAY = 480, EXIT = 440;
+// Herdr's own frame is rounder than a page inside it, whose corners then stick out. Open with frame: "none" and draw it here.
+export const dialogBox = (t, el) => el.rounded(radius.dialog).border_1().border_color(t.stroke).shadow_2xl();
 const fitWidth = (view, most) => {
   view.measureWindow();
   return view.viewport?.width * 0.92 < most ? 0.92 : most;
 };
 function dialogFrame(view, t, id, { title, icon, about, close, body, note, error, actions }) {
-  const root = v_flex().id(id).w_full().overflow_hidden().bg(t.raised).text_color(t.text).text_size(t.type.control)
+  const root = dialogBox(t, v_flex().id(id)).w_full().overflow_hidden().bg(t.raised).text_color(t.text).text_size(t.type.control)
     .child(line(8).flex_none().h(44).pl(16).pr(8).border_b_1().border_color(t.divider)
       .when(icon, el => el.child(icon)).child(text(t, title, "control", t.text).font_medium().flex_none().role("heading"))
       .child(text(t, about, "control", t.muted).flex_1().min_w(0).truncate())
@@ -54,7 +56,7 @@ function awayDeadline(preset, custom) {
 }
 
 export function awayDialog(view) {
-  openOverlay({ mod: MOD, kind: "dialog", width: fitWidth(view, AWAY), props: { part: "away", space: view.spaceId, folder: view.folder() } });
+  openOverlay({ mod: MOD, kind: "dialog", frame: "none", width: fitWidth(view, AWAY), props: { part: "away", space: view.spaceId, folder: view.folder() } });
 }
 export function initAway(view, cx) {
   view.keys = keyRouter(view, cx, { page: { "mod-enter": cx => {
@@ -267,7 +269,7 @@ export function openExit(view) {
   if (!bar || view.exiting) return;
   view.live.exit = { main: view, tab: bar.tab, pane: bar.pane, root: view.project, folder: view.folder(),
     target: view.leadOf(view.inTab()) && view.owned.lead };
-  openOverlay({ mod: MOD, kind: "dialog", width: fitWidth(view, EXIT),
+  openOverlay({ mod: MOD, kind: "dialog", frame: "none", width: fitWidth(view, EXIT),
     props: { part: "exit", space: view.spaceId, pane: bar.pane } });
 }
 

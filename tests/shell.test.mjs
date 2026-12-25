@@ -800,7 +800,7 @@ test("Autonomy saves quick switches and presets without touching other project s
   lead.integration = "push";
   Object.assign(lead.decisions, { product: true, repo_changes: true, conflicts: true, git_history: true });
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().some(label => /^5 of 14 decisions, some of them sensitive without asking you\.$/.test(label)));
+  assert.ok(render().some(label => /^5 of 14 decisions, some of them sensitive, without asking you\.$/.test(label)));
   toggle("product", false);
   await h.drain();
   lead.decisions.product = false;

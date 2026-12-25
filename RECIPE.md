@@ -562,6 +562,7 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   and folder, **Start lead** tries the saved session with the same engine and account.
 - **I'm away** and **Exit** (`dialogs.js`) share `dialogFrame`: a 44 px title, a body as tall as its content up to most of the window, and a
   52 px foot with one line and the buttons. They are 480 and 440 px wide: open them without a `height`, so Herdr fits the dialog to them.
+  Settings and these two open with `frame: "none"` and draw their own through `dialogBox`: Herdr's frame is less round, and the corners of the page stuck out of it.
   Away has the end time, the ready tickets as 32 px check rows with **Select all**, **Devs at once**, a note, and the integration level with
   a way to Settings → Autonomy. A running mandate lists its tickets, the back page the return summary. An error stays above the foot and keeps the form.
 - **Settings**: a change never restarts the lead. **Restart lead** restarts it once it has been idle for 1.5 s, resuming its

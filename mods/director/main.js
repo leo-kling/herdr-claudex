@@ -2917,7 +2917,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   openSettings(section, target) {
     this.measureWindow();
     const { width, height } = this.viewport || {}, fit = (size, most, share) => size * share > most ? most : share;
-    openOverlay({ mod: MOD, kind: "dialog", width: fit(width, 960, 0.9), height: fit(height, 680, 0.86),
+    openOverlay({ mod: MOD, kind: "dialog", frame: "none", width: fit(width, 960, 0.9), height: fit(height, 680, 0.86),
       props: { part: "settings", space: this.space()?.id, folder: this.folder(), section, target } });
   }
 
