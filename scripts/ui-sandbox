@@ -16,7 +16,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--runs-on ENGINE] [--bottom] | --menu ID | --import]
        scripts/ui-sandbox open chat [--chat C-n] [--mode new|invite|close] [--type TEXT [--send]]
        scripts/ui-sandbox open workflows [--n8n none|no-docker|starting|stopped|failed|ready] [--examples]
-                              [--flow ID [--step ID] [--runs] [--run] [--edit JSON [--clash]] [--leave] [--drag]]
+                              [--flow ID [--step ID] [--runs] [--run] [--edit JSON [--clash]] [--leave] [--drag]] [--real]
                               (board: [--form T-n | --decision T-n]; any open: [--width PX] [--height FRACTION])
        scripts/ui-sandbox restart                  quit and reopen the sandbox window (terminals keep running)
        scripts/ui-sandbox do <command> [args]      herdr-app do, in the sandbox window
@@ -43,7 +43,8 @@ open    a view only a click reaches, through mods/director-uitest (sandbox only)
         the Director Board (Board or List, in a dialog: no tab is opened) or its Team or Chat page. The Workflows page runs
         against a stand-in for director-workflow (scripts/ui-sandbox-lib/fake-workflow): no n8n, no Docker. Its
         workflows are wNightly, wTriage, wReport and wBig (60 steps). --drag moves a step for a few seconds and
-        writes the frame times to data/director-uitest/drag-*.json.
+        writes the frame times to data/director-uitest/drag-*.json. --real shows the page in Director itself, with
+        the project's own director-workflow: set it up there first, or it offers to start n8n.
 size    narrow: a 1280x800 window at zoom 1. wide: the window maximized at zoom 0.56, laid out like a
         2560x1440 screen. demo: a 1240x775 (16:10) window at zoom 0.8, for the README pictures; reaching or
         leaving it reopens the window (terminals keep running). demo hides Herdr's sidebar.
@@ -479,7 +480,7 @@ while rest:
     elif flag == "--send": spec["send"] = True
     elif flag == "--bottom": spec["scroll"] = True
     elif flag in ("--n8n", "--flow", "--step"): spec[flag[2:]] = rest.pop(0)
-    elif flag in ("--examples", "--runs", "--run", "--clash", "--leave", "--drag"): spec[flag[2:]] = True
+    elif flag in ("--examples", "--runs", "--run", "--clash", "--leave", "--drag", "--real"): spec[flag[2:]] = True
     elif flag == "--edit": spec["edit"] = json.loads(rest.pop(0))
     elif flag == "--set": spec.setdefault("set", {}).update(json.loads(rest.pop(0)))
     else: sys.exit(f"open: unknown option {flag}")

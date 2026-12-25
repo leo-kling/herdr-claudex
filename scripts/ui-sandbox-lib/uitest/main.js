@@ -27,10 +27,10 @@ export default class UiTest extends Director {
         const base = { space: next.space, folder: next.folder, uitest: next };
         if (next.view === "gallery") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "gallery" } });
-        } else if (["board", "team", "chat"].includes(next.view)) {
+        } else if (["board", "team", "chat"].includes(next.view) || next.real) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
-        } else if (next.view === "workflows") {
+        } else if (next.view === "workflows" && !next.real) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "workflows" } });
         } else if (next.view === "files") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
@@ -65,10 +65,15 @@ export default class UiTest extends Director {
     const demo = (...args) => workflowCommand(P.folder, ["demo", ...args]);
     this.flows = new WorkflowsPart(P.folder, { openTicket: said("opens the ticket on the Board"), openDecision: said("opens Decisions"), openConnections: said("opens Settings → Connections") });
     cx.spawn(async cx => {
-      const part = this.flows, until = async ready => { for (let i = 0; i < 80 && !ready(); i++) await cx.sleep(100); };
       await demo(u.n8n || "ready");
-      cx.timer.every(500, cx => part.poll(cx));
-      part.poll(cx);
+      cx.timer.every(500, cx => this.flows.poll(cx));
+      this.flows.poll(cx);
+      this.showFlow(this.flows, u, demo, cx);
+    });
+  }
+  showFlow(part, u, demo, cx) {
+    cx.spawn(async cx => {
+      const until = async ready => { for (let i = 0; i < 80 && !ready(); i++) await cx.sleep(100); };
       if (u.examples) { await until(() => part.ready); part.showExamples(cx); }
       if (!u.flow) return;
       await until(() => part.list);
@@ -178,6 +183,13 @@ export default class UiTest extends Director {
       // Director polls a Board only while its tab is visible: in a dialog, keep it mounted and polled here.
       this.syncBoard(cx, true);
       const tickets = this.board;
+      if (u.real && this.board) {
+        cli.path = null;
+        this.showPage("workflows", cx);
+        this.workflows.poll(cx);
+        if (!this.flowSet) this.showFlow(this.workflows, this.flowSet = u, null, cx);
+        return;
+      }
       if (u.view === "team" && this.board) {
         this.showPage("team", cx);
         this.pollTeam(cx);

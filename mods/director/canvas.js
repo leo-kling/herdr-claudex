@@ -7,7 +7,7 @@ import { settings } from "herdr";
 import { radius } from "./director.js";
 import { activitySignal, directorIcon } from "./components.js";
 import { directorTheme } from "./theme.js";
-import { GRID, NODE, curveBox, curvePoint, edgeKey, fit, hit, inPoint, inputAt, isMain, links, neighbour, nodeById, onScreen, outPoint, ports, reveal, sameEdge, snap, toWorld, zoomAt } from "./flow.js";
+import { GRID, NODE, curveBox, curvePoint, edgeKey, fit, hit, inPoint, inputAt, isMain, links, neighbour, nodeById, onScreen, opening, outPoint, ports, reveal, sameEdge, snap, toWorld, zoomAt } from "./flow.js";
 
 export const canvasParts = new Map(); // by the key in the props: a view cannot be handed an object
 const DRAG = 4, LINE = 1.5;
@@ -15,7 +15,8 @@ const DRAG = 4, LINE = 1.5;
 const ICONS = [[/question|ask/i, "choice"], [/ticket/i, "board"], [/schedule|cron|wait/i, "clock"], [/webhook/i, "webhook"], [/\bif\b|switch|filter|merge/i, "branch"],
   [/postgres|mysql|sql|redis|mongo|sheet|table/i, "database"], [/\bcode\b|function|command/i, "code"], [/http/i, "globe"]];
 const GROUPS = { trigger: "bolt", agent: "team", flow: "branch", data: "database", code: "code", app: "layers" };
-export const nodeIcon = node => ICONS.find(([match]) => match.test(node.label || ""))?.[1] || GROUPS[node.group] || "layers";
+const TEAM = { "Ask a dev": "team", "Ask the lead": "team", "Ask you": "decision", "Add a ticket": "board", "List tickets": "board", "Run a command": "code" };
+export const nodeIcon = node => (node.group === "agent" && TEAM[node.label]) || ICONS.find(([match]) => match.test(node.label || ""))?.[1] || GROUPS[node.group] || "layers";
 // One accent: the steps where Director's team or the person has work to do.
 export const nodeTint = (t, node) => node.group === "agent" ? t.action : t.secondary;
 export const RUN_COLOR = { success: "working", error: "danger", running: "doing", waiting: "attention", queued: "muted", canceled: "muted" };
@@ -76,15 +77,15 @@ export class FlowCanvas extends View {
     const first = !o.view;
     Object.assign(o, { width: w, height: h });
     if (o.history) {
-      if (first || o.fitted) this.fit();
+      if (first || o.fitted) this.fit(o.fitted !== "all");
       else if (o.sel?.node && nodeById(this.graph, o.sel.node)) o.view = reveal(o.view, nodeById(this.graph, o.sel.node), w, h);
     }
     cx.notify();
   }
-  fit() {
+  fit(start = false) {
     const o = this.open;
-    o.view = fit(this.graph, o.width, o.height, o.width < 500 ? 16 : 48);
-    o.fitted = true; // stays whole while the page is resized, until the person moves it
+    o.view = (start ? opening : fit)(this.graph, o.width, o.height, o.width < 500 ? 16 : 48);
+    o.fitted = start ? "start" : "all"; // stays so while the page is resized, until the person moves it
   }
   zoom(factor, p, cx) {
     const o = this.open;
@@ -281,7 +282,7 @@ export class FlowCanvas extends View {
       .rounded(radius.action).border_1().border_color(t.attention + "38").bg(t.attention + "0F").text_size(size).line_height(`${Math.round(size * 1.4)}px`).text_color(t.secondary)
       .children(lines.map(line => {
         const title = /^#+\s*/.test(line);
-        return div().min_h(size).whitespace_normal().when(title, el => el.font_semibold().text_color(t.text)).child(line.replace(/^#+\s*/, "").replace(/\*\*|__|`/g, "") || " ");
+        return div().flex_none().min_h(size).whitespace_normal().when(title, el => el.font_semibold().text_color(t.text)).child(line.replace(/^#+\s*/, "").replace(/\*\*|__|`/g, "") || " ");
       }));
   }
 

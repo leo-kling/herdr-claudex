@@ -31,6 +31,11 @@ test("fit shows the whole workflow and never enlarges a small one", () => {
   assert.equal(flow.fit({ nodes: [node("one", 5000, 5000)], edges: [] }, 1200, 700).z, 1);
   assert.deepEqual(flow.fit({ nodes: [], edges: [], notes: [] }, 1200, 700), { x: 32, y: 32, z: 1 });
   assert.equal(flow.fit(graph, 0, 0).z, 1); // before the first layout
+  assert.deepEqual(flow.opening(graph, 1200, 700, 32), flow.fit(graph, 1200, 700, 32));
+  const long = { nodes: Array.from({ length: 20 }, (_, i) => ({ ...node("s" + i, i * 224, 0), group: i ? "app" : "trigger" })), edges: [] };
+  const view = flow.opening(long, 420, 600), start = flow.toScreen(view, long.nodes[0]);
+  assert.equal(view.z, 0.4); // names stay readable
+  assert.ok(start.x >= 32 && start.x < 100 && start.y > 0 && start.y < 600);
 });
 
 test("reveal moves the view only when the node is outside", () => {

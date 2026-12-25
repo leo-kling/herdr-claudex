@@ -94,6 +94,14 @@ export function fit(graph, width, height, pad = 32) {
   const z = clampZoom(Math.min(1, Math.max(1, width - pad * 2) / box.w, Math.max(1, height - pad * 2) / box.h));
   return { x: (width - box.w * z) / 2 - box.x * z, y: (height - box.h * z) / 2 - box.y * z, z };
 }
+// What a workflow opens on: all of it when its names stay readable, else its start.
+export function opening(graph, width, height, pad = 32, least = 0.4) {
+  const all = fit(graph, width, height, pad), box = bounds(graph);
+  if (all.z >= least || !box) return all;
+  const first = graph.nodes.filter(n => n.group === "trigger").sort((a, b) => a.x - b.x || a.y - b.y)[0] || box, z = least;
+  // Half a name sticks out on the left of a step.
+  return { x: pad + 48 * z - Math.min(first.x, box.x + 48) * z, y: box.h * z <= height - pad * 2 ? (height - box.h * z) / 2 - box.y * z : Math.min(pad - box.y * z, height / 3 - first.y * z), z };
+}
 // Move the view as little as possible to show a node, for example one reached with the keyboard.
 export function reveal(view, node, width, height, pad = 48) {
   const at = toScreen(view, node), size = NODE * view.z;

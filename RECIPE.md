@@ -248,8 +248,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board, **Decisions** shows the questions and the lead's choices, **Chat** what the agents say to each other and **Team** the named
-   teammates. The current destination is underlined. Board and Decisions show **!** when the tickets cannot be read.
+   the project Board, **Decisions** shows the questions and the lead's choices, **Chat** what the agents say to each other, **Team** the named
+   teammates and **Workflows** what runs by itself. The current destination is underlined. Board and Decisions show **!** when the tickets cannot be read.
    Board counts open tickets. Decisions has no count: with open questions it takes the accent color, a soft
    accent background and a dot, and its tooltip and accessibility label say **2 decisions need you**. Otherwise it
    stays plain, even with unreviewed lead choices.
@@ -447,6 +447,20 @@ The narrow stacked layout does not change.
   Editing opens a drawer of up to 480 px on the right, or the whole page below 760 px. **Runs on** lists up to six agents,
   best first, with arrows to reorder and one model and effort open at a time. **Tickets at once** is **Unique** or **Reusable**. A change made elsewhere meanwhile
   is named and needs a second **Save**. **Esc** works as in the ticket editor.
+- **Workflows** opens from its navigation tab and reads everything through `director-workflow`.
+  Without n8n it offers **Start n8n on this computer** and **Use an n8n I already have**, then shows the setup step by step.
+  The list gives each workflow's trigger in words, its last run, **On** or **Off**, **Run** and **Open in n8n**. New ones come from
+  **Upload a file**, **From an example** or **Ask the lead**, which opens a ticket for the lead.
+  A workflow opens as a drawing on n8n's own grid. Drag a step to move it, or drag from an output to a step to connect them.
+  Drag the background or scroll to pan, and pinch or ⌘ scroll to zoom. A click opens the step's panel (the whole page below 760 px): its last output or error,
+  name, settings and links. Changes stay on the page, with undo and redo, until one **Save**.
+  When n8n has a newer version, nothing is sent: **Changed in n8n** offers **Reload**, which keeps the edits on top and names
+  what both sides changed.
+  The keyboard does the same: arrows pick a step, **⇧** or **⌥** with arrows move it, **Enter** opens it, **C** connects, **D** turns it off,
+  **Delete** removes it, **+ − 0 1** zoom, **⌘Z**, **⇧⌘Z** and **⌘S**.
+  A run lights up each step with its state and duration. The strip above the drawing says who has the next move and leads to the
+  ticket or the question. **Runs** lists the past ones.
+  Workflows that run commands ask for **Allow commands** once per project.
 
 A lead comment starting with `Flagged:` adds a **Flagged** pill in `ansi3` on both Board cards and
 List rows. Hover to read the flags. During **I'm away**, new flags on selected tickets appear under
@@ -776,6 +790,10 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
 - **Team** creates a ready team in one click. Saving a teammate, moving one and dropping a picture on theirs all show
   at once. Empty choices read **Same as Settings** with today's value, and agents not allowed in Settings cannot be chosen.
   Without a team, dev cards, headers and tickets look as before.
+- **Workflows**: `scripts/ui-sandbox open workflows` shows every state against a stand-in (`--n8n STATE`, `--flow ID`, `--run`,
+  `--clash`), and `--real` the page in Director with the project's own `director-workflow`. `--flow wBig --drag` measures a drag on 60 steps.
+  The drawing is its own view (`canvas.js`): a drag redraws only it. It never calls the page directly, because a notify only wakes
+  the view whose handler runs. It gives the page a job with `part.act()`, and the page redraws both with `part.redraw()`.
 - **⋯ → ⇄ Swap** clicked twice within 4 s swaps the roles in the headers and restarts the lead.
 - Files lists a changed file with `+`/`−` counts; clicking it opens the editor; Ctrl+S saves it.
 - **+ New** in Tickets delivers `Director: the user added T-n: "…"` to the idle lead.

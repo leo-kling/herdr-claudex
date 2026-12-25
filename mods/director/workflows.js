@@ -102,7 +102,10 @@ export class WorkflowsPart {
     this.ask.on("submit", (_e, cx) => this.askLead(cx));
     canvasParts.set(this.key, this);
     this.canvas = cx.new(FlowCanvas, { key: this.key, turn: 0 });
-    // What the drawing asks of the page runs here, in a task of the page. See canvas.js.
+    this.listen(cx);
+  }
+  // What the drawing asks of the page runs here, in a task of the page. See canvas.js.
+  listen(cx) {
     cx.spawn(async cx => {
       while (this.directorFocus) {
         while (this.jobs.length) {
@@ -120,6 +123,7 @@ export class WorkflowsPart {
     if (this.canvas) this.canvas.set_props({ key: this.key, turn: this.turn = (this.turn || 0) + 1 });
   }
   close() {
+    this.closed = true;
     this.closeFlow();
     if (!this.directorFocus) return;
     releaseControls(this);
@@ -137,25 +141,34 @@ export class WorkflowsPart {
   poll(cx) {
     if (!this.directorFocus) this.init(cx);
     if (this.reading || this.saving) return;
+    if (!this.nextRead()) return;
+    this.reading = true;
+    cx.spawn(async cx => {
+      // Everything that is due, so that a live run never holds back the rest.
+      try { for (let task; !this.closed && !this.saving && (task = this.nextRead());) await this.read(task, cx); }
+      finally { this.reading = false; }
+    });
+  }
+  nextRead() {
     const now = Date.now(), late = (what, ms) => now - (this.due[what] ?? 0) >= ms, o = this.open;
-    const task = late("status", this.ready ? 15000 : this.status?.state === "starting" || this.working ? 1500 : 5000) ? "status"
+    return late("status", this.ready ? 15000 : this.status?.state === "starting" || this.working ? 1500 : 5000) ? "status"
       : !this.ready ? null
         : o && !o.history ? late("flow", 5000) && "flow"
           : o?.shown && (!o.run || liveRun(o.run)) && late("run", 1000) ? "run"
             : late("list", 4000) ? "list"
               : o?.panel === "runs" && late("runs", 5000) ? "runs" : null;
-    if (!task) return;
-    this.due[task] = now;
-    this.reading = true;
-    cx.spawn(async cx => {
-      try { if (await this["read_" + task](o, cx) !== false) this.redraw(cx); }
-      catch (e) {
-        if (e.code === 5) this.due.status = 0;
-        else if (task === "list" || task === "status") this.error = message(e);
-        else if (this.open === o && o) o.error = message(e);
-        this.redraw(cx);
-      } finally { this.reading = false; }
-    });
+  }
+  async read(task, cx) {
+    const o = this.open;
+    this.due[task] = Date.now();
+    try { if (await this["read_" + task](o, cx) !== false && !this.closed) this.redraw(cx); }
+    catch (e) {
+      if (this.closed) return;
+      if (e.code === 5) this.due.status = 0; // n8n went away: list is not due again before status says so
+      else if (task === "list" || task === "status") this.error = message(e);
+      else if (this.open === o && o) o.error = message(e);
+      this.redraw(cx);
+    }
   }
   same(key, value) { // redraw only for news
     const text = JSON.stringify(value);
@@ -193,7 +206,7 @@ export class WorkflowsPart {
     if (this.open !== o) return;
     o.history = new History(graph);
     o.error = null;
-    if (o.width) this.canvasView?.fit();
+    if (o.width) this.canvasView?.fit(true);
   }
   async refresh(o) {
     const graph = await this.command(["show", o.id]);
