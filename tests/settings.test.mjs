@@ -516,6 +516,7 @@ test("the list shows every agent with its switch; the default is always allowed 
   assert.deepEqual([...h.engineCall.args], ["HERDR_APP_HOME=/app", "python3", "/app/mods/director/bin/director-dev", "engines", "--json"]);
   assert.equal(popup.engineName("gemini"), "Gemini", "last successful catalog after knownAgents fails");
   assert.ok(h.labels.includes("Not installed") && !h.labels.includes("OpenCode"));
+  assert.ok(h.labels.includes("Basic"), "Gemini's row says which kind of support it has");
   s.click("s-dev-missing");
   assert.ok(h.labels.includes("OpenCode"));
   assert.equal(h.controls["s-dev-allow-opencode"].disabled, true);
@@ -527,6 +528,7 @@ test("the list shows every agent with its switch; the default is always allowed 
   popup.showAgent("gemini", h.cx);
   s.render();
   assert.ok(h.labels.includes("Basic support · installed"));
+  assert.ok(h.labels.some(label => /needs Gemini to tell Herdr what it is doing/.test(label)), "and its page what that needs");
   assert.ok(!h.labels.includes("Model") && !h.labels.includes("Account"));
   s.click("s-dev-default");
   await s.done();
@@ -699,6 +701,7 @@ test("Settings gives an ACP agent its own model, effort and permissions", async 
   assert.ok(!labels.some(label => label.includes("acp:")) && !labels.includes("Account"));
   await h.drain();
   s.render();
+  assert.ok(h.labels.some(label => /Turn on Allowed to use it/.test(label)), "adding it does not allow it yet");
   assert.ok(popup.agentsPart.directorFocus.has("agents-check"), "Tab keeps its place on the agent's own buttons");
   s.click("s-dev-model");
   assert.ok(h.labels.includes("201 more. Type to narrow the list."));

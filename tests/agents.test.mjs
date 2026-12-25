@@ -38,7 +38,7 @@ const settle = async () => { while (jobs.length) { const now = jobs; jobs = []; 
 const entry = (id, extra = {}) => ({ id, name: id, description: "", version: "1.0.0", website: "https://example.com", repository: "", license: "MIT",
   authors: ["Acme <dev@example.com>"], launch: "npx", command: `npx -y ${id}@1.0.0`, checksum: false, available: true, reason: "", native: false, local: null, added: false, ...extra });
 function host(agents = [entry("opencode", { name: "OpenCode" })], added = []) {
-  const h = { registry: { fetched_at: new Date().toISOString(), stale: false, error: null }, agents, added, calls: [], fail: () => null };
+  const h = { registry: { fetched_at: new Date().toISOString(), stale: false, error: null }, agents, added, calls: [], tabs: [], closed: [], fail: () => null };
   h.exec = async (command, argv) => {
     const [verb, ...args] = argv.slice(3);
     h.calls.push([verb, ...args]);
@@ -51,9 +51,10 @@ function host(agents = [entry("opencode", { name: "OpenCode" })], added = []) {
     if (verb === "rm") h.added = h.added.filter(a => a.id !== id);
     return { code: 0, stdout: JSON.stringify(h.added.find(a => a.id === id) || { id }) };
   };
-  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { ui: { InputState: State }, exec: (...args) => h.exec(...args) }));
+  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { ui: { InputState: State }, exec: (...args) => h.exec(...args),
+    herdr: (...args) => h.tabs.push(args), props: () => ({ overlay: "o1" }), closeOverlay: id => h.closed.push(id) }));
   h.t = { ...palette("dark"), ...h.directorTheme() };
-  h.owner = { changes: [], async agentsChanged(_cx, key) { this.changes.push(key); }, showAgent(key) { this.shown = key; } };
+  h.owner = { changes: [], folder: () => "/work/acme-shop", async agentsChanged(_cx, key) { this.changes.push(key); }, showAgent(key) { this.shown = key; } };
   h.part = new h.AgentsPart(h.owner);
   h.part.init(cx);
   h.draw = () => h.part.render(h.t, cx);
@@ -203,7 +204,8 @@ test("each state says what happens and offers the one useful action", async () =
     ["failed", { latest: "2.0.0", problem: "It closed at once." }, ["Update 2.0.0 failed", "It closed at once. New devs run 1.0.0 meanwhile."], "retry"],
     ["new", {}, ["Not checked yet"], "check"],
     ["missing", { problem: "It needs npx." }, ["Cannot run on this machine", "It needs npx."], "check"],
-    ["sign_in", { options: { sign_in: [{ id: "login", name: "Log in" }] } }, ["Sign-in needed", "Start a dev on OpenCode: its terminal shows how to sign in (Log in)."], "check"],
+    ["sign_in", { options: { sign_in: [{ id: "login", name: "Log in" }] } }, ["Sign-in needed", "It uses your own account or API key. Sign in opens a terminal with what it offers: Log in."], "check"],
+    ["sign_in", { options: { sign_in: [{ id: "", name: "Sign in outside Director", type: "none" }] } }, ["It uses your own account or API key, and offers no sign-in from here. Sign in with its own command in a terminal, then check again."], "check"],
   ];
   for (const [state, extra, expected, verb] of cases) {
     const h = host(undefined, [row("opencode", { state, ...extra })]);
@@ -228,6 +230,57 @@ test("an update that changed since it was shown is shown again, not accepted", a
   h.fail = () => null;
   await h.press(draw({}), "agents-accept");
   assert.deepEqual(h.writes().map(call => call[3]), ["From acme to evil.", "From acme to worse."]);
+});
+
+test("Sign in opens the agent's own sign-in in a tab, over a closed dialog", async () => {
+  const h = host(undefined, [row("opencode", { state: "sign_in", options: { sign_in: [{ id: "login", name: "Log in" }] } })]);
+  await h.part.read();
+  await h.press(h.part.status(h.t, "acp:opencode", "OpenCode", {}), "agents-sign-in");
+  assert.deepEqual(h.tabs, [["tab.new", { name: "Sign in to OpenCode", folder: "/work/acme-shop",
+    argv: ["env", "HERDR_APP_HOME=/app", "python3", "/app/mods/director/bin/director-acp", "sign-in", "opencode"] }]]);
+  assert.deepEqual(h.closed, ["o1"]);
+  assert.deepEqual(h.writes(), [], "nothing is started in the background");
+  h.added = [row("opencode", { state: "sign_in", options: { sign_in: [{ id: "", name: "Sign in outside Director", type: "none" }] } })];
+  await h.part.read();
+  assert.ok(!byId(h.part.status(h.t, "acp:opencode", "OpenCode", {}), "agents-sign-in"), "no button that cannot help");
+});
+
+test("a ready agent this project does not allow yet says what is left to do", async () => {
+  const h = host(undefined, [row("opencode")]);
+  await h.part.read();
+  const said = engines => { h.owner.draft = { dev: { engines } }; return texts(h.part.status(h.t, "acp:opencode", "OpenCode", {})).find(text => text.startsWith("Ready")); };
+  assert.equal(said(["claude"]), "Ready. Turn on Allowed to use it in this project.");
+  assert.equal(said(["claude", "acp:opencode"]), "Ready");
+});
+
+test("a basic engine points to the ACP agent of the same product", async () => {
+  const h = host([], [row("opencode")]); // nothing was ever read from the registry
+  const page = (key, name) => h.part.basic(h.t, key, name);
+  await h.part.read();
+  await h.press(page("pi", "Pi"), "agents-twin");
+  assert.deepEqual([h.part.view, h.part.input.search.value()], ["list", "pi"]);
+  h.agents = [entry("opencode", { name: "OpenCode", engines: ["opencode"], added: true }), entry("pi-acp", { name: "pi ACP", engines: ["pi"] }),
+    entry("kimi", { engines: ["kimi"] }), entry("kimi-code", { engines: ["kimi"] })];
+  await h.part.read();
+  await h.press(page("opencode", "OpenCode"), "agents-twin");
+  assert.equal(h.owner.shown, "acp:opencode");
+  await h.press(page("pi", "Pi"), "agents-twin");
+  assert.deepEqual([h.part.view, h.part.picked], ["confirm", "pi-acp"]);
+  await h.press(page("kimi", "Kimi"), "agents-twin");
+  assert.deepEqual([h.part.view, h.part.rows.map(a => a.id)], ["list", ["kimi", "kimi-code"]]);
+  assert.ok(!byId(page("crush", "Crush"), "agents-twin") && texts(page("crush", "Crush")).some(text => /needs Crush to tell Herdr/.test(text)));
+  // Two rows of the same name are told apart, only when both can run here.
+  h.owner.engines = [{ key: "opencode", installed: true }];
+  assert.deepEqual(["opencode", "pi", "acp:opencode"].map(key => h.part.kind(key)), ["Basic, prefer the ACP one", "Basic", "ACP"]);
+  h.owner.engines = [{ key: "opencode", installed: false }];
+  assert.equal(h.part.kind("acp:opencode"), "");
+});
+
+test("a search puts the names before the descriptions that only mention the word", async () => {
+  const h = host([entry("dirac", { description: "Cuts API costs" }), entry("pi-acp", { name: "pi ACP" }), entry("copilot", {})]);
+  await h.open();
+  h.part.input.search.type("pi");
+  assert.deepEqual(h.part.rows.map(a => a.id), ["pi-acp", "dirac", "copilot"]);
 });
 
 test("automatic updates and removal apply at once, and the default agent cannot be removed", async () => {

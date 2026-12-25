@@ -5,7 +5,7 @@
  */
 import { div } from "gpui-kit";
 import { v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle } from "gpui-base";
-import { appHome, exec, settings } from "herdr";
+import { appHome, closeOverlay, exec, props, run as herdr, settings } from "herdr";
 import { ago } from "./terms.js";
 import { buttonSize, radius } from "./director.js";
 import { acpAgents, button, createInput, data, emptyState, engineIcon, initControls, input, line, releaseControls, row, rowText, rowTitle, segmented, settingGroup, settingRow, smallButton, syncControls, text, toggle, uiIcon, statusIcon } from "./components.js";
@@ -68,6 +68,9 @@ function addRows(agents, query) {
     const text = [a.id, a.name, a.description, publisher(a)].join(" ").toLowerCase();
     return words.every(word => text.includes(word));
   });
+  // A name that starts with the search comes before a description that only mentions it.
+  const named = a => words.length && `${a.id} ${a.name}`.toLowerCase().split(/[^a-z0-9]+/).some(word => word.startsWith(words[0])) ? 0 : 1;
+  found.sort((a, b) => named(a) - named(b));
   const group = (title, rows) => rows.length ? [...(title ? [{ title: `${title} (${rows.length})` }] : []), ...rows] : [];
   return [...group("", found.filter(a => !a.native && (a.available || a.added))), ...group("Already built in", found.filter(a => a.native)),
     ...group("Cannot run on this machine", found.filter(a => !a.native && !a.available && !a.added))];
@@ -111,6 +114,15 @@ export class AgentsPart {
   }
   added(key) { return this.list?.added.find(row => row.engine === key); }
   known(id) { return this.list?.agents.find(row => row.id === id); }
+  // The registry's agents that are the same product as a basic engine.
+  twins(key) { return (this.list?.agents || []).filter(row => row.engines?.includes(key)); }
+  // One word to tell two rows of the same name apart.
+  kind(key) {
+    if (!key.startsWith("acp:")) return this.twins(key).some(row => row.added) ? "Basic, prefer the ACP one" : "Basic";
+    return this.known(key.slice(4))?.engines?.some(twin => this.owner.engines?.some(row => row.key === twin && row.installed)) ? "ACP" : "";
+  }
+  // The page of a basic engine says whether the registry has a better one: the saved copy is enough.
+  learn(cx) { if (!this.list && !this.reading) cx.spawn(async cx => { await this.read(); cx.notify(); }); }
   filter() {
     this.rows = addRows(this.list?.agents, this.input.search.value());
     if (!this.rows[this.at] || this.rows[this.at].title) this.at = Math.max(0, this.rows.findIndex(row => !row.title));
@@ -124,10 +136,11 @@ export class AgentsPart {
       cx.notify();
     });
   }
-  open(cx) {
+  open(cx, search = "") {
     this.view = "list";
+    this.at = 0;
     this.error = this.picked = null;
-    this.input.search.set_value(""); // says no "change"
+    this.input.search.set_value(search); // says no "change"
     this.filter();
     this.input.search.focus();
     cx.notify();
@@ -162,6 +175,14 @@ export class AgentsPart {
       this.busy = null;
       cx.notify();
     });
+  }
+  // The agent's own sign-in, in a tab of its own. It ends once the agent is ready and Settings shows it at the next opening.
+  signIn(cx, key, name) {
+    herdr("tab.new", { name: `Sign in to ${name}`, folder: this.owner.folder(),
+      argv: ["env", `HERDR_APP_HOME=${appHome()}`, "python3", `${appHome()}/mods/director/bin/director-acp`, "sign-in", key.slice(4)] });
+    const { overlay } = props() || {};
+    if (overlay) closeOverlay(overlay);
+    cx.notify();
   }
   check(cx, key) { this.run(cx, key, "check", ["check", key.slice(4)], { timeout: FIRST_START_MS }); }
   // Adding ends with the first start, on the agent's own settings: it is what says which models it has.
@@ -295,6 +316,7 @@ export class AgentsPart {
     const facts = v_flex().w_full().gap(10)
       .child(this.fact(t, "Publisher", line(4).flex_wrap().child(this.note(t, by || "Not named", t.text, "control")).children(this.links(t, about, "agents-confirm"))))
       .when(about.license, el => el.child(this.fact(t, "License", about.license)));
+    if (!about.native && about.available) facts.child(this.fact(t, "Account", "Its own. If it needs a sign-in or an API key, Director says so once it is added."));
     if (about.native) return [head, facts, this.note(t, `Director already runs ${name} in its own terminal, with full support. There is nothing to add.`, t.text, "control")];
     if (!about.available) return [head, facts, this.strip(t, t.attention, "Cannot run on this machine", about.reason || "")];
     if (about.local) facts.child(this.fact(t, "Use", line(0).child(segmented(t, this, "agents-use", { label: "Use", value: local ? "local" : "registry",
@@ -336,21 +358,34 @@ export class AgentsPart {
     if (busy) return this.working(t, "Applying…");
     // A first start that failed says why instead of "not checked yet".
     if (state === "new" && this.error?.key === key) return this.strip(t, t.danger, "It did not start", this.error.text, [check("Check again")]);
+    const ways = texts(options.sign_in).filter(m => m.id).map(m => m.name || m.id), allowed = this.owner.draft?.dev.engines;
     const meanwhile = version && version !== latest ? ` New devs run ${version} meanwhile.` : "";
     // hold names exactly what is shown and comes with the list: until then, nothing can be accepted unseen.
     const [color, title, words, actions] = {
       held: [t.attention, `Update ${latest || ""} needs your review`, `${problem || "Its publisher or download changed."}${meanwhile}`, [act("accept", "Accept update", apply("accept", "--hold", row.hold), "primary", !row.hold)]],
       failed: [t.danger, meanwhile ? `Update ${latest} failed` : "It did not start", `${problem || ""}${meanwhile}`.trim(), [act("retry", "Retry", apply("retry"))]],
-      sign_in: [t.attention, "Sign-in needed", problem || `Start a dev on ${name}: its terminal shows how to sign in${texts(options.sign_in).length
-        ? ` (${options.sign_in.map(m => m.name || m.id).join(", ")})` : ""}.`, [check("Check again")]],
+      sign_in: [t.attention, "Sign-in needed", problem || (ways.length ? `It uses your own account or API key. Sign in opens a terminal with what it offers: ${ways.join(", ")}.`
+        : "It uses your own account or API key, and offers no sign-in from here. Sign in with its own command in a terminal, then check again."),
+      [...ways.length ? [act("sign-in", "Sign in", cx => this.signIn(cx, key, name), "primary")] : [], check("Check again")]],
       missing: [t.danger, "Cannot run on this machine", problem || "", [check("Check again")]],
       new: [t.text, "Not checked yet", "A check starts it once, without a task, to see its models and whether it needs sign-in.", [check("Check now", "primary")]],
     }[state] || [];
     const error = this.error?.key === key && this.strip(t, t.danger, "", this.error.text);
     const box = title ? this.strip(t, color, title, words, actions)
       : line().w_full().child(div().size(6).flex_none().rounded_full().bg(t.working))
-        .child(this.note(t, `Ready${options.checked_at ? ` · checked ${ago(options.checked_at)}` : ""}`, t.secondary, "control").flex_1()).child(check("Check again", "ghost").mr(-8));
+        .child(this.note(t, `Ready${options.checked_at ? ` · checked ${ago(options.checked_at)}` : ""}${allowed && !allowed.includes(key) ? ". Turn on Allowed to use it in this project." : ""}`, t.secondary, "control").flex_1()).child(check("Check again", "ghost").mr(-8));
     return v_flex().w_full().gap(8).child(box).when(error, el => el.child(error));
+  }
+  // A basic engine's own page: what it depends on, and the ACP agent of the same product when there is one.
+  basic(t, key, name) {
+    const twins = this.twins(key), added = twins.find(row => row.added), unknown = !this.list?.agents.length;
+    const limits = `Basic support needs ${name} to tell Herdr what it is doing. If its version never does, it cannot take a ticket.`;
+    const go = (label, click) => [smallButton(t, this, "agents-twin", label, (_e, cx) => click(cx))];
+    if (added) return this.strip(t, t.text, `Use ${added.name} over ACP instead`, `You already added it. It always shows its state and can offer models. ${limits}`,
+      go("Open it", cx => this.owner.showAgent("acp:" + added.id, cx)));
+    if (twins.length) return this.strip(t, t.text, "Better over ACP", `The registry has ${twins.map(row => row.name).join(" and ")}, which always shows its state and can offer models. ${limits}`,
+      go("See it", cx => twins.length === 1 ? this.pick(twins[0], cx) : this.open(cx, key)));
+    return this.strip(t, t.text, "", limits + (unknown ? " The ACP registry may have a better one." : ""), unknown ? go("Look for it", cx => this.open(cx, key)) : []);
   }
   // What belongs to the agent itself, whatever the project.
   about(t, key, name, acp, narrow, isDefault) {

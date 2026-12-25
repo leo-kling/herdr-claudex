@@ -454,7 +454,7 @@ this team when it hands out work. The team is optional: without one, devs work a
   - **Lead decides**: the lead picks the agents itself, and your teammates get no new ticket.
 - **Runs on** is **Any agent**, or up to six agents, best first, each with its own model and effort. A new task goes to one that
   can run and has plan left. **⋯** beside an agent changes the order. **Same as Settings** follows the value set there.
-  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team** and **Agents**, where you can also [add agents](#add-agents).
+  Allowed agents, approvals, accounts and limits stay in **Settings → Dev team** and **Agents**, where you can also [add agents](#use-another-agent).
 - **Several tickets at once** gives a teammate more than one ticket, with one dev for each, within **Max concurrent devs**.
   Their page lists every dev with its ticket. Changing this never stops a dev.
 - **Picture**: click it to choose a character and a color, keep the initials, or use your own PNG, JPEG or WebP file up to 5 MB.
@@ -554,7 +554,7 @@ change writes its own field only.
   Codex and Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
   account). Other agents Herdr knows have **basic support** (permissions and an optional command). Gemini CLI is hidden:
   Antigravity replaces it (add `"engines": {"gemini": {}}` to `config.json` to keep it). **Add agent** brings in more: see
-  [Add agents](#add-agents). Named teammates live in the [**Team**](#team) tab.
+  [Use another agent](#use-another-agent). Named teammates live in the [**Team**](#team) tab.
 
 **App**, for every project
 
@@ -631,31 +631,45 @@ tries to resume the lead's last conversation with the same engine and account. I
 the session ID is unavailable, or the resume command fails, the lead starts a new conversation in the same pane.
 Outside Git, click **Start anyway** to allow recovery.
 
-#### Add agents
+#### Use another agent
 
-Your devs can also run on agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), such as
-OpenCode, goose or Cursor. Director reads their public registry, so new agents and versions appear without updating Director.
+Devs run on three kinds of agents. The lead stays on Claude Code or Codex.
+
+| Kind | Which | What it needs | What you get |
+|---|---|---|---|
+| **Built in** | Claude Code, Codex, Antigravity | your own plan, signed in as usual | everything in this guide |
+| **Added** | any agent of the public [Agent Client Protocol](https://agentclientprotocol.com) (ACP) registry, such as OpenCode, goose or Cursor, or your own command | its own sign-in or API key | tickets, notes, questions, state and logs like any dev, and the models and efforts it offers |
+| **Basic** | other agents Herdr knows, once installed | its own sign-in, and a version that tells Herdr what it is doing | tickets, notes, state and logs. No model or effort choice |
+
+When an agent exists in both of the last two, use the added one. **Settings → Agents** says so on the page of the basic one.
+
+**Add one.**
 
 1. In **Settings → Agents**, click **Add agent** and search by name, description or publisher. An agent that cannot run on
-   this computer says why. Some need Node.js (`npx`) or uv (`uvx`). Claude Code, Codex and Antigravity are already built in.
+   this computer says why. Some need Node.js (`npx`) or uv (`uvx`).
 2. Check the publisher and the exact command, then confirm. **Adding an agent runs its publisher's code with your rights, now
    and at each update.** Director then starts it once, without a task, to read its models and efforts.
-3. Turn on **Allowed** to let the devs of this project use it.
+3. If it says **Sign-in needed**, click **Sign in**. A terminal opens with the ways that agent offers. Director keeps no
+   copy of your sign-in. An agent that offers none has its own sign-in command to run in a terminal. Then **Check again**.
+4. Turn on **Allowed** to let the devs of this project use it.
 
-**Use a custom command** adds any other ACP program. The command runs exactly as written, without a shell.
+Use an API key, or a plan whose vendor allows that agent. Never route a plan through a proxy that resells or shares its sign-in:
+vendors forbid it, and Director does not support it. **Use a custom command** adds any other ACP program. The command runs exactly
+as written, without a shell, and is shown on its page: do not put a key in it.
 
-An agent is added for all your projects, and these choices apply at once:
+**Keep it up to date.** An agent is added for all your projects, and these choices apply at once:
 
 - **Update automatically** (on by default) starts each new dev on the registry's latest version. Running devs keep theirs.
   Turn it off to stay on the last version that worked.
 - **Update to review**: the publisher or the way it is downloaded changed. New devs keep the version that worked until you
   choose **Accept update**.
 - **Update failed**: the new version did not start, so new devs keep the one that worked. Choose **Retry** to try it again.
-- **Sign-in needed**: start a dev on this agent. Its terminal shows how to sign in.
-- **Remove** deletes the agent and its downloads. Choose another default agent first if it is this project's default.
 
-Added agents work as devs, not as the lead. They have no account choice or plan usage in Director, and each one decides
-which model, context and cost it reports and which actions it asks about. From a terminal, use `director-agents --help`.
+**What Director cannot show.** The plan usage or remaining credit of an added or basic agent, and its accounts. Each added agent
+decides which model, context and cost it reports and which actions it asks about.
+
+**Remove it** at the bottom of its page. This deletes its downloads, not its own sign-in. Choose another default agent first if it is
+this project's default, and wait for its devs to stop. From a terminal, use `director-agents --help`.
 
 [CONTRACT.md](CONTRACT.md) covers account discovery, custom commands, model lists and `config.json` defaults.
 
@@ -770,7 +784,7 @@ If your provider resets a window early, the lower percent shows after the next r
   commit and verify the optional PR head on GitHub. [Auto issue](#auto-issue) can publish public reports
   with `gh` if enabled. Other network calls are update checks against your Director
   clone's Git remote and, for Antigravity, `agy usage` and `agy models`, which ask the provider’s servers. If you
-  [add agents](#add-agents), it also reads their public registry and downloads the ones you added. It reads
+  [add agents](#use-another-agent), it also reads their public registry and downloads the ones you added. It reads
   account emails and usage from your local Claude Code and Codex folders and Antigravity's logs, and never reads
   out tokens.
 
@@ -856,7 +870,7 @@ Run this in your Director clone:
 ```
 
 It removes the installed files and menu entries that you haven't changed and turns off this clone's update hooks.
-Your settings, tickets, backups and edited files stay. So do downloaded [added agents](#add-agents), which can be large: delete
+Your settings, tickets, backups and edited files stay. So do downloaded [added agents](#use-another-agent), which can be large: delete
 `~/.config/herdr-app/data/director/acp/bin/` to free the space, or remove each agent in **Settings** before uninstalling.
 
 ## Troubleshooting

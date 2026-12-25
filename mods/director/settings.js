@@ -273,6 +273,7 @@ export function showAgent(view, cx, key) {
   view.section = "agents";
   view.selectedAgent = view.agentPage = key;
   view.commandKey = key && !fullEngine(key) && !acpEngine(key) ? key : null;
+  if (view.commandKey) view.agentsPart?.learn(cx);
   if (view.commandKey && !typing) {
     const { command, settings } = view.engines?.find(row => row.key === key) || {}, preview = command || settings?.command || key;
     createInput(view, "s-dev-command", { value: view.draft?.dev.agents[key]?.command || "",
@@ -525,7 +526,7 @@ function allowAgent(view, t, id, { key, name, installed }) {
 }
 function agentRow(view, t, about, last) {
   const { key, name, installed } = about, { dev } = view.draft, id = "s-dev-allow-" + key, said = view.settingState?.get(id);
-  const [words, tone] = said?.error ? [said.error, "danger"] : said?.saved ? ["Saved", "muted"] : acpEngine(key) && ACP_STATES[about.acp?.state] || ["", "muted"];
+  const [words, tone] = said?.error ? [said.error, "danger"] : said?.saved ? ["Saved", "muted"] : acpEngine(key) && ACP_STATES[about.acp?.state] || [fullEngine(key) ? "" : view.agentsPart?.kind(key) || "", "muted"];
   const el = row(t, view, "s-agent-" + key, { height: 44, label: `Settings for ${name}`, onOpen: (_, cx) => showAgent(view, cx, key) })
     .child(line(0).flex_none().size(20).justify_center().child(agentIcon(view, t, about, 18)).when(!installed, el => el.opacity(0.6)))
     .child(rowTitle(t, name, installed ? t.text : t.secondary)).when(words, el => el.child(rowText(t, words, t[tone]).max_w(260)))
@@ -559,7 +560,7 @@ function agentPage(view, t, cx, about) {
     field(view, t, "s-dev-command", "Command", `Leave it empty for the usual command. ${yolo_flags?.length ? `${BASIC_MODES.yolo} adds ${yolo_flags.join(" ")}.` : `${BASIC_MODES.yolo} has no effect until you add the agent’s own flag here.`}`,
       div().w(view.pageNarrow ? "100%" : 280).child(input(t, view, "s-dev-command", { label: "Command", mono: true }))));
   return { back: ["Agents", cx => leaveAgent(view, cx)], icon: agentIcon(view, t, about, 24), title: name, about: `${kind}${acp ? "" : installed ? " · installed" : " · not installed"}`, tip,
-    parts: [...acp ? [view.agentsPart.status(t, key, name, about.acp)] : [], group(t, null, rows), ...acp ? [view.agentsPart.about(t, key, name, about.acp, view.pageNarrow, isDefault)] : []] };
+    parts: [acp ? view.agentsPart.status(t, key, name, about.acp) : !fullEngine(key) && view.agentsPart?.basic(t, key, name), group(t, null, rows), ...acp ? [view.agentsPart.about(t, key, name, about.acp, view.pageNarrow, isDefault)] : []].filter(Boolean) };
 }
 function agents(view, t, cx) {
   const about = view.agentPage && view.engines.find(row => row.key === view.agentPage);
