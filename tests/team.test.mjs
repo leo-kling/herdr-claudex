@@ -106,11 +106,55 @@ test("the page reads the team once and again only when one of its files changed"
 test("a card says who, what they do, their agent and what they are doing now", async () => {
   const h = host([mia, member("sam", { name: "Sam", active: false, agents: [{ engine: "claude", model: "opus", effort: "" }], problem: "Claude Code is not allowed." })]);
   await h.open();
-  const root = h.draw({ work: id => id === "mia" ? { state: "working", ticket: "T-12" } : null }), shown = texts(root);
+  const root = h.draw({ work: id => id === "mia" ? [{ state: "working", ticket: "T-12", number: 2 }] : undefined }), shown = texts(root);
   for (const text of ["Mia", "Frontend", "Screens", "Any agent", "Working on T-12", "Sam", "Opus 5.6", "Off", "Claude Code is not allowed."])
     assert.ok(shown.includes(text), text);
   assert.ok(byId(root, "team-card-sam-fix"));
   assert.deepEqual(h.doing(mia, null), { state: "idle", label: "Idle" });
+  assert.equal(h.doing(mia, { state: "idle", ticket: "T-12" }).label, "Idle · T-12");
+  assert.ok(!shown.includes("Reusable"));
+});
+
+test("a card shows every live dev of a teammate, whatever they are allowed now", async () => {
+  const h = host([member("mia", { name: "Mia", reusable: true }), sam]);
+  await h.open();
+  const two = [{ state: "working", ticket: "T-12", number: 2 }, { state: "blocked", slug: "cart", number: 4 }];
+  const root = h.draw({ work: () => two });
+  for (const id of ["mia", "sam"]) {
+    const shown = texts(byId(root, `team-card-${id}-devs`));
+    assert.deepEqual(shown, ["Dev 02 · Working on T-12", "Dev 04 · Needs the lead · cart"]);
+  }
+  assert.equal(texts(root).filter(text => text === "Reusable").length, 1);
+  assert.equal(texts(root).filter(text => text === "2 devs").length, 2);
+  assert.equal(byId(h.draw(), "team-card-mia-devs"), undefined);
+});
+
+test("a teammate is unique until the form says reusable", async () => {
+  const h = host([mia, sam]);
+  await h.open();
+  let root = await h.click("team-card-mia");
+  for (const text of ["Tickets at once", "Unique", "One ticket at a time.", "Reusable", "Several tickets at once, one dev for each."])
+    assert.ok(texts(root).includes(text), text);
+  await h.click("team-reusable-false");
+  assert.equal(h.part.dirty, false);
+  await h.click("team-reusable-true");
+  await h.click("team-save");
+  assert.deepEqual(h.writes(), [["set", "mia", "--reusable", "yes", "--json", "--if-revision", "1"]]);
+
+  h.file.members = [{ ...mia, reusable: true }, sam];
+  await h.part.load(cx);
+  h.part.startForm({ copy: h.part.members[0] }, cx);
+  assert.equal(h.part.form.reusable, true);
+  await h.click("team-save");
+  assert.ok(h.writes().at(-1).includes("--reusable") && !h.writes().at(-1).includes("yes"));
+
+  await h.click("team-card-sam");
+  h.file = { ...h.file, revision: 9, members: h.file.members.map(m => m.id === "sam" ? { ...m, reusable: true } : m) };
+  h.part.mergeForm(h.file);
+  assert.equal(h.part.form.reusable, true, "a choice left alone follows the file");
+  await h.click("team-reusable-false");
+  h.part.mergeForm({ ...h.file, members: h.file.members.map(m => m.id === "sam" ? { ...m, reusable: false } : m) });
+  assert.equal(h.part.form.conflicts.size, 0);
 });
 
 test("an empty team offers three ready teams and creates one with a single click", async () => {

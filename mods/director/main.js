@@ -4245,14 +4245,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
             selected && !levels.length ? "Not adjustable" : same(picker.fallback), picker.chooseEffort, "Follows Settings → Dev team", true))));
       } };
   }
-  // The live dev that runs as each teammate, with its ticket.
+  // The live devs that run as each teammate, with their tickets.
   teamWork(devs, running) {
     const found = new Map();
     for (const dev of devs) {
       const id = dev.labels?.["director.member"];
       if (!id) continue;
       const ticket = this.board.items?.find(item => TicketsPart.matchDev(item, running)?.address === dev.address && item.status !== "review");
-      found.set(id, { state: paneStatus(stateOf(dev), null, ticket, dev.state), ticket: ticket?.id, slug: devSlug(dev) });
+      const work = { state: paneStatus(stateOf(dev), null, ticket, dev.state), ticket: ticket?.id, slug: devSlug(dev),
+        number: TicketsPart.devNumber(dev.labels["director.number"]) };
+      found.set(id, [...(found.get(id) || []), work].sort((a, b) => (a.number || Infinity) - (b.number || Infinity)));
     }
     return found;
   }

@@ -1192,6 +1192,26 @@ test("Director selects the current destination and New ticket preserves an open 
   assert.ok(!tab.board.form, "a request cannot transfer to another project");
 });
 
+test("the Team page gets every live dev of a teammate, by number, with its ticket", async () => {
+  const h = host();
+  await h.main();
+  h.git = () => noGit;
+  const tickets = [["T-12", "cart"], ["T-15", "orders"]].map(([id, dev]) => ({ id, title: id, status: "doing", assignee: "dev", dev, created_at: "2026-01-01" }));
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
+  publishBoard(h);
+  const tab = h.init({ ...space, part: "board" });
+  await h.drain();
+  tab.syncBoard(h.cx);
+  await h.drain();
+  const dev = (address, slug, number, member) => ({ address, name: "dr-" + slug, state: "live", status: "working",
+    labels: { "director.slug": slug, "director.number": number, ...(member && { "director.member": member }) } });
+  const devs = [dev("d4", "orders", "4", "mia"), dev("d2", "cart", "2", "mia"), dev("d1", "docs", "1", "sam"), dev("d3", "blog", "3")];
+  const work = tab.teamWork(devs, new Map(devs.map(d => [d.labels["director.slug"], { address: d.address }])));
+  assert.deepEqual([...work.keys()].sort(), ["mia", "sam"]);
+  assert.deepEqual(Array.from(work.get("mia"), w => [w.number, w.ticket, w.slug]), [[2, "T-12", "cart"], [4, "T-15", "orders"]]);
+  assert.deepEqual(Array.from(work.get("sam"), w => [w.number, w.ticket]), [[1, undefined]]);
+});
+
 test("Open ticket behind an unfinished Board edit is dropped with a notice, not opened later", async () => {
   const h = host(), { view } = await h.main();
   h.git = () => noGit;

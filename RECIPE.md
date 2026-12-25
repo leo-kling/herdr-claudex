@@ -349,10 +349,11 @@ The narrow stacked layout does not change.
   Without a teammate it offers three ready teams and **Start from scratch**. With one, **Who takes the tickets** comes
   first (**Team only**, **Team and lead**, **Lead decides**), then the lead's card, then the teammates in as many
   280 px columns as fit. **Team only** warns when no teammate can take a ticket.
-  A card shows the picture, name, role, what to give them, their agents and what they are doing now. **⋯** edits, pauses,
+  A card shows the picture, name, role, what to give them, their agents and what they are doing now, with a **Reusable**
+  badge when they take several tickets at once. With several live devs, each has its own line (**Dev 02 · Working on T-12**). **⋯** edits, pauses,
   moves, duplicates or removes. A problem with their agents names it and offers **Open Settings**.
   Editing opens a drawer of up to 480 px on the right, or the whole page below 760 px. **Runs on** lists up to six agents,
-  best first, with arrows to reorder and one model and effort open at a time. A change made elsewhere meanwhile
+  best first, with arrows to reorder and one model and effort open at a time. **Tickets at once** is **Unique** or **Reusable**. A change made elsewhere meanwhile
   is named and needs a second **Save**. **Esc** works as in the ticket editor.
 
 A lead comment starting with `Flagged:` adds a **Flagged** pill in `ansi3` on both Board cards and

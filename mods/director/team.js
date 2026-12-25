@@ -50,6 +50,11 @@ const ASSIGN = [
   ["both", "Team and lead", "The lead gives a ticket to a teammate who fits, else to a dev without a name."],
   ["lead", "Lead decides", "The lead picks the agents itself. Your teammates get no new ticket."],
 ];
+// How many tickets one teammate can take at once: [reusable, name, what happens].
+const REUSE = [
+  [false, "Unique", "One ticket at a time."],
+  [true, "Reusable", "Several tickets at once, one dev for each."],
+];
 const preset = role => ROLES.find(item => item.role === role);
 
 // Made in one click on an empty page.
@@ -126,15 +131,15 @@ export function avatarArg(pic) {
 const agentsJson = agents => JSON.stringify((Array.isArray(agents) ? agents : []).filter(a => text(a?.engine))
   .map(a => ({ engine: a.engine, model: text(a.model), effort: text(a.effort) })));
 export const memberFields = m => ({ name: text(m?.name), role: text(m?.role), focus: text(m?.focus), instructions: text(m?.instructions),
-  avatar: avatarArg(m?.avatar), agents: agentsJson(m?.agents), active: m?.active !== false });
+  avatar: avatarArg(m?.avatar), agents: agentsJson(m?.agents), active: m?.active !== false, reusable: m?.reusable === true });
 const FIELD_LABEL = { name: "name", role: "role", focus: "what to give them", instructions: "how they work", avatar: "picture",
-  agents: "agents", active: "gets work" };
+  agents: "agents", active: "gets work", reusable: "tickets at once" };
 
 export function memberArgs(fields, base) {
   const args = [];
   for (const [key, value] of Object.entries(fields)) {
-    if (base ? value === base[key] : key === "name" || ["", "none", "[]", true].includes(value)) continue;
-    if (key === "active") args.push(...(base ? ["--active", value ? "yes" : "no"] : ["--inactive"]));
+    if (base ? value === base[key] : key === "name" || ["", "none", "[]", key === "active"].includes(value)) continue;
+    if (typeof value === "boolean") args.push(...(base ? ["--" + key, value ? "yes" : "no"] : [key === "active" ? "--inactive" : "--" + key]));
     else args.push(`--${key}=${value}`);
   }
   return args;
@@ -158,13 +163,17 @@ export function freeName(name, members) {
   }
 }
 
-// What a teammate is doing now, from their live terminal and its ticket.
+// What a teammate is doing now, from one of their live terminals and its ticket.
 export function doing(member, work) {
   const on = work && (work.ticket || work.slug);
   if (work?.state === "working") return { state: "working", label: on ? `Working on ${on}` : "Working" };
   if (work?.state === "blocked") return { state: "blocked", label: on ? `Needs the lead · ${on}` : "Needs the lead" };
-  return member.active === false ? { state: "off", label: "Off" } : { state: "idle", label: "Idle" };
+  const [state, label] = member.active === false ? ["off", "Off"] : ["idle", "Idle"];
+  return { state, label: on ? `${label} · ${on}` : label }; // a dev at rest still holds its ticket
 }
+
+// With several devs, each line says which one it is.
+const devLine = (member, dev, devs) => (devs.length > 1 && dev.number ? `Dev ${String(dev.number).padStart(2, "0")} · ` : "") + doing(member, dev).label;
 
 // The system picker and a drop can hand over anything. Say what is wrong before the person saves, and cut a photo to
 // a square: GPUI cannot crop one into a circle. Without a tool for that, the whole picture shows. The copy sits in
@@ -290,7 +299,7 @@ export class TeamPart {
   get draft() {
     const f = this.form;
     return { ...Object.fromEntries(["name", "role", "focus", "instructions"].map(key => [key, f.input[key]?.value() ?? f.base[key]])),
-      avatar: avatarArg(f.avatar), agents: agentsJson(f.agents), active: f.active };
+      avatar: avatarArg(f.avatar), agents: agentsJson(f.agents), active: f.active, reusable: f.reusable };
   }
   get dirty() {
     const draft = this.draft, { base, blank } = this.form;
@@ -313,7 +322,7 @@ export class TeamPart {
     const form = this.form = { lead: Boolean(lead), id: member?.id ?? null, name: member?.name, base, avatar: source?.avatar ?? null,
       // A copy is worth saving as it is, and nothing typed is lost by closing it.
       blank: member || lead ? null : { ...base }, agents: JSON.parse(base.agents), openAgent: null,
-      active: base.active, conflicts: new Set(), scroll: ScrollHandle.new(), input: {} };
+      active: base.active, reusable: base.reusable, conflicts: new Set(), scroll: ScrollHandle.new(), input: {} };
     const input = (key, state) => { form.input[key] = state; state.on("change", (_e, cx) => { form.error = form.hold = null; cx.notify(); }); };
     input("name", InputState.new({ placeholder: lead ? "Tech lead" : "e.g. Mia", value: base.name }));
     form.input.name.on("submit", (_e, cx) => this.submit(cx));
@@ -366,7 +375,7 @@ export class TeamPart {
       if (draft[key] === form.base[key]) {
         if (form.input[key]) form.input[key].set_value(value);
         else if (key === "avatar") form.avatar = now?.avatar ?? null;
-        else if (key === "active") form.active = value;
+        else if (typeof value === "boolean") form[key] = value;
         else form.agents = JSON.parse(value);
       } else if (draft[key] !== value) form.conflicts.add(key);
       form.base[key] = value;
@@ -503,7 +512,7 @@ export class TeamPart {
   }
 
   // ── Drawing ──
-  render(t, cx, { work = () => null, rules = null } = {}) {
+  render(t, cx, { work = () => [], rules = null } = {}) {
     this.reducedMotion = t.reducedMotion;
     const root = v_flex().id("team-page").relative().size_full().min_h(0).min_w(0).overflow_hidden()
       .bg(t.backdrop).text_color(t.text).font_family(t.type.ui).text_size(type.control)
@@ -595,19 +604,24 @@ export class TeamPart {
       .text_color(t.action).font_normal().px(0);
   }
 
+  // One choice among a few, each with its line of help.
+  radios(t, id, options, now, choose, wide) {
+    return (wide ? h_flex().items_stretch() : v_flex()).id(id).role("radio_group").gap(8).children(options.map(([value, name, hint]) => {
+      const on = value === now, key = `${id}-${value}`;
+      const el = v_flex().id(key).min_w(0).gap(4).px(12).py(8).rounded(radius.card).border_1().border_color(on ? t.action : t.stroke)
+        .bg(on ? t.action + "14" : t.tile).when(wide, el => el.flex_1()).when(!on, el => el.hover(s => s.bg(t.hover)));
+      return pressable(t, this, el, key, (_, cx) => { if (!on && !this.saving) choose(value, cx); }, `${name}${on ? ", selected" : ""}. ${hint}`, radius.card)
+        .child(h_flex().gap(8).items_center().child(h_flex().flex_none().size(14).items_center().justify_center().rounded_full().border_1().border_color(on ? t.action : t.muted)
+          .when(on, dot => dot.child(div().size(8).rounded_full().bg(t.action)))).child(div().font_semibold().child(name)))
+        .child(div().whitespace_normal().text_size(12).text_color(t.secondary).child(hint));
+    }));
+  }
+
   // One choice for the project, above everyone it concerns. It has no effect without a teammate, so it waits for one.
   assignChoice(t, width) {
-    const now = ASSIGN.some(([value]) => value === this.team.assign) ? this.team.assign : "both", wide = width >= 640;
+    const now = ASSIGN.some(([value]) => value === this.team.assign) ? this.team.assign : "both";
     const box = v_flex().gap(8).child(div().font_semibold().child("Who takes the tickets"))
-      .child((wide ? h_flex().items_stretch() : v_flex()).id("team-assign").role("radio_group").gap(8).children(ASSIGN.map(([value, name, hint]) => {
-        const on = value === now, id = "team-assign-" + value;
-        const el = v_flex().id(id).min_w(0).gap(4).px(12).py(8).rounded(radius.card).border_1().border_color(on ? t.action : t.stroke)
-          .bg(on ? t.action + "14" : t.tile).when(wide, el => el.flex_1()).when(!on, el => el.hover(s => s.bg(t.hover)));
-        return pressable(t, this, el, id, (_, cx) => { if (!on && !this.saving) this.change(cx, ["assign", value]); }, `${name}${on ? ", selected" : ""}. ${hint}`, radius.card)
-          .child(h_flex().gap(8).items_center().child(h_flex().flex_none().size(14).items_center().justify_center().rounded_full().border_1().border_color(on ? t.action : t.muted)
-            .when(on, dot => dot.child(div().size(8).rounded_full().bg(t.action)))).child(div().font_semibold().child(name)))
-          .child(div().whitespace_normal().text_size(12).text_color(t.secondary).child(hint));
-      })));
+      .child(this.radios(t, "team-assign", ASSIGN, now, (value, cx) => this.change(cx, ["assign", value]), width >= 640));
     const able = this.members.some(m => m.active !== false && m.allowed !== false);
     if (now !== "team" || able) return box;
     const why = this.members.every(m => m.active === false) ? "Every teammate is off. Turn on “Gets work” for one of them, or choose another option."
@@ -630,28 +644,34 @@ export class TeamPart {
   }
 
   memberCard(t, m, width, work, rules) {
-    const id = "team-card-" + m.id, now = doing(m, work), off = m.active === false, selected = this.form?.id === m.id;
+    const id = "team-card-" + m.id, devs = work?.length ? work : [null], off = m.active === false, selected = this.form?.id === m.id;
     const el = card(t, selected).id(id).flex_none().w(width).gap(12).p(16);
     el.hover(s => s.bg(t.hover)); // native: a full team is not drawn again each time the pointer crosses a card
-    pressable(t, this, el, id, (_, cx) => this.startForm({ member: m }, cx), `${m.name}, ${m.role}. ${now.label}. Edit`, radius.card);
-    const color = { working: t.working, blocked: t.attention }[now.state] || t.muted;
+    pressable(t, this, el, id, (_, cx) => this.startForm({ member: m }, cx), `${m.name}, ${m.role}. ${devs.map(dev => devLine(m, dev, devs)).join(", ")}. Edit`, radius.card);
+    const signal = dev => {
+      const { state } = doing(m, dev), label = devLine(m, dev, devs), color = { working: t.working, blocked: t.attention }[state] || t.muted;
+      return h_flex().min_w(0).gap(6).items_center().text_color(color)
+        .child(state === "working" ? activitySignal(t, "working") : div().size(8).flex_none().rounded_full()
+          .when(state === "off", dot => dot.border_1().border_color(t.muted)).when(state !== "off", dot => dot.bg(color)))
+        .child(div().min_w(0).truncate().tooltip(label).child(label));
+    };
     el.child(h_flex().gap(12).items_center()
         .child(avatar(t, m, 48).when(off, pic => pic.opacity(0.5)))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().truncate().text_size(type.body).font_semibold().when(off, name => name.text_color(t.muted)).tooltip(m.name).child(m.name))
           .child(div().truncate().text_color(t.secondary).tooltip(m.role).child(m.role)))
+        .when(m.reusable === true, el => el.child(badge(t, "Reusable").tooltip("Takes several tickets at once")))
         .child(this.cardMenu(t, m)))
       .child(v_flex().flex_1().min_h(36).line_height("18px").text_color(m.focus ? t.secondary : t.muted).when(m.focus, el => el.tooltip(m.focus))
         .children(titleLines(m.focus || "Takes any task that fits the role.", width - 34, type.control).map(line => div().min_w(0).truncate().child(line))));
     if (m.problem) el.child(h_flex().gap(8).items_center().flex_wrap().px(8).py(4).rounded(radius.action).bg(t.attention + "18")
       .child(div().flex_1().min_w(120).whitespace_normal().text_color(t.attention).child(m.problem))
       .child(this.settingsLink(t, id + "-fix", "Open Settings")));
-    return el.child(h_flex().gap(8).items_center().justify_between().pt(12).border_t_1().border_color(t.divider)
-      .child(this.agentChip(t, m, rules))
-      .child(h_flex().flex_none().max_w("60%").gap(6).items_center().text_color(color)
-        .child(now.state === "working" ? activitySignal(t, "working") : div().size(8).flex_none().rounded_full()
-          .when(now.state === "off", dot => dot.border_1().border_color(t.muted)).when(now.state !== "off", dot => dot.bg(color)))
-        .child(div().min_w(0).truncate().tooltip(now.label).child(now.label))));
+    // One dev sits beside the agents. Several get a line each.
+    return el.child(v_flex().gap(8).pt(12).border_t_1().border_color(t.divider)
+      .child(h_flex().gap(8).items_center().justify_between().child(this.agentChip(t, m, rules))
+        .child(devs.length > 1 ? div().flex_none().text_color(t.secondary).child(`${devs.length} devs`) : signal(devs[0]).flex_none().max_w("60%")))
+      .when(devs.length > 1, el => el.child(v_flex().id(id + "-devs").gap(4).children(devs.map(signal)))));
   }
 
   // One menu for a card and the drawer. The arrow keys move between its items.
@@ -772,6 +792,8 @@ export class TeamPart {
       .child(this.section(t, "What to give them", "Your lead reads this to pick", [this.field(t, "focus", form.input.focus, 72, true)], "focus"))
       .child(this.section(t, "How they work", "They read this before each task", [this.field(t, "instructions", form.input.instructions, 128, true)], "instructions"))
       .child(this.runsOn(t, cx, rules, width - pad * 2))
+      .child(this.section(t, "Tickets at once", form.reusable ? "The project's dev limit still applies" : null,
+        [this.radios(t, "team-reusable", REUSE, form.reusable, (value, cx) => { form.reusable = value; cx.notify(); }, width - pad * 2 >= 300)]))
       .child(v_flex().flex_none().gap(4).child(toggle(t, "team-active", "Gets work", form.active, value => { form.active = value; }))
         .child(div().text_size(12).text_color(t.muted).whitespace_normal()
           .child(form.active ? "The lead can hand them tasks." : "They stay on the team, but the lead gives them nothing.")));
