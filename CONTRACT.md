@@ -379,7 +379,7 @@ Writers flock the folder across read, change and atomic replace. Unknown keys su
 - `registry.json`: last good registry body with its URL, ETag and time.
 - `agents.json`: `{"version": 1, "revision": N, "agents": [...]}`, in the order added.
 - `bin/<id>/<version>-<hash>/`: unpacked downloads. Keep the current and last working versions, any version named in `live/`, and any handed
-  out in the last hour.
+  out in the last hour. `bin/<id>/` is locked while something is downloaded into it, with the progress in `.progress`.
 - `live/<terminal id>.json`: written by `director-acp` while it runs, `{engine, version, model, context: {used, size}, cost, session}`.
 
 #### Registry
@@ -404,14 +404,26 @@ agent, which keeps the last working version.
 - **Rollback.** A version counts as working after `initialize` and `session/new` succeed (needing sign-in counts too). When a new version exits, answers nonsense or does not
   answer in time, `director-acp` reports it, starts the last working version once and says so in the transcript. The failed version is
   not tried again until the registry names another one or the user presses Retry.
-- **Held.** Adding an agent accepts its publisher. An update is held, and the last working version kept, when the package name, the archive's
-  host or its GitHub owner and repository change, when a published checksum disappears, when the same version comes with another checksum, or when
-  `env` sets a variable that changes how programs load (`PATH`, `HOME`, `NODE_*`, `NPM_*`, `UV_*`, `PYTHON*`, `LD_*`, `DYLD_*`, `*_PROXY`,
-  `BASH_ENV`, `ENV`, `SHELL`, any case). The user accepts it in Settings.
+- **Held.** Adding an agent accepts its publisher. An update is held, and the last working version kept, when the package name, the archive's host or,
+  on a host where anybody can publish, its owner changes, when a published checksum disappears, when the same version comes with another checksum, or
+  when `env` sets a variable that changes how programs load (`PATH`, `HOME`, `NODE_*`, `NPM_*`, `UV_*`, `PYTHON*`, `LD_*`, `DYLD_*`, `*_PROXY`,
+  `BASH_ENV`, `ENV`, `SHELL`, any case). The user accepts it in Settings. The owner is the owner and repository on GitHub, codeberg.org, bitbucket.org
+  and huggingface.co, the project on gitlab.com (its path, or its id in `/api/v4/projects/<id>/`), the bucket on storage.googleapis.com and path-style
+  S3. There, an address of another shape counts as a whole, so any change to it is held. On other hosts only the host counts, since a vendor's path
+  may contain the version.
+- **Accepting takes what was seen.** A held row carries `hold`, a short hash of exactly what is held: version, launch, address or package, checksum,
+  variables, and the content when only a download showed it. `accept ID --hold H` exits 4 when it changed since. Settings always passes it and shows
+  the new content on exit 4. Without `--hold`, `accept` takes what is held now.
 - **Downloads.** HTTPS only. Check `sha256` when published, else remember the first one seen for that version. Unpack in a temporary
   folder, refuse absolute paths, `..`, links leaving the folder, devices and more than 2 GB or 50,000 entries, then rename into place.
-  Two launches at once download once. `npx` and `uvx` run the exact version the registry names: a range, tag, file or address is refused.
-  A failed download starts the last working version and is tried again at the next launch. It does not mark the version as failed.
+  `npx` and `uvx` run the exact version the registry names: a range, tag, file or address is refused.
+- **A slow download never blocks work.** A process of its own downloads, one per version, for 30 minutes at most. It outlives the dev that started it,
+  and ends when the agent is removed or the registry names another version. When a last working version can start, launches give a download 20 s from
+  its start, then start that version and say so in the transcript. The next launch uses the new one. When nothing else can start, the launch waits and
+  shows the progress.
+- **A download that failed** starts the last working version. The agent's `state` is then `failed`, `version` the one that runs and `problem` the
+  reason. A later launch tries again, at most once an hour, and Retry tries at once. Without an older version, each launch tries again and says why it
+  cannot start.
 
 Adding an agent runs its publisher's code with the user's rights, now and at each update. The Add screen says so in one sentence and shows
 the exact command. Director installs nothing before that.
@@ -423,11 +435,11 @@ the exact command. Director installs nothing before that.
 | `list [--refresh]` | `{registry: {url, fetched_at, stale, error}, agents: [...], added: [...], revision}`. Makes no request without `--refresh` |
 | `add ID [--local]` | registry agent. `--local` uses the program found on this machine instead of the registry's copy |
 | `add --custom NAME -- CMD [ARG...]` | any other ACP command, for example a private agent. It follows its own updates |
-| `rm ID` | refuses while a live dev uses it. Removes its downloads |
+| `rm ID` | refuses while a live dev uses it. Ends and removes its downloads |
 | `set ID [--follow yes\|no] [--source registry\|local] [--if-revision N]` | |
-| `accept ID` / `retry ID` | release a held update / forget a failed version |
+| `accept ID [--hold H]` / `retry ID` | release a held update / forget a failed version, and try a failed download again |
 | `check ID` | starts it once in an empty private folder, without any prompt, and stores what it offers. A failure is shown, never a rollback |
-| `resolve ID [--no-download]` | `{id, engine, name, version, argv, env, source, previous}` for the next launch, downloading if needed. `previous` is null or `{version, argv, env}`. `--no-download` makes no request and no change |
+| `resolve ID [--no-download] [--progress]` | `{id, engine, name, version, argv, env, source, previous}` for the next launch, downloading if needed. `previous` is null or `{version, argv, env}`. `--no-download` makes no request and no change. `--progress` writes "Downloading Orca 2.0.0, 12 of 80 MB" to stderr, each line ended by a carriage return |
 | `report ID --version V (--ok [--options JSON] \| --failed TEXT)` | from `director-acp`. `--options=-` reads the JSON from the input |
 
 `add`, `set`, `accept`, `retry`, `check` and `report` return the added row with `revision`, `rm` returns `{id, revision}`. The revision moves on the
@@ -437,12 +449,15 @@ An `agents` row: `{id, name, description, version, website, repository, license,
 available: bool, reason, native: bool, local: null\|"<path>", added: bool}`. `command` is the text shown before Add. `local` is a program with the same
 name found on this machine. It is only a suggestion until `check` succeeds.
 
-An `added` row: `{id, engine, name, source, version, latest, follow, state, problem, options, added_at}` with `state` one of `ready`, `new` (never
-checked), `sign_in`, `held`, `failed` (runs the last working version if there is one), `missing` (cannot run here) and `problem` null or one sentence.
+`fetch ID` is the download process that `resolve` starts, not a command for people.
+
+An `added` row: `{id, engine, name, source, version, latest, follow, state, problem, hold, options, added_at}` with `state` one of `ready`, `new` (never
+checked), `sign_in`, `held`, `failed` (did not start or could not be downloaded: runs the last working version if there is one), `missing` (cannot run here), `problem` null
+or one sentence and `hold` null unless `held`. `version` is the one that runs, so the older one while a new one is still downloading.
 `options` is `{models: [{id, name, description}], model, efforts: [{id, name}], effort, modes: [...], sign_in: [{id, name, type}], load: bool, checked_at, version}`,
 empty lists when the agent offers none. `sign_in` is filled only when sign-in is needed now. `version` is empty for local and custom agents.
 
-Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed since `--if-revision` or in use, 5 cannot run on this machine.
+Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed since `--if-revision` or `--hold`, or in use, 5 cannot run on this machine.
 
 #### `director-acp`
 

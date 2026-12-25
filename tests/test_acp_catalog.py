@@ -168,7 +168,7 @@ class Agents:
 
     def downloads(self, agent="demo"):
         folder = self.data / "acp/bin" / agent
-        return sorted(p.name.rpartition("-")[0] or p.name for p in folder.iterdir()) if folder.exists() else []
+        return sorted(p.name.rpartition("-")[0] or p.name for p in folder.iterdir() if p.name != ".progress") if folder.exists() else []
 
 
 @pytest.fixture
@@ -435,7 +435,7 @@ def test_add_shows_what_it_runs_and_remove_forgets_it(agents):
     added = agents("add", "demo")
     assert {**added, "added_at": ""} == {
         "id": "demo", "engine": "acp:demo", "name": "Demo", "source": "registry", "version": "1.0.0", "latest": "1.0.0",
-        "follow": True, "state": "new", "problem": None, "options": None, "added_at": "", "revision": 1}
+        "follow": True, "state": "new", "problem": None, "hold": None, "options": None, "added_at": "", "revision": 1}
     assert agents.web.hits("/1.0.0/demo.tar.gz") == 0  # nothing is installed before the first launch or check
     assert "already added" in agents("add", "demo", code=2)
     assert agents("list")["agents"][0]["added"] is True
@@ -563,7 +563,7 @@ def test_a_failed_version_rolls_back_until_the_registry_moves_or_retry(agents):
     assert agents.next()["version"] == "2.0.0"
     out = agents("report", "demo", "--version", "2.0.0", "--failed", "exited with code 1\x1b[31m")
     assert (out["state"], out["version"], out["latest"]) == ("failed", "1.0.0", "2.0.0")
-    assert out["problem"] == "Version 2.0.0 did not start: exited with code 1[31m"
+    assert out["problem"] == "Version 2.0.0 did not start: exited with code 1[31m."
     launch = agents.next()
     assert launch["version"] == "1.0.0" and launch["previous"] is None and "did not start" in launch["said"]
     # The working version failing as well (the machine is offline) does not bring the broken one back.
@@ -633,6 +633,38 @@ OWNER = {"kind": "binary", "version": "1.0.0", "args": [], "env": {}, "cmd": "de
          "archive": "https://github.com/acme/demo/releases/download/v1/demo.tar.gz"}
 
 
+SAME, OTHER = True, False
+
+
+@pytest.mark.parametrize("before,after,same", [
+    # Addresses the registry had on 2026-12-24, and their next version.
+    ("gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo", "gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/11.0.0/duo", SAME),
+    ("storage.googleapis.com/antigravity-public/cli/1.6.2-57/darwin/cli.tar.gz", "storage.googleapis.com/antigravity-public/cli/1.7.0-61/darwin/cli.tar.gz", SAME),
+    ("downloads.cursor.com/lab/2026.12.23/a.tar.gz", "downloads.cursor.com/lab/2027.01.02/a.tar.gz", SAME),
+    ("lookaside.facebook.com/x/?channel=muse&version=1.5.5", "lookaside.facebook.com/x/?channel=muse&version=1.6", SAME),
+    ("gitlab.com/api/v4/projects/46519181/packages/generic/x/1/x", "gitlab.com/api/v4/projects/7/packages/generic/x/2/x", OTHER),
+    ("gitlab.com/api/v4/projects/acme%2Forca/packages/x/1/x", "gitlab.com/api/v4/projects/acme%2Fevil/packages/x/2/x", OTHER),
+    ("gitlab.com/acme/team/orca/-/releases/v1/downloads/x", "gitlab.com/acme/team/orca/-/releases/v2/downloads/x", SAME),
+    ("gitlab.com/acme/team/orca/-/releases/v1/downloads/x", "gitlab.com/acme/team/evil/-/releases/v2/downloads/x", OTHER),
+    ("gitlab.com/api/v4/packages/npm/a/1", "gitlab.com/api/v4/packages/npm/b/1", OTHER),
+    ("storage.googleapis.com/acme/1/x", "storage.googleapis.com/evil/2/x", OTHER),
+    ("storage.googleapis.com/storage/v1/b/acme/o/1", "storage.googleapis.com/storage/v1/b/evil/o/2", OTHER),
+    ("s3.amazonaws.com/acme/1/x", "s3.amazonaws.com/acme/2/x", SAME), ("s3.amazonaws.com/acme/1/x", "s3.amazonaws.com/evil/2/x", OTHER),
+    ("s3.eu-west-3.amazonaws.com/acme/1/x", "s3.eu-west-3.amazonaws.com/evil/2/x", OTHER),
+    ("s3-us-west-2.amazonaws.com/acme/1/x", "s3-us-west-2.amazonaws.com/evil/2/x", OTHER),
+    ("acme.s3.amazonaws.com/1/x", "acme.s3.amazonaws.com/2/x", SAME), ("acme.s3.amazonaws.com/1/x", "evil.s3.amazonaws.com/2/x", OTHER),
+    ("codeberg.org/acme/orca/releases/download/v1/x", "codeberg.org/acme/orca/releases/download/v2/x", SAME),
+    ("codeberg.org/acme/orca/releases/download/v1/x", "codeberg.org/evil/orca/releases/download/v2/x", OTHER),
+    ("bitbucket.org/acme/orca/downloads/x1", "bitbucket.org/acme/evil/downloads/x2", OTHER),
+    ("huggingface.co/acme/orca/resolve/v1/x", "huggingface.co/acme/orca/resolve/v2/x", SAME),
+    ("huggingface.co/datasets/acme/orca/resolve/v1/x", "huggingface.co/datasets/acme/evil/resolve/v2/x", OTHER)])
+def test_who_publishes_on_a_shared_host(before, after, same):
+    entry = {}
+    API.trust(entry, {**OWNER, "archive": "https://" + before})
+    said = API.held(entry, {**OWNER, "version": "2.0.0", "sha256": "b" * 64, "archive": "https://" + after})
+    assert ("publisher" not in said) == same, said
+
+
 @pytest.mark.parametrize("change,reason", [
     ({"version": "2.0.0", "sha256": "b" * 64, "archive": "https://github.com/Acme/demo/releases/download/v2/demo.zip"}, ""),
     ({"archive": "https://github.com/evil/demo/releases/download/v1/demo.tar.gz"}, "publisher"),
@@ -672,8 +704,16 @@ def test_a_held_update_keeps_the_last_working_version_until_accepted(agents):
     assert agents.web.hits("/1.1.0/demo.tar.gz") == 0
     held = agents.state()
     assert (held["state"], held["version"], held["latest"]) == ("held", "1.0.0", "1.1.0")
-    out = agents("accept", "demo")
-    assert (out["state"], out["version"]) == ("ready", "1.1.0")
+    # Accepting takes what was seen, nothing that came since.
+    agents.publish(version="1.1.0", env={"NODE_OPTIONS": "--require ./other.js"})
+    agents("list", "--refresh")
+    assert "changed since you saw it" in agents("accept", "demo", "--hold", held["hold"], code=4)
+    assert agents.state()["state"] == "held" and agents.state()["hold"] != held["hold"]
+    agents.publish(version="1.1.0", env={"NODE_OPTIONS": "--require ./x.js"})
+    agents("list", "--refresh")
+    out = agents("accept", "demo", "--hold", held["hold"])
+    assert (out["state"], out["version"], out["hold"]) == ("ready", "1.1.0", None)
+    assert "changed" in agents("accept", "demo", "--hold", held["hold"], code=4)  # nothing waits any more
     assert agents("resolve", "demo")["env"] == {"NODE_OPTIONS": "--require ./x.js"}
 
 
@@ -699,8 +739,11 @@ def test_without_a_published_checksum_the_first_one_seen_counts(agents):
     agents.publish(checksum=False, body=tar({"demo": b"#!/bin/sh\n# other\n"}))
     assert "different content" in agents("resolve", "demo", code=5)
     assert agents.downloads() == [] and agents.state()["state"] == "held"
+    agents("accept", "demo", "--hold", agents.state()["hold"])
+    agents.publish(checksum=False, body=tar({"demo": b"#!/bin/sh\n# a third one\n"}))
+    assert "different content" in agents("resolve", "demo", code=5)  # only the content that was held is accepted
     agents("accept", "demo")
-    assert b"other" in Path(agents("resolve", "demo")["argv"][0]).read_bytes()
+    assert b"a third one" in Path(agents("resolve", "demo")["argv"][0]).read_bytes()
 
 
 # ---------------------------------------------------------------- downloads
@@ -767,14 +810,27 @@ def test_a_wrong_checksum_or_a_missing_file_falls_back(agents):
     agents.web.pages["/2.0.0/demo.tar.gz"] = tar({"demo": b"#!/bin/sh\n# swapped\n"})
     launch = agents.next()
     assert launch["version"] == "1.0.0" and "does not match its published checksum" in launch["said"]
+    row = agents.state()
+    assert (row["version"], row["latest"], row["state"]) == ("1.0.0", "2.0.0", "failed")
+    assert row["problem"] == "Version 2.0.0 could not be downloaded: it does not match its published checksum."
+    # It is not downloaded again at each launch, but at once with Retry.
+    assert ".." not in agents("resolve", "demo")["said"] and agents.web.hits("/2.0.0/demo.tar.gz") == 1
     del agents.web.pages["/2.0.0/demo.tar.gz"]
-    assert "HTTP 404" in agents("resolve", "demo")["said"]
+    row = agents("retry", "demo")
+    assert (row["version"], row["state"]) == ("1.0.0", "failed") and "HTTP 404." in row["problem"]
     agents.web.pages["/2.0.0/demo.tar.gz"] = answer(body=b"x", length=500)
-    assert "cut short" in agents("resolve", "demo")["said"]
+    assert "cut short." in agents("retry", "demo")["problem"]
     assert agents.downloads() == ["1.0.0"] and agents.saved()["good"]["archive"] == spec["archive"]
-    # A download that failed is not a version that failed: the next launch tries again.
+    # Nor does it stay failed: an hour later the next launch tries again.
     agents.publish(version="2.0.0")
-    assert agents("resolve", "demo")["version"] == "2.0.0"
+    assert agents("resolve", "demo")["version"] == "1.0.0"
+    path = agents.data / "acp/agents.json"
+    saved = json.loads(path.read_text())
+    saved["agents"][0]["fetch"]["at"] -= 3600
+    path.write_text(json.dumps(saved))
+    launch = agents("resolve", "demo")
+    assert launch["version"] == "2.0.0" and not launch["said"]
+    assert (agents.state()["state"], agents.state()["problem"]) == ("ready", None)
 
 
 def test_a_full_disk_leaves_the_working_version(agents):
@@ -809,6 +865,26 @@ def test_a_killed_download_leaves_nothing_behind(agents):
     assert agents.downloads() == ["1.0.0"]
 
 
+def test_reading_while_another_command_writes(agents):
+    """A file replaced between its opening and its check is read again."""
+    agents.publish()
+    agents("add", "demo")
+    path, done = agents.data / "acp/agents.json", threading.Event()
+
+    def write():
+        while not done.is_set():
+            (path.parent / "next").write_bytes(path.read_bytes())
+            os.replace(path.parent / "next", path)
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        store = API.Store(agents.data)
+        assert all(store.read()["agents"] for _ in range(3000))
+    finally:
+        done.set()
+        writer.join()
+
+
 def test_adds_at_the_same_moment_are_all_kept(agents):
     names = [f"agent-{i}" for i in range(6)]
     for name in names:
@@ -819,25 +895,109 @@ def test_adds_at_the_same_moment_are_all_kept(agents):
     assert sorted(a["id"] for a in agents("list")["added"]) == names
 
 
-def test_a_download_holds_up_nothing_else_and_can_be_stopped(agents):
-    body = tar({"demo": AGENT})
-    agents.publish(body=body)
-    agents.web.pages["/1.0.0/demo.tar.gz"] = answer(body=body, wait=20)
+def crawl(agents, version, body=None):
+    """Publish a version whose download gives a first piece, then waits for the returned event."""
+    body, go = body or tar({"demo": AGENT + version.encode(), "pad": os.urandom(3_000_000)}), threading.Event()
+
+    def page(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body[:1_000_000])
+        go.wait(30)
+        handler.wfile.write(body[1_000_000:])
+    agents.publish(version=version, body=body)
+    agents.web.pages[f"/{version}/demo.tar.gz"] = page
+    return go
+
+
+def launch(agents, *args):
+    env = {"HOME": str(agents.app), "HERDR_APP_HOME": str(agents.app), "PATH": f"{agents.path}:/usr/bin:/bin",
+           "DIRECTOR_ACP_REGISTRY": f"{agents.web.url}/registry.json"}
+    return subprocess.Popen([sys.executable, agents.tools / "director-agents", "resolve", "demo", *args], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def until(check, seconds=10):
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end, "it did not happen"
+        time.sleep(0.05)
+
+
+def downloading(agents):
+    """The download processes of this test."""
+    rows = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, check=True).stdout.splitlines()
+    return [r for r in rows if str(agents.tools) in r and " fetch " in r]
+
+
+def test_a_slow_download_never_blocks_work(agents):
+    """The last working version starts, the download outlives that launch and the next one uses it."""
+    agents.publish()
     agents("add", "demo")
-    env = {**os.environ, "HERDR_APP_HOME": str(agents.app), "DIRECTOR_ACP_REGISTRY": f"{agents.web.url}/registry.json"}
-    with subprocess.Popen([sys.executable, agents.tools / "director-agents", "resolve", "demo"], env=env,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as launch:
-        try:
-            while not agents.web.hits("/1.0.0/demo.tar.gz"):
-                assert launch.poll() is None
-                time.sleep(0.05)
-            assert agents.state()["state"] == "new"
-            assert agents("set", "demo", "--follow", "no")["follow"] is False
-            assert "being downloaded" in agents("rm", "demo", code=4)
-        finally:
-            launch.send_signal(signal.SIGTERM)
-        assert launch.wait(10) == 128 + signal.SIGTERM
+    agents.works()
+    source = (agents.tools / "director-agents").read_text()
+    assert "\nSPARE_WAIT = 20 " in source
+    (agents.tools / "director-agents").write_text(source.replace("\nSPARE_WAIT = 20 ", "\nSPARE_WAIT = 2 "))
+    go = crawl(agents, "2.0.0")
+    agents.expire()
+    start = time.monotonic()
+    first = agents("resolve", "demo")
+    assert first["version"] == "1.0.0" and 1.5 < time.monotonic() - start < 6
+    assert first["said"] == "director-agents: Demo 2.0.0 is still downloading. Starting 1.0.0 now, the next dev can use the new version.\n"
+    row = agents.state()
+    assert (row["version"], row["latest"], row["state"], row["problem"]) == ("1.0.0", "2.0.0", "ready", None)
+    start = time.monotonic()
+    assert agents("resolve", "demo")["version"] == "1.0.0" and time.monotonic() - start < 1.5  # it had its head start
+    assert len(downloading(agents)) == 1
+    go.set()
+    until(lambda: not downloading(agents))
+    assert agents.downloads() == ["1.0.0", "2.0.0"]
+    assert agents("resolve", "demo")["version"] == "2.0.0" and agents.web.hits("/2.0.0/demo.tar.gz") == 1
+
+
+def test_a_first_download_waits_and_shows_its_progress(agents):
+    go = crawl(agents, "1.0.0")
+    agents("add", "demo")
+    with launch(agents, "--progress") as first:
+        until(lambda: agents.web.hits("/1.0.0/demo.tar.gz"))
+        assert agents.state()["state"] == "new"
+        assert agents("set", "demo", "--follow", "yes")["follow"] is True  # nothing else waits for it
+        time.sleep(1.5)
+        go.set()
+        out, said = first.communicate(timeout=20)
+    assert first.returncode == 0 and b"1.0.0" in out
+    assert "Downloading Demo 1.0.0, 1 of 3 MB\033[K\r" in said.decode() and b"\n" not in said
+
+
+def test_a_download_ends_when_nobody_wants_it(agents):
+    crawl(agents, "1.0.0")
+    agents("add", "demo")
+    with launch(agents) as first:
+        until(lambda: agents.web.hits("/1.0.0/demo.tar.gz"))
+        first.send_signal(signal.SIGTERM)
+        assert first.wait(10) == 128 + signal.SIGTERM
+    assert len(downloading(agents)) == 1  # the launch is over, not the download
+    agents.publish(version="1.1.0")  # the registry moves on
+    assert agents.next()["version"] == "1.1.0"
+    assert agents.downloads() == ["1.1.0"] and not downloading(agents)
+    crawl(agents, "1.2.0")
+    agents.expire()
+    with launch(agents) as second:
+        until(lambda: agents.web.hits("/1.2.0/demo.tar.gz"))
+        agents("rm", "demo")
+        assert second.wait(10) == 3
+    until(lambda: not downloading(agents))
     assert agents.downloads() == []
+
+
+def test_a_killed_download_is_not_a_download_going_on(agents):
+    agents.publish()
+    agents("add", "demo")
+    agents.works()
+    (agents.data / "acp/bin/demo/.progress").write_text('{"home": "x", "started": 1}')
+    agents.publish(version="2.0.0")
+    assert agents.next()["version"] == "2.0.0"
 
 
 def test_old_versions_go_once_nothing_needs_them(agents):

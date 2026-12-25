@@ -192,7 +192,7 @@ test("offline shows the last list with its age, and without one offers to retry"
 
 test("each state says what happens and offers the one useful action", async () => {
   const cases = [
-    ["held", { latest: "2.0.0", problem: "Its publisher changed." }, ["Update 2.0.0 needs your review", "Its publisher changed. New devs run 1.0.0 meanwhile."], "accept"],
+    ["held", { latest: "2.0.0", hold: "abc123", problem: "Its publisher changed." }, ["Update 2.0.0 needs your review", "Its publisher changed. New devs run 1.0.0 meanwhile."], "accept"],
     ["failed", { latest: "2.0.0", problem: "It closed at once." }, ["Update 2.0.0 failed", "It closed at once. New devs run 1.0.0 meanwhile."], "retry"],
     ["new", {}, ["Not checked yet"], "check"],
     ["missing", { problem: "It needs npx." }, ["Cannot run on this machine", "It needs npx."], "check"],
@@ -204,8 +204,23 @@ test("each state says what happens and offers the one useful action", async () =
     const root = h.part.status(h.t, "acp:opencode", "OpenCode", {});
     for (const text of expected) assert.ok(texts(root).includes(text), `${state}: ${text}`);
     await h.press(root, "agents-" + verb);
-    assert.deepEqual(h.writes(), [[verb, "opencode", "--json"]]);
+    assert.deepEqual(h.writes(), [[verb, "opencode", ...(extra.hold ? ["--hold", extra.hold] : []), "--json"]]);
   }
+});
+
+test("an update that changed since it was shown is shown again, not accepted", async () => {
+  const held = problem => row("opencode", { state: "held", latest: "2.0.0", hold: problem, problem });
+  const h = host(undefined, [held("From acme to evil.")]);
+  const draw = acp => h.part.status(h.t, "acp:opencode", "OpenCode", acp);
+  const early = draw({ state: "held", latest: "2.0.0", problem: "From acme to evil." });
+  assert.equal(byId(early, "agents-accept").calls.on_click, undefined, "nothing to accept before the list says what it is");
+  await h.part.read();
+  h.fail = verb => { if (verb !== "accept") return null; h.added = [held("From acme to worse.")]; return "What waits for your review changed."; };
+  await h.press(draw({}), "agents-accept");
+  for (const text of ["From acme to worse. New devs run 1.0.0 meanwhile.", "What waits for your review changed."]) assert.ok(texts(draw({})).includes(text), text);
+  h.fail = () => null;
+  await h.press(draw({}), "agents-accept");
+  assert.deepEqual(h.writes().map(call => call[3]), ["From acme to evil.", "From acme to worse."]);
 });
 
 test("automatic updates and removal apply at once, and the default agent cannot be removed", async () => {

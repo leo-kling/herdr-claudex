@@ -346,16 +346,17 @@ export class AgentsPart {
   status(t, key, name, acp) {
     const row = { ...acp, ...this.added(key) }, { version, latest, state, problem } = row, options = row.options || {};
     const busy = this.busy?.key === key ? this.busy.label : "", id = key.slice(4);
-    const act = (slug, label, click, variant) => smallButton(t, this, "agents-" + slug, label, this.busy ? null : (_e, cx) => click(cx), variant);
+    const act = (slug, label, click, variant, off) => smallButton(t, this, "agents-" + slug, label, this.busy || off ? null : (_e, cx) => click(cx), variant);
     const check = (label, variant) => act("check", label, cx => this.check(cx, key), variant);
-    const apply = verb => cx => this.run(cx, key, verb, [verb, id], { timeout: FIRST_START_MS });
+    const apply = (verb, ...args) => cx => this.run(cx, key, verb, [verb, id, ...args], { timeout: FIRST_START_MS });
     if (busy === "check") return this.working(t, `Starting ${name} once to see what it offers. The first start can take a few minutes.`);
     if (busy) return this.working(t, "Applying…");
+    // hold names exactly what is shown. It comes with the list: until then, and once it changed, nothing can be accepted unseen.
     // A first start that failed says why instead of "not checked yet".
     if (state === "new" && this.error?.key === key) return this.strip(t, t.danger, "It did not start", this.error.text, [check("Check again")]);
     const meanwhile = version && version !== latest ? ` New devs run ${version} meanwhile.` : "";
     const [color, title, text, actions] = {
-      held: [t.attention, `Update ${latest || ""} needs your review`, `${problem || "Its publisher or download changed."}${meanwhile}`, [act("accept", "Accept update", apply("accept"), "primary")]],
+      held: [t.attention, `Update ${latest || ""} needs your review`, `${problem || "Its publisher or download changed."}${meanwhile}`, [act("accept", "Accept update", apply("accept", "--hold", row.hold), "primary", !row.hold)]],
       failed: [t.danger, meanwhile ? `Update ${latest} failed` : "It did not start", `${problem || ""}${meanwhile}`.trim(), [act("retry", "Retry", apply("retry"))]],
       sign_in: [t.attention, "Sign-in needed", problem || `Start a dev on ${name}: its terminal shows how to sign in${texts(options.sign_in).length
         ? ` (${options.sign_in.map(m => m.name || m.id).join(", ")})` : ""}.`, [check("Check again")]],
