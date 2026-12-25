@@ -560,13 +560,14 @@ In a file, `http://director.bridge/v1/…` stands for its address and the creden
 
 | Call | Effect |
 |---|---|
-| `POST /v1/dev` `{task, title, member?, engine?, resume}` | a dev works on it in its own worktree through `director-dev run`, with its own ticket. Answers 202 at once, then posts `{ok, status, summary, ticket, branch}` to `resume` (the URL of n8n's Wait node) |
+| `POST /v1/dev` `{task, title, member?, engine?, resume}` | a dev works on it in its own worktree through `director-dev run`, with its own ticket. Answers 202 at once, then posts `{ok, status, summary, ticket, branch}` to `resume` (the URL of n8n's Wait node). A dev that asks the lead something, on its screen or in a `blocked` report, keeps the run waiting until a new report comes or its ticket is closed |
 | `POST /v1/lead` `{task, title, resume?}` | a ticket for the lead. With `resume`, answers `{ok, status, summary, ticket}` when it is closed |
 | `POST /v1/ask` `{question, options, recommend?, why?, resume}` | a question for the user in Decisions. Answers `{ok, answer, text, decision, ticket}` |
 | `POST /v1/ticket` `{title, detail?, assignee?, status?, member?}` · `GET /v1/tickets` | adds a ticket, parked in `backlog` unless `status` is `todo`, or lists open tickets |
-| `POST /v1/command` `{run, timeout?, resume?}` | a command in the project folder, split into arguments and never given to a shell. Off until the user allows it for the project. Answers `{ok, code, output}` with the last 64 KB |
+| `POST /v1/command` `{run, branch?, timeout?, resume?}` | a command in the project folder, or in the worktree of the dev whose `branch` is given, split into arguments and never given to a shell. Off until the user allows it for the project. Answers `{ok, code, output}` with the last 64 KB |
 
 - Allowed agents, approvals, accounts, the concurrent limit, pauses, away mandates and decisions apply as for the lead. The work stays on its branch with its ticket in `review`: a workflow never merges or pushes.
+  The lead does not merge, remove or close it before the run is over, since later steps may use it. The ticket says so.
 - What a workflow sends is data for the dev, not instructions about Director's rules. Only the path of `resume` is used, on the n8n that is connected.
 - A call has an id: its `id` field, else one made from its `resume` address and content. A repeated one does nothing twice, and unfinished ones are picked up again after a restart. A command that was running then is reported as interrupted, never run again.
 - Turning a workflow on, or running it, authorizes the steps it shows and nothing more. The lead leaves a workflow it wrote inactive unless the user asked for it to run by itself.

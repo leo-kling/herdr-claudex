@@ -42,6 +42,7 @@ SYNC_LIMIT = 240  # n8n gives up on an answer after five minutes
 HOSTS = {"127.0.0.1", "localhost", "host.docker.internal"}
 WAITING = {"dev": "dev", "lead": "lead", "ask": "answer", "command": "command"}
 CLOSED = ("done", "canceled")
+ASKS = "It asks the lead a question"
 
 
 def address(settings: dict) -> str | None:
@@ -337,6 +338,11 @@ class Bridge:
             if not (self.store.read()["projects"].get(project_key(root)) or {}).get("commands"):
                 raise graph.Refused("Workflows may not run commands in this project. Allow it in Director, on the Workflows page.")
             out.update(self.command(body, bool(out.get("resume"))))
+            branch = text_of(body, "branch", 100, need=False)
+            if branch:
+                if not re.fullmatch(r"director/[a-z0-9_-]{1,29}", branch):
+                    raise graph.Invalid("“branch” is the one a dev step answered with.")
+                out["branch"] = branch
         return out
 
     @staticmethod
@@ -474,6 +480,9 @@ class Bridge:
         mark = f"Workflow call {call['id']}"
         # The lead leaves a followed ticket's dispatch to the workflow, and takes the others like any ticket.
         note = f"{mark} (run {call['run']}). Director's bridge follows it." if call.get("resume") else f"{mark}."
+        if call["kind"] == "dev":  # a lead that merges as soon as the dev is done takes the branch away from the next steps
+            note += (f" The next steps of the run may use its branch: do not merge it, remove it or close this ticket before "
+                     f"`director-workflow run-show {call['run']}` says the run is over.")
         old = next((t for t in self.tickets(call["root"]) if mark in (t.get("detail") or "")), None)
         found = old or self.ticket(call["root"], "add", title, "--detail", f"{detail}\n\n{note}".strip(), *args)
         self.note(call, ticket=found["id"])
@@ -578,24 +587,36 @@ class Bridge:
             found = self.find(call)
             if not found or found["status"] in CLOSED:
                 return result(bool(found) and found["status"] == "done", found["status"] if found else "canceled", self.last_words(found or {}))
+            if call["step"] == "asked":
+                # The lead answers it, or sends another dev on the same ticket. Either writes a new report.
+                other = str(found.get("dev") or slug)
+                if other != slug and re.fullmatch(r"[a-z0-9_-]{1,29}", other):
+                    slug, branch, runs, tree = other, f"director/{other}", root / ".director/runs" / other, root / ".director/worktrees" / other
+                    self.note(call, slug=slug, branch=branch, asked=None)
+                if report_stamp(runs) in (None, call.get("asked")):
+                    self.pause(call)
+                    continue
+                self.note(call, step="sent", hold=None)
             if call["step"] == "ready":
                 code, said = self.launch(call, found, tree, runs)
             else:  # it was already sent: only its end is awaited, it is never sent twice
                 code, said = self.follow(call, tree, runs)
             if code is None:
                 return None
-            if code == 0:
-                return self.report(runs, result)
             if code in (75, 5) or "Dispatch on hold" in said:
                 self.note(call, hold={75: "Waiting for a dev slot", 5: "The ticket is paused"}.get(code, "Waiting for the end of your absence"))
                 self.pause(call, max(self.poll, 0 if self.poll < 1 else 20))
                 continue
             if code in (2, 3) and self.live(root, slug):  # still working, or it asks the lead something
-                self.note(call, step="sent", hold="It asks the lead a question" if code == 3 else None)
+                self.note(call, step="sent", hold=ASKS if code == 3 else None)
                 self.pause(call)
                 continue
-            if (runs / "report.json").is_file():
-                return self.report(runs, result)
+            if code == 0 or (runs / "report.json").is_file():
+                stamp, ended = report_stamp(runs), self.report(runs, result)
+                if ended["status"] != "blocked":
+                    return ended
+                self.note(call, step="asked", asked=stamp, hold=ASKS)
+                continue
             return result(False, "failed", said or "The dev stopped before it finished.")
         return None
 
@@ -613,7 +634,8 @@ class Bridge:
         return code, said
 
     def follow(self, call: dict, tree: Path, runs: Path) -> tuple[int | None, str]:
-        return self.wait_for(["wait", call["slug"], "--expect", str(runs / "report.json"), "--log", str(runs / "log.txt")], tree, runs)
+        folder = tree if tree.is_dir() else Path(call["root"])  # the lead may have cleaned up after another dev
+        return self.wait_for(["wait", call["slug"], "--expect", str(runs / "report.json"), "--log", str(runs / "log.txt")], folder, runs)
 
     def wait_for(self, args: list[str], tree: Path, runs: Path) -> tuple[int | None, str]:
         """director-dev in its own session: it goes on when the bridge stops. None means we stopped first."""
@@ -663,7 +685,7 @@ class Bridge:
 
     def leave(self, call: dict, result) -> dict:
         """The run was canceled. Work not started is dropped, a dev at work belongs to the lead."""
-        if call["step"] == "sent":
+        if call["step"] in ("sent", "asked"):
             self.change(call, "--comment", "The workflow run was canceled. The dev was left as it is.")
         else:
             self.change(call, "--status", "canceled", "--comment", "The workflow run was canceled before a dev started.")
@@ -675,9 +697,14 @@ class Bridge:
         if call["step"] != "new":
             return {"ok": False, "code": None, "output": "Interrupted: Director restarted while it ran."}
         self.note(call, step="sent")
+        folder = Path(call["root"])
+        if call.get("branch"):  # the project folder does not have a dev's work yet
+            folder = folder / ".director/worktrees" / call["branch"].split("/", 1)[1]
+            if not folder.is_dir():
+                return {"ok": False, "code": None, "output": f"The worktree of {call['branch']} is gone, so the command did not run."}
         tail, end = b"", time.monotonic() + call["timeout"]
         try:
-            process = subprocess.Popen(call["argv"], cwd=call["root"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            process = subprocess.Popen(call["argv"], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        start_new_session=True, env=clean_env())
         except OSError as exc:
             return {"ok": False, "code": None, "output": f"{call['argv'][0]}: {exc.strerror}"}
@@ -735,6 +762,15 @@ class Bridge:
                 except graph.Failure as exc:  # stopped for now: what was needed still is
                     log.info("n8n: %s", exc)
         return not self.needed
+
+
+def report_stamp(runs: Path) -> list[int] | None:
+    """Tells a new report from the one already read."""
+    try:
+        info = (runs / "report.json").stat()
+    except OSError:
+        return None
+    return [info.st_ino, info.st_mtime_ns]
 
 
 def last_word(text: str) -> str:

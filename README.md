@@ -460,6 +460,7 @@ writes them. You look at them, run them and touch them up on the **Workflows** p
 - **Five examples** are ready to use: nightly tests fixed by a dev, a weekly dependency check, GitHub issues triaged with you, a
   database report, and a ticket from any tool.
 - **A step can ask the team**: a dev, your lead, or you in [**To decide**](#to-decide). The workflow waits for the answer and goes on.
+  A dev with a question asks your lead, and the workflow waits for that too.
   Your limits, approvals and pauses apply. A dev's work stays on its branch until your lead reviews it.
 - **Commands** in your project folder are off until you allow them for that project.
 - A new workflow is off: it only runs by itself once you turn it on. While n8n or your computer is stopped, nothing runs.

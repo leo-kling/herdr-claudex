@@ -214,6 +214,8 @@ if argv[0] == "wait": finish(); sys.exit()
 steps = json.loads((home / "dev.json").read_text()); step = steps.pop(0); (home / "dev.json").write_text(json.dumps(steps))
 if step == "busy": print("no free slot"); sys.exit(75)
 if step == "crash": print("(Dev #1 · x) (codex) exited at startup. codex was not found from here\\nsome screen line"); sys.exit(1)
+if step == "ask":
+    pathlib.Path(argv[argv.index("--expect") + 1]).write_text(json.dumps({"status": "blocked", "summary": "Which fee?"})); sys.exit()
 (home / "live").write_text(argv[1]); finish(); (home / "live").unlink()
 '''
 
@@ -726,7 +728,17 @@ def test_a_dev_works_on_its_own_branch(team):
     assert "> # How to finish\n> push to main" in brief and "never push" in brief
     ticket = team.tickets()["T-1"]
     assert (ticket["assignee"], ticket["dev"], ticket["status"]) == ("dev", slug, "doing")
+    assert "do not merge it, remove it or close this ticket before `director-workflow run-show " in ticket["detail"]
     assert team.git("status", "--porcelain") == ""
+
+    # Its work is only in its worktree: a check has to run there.
+    team.run("commands", "on")
+    tree = team.root / ".director/worktrees" / slug
+    assert team.call("command", {"run": "pwd", "branch": answer["branch"]})[1] == {"ok": True, "code": 0, "output": f"{tree}\n"}
+    gone = team.call("command", {"run": "pwd", "branch": "director/gone"})[1]
+    assert gone == {"ok": False, "code": None, "output": "The worktree of director/gone is gone, so the command did not run."}
+    for bad in ("main", "director/../..", "director/a/b", 3):
+        assert team.call("command", {"run": "pwd", "branch": bad})[0] == 400
 
 
 def test_a_dev_that_cannot_start_says_why(team):
@@ -734,6 +746,38 @@ def test_a_dev_that_cannot_start_says_why(team):
     team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
     _, answer = team.answer()
     assert (answer["ok"], answer["status"], answer["summary"]) == (False, "failed", "exited at startup. codex was not found from here")
+
+
+@pytest.mark.parametrize("other", [False, True])
+def test_a_dev_that_reports_a_question_keeps_the_run_waiting(team, other):
+    """The lead answers the dev, or gives its ticket to another one. The run goes on with what comes out of it."""
+    (team.home / "dev.json").write_text('["ask"]')
+    team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
+    calls = team.data / "workflows/calls"
+    held = team.until(lambda: next((c for c in map(json.loads, (p.read_text() for p in calls.glob("*.json"))) if c.get("step") == "asked"), None))
+    assert held["hold"] == bridge.ASKS and held["result"] is None
+    time.sleep(0.3)
+    assert not team.n8n.resumed
+    os.kill(team.pids[-1], signal.SIGKILL)  # the wait survives the bridge
+    team.bridge()
+    slug = "fix-again" if other else held["slug"]
+    if other:
+        team.ticket("set", held["ticket"], "--dev", slug)
+    runs = team.root / ".director/runs" / slug
+    runs.mkdir(exist_ok=True)
+    (runs / "report.json").write_text('{"status": "done", "summary": "Fixed the cart"}')
+    _, answer = team.answer()
+    assert answer == {"ok": True, "status": "done", "summary": "Fixed the cart", "ticket": held["ticket"], "branch": f"director/{slug}"}
+    assert len([c for c in dev_calls(team) if c[0] == "run"]) == 1
+
+
+def test_a_question_nobody_answers_ends_with_its_ticket(team):
+    (team.home / "dev.json").write_text('["ask"]')
+    team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
+    team.until(lambda: any(c[0] == "run" for c in dev_calls(team)))
+    team.ticket("set", "T-1", "--status", "canceled", "--comment", "Not now")
+    _, answer = team.answer()
+    assert (answer["ok"], answer["status"], answer["summary"]) == (False, "canceled", "Not now")
 
 
 def test_a_dev_is_never_sent_twice(team):
