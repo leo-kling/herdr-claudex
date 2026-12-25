@@ -168,7 +168,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 log = logging.getLogger("director-dev")
 PREFIX = "dr-"
@@ -591,8 +591,7 @@ def ensure_claude_skill(data: Path, account: str) -> None:
         if not account_dir.is_dir() or account_dir.resolve() == (Path.home() / ".claude").resolve():
             return
         if data.is_dir():
-            update = runpy.run_path(str(Path(__file__).resolve().with_name("director-update")))
-            locks = update["installation_locks"](data)
+            locks = sibling("director-update").installation_locks(data)
             folder = ticket_api().Folder(os.open(data, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
             folder.lock()
         manifest = _read_json(data / "install.json")
@@ -2074,12 +2073,12 @@ def write_role(dev: DevTerminal) -> Path | None:
     if not member:
         log.warning("%s: teammate %s is no longer in the team, no role sent", dev.display(), dev.member)
         return None
-    team = runpy.run_path(str(Path(__file__).resolve().with_name("director-team")))
+    team = sibling("director-team")
     path = Path(dev.root) / ".director" / "runs" / dev.name / "role.md"
     with output_file(str(path)) as (parent, name, _):
         folder = ticket_api().Folder(os.dup(parent))
         try:
-            folder.write(name, team["role_text"](member))
+            folder.write(name, team.role_text(member))
         finally:
             folder.close()
     return path
@@ -2115,9 +2114,18 @@ def away_parser(sub) -> None:
                 p.add_argument("--" + key, required=True)
 
 
-@lru_cache(maxsize=1)
-def ticket_api() -> SimpleNamespace:
-    return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-ticket"))))
+@lru_cache(maxsize=None)
+def sibling(name: str) -> ModuleType | SimpleNamespace:
+    """Another command of bin/, from its kept compiled code. A copy in ~/.local/bin has no launcher beside it."""
+    path = Path(__file__).resolve().with_name(name)
+    launcher = path.parents[1] / "cached.py"
+    if launcher.is_file():
+        return runpy.run_path(str(launcher))["load"](str(path))
+    return SimpleNamespace(**runpy.run_path(str(path)))
+
+
+def ticket_api() -> ModuleType | SimpleNamespace:
+    return sibling("director-ticket")
 
 
 # ---------------------------------------------------------------- shared lead context
@@ -2358,8 +2366,7 @@ def installed_playbook(data: Path, cache: dict | None = None) -> dict:
     info = _read_json(manifest)
     linked = info.get("mode") == "link"
     if linked:
-        update = runpy.run_path(str(Path(__file__).resolve().with_name("director-update")))
-        version = update["installed_version"](data, info)
+        version = sibling("director-update").installed_version(data, info)
     else:
         version = info.get("version")
         if not isinstance(version, str):
@@ -3050,8 +3057,8 @@ def chat_store(data: Path, root: str) -> SimpleNamespace | None:
     """The project's conversations, loaded only when there are any."""
     if not (data / "chat" / hashlib.sha256(root.encode()).hexdigest() / "index.json").exists():
         return None
-    api = runpy.run_path(str(Path(__file__).resolve().with_name("director-chat")))
-    return SimpleNamespace(store=api["Store"](data, root), line=api["wake_line"])
+    api = sibling("director-chat")
+    return SimpleNamespace(store=api.Store(data, root), line=api.wake_line)
 
 
 def asks_lead(dev: DevTerminal, expect: str, since: int) -> bool:

@@ -98,6 +98,13 @@ def test_kept_compiled_code_follows_the_command(tmp_path):
         (tmp_path / "cache").chmod(0o700)
 
 
+def test_director_dev_keeps_the_compiled_code_of_the_commands_it_uses(tmp_path):
+    env = {**os.environ, "HERDR_APP_HOME": str(tmp_path / "app"), "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    subprocess.run([sys.executable, str(BIN / "director-dev"), "note", "orders", "hello"], env=env, cwd=tmp_path, check=True)
+    kept = [p.name for p in (tmp_path / "cache/director/compiled").rglob("*.pyc")]
+    assert len(kept) == 1 and kept[0].startswith("director-ticket")
+
+
 def test_commands_copied_alone_still_find_the_others(tmp_path):
     """install.sh also copies the commands to ~/.local/bin, where nothing else of the mod is beside them."""
     copies, mod = tmp_path / "bin", tmp_path / "app/mods/director"

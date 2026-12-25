@@ -14,6 +14,7 @@ def pytest_configure(config):
     env = pytest.MonkeyPatch()
     config.add_cleanup(env.undo)
     env.setenv("HERDR_APP_HOME", home.name)
+    env.setenv("XDG_CACHE_HOME", home.name + "/cache")  # compiled code too (cached.py)
 
 
 @pytest.fixture(autouse=True)
