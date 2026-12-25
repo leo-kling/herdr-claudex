@@ -334,3 +334,14 @@ test("a link opens its decision, even one that is done", async () => {
   p.part.openTicket("T-1", p.cx);
   assert.equal(p.view?.live?.awayTarget?.id ?? "T-1", "T-1");
 });
+
+test("without any question, one empty page says it at every width", async () => {
+  const p = await page([]);
+  for (const width of [1300, 600]) {
+    await p.resize(width);
+    assert.ok(p.has("No questions yet") && !p.has("Nothing needs you"), String(width));
+  }
+  await p.resize(1300);
+  await p.click("decision-new");
+  assert.ok(p.controls["decision-list"] && p.controls["decision-form"], "a new question stands beside the list");
+});

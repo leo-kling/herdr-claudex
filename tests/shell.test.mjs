@@ -464,6 +464,16 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   assert.equal(ink(), ui.action);
 });
 
+test("Workflows has one title in a tab too narrow for the sidebar, with the button of the pages", async () => {
+  const n = await navHost({ page: "workflows" });
+  n.tab.workflows.status = { state: "none", docker: true };
+  const titles = width => { n.controls["director-page"].on_size_change({ width }, n.cx); n.frame(); return n.labels.filter(label => label === "Workflows").length; };
+  assert.equal(titles(1300), 2, "in the sidebar and on the page");
+  assert.ok(!n.controls["director-pages"]);
+  assert.equal(titles(560), 1);
+  assert.ok(n.clicks["director-pages"]);
+});
+
 test("the bar uses the pane width at host zoom: words, then icons, then one button", async () => {
   const h = host(), { view } = await h.main();
   h.zoom = 0.5;
@@ -584,6 +594,7 @@ test("a long notice shrinks beside Start lead and keeps its full tooltip", async
   assert.equal(h.controls["director-notice"].min_w, 28);
   assert.equal(h.controls["director-notice"].max_w, 320);
   assert.equal(h.tips["director-notice"], notice);
+  assert.equal(h.controls["director-notice-at"].min_w, 0, "what holds it gives way too, or it covers the pages");
   assert.equal(h.controls["director-start"].flex_none, true);
   assert.equal(h.controls["director-start"].bg, ui.primary);
   drawBar(h, view);

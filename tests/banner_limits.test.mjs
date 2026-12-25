@@ -33,12 +33,12 @@ function tree(el) {
   return [el, ...el.kids.filter(child => typeof child !== "string").flatMap(tree)];
 }
 
-function render(slot, width, { theme: t = theme, zoom = 1, opened = false, status = lead, multi = false, session = dev, state = "working", progress, tickets,
+function render(slot, width, { theme: t = theme, zoom = 1, opened = false, status = lead, program, multi = false, session = dev, state = "working", progress, tickets,
   created_ms, engines = ["codex"], agents = null, profiles = { codex: { profile: dev, account: "default" } }, devRole = {}, devLabels = {} } = {}) {
   const TicketsPart = { devNumber: (n) => /^[1-9]\d*$/.test(String(n ?? "")) ? Number(n) : null, liveDevs: () => new Map(), matchDev: () => ({ address: "t2" }) };
   const Popup = { new: (_, trigger) => element().child(trigger) };
   const h = { ...directorHost(element, undefined, undefined, { ui: { Popup } }), ...terms, View: class {}, TicketsPart, div: element, h_flex: element, v_flex: element, svg: element, image: element,
-    props: () => ({ slot, space: "s", folder: "/repo" }), spaces: () => [{ id: "s" }], panes: () => [],
+    props: () => ({ slot, space: "s", folder: "/repo" }), spaces: () => [{ id: "s" }], panes: () => [{ pane: "p1", terminal: "t1", program }],
     settings: () => ({ zoom }),
     terminals: () => [{ address: "t2", state: "live", cwd: "/repo", name: "dr-task", status: state, created_ms,
       labels: { "director.role": "dev", "director.slug": "task", "director.task": "A long task title ".repeat(10), ...devLabels } }] };
@@ -110,6 +110,11 @@ test("the lead's state and model leave a narrow header whole words first, never 
   const tip = tips(leadHead(280)).join("\n");
   for (const words of [lead.account.label, "Model: Opus · Session status", "Effort: high · Session status", "Session cost: $2.00", "Skill: director", "13.2% used"])
     assert.ok(tip.includes(words), words);
+});
+
+test("a lead whose pane only has its shell is not running, whatever its last status said", () => {
+  assert.ok(labels(leadHead(900, { program: { shell: true } })).includes("Not running"));
+  assert.ok(!labels(leadHead(900, { program: { key: "claude" } })).includes("Not running"));
 });
 
 test("the place of the lead shows on hover, with its worktree", () => {

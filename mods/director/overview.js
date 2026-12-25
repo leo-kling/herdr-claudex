@@ -541,10 +541,12 @@ function leadHead(view, t, pub, roles, brief, cx) {
   let room = width - 20 - 126 - 8 - buttonSize.height; // the padding, the switch and the menu
   if (face?.avatar) { head.child(avatar(t, { id: "lead", ...face }, 20)); room -= 28; }
   if (face?.name && room > 260) { head.child(text(t, cut(face.name, 20), "control", t.text).font_medium().flex_none()); room -= cut(face.name, 20).length * 7 + 8; }
-  let state = null;
+  let state = null, off = false;
   if (st) {
     const session = terminals().find(term => term.address === pub.lead);
-    state = paneStatus(stateOf(session) || st.state, st, null, session?.state);
+    // Only the shell of its pane is there: before the first start, or after the lead ended.
+    off = panes().some(p => p.terminal === pub.lead && p.program?.shell);
+    state = off ? "stopped" : paneStatus(stateOf(session) || st.state, st, null, session?.state);
     st = { ...st, state };
   }
   if (fullEngine(engine)) st = sessionLabels(view, cx, engine, st, roles?.lead.engine === engine ? { ...roles.lead, account: view.leadAccountDir(roles.lead) } : null);
@@ -554,7 +556,7 @@ function leadHead(view, t, pub, roles, brief, cx) {
   if (share != null && room < 76) share = null; // the icon of the state comes first, and its hover has the context
   else if (share != null) room -= 52;
   if (state) {
-    const name = state === "blocked" ? "Needs you" : statusName(ICONS[state] ?? state), words = room >= 24 + name.length * 7;
+    const name = off ? "Not running" : state === "blocked" ? "Needs you" : statusName(ICONS[state] ?? state), words = room >= 24 + name.length * 7;
     head.child(line(6).flex_none().tooltip(words ? tip : name + "\n" + tip).child(statusIcon(t, ICONS[state] ?? state, { label: name }))
       .when(words, el => el.child(text(t, name, "control", state === "blocked" ? t.attention : t.text))));
     room -= 28 + (words ? name.length * 7 : 0);

@@ -60,7 +60,7 @@ import { BASIC_MODES, BOARD_TITLE, CHANGELOG_LINKS, FILES_NAME, FULL_ENGINES, HE
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
 import { agentList, applyAccent, chooseEngine, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { boardFrame, branchChoices, canFold, foldSidebar, pageFrame, renderBar, viewHeader } from "./shell.js";
+import { boardFrame, branchChoices, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
 import { CHECK_SHOWN_MS, appKeys, appPages, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
@@ -3661,7 +3661,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           this.decisions = new DecisionsPart(this.board, this);
           const open = (id, cx) => { live.get(this.spaceId).awayTarget = { folder: this.boardFolder, id }; this.syncBoard(cx); };
           this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings({ connections: true }),
-            openDecision: (id, cx) => this.showDecision(id, cx) });
+            openDecision: (id, cx) => this.showDecision(id, cx), pages: t => pagesButton(t, this) });
           this.workflows.init(cx); // it reads nothing before its page is shown
           this.takePage(cx);
           this.pollBoard(cx);

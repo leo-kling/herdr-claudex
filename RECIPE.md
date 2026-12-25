@@ -205,9 +205,13 @@ return pageFrame(t, this, {                       // also draws the toast of thi
 ```
 
 `viewHeader` is 44 px and starts with the pages menu when the window has no room for the sidebar: it finds it through `this.owner`, the Herdr
-view. The tab has one router, `owner.keys`. The object of a page answers it with optional methods: `pageKeys()` a map of chords, `pageList()`
+view. A page with a header of its own puts `pagesButton(t, view)` first in it, or the tab adds a second header above. The tab has one router, `owner.keys`. The object of a page answers it with optional methods: `pageKeys()` a map of chords, `pageList()`
 the list on screen, `pageDialog()` the keys of an open dialog or null, and `pageCommands()` its commands, such as **This ticket**.
 `mod-k`, `?`, `C` and `G` then a letter belong to the shell. Every other action goes in `commands.js` once: menus, shortcuts and tooltips read it there.
+
+A child is an element used once, a string, a number or an entity. `child(null)`, or a condition left in a child, replaces the
+whole view by an error line in Herdr: use `.when(…)` or `.children([…].filter(Boolean))`. In the tests, build the fake elements
+with `strict()` of `tests/helpers/strict.mjs`: it refuses what the window refuses.
 
 The builders below came first. They still work and take the new colors: prefer the table for a new screen.
 `card(t, selected)`, `emptyState(t, title, hint, action)` and `toast(t, message, failed)` keep their older form.

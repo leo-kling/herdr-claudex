@@ -918,9 +918,11 @@ export class FilesPart {
     if (S.items.length) body.child(line(6).id("director-files-totals").flex_none().h(28).pl(12).pr(16).when(S.label, el => el.tooltip(S.label))
       .child(rowText(t, plural(S.sum.files, "changed file")).flex_1().min_w(0))
       .child(rowText(t, `+${thousands(S.sum.a)}`, t.working).flex_none()).child(rowText(t, `−${thousands(S.sum.d)}`, t.danger).flex_none()));
-    if (/^(No commits|No common)/.test(S.label || "")) body.child(note(S.label, t.attention));
+    const unborn = /^No commits/.test(S.label || "");
+    if (unborn ? S.items.length : /^No common/.test(S.label || "")) body.child(note(S.label, t.attention));
     if (this.filter === "all") return this.renderTree(body, list, note, t);
     if (S.items.length) list.child(this.fileList(t, false, S, S.items.slice(0, MAX_ROWS).map(it => ({ id: (it.code === "D" || it.dir ? "x" : "f") + it.rel, it }))));
+    else if (unborn) list.child(emptyState(t, { icon: "file", title: "No files yet", text: "This project has no commit. Its files show here." }));
     else list.child(emptyState(t, { icon: "check", title: "No changes", text: S.isMain || this.baseMode === "head" ? "Everything is committed." : S.label?.startsWith("Since") ? `Nothing changed since ${cut(this.worktrees[0]?.branch || "main", 24)}.` : "" }));
     return body.child(list
       .when(Boolean(S.partial), (el) => el.child(note("Too many files for Git to list here: some are missing", t.attention)))

@@ -985,6 +985,14 @@ test("the worktree menu lists each worktree with its dev and state, then what it
   assert.ok(labels.includes("auth"));
 });
 
+test("a repository without a commit says so once, and never that everything is committed", () => {
+  const { part, labels } = files();
+  const draw = items => { labels.length = 0; part.stats = { root: "/repo", items, sum: git.totals(items), isMain: true, label: "No commits yet: every file is new" }; part.render(); return labels; };
+  assert.ok(draw([]).includes("No files yet"));
+  assert.ok(!labels.includes("Everything is committed.") && !labels.some(label => label.startsWith("No commits yet")));
+  assert.ok(draw([{ rel: "a.txt", a: 1, d: 0, code: "A" }]).some(label => label.startsWith("No commits yet")));
+});
+
 test("Files tracks live dev numbers in worktree tooltips and the ticket form", () => {
   const { part } = files();
   const labels = { "director.role": "dev", "director.project": "/repo", "director.number": "5", "director.slug": "auth", "director.task": "Fix login" };

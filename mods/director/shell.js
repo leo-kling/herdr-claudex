@@ -124,6 +124,9 @@ export function pagesMenu(t, view) {
     .child(div().absolute().top(0).left(0).child(autonomyPopover(t, view)));
 }
 
+// For a page with a header of its own: that button, or null beside the sidebar.
+export const pagesButton = (t, view) => sidebarMode(view) === "none" ? pagesMenu(t, view) : null;
+
 /* The 44 px header of a page. part draws the page and part.owner is its Herdr view. title: words or an element. count: words
  * beside it. back(cx) puts a back button first. left and right: elements after the title and at the end. */
 export function viewHeader(t, part, { title, count, back, left = [], right = [] }) {
@@ -220,7 +223,7 @@ function noticesPopover(view, t, found) {
     return null;
   }
   const said = first.label + (more ? `, and ${more} more` : "");
-  return popover(t, view, NOTICES, { width: 360, anchor: "right", label: "Notices", quiet: true, trigger: (toggle, open) => {
+  return popover(t, view, NOTICES, { width: 360, anchor: "right", label: "Notices", quiet: true, shrink: true, trigger: (toggle, open) => {
     const el = line(6).id(NOTICES).min_w(28).max_w(320).h(size.sidebarItem).px(6).rounded(radius.action).role("status").tooltip(said)
       .when(open, el => el.bg(t.selected));
     if (!open) hover(t, el, view, NOTICES);

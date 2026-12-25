@@ -4,6 +4,7 @@
  * knows n8n itself.
  * Keep one WorkflowsPart per Board tab. Call poll(cx) every 500 ms while the page shows, render(t, cx) and close().
  * owner: openTicket(id, cx), openDecision(id, cx) and openConnections(cx), each optional.
+ * pages(t): the button of the pages in a narrow tab, or null.
  */
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
@@ -550,7 +551,10 @@ export class WorkflowsPart {
   again(cx) { this.error = null; this.due = {}; cx.notify(); this.poll(cx); }
   waits(t, words) { return text(t, words, "control", t.muted).p(16); }
   center(el) { return v_flex().flex_1().min_h(0).justify_center().pb(80).child(el); }
-  header(t, id) { return line(8).id(id).flex_none().w_full().h(size.viewHeader).pl(16).pr(12).bg(t.panel).border_b_1().border_color(t.divider); }
+  header(t, id) {
+    const pages = this.owner?.pages?.(t);
+    return line(8).id(id).flex_none().w_full().h(size.viewHeader).pl(pages ? 8 : 16).pr(12).bg(t.panel).border_b_1().border_color(t.divider).children(pages ? [pages] : []);
+  }
   icon(t, id, name, tip, click, options) { return iconButton(t, this, id, uiIcon(t, name, options?.small ? buttonSize.smallIcon : buttonSize.icon, click ? t.secondary : t.muted), tip, click, options); }
   strip(t, id, words, color, { actions = [], clear } = {}) {
     return line(8).id(id).flex_none().flex_wrap().min_h(size.row).px(12).py(4).rounded(radius.action).bg(color ? color + "18" : t.tile)

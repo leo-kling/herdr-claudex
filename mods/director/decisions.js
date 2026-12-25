@@ -325,8 +325,10 @@ export class DecisionsPart {
     if (!this.board.items || !this.directorFocus) return root.child(viewHeader(t, this, { title: "Decisions" }))
       .child(this.board.error ? this.middle(emptyState(t, { title: "The decisions cannot be read", text: this.board.error }))
         : div().p(16).child(text(t, "Loading decisions…", "control", t.muted)));
-    const aside = this.form || this.decision, content = this.form ? this.newQuestion(t) : this.decision ? this.detail(t, this.decision) : this.nothing(t);
-    root.child(h_flex().flex_1().w_full().min_h(0).min_w(0).items_stretch().when(wide || !aside, el => el.child(this.list(t, wide))).when(wide || aside, el => el.child(content)))
+    // Without any question, one empty page says it.
+    const aside = this.form || this.decision, split = wide && Boolean(aside || this.decisions.length),
+      content = () => this.form ? this.newQuestion(t) : this.decision ? this.detail(t, this.decision) : this.nothing(t);
+    root.child(h_flex().flex_1().w_full().min_h(0).min_w(0).items_stretch().when(split || !aside, el => el.child(this.list(t, split))).when(split || aside, el => el.child(content())))
       .child(toastLayer(t, this));
     syncControls(this, cx);
     return root;

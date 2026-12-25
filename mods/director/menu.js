@@ -69,17 +69,17 @@ export function terminalBack() {
 
 // The trigger, and the surface under it. A press outside closes it, and the click that ends that press on the
 // trigger must not open it again.
-function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, look, quiet }, content) {
+function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, shrink, look, quiet }, content) {
   const open = state.open === id;
   const toggle = (e, cx) => {
     if (!e?.keystroke && state.skip === id) { state.skip = null; return; }
     if (state.open === id) hide(view, state, cx);
     else show(view, state, id, cx, quiet && !e?.keystroke ? terminalBack() : null);
   };
-  const holder = div().id(id + "-at").when(fill, el => el.w_full())
+  const holder = div().id(id + "-at").when(fill, el => el.w_full()).when(shrink, el => el.min_w(0))
     .on_mouse_down("left", () => { state.skip = state.closing === id ? id : null; });
   const popup = Popup.new(id + "-popup", trigger ? holder.child(trigger(toggle, open)) : holder.size(0))
-    .when(fill, el => el.w_full()).anchor(`${above ? "bottom" : "top"}_${anchor === "right" ? "right" : "left"}`);
+    .when(fill, el => el.w_full()).when(shrink, el => el.min_w(0)).anchor(`${above ? "bottom" : "top"}_${anchor === "right" ? "right" : "left"}`);
   if (!open) return popup;
   const out = (_, cx) => {
     const menu = view.directorMenu;
@@ -96,9 +96,10 @@ function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, l
 }
 
 // Free content in the same surface: display options, autonomy, a form. content(close) returns the element.
-export function popover(t, view, id, { trigger, content, width = 300, anchor, label, quiet }) {
+// shrink: the trigger gives way when its line is too short.
+export function popover(t, view, id, { trigger, content, width = 300, anchor, label, quiet, shrink }) {
   const state = popovers(view), close = cx => hide(view, state, cx);
-  return anchored(t, view, state, id, { trigger, anchor, quiet, look: el => el.w(Math.min(width, viewport().width - 16)).p(12).role("dialog")
+  return anchored(t, view, state, id, { trigger, anchor, quiet, shrink, look: el => el.w(Math.min(width, viewport().width - 16)).p(12).role("dialog")
     .accessibility_label(label || "Options") }, () => {
     const inside = v_flex().relative().w_full().gap(12).child(content(close));
     if (state.list) inside.child(div().id(id + "-focus").absolute().size(0).track_focus(state.list).tab_index(-1));
