@@ -549,7 +549,9 @@ test("in a menu that stays open, the cursor follows its item when the order chan
   w.openMenu(w.view, "m", w.cx); await draw();
   for (const key of ["down", "down", "enter"]) { press(w, key); await draw(); }
   assert.deepEqual([...on], ["c"]);
-  press(w, "enter"); await draw();
+  w.tick(0); w.scrolled.length = 0; // the timers of the opening and of the first choice
+  press(w, "enter"); await draw(); w.tick(0);
+  assert.deepEqual(w.scrolled, [2], "and it is scrolled to where it went");
   assert.deepEqual([...on], [], "the same key takes it back");
 });
 

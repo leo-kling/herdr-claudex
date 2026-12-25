@@ -401,6 +401,17 @@ test("what is typed while a comment or a ticket is on its way stays", async () =
   n.field("ticket-new-title").set_value("OneTwo");
   await n.render();
   assert.equal(n.field("ticket-new-title").value(), "Two");
+  // The dialog closes after one: the start of the next is offered.
+  const c = await compose();
+  c.added = "T-9";
+  await c.type("ticket-new-title", "One");
+  c.clicks.get("ticket-new-create")({}, c.cx);
+  c.field("ticket-new-title").set_value("OneTwo");
+  await c.render();
+  assert.equal(c.part.draft, null);
+  c.part.newTicket(c.cx);
+  await c.render();
+  assert.ok(c.has("Not created yet: Two"));
 });
 
 test("closing the view keeps a comment and an edit for the next one", async () => {
