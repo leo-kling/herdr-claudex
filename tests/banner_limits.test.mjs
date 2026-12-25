@@ -320,7 +320,7 @@ test("an opened dev keeps its row above its terminal, with the way back and no o
 });
 
 test("usage words: levels at 75 and 90 %, ten-cell bars, 5h before week, rounded percentages", () => {
-  assert.deepEqual([0, 74.9, 75, 89.9, 90, 100].map(terms.usageLevel), ["ok", "ok", "high", "high", "out", "out"]);
+  assert.deepEqual([0, 74.9, 75, 89.9, 90, 100].map(percent => terms.usageStatus([{ label: "5h", percent }]).level), ["ok", "ok", "high", "high", "out", "out"]);
   assert.equal(terms.usageVerdict([{ label: "5h", percent: 20 }, { label: "week", percent: 76 }]), "Week: Getting high");
   assert.equal(terms.usageVerdict([{ label: "week", percent: 91 }]), "Nearly out");
   assert.equal(terms.usageVerdict([{ label: "5h", percent: null }]), null);
@@ -383,7 +383,7 @@ test("usage verdicts follow the pace: plenty, on track, getting high, burning fa
   const status = terms.usageStatus([fiveAt(10, 0.5), weekAt(58, 0.31)], NOW);
   assert.deepEqual([status.level, status.label, status.window], ["high", "Burning fast", "week"]);
   assert.deepEqual([weekAt(20, 0.5), weekAt(40, 0.5), weekAt(45, 0.5), weekAt(58, 0.31), weekAt(91, 0.99)]
-    .map((l) => terms.usageLevel(l, NOW)), ["ok", "ok", "high", "high", "out"]);
+    .map((l) => terms.usageStatus([l], NOW).level), ["ok", "ok", "high", "high", "out"]);
 });
 
 test("each usage line shows how much of its window is gone", () => {

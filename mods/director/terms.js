@@ -278,14 +278,6 @@ export function usageVerdict(limits, now = Date.now()) {
   return usageStatus(limits, now)?.text ?? null;
 }
 
-// "ok", "high" or "out": for a window ({label, percent, resets_at}), its verdict's level, pace included
-// ("Burning fast" counts as high); for a bare percentage, the share used alone.
-export function usageLevel(limit, now = Date.now()) {
-  if (limit != null && typeof limit === "object") return windowVerdict(limit, now).level;
-  const p = Number(limit);
-  return p >= USAGE_OUT ? "out" : p >= USAGE_HIGH ? "high" : "ok";
-}
-
 // "danger", "attention" or null for a share used: what turns red or amber in a line that has room for one number.
 export const usageTone = percent => percent >= 95 ? "danger" : percent >= 80 ? "attention" : null;
 
