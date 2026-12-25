@@ -37,12 +37,12 @@
 // Layout rules learnt the hard way: one pane action per timer turn; pane.resize moves the NEAREST border, so only
 // the bar (top), the lead and the feed (their top border = their header) and the lead's right border are resized;
 // missing panes are split off their neighbour and swapped into place; nothing is done to a tab that is not on screen.
-import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, InputState, ScrollHandle, TextareaState } from "gpui-base";
-import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, usageLevel, usageLimits, usagePaceText, usageStatus } from "./terms.js";
+import { View, div } from "gpui-kit";
+import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
+import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, usageLimits, usagePaceText, usageStatus } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, directorMark, effortSlider, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, smallButton, syncControls, text } from "./components.js";
-import { buttonSize, devTerminalName, lostJob, paneHeader, shareWork, validDevSlug } from "./director.js";
+import { acpAgents, acpName, badge, button, directorMark, effortSlider, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
+import { buttonSize, devTerminalName, lostJob, paneHeader, shareWork, size, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
@@ -55,11 +55,11 @@ import { ChatPart } from "./chat.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, CARD_H, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { accountDefaults, acpEngine, awayActive, awayLimit, base, BASIC_MODES, BOARD_TITLE, catalogKey, changedPlaybookCopy, CHANGELOG_LINKS, clock, commitDate, concrete, cut, DECISION_PRESETS, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, FILES_NAME, freeSlots, FULL_ENGINES, fullEngine, hasModel, HEAD, INTEGRATIONS, interpreter, isFiles, isHead, LEAD_DECISIONS, LEAD_ENGINES, leadEngine, live, loadChangelog, localTerminal, MOD, modDir, modelNote, modFault, MODULE, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, PROJECT, projectTag, projectTags, projectWorktrees, readNotes, redraw, ROLE, setPrograms, settingsDir, slotLabel, stateOf, TAB_NAME, TASK, tilde, tool, toolPath, unverified, updates, updateTool, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
 import { agentList, applyAccent, chooseEngine, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
-import { devBanner, leadAccountDir, pollDevCards, refreshNotes, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { barMenu, barSpace, boardFrame, branchChoices, canFold, foldSidebar, integrationMenu, pageFrame, playbookMenu, renderBar, viewHeader } from "./shell.js";
+import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
+import { barMenu, barSpace, boardFrame, branchChoices, canFold, foldSidebar, integrationMenu, navigation, pageFrame, playbookMenu, renderBar, viewHeader } from "./shell.js";
 import { appKeys, appPages } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
@@ -542,9 +542,7 @@ export default class Director extends View {
         return;
       }
       if (this.part === "inbox") {
-        this.noteInput = TextareaState.new({ placeholder: "Leave an instruction for this dev…", value: "", rows: 3 });
-        refreshNotes(this, cx);
-        cx.timer.every(2000, cx => refreshNotes(this, cx));
+        initInbox(this, cx);
         return;
       }
       if (this.part === "board") {
@@ -709,7 +707,7 @@ export default class Director extends View {
         this.restartAt = req.at;
         this.notice = "Settings saved. Restart cancelled because the project changed.";
         cx.notify();
-      } else if (restart && this.restartLead(cx, "Settings applied")) {
+      } else if (restart && this.restartLead(cx, req.reason || "Settings applied")) {
         this.restartAt = req.at;
         if (this.launching) this.settingsRev = rev; // Start lead already reloads the saved settings.
       }
@@ -814,6 +812,7 @@ export default class Director extends View {
   async close(cx) {
     this.closed = true;
     this.releasePicture?.();
+    this.notesPart?.close();
     if (this.directorFocus) releaseControls(this);
     if (this.composer) {
       const current = live.get(this.spaceId);
@@ -834,7 +833,6 @@ export default class Director extends View {
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
-    this.noteInput?.release();
     for (const input of this.commandInputs?.values() || []) input.release();
     this.closeLoader();
     await this.sub?.close?.(cx);
@@ -2238,8 +2236,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     if (addr && this.feedSize !== "detail") {
       const reset = this.feedSize !== "header-minimum";
-      // Leave room for the team header, the open card and Herdr’s pane title.
-      run("pane.resize", { pane: feed.pane, direction: reset ? "up" : "down", px: reset ? 3000 : Math.round(HEADER_INSET + CARD_H + paneHeader.height) });
+      // Leave room for the team header, the row of the open dev and Herdr’s pane title.
+      run("pane.resize", { pane: feed.pane, direction: reset ? "up" : "down", px: reset ? 3000 : HEADER_INSET + size.paneHeader + size.devRow + 4 });
       this.feedSize = reset ? "header-minimum" : "detail";
       return false;
     }
@@ -3308,7 +3306,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   restoreLeadBorder(lead) {
     const brief = this.live.brief;
     run("pane.resize", { pane: lead.pane, direction: brief ? "up" : "down",
-      px: brief ? STRIP_LIFT : HEADER_INSET + paneHeader.height });
+      px: brief ? STRIP_LIFT : HEADER_INSET + size.paneHeader });
     this.leadSize = brief ? "brief" : "terminal";
   }
 
@@ -3380,16 +3378,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!data || (brief && data.brief)) return;
     if (!brief) this.composer?.blur();
     data.viewRequest = { brief, folder: this.folder(), composer: this.composer };
-  }
-
-  leadTabs(t) {
-    const active = Boolean(live.get(this.spaceId)?.brief);
-    const segment = (brief, title) => smallButton(t, this, "lead-" + title.toLowerCase(), title,
-      () => this.selectLead(brief), "ghost").role("tab").aria_selected(active === brief)
-      .rounded(6).text_color(active === brief ? t.text : t.muted)
-      .when(active === brief, el => el.bg(t.selected));
-    return h_flex().flex_none().bg(t.backdrop).rounded(8)
-      .child(segment(true, "Brief")).child(segment(false, "Terminal"));
   }
 
   // ── Files column: shown unless hidden for this project (localStorage "director.files", shared by every tab) ──
@@ -3797,10 +3785,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .text_color(color || t.dim).when(Boolean(tip), (el) => el.tooltip(tip))
       .child(div().min_w(0).truncate().child(label));
   }
-  meter(t, pct) {
-    const p = Math.max(0, Math.min(100, pct || 0)), color = p > 85 ? t.ansi1 : p > 60 ? t.ansi3 : t.ansi2;
-    return div().flex_none().w(46).h(6).rounded(3).bg(t.selected).child(div().h_full().rounded(3).w(Math.max(2, Math.round(46 * p / 100))).bg(color));
-  }
   badgeTip(engine, acc, reported) {
     const name = this.engineName(engine, reported);
     return `${name}${acc ? ` · account ${acc.label} (${acc.dir})` : ""}`;
@@ -3853,40 +3837,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return `${limitTip(l.label)} · ${l.percent}% used${pace ? ` · ${pace}` : ""}${reset ? ` · resets ${reset}` : ""}`
       + (status && status.level !== "ok" ? `\n${status.text}` : "");
   }
-  limitChip(t, l, compact) {
-    // Coloured by the verdict too (terms.js): on course to run out reads like 75 % used, nearly out like 90 %.
-    const used = Math.max(0, Math.min(1, l.percent / 100));
-    const heat = Math.max(used, { ok: 0, high: 0.75, out: 0.9 }[usageLevel(l)]);
-    const color = heat < 0.7 ? t.dim : heat < 0.9 ? t.ansi3 : t.ansi1;
-    const chip = h_flex().flex_none().items_center().tooltip(this.limitText(l));
-    if (compact) return chip.whitespace_nowrap().text_color(color)
-      .child(limitTag(l));
-    const track = div().flex_none().w(38).h(7).rounded(3).bg(heat < 0.7 ? t.selected : color + "32");
-    if (used < 1) track.child(div().h_full().rounded(3).w(Math.max(2, 38 * (1 - used))).bg(color));
-    return chip.gap(4).text_color(t.dim).child(l.label).child(track);
-  }
-  skillPill(t, skill, working) {
-    // Highlighted: the skill in use is what tells you how the session is working right now; a gear turns while it does.
-    const c = t.ansi5 || t.accent;
-    const pill = h_flex().min_w(40).px(6).gap(4).h(18).items_center().rounded(5).text_size(11).font_semibold()
-      .border_1().border_color(c).text_color(c).tooltip(working ? "Skill in use (the last one loaded) · working" : "Skill in use (the last one loaded)")
-      .when(working, (el) => el.child(svg("mods/director/gear.svg").size(11).flex_none().text_color(c).when(!t.reducedMotion, gear => gear.spin(1800))))
-      .child(div().min_w(0).truncate().child(`skill: ${cut(skill, 24)}`));
-    return /^#[0-9a-fA-F]{6}$/.test(c || "") ? pill.bg(c + "26") : pill;
-  }
-  accountPill(t, acc) {
-    const tip = `${acc.dir}${acc.default ? " (default)" : ""}`;
-    return this.pill(t, acc.label, t.accent, tip).min_w(52).max_w(210);
-  }
   placeText({ cwd, root, repo_name, branch }) {
     return { label: repo_name ? [repo_name, branch].filter(Boolean).join(" · ") : base(cwd),
       tip: root && cwd && root !== cwd ? `${root}\n${cwd}` : root || cwd };
-  }
-  placeLabel(t, place) {
-    const { label, tip } = this.placeText(place), { worktree } = place;
-    return h_flex().min_w(0).overflow_hidden().items_center().gap(4).text_size(11.5).text_color(t.dim).tooltip(tip)
-      .child(div().min_w(0).truncate().font_family(t.type?.data).text_ellipsis_middle().child(label))
-      .when(Boolean(worktree), (el) => el.child(div().flex_none().text_size(10).px(4).rounded(4).bg(t.selected).child("worktree")));
   }
 
   render(cx) {
@@ -3919,9 +3872,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.filesFolder && this.filesFolder !== this.panelFolder() && this.sub.tickets?.form) {
       return v_flex().size_full().child(div().p(8).text_size(12).text_color(t.ansi3)
         .child(`Save or cancel the ticket in ${this.filesFolder} to switch projects.`))
-        .child(div().flex_1().min_h(0).child(this.sub.render(t)));
+        .child(div().flex_1().min_h(0).child(this.sub.render(t, cx)));
     }
-    if (this.sub) return this.sub.render(t);
+    if (this.sub) return this.sub.render(t, cx);
     if (this.part === "settings") return this.renderSettings(t, cx);
     if (this.part === "loader") return div();
     return this.renderBar(t, cx);
