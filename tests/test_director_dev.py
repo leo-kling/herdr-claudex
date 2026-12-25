@@ -1668,7 +1668,7 @@ def test_label_project_skips_unavailable_hc(tmp_path, monkeypatch, error):
         raise error
 
     monkeypatch.setattr(cd.subprocess, "run", unavailable)
-    cd.label_project(str(tmp_path))
+    cd.ticket_api().label_project(str(tmp_path))
 
 
 def test_start_claude_links_installed_skill_only_for_launch(started, settings, tmp_path, monkeypatch):
@@ -2996,6 +2996,7 @@ def test_inbox_paused_waiting_or_older_launch(inbox_dev, tmp_path):
                   dict(status="done"), dict(status="backlog"), dict(assignee="lead")):
         (folder / "tickets.json").write_text(json.dumps(dict(version=1, next=2, tickets=[dict(item, **patch)])))
         assert not box.deliver(target)
+    assert not hc.calls  # Director asks again every two seconds: do not start hc for a dev that gets nothing
     (folder / "tickets.json").unlink()
     with box.edit() as data:
         data["notes"][0]["at"] = 99
@@ -3454,6 +3455,25 @@ def test_successful_run_keeps_its_exit_code_when_the_dev_cannot_be_checked_for_c
     failing_gets(monkeypatch, set(range(5, 100)), "failed")
     assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path)]) == 0
     assert "left open" in caplog.text and not hc.sent("kill")
+
+
+@pytest.mark.parametrize("trouble", ["kill", "rm", "chat"])
+def test_a_failed_cleanup_does_not_fail_a_successful_run(fake, settings, tmp_path, monkeypatch, caplog, trouble):
+    fake([None, ("idle", 0), ("idle", 0), ("done", 1)])
+    if trouble == "chat":
+        monkeypatch.setattr(cd.Inbox, "outstanding", lambda _: (_ for _ in ()).throw(ValueError("invalid chat reminders file")))
+    else:
+        hc_hook(monkeypatch, lambda argv, _kw: subprocess.CompletedProcess(argv, 1, "", "") if argv[:2] == ["hc", trouble] else None)
+    assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path)]) == 0
+    assert "left open" in caplog.text
+
+
+def test_run_says_that_an_open_note_keeps_the_dev(fake, settings, tmp_path, caplog):
+    hc = fake([None, ("idle", 0), ("idle", 0), ("done", 1)])
+    assert cd.main(["note", "x", "Check empty inputs"]) == 0
+    caplog.clear()
+    assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path)]) == 0
+    assert not hc.sent("kill") and "stays open: it has unfinished notes or an unread mention" in caplog.text
 
 
 def test_ticket_rows_match_the_cli_list(tmp_path):

@@ -1182,7 +1182,7 @@ def term_name(name: str) -> str:
 
 
 class HcFailure(RuntimeError):
-    """hc could not answer: that says nothing about the terminal."""
+    """hc could not answer or do it: that says nothing about the terminal."""
 
 
 class HcTimeout(HcFailure):
@@ -1203,7 +1203,7 @@ def hc(*args: str, strict: bool = True, timeout: float = 2) -> dict:
     if strict and res.returncode != 0:
         # hc may echo argv, environment assignments and prompt contents in either stream.
         reason = "still starting" if "still starting" in (res.stderr or res.stdout) else f"exit {res.returncode}"
-        raise RuntimeError(f"hc {args[0]} failed: {reason}")
+        raise HcFailure(f"hc {args[0]} failed: {reason}")
     out = res.stdout.strip()
     if not out:
         return {}
@@ -1839,24 +1839,6 @@ def list_engines(root: str, cwd: str = "") -> list[dict]:
                      "settings": {"model": spec.model, "effort": spec.effort, "mode": spec.mode,
                                   "account": spec.account, "command": shlex.join(command)}})
     return rows
-
-
-def label_project(root: str) -> None:
-    """Publish at dispatch, before waiting for startup or the dev's turn."""
-    terminal = os.environ.get("HC_TERMINAL_ID")
-    try:
-        if not terminal or not (Path(root) / ".git").exists():
-            return
-        result = subprocess.run(["hc", "get", terminal, "--json"], capture_output=True, timeout=1, check=True)
-        info = json.loads(result.stdout)
-        labels = info.get("labels") if isinstance(info, dict) else None
-        if not isinstance(labels, dict) or labels.get("director.role") == "dev":
-            return
-        marker = labels.get("director.marker")
-        if isinstance(marker, str) and marker.startswith("director-lead-"):
-            subprocess.run(["hc", "label", terminal, f"director.project={root}"], capture_output=True, timeout=2)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
 
 
 @contextmanager
@@ -2846,7 +2828,7 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
         if options:
             spec = spread_spec(name, cwd, root, mode, options, devs, crew)
         dev, info = launch_dev(name, cwd, task, root, spec, mandate, devs, choice)
-    label_project(root)
+    ticket_api().label_project(root)
     term = dev.display()
     if not dev.fresh:
         log.info("%s already live: reused", term)
@@ -3356,7 +3338,7 @@ class Inbox:
                 return ""
             return state(info)
 
-        if not ready() or not self.eligible():
+        if not self.eligible() or not ready():
             return False
         check_dispatch(dev, mandate, data=self.data)
         if holds_draft(dev.address):
@@ -3458,13 +3440,7 @@ def report_status(expect: str) -> str:
 def stop(name: str, log_path: str = "", *, finished: DevTerminal | None = None) -> None:
     """Only automatic cleanup requires a fresh, still-idle dev without a pause."""
     dev = finished or DevTerminal(name, project_root(os.getcwd()))
-    try:
-        info = dev.poll(include_dead=True)
-    except HcFailure as exc:
-        if not finished:
-            raise
-        log.warning("%s left open: %s", dev.display(), exc)  # the turn succeeded: keep its exit code
-        return
+    info = dev.poll(include_dead=True)
     if not info:
         if not finished:
             log.warning("%s: no such terminal, nothing to stop", term_name(name))
@@ -3472,6 +3448,8 @@ def stop(name: str, log_path: str = "", *, finished: DevTerminal | None = None) 
     if finished and (not dev.fresh or state(info) not in IDLE or paused_ticket(dev)):
         return
     if finished and re.fullmatch(r"[a-z0-9_-]+", name) and Inbox(SETTINGS_DIR, dev.root, name).outstanding():
+        log.warning("%s stays open: it has unfinished notes or an unread mention. Stop it when done: director-dev stop %s",
+                    dev.display(), name)
         return
     if info.get("state") == "live":
         save_log(dev.address, log_path)
@@ -3654,7 +3632,10 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                     log.warning("%s reported %s and stays open: director-dev reply %s \"...\", or director-dev stop %s",
                                 dev.display(), unfinished, a.name, a.name)
                 else:
-                    stop(a.name, finished=dev)
+                    try:
+                        stop(a.name, finished=dev)
+                    except (HcFailure, OSError, ValueError) as exc:  # the turn succeeded: keep its exit code
+                        log.warning("%s left open: %s", dev.display(), exc)
             return code
         if a.cmd == "ask":
             return ask(a.name, a.file, a.expect, a.log, a.timeout, if_clean=a.if_clean, mandate=a.mandate)
