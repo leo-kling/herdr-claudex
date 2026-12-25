@@ -476,6 +476,7 @@ can take minutes while a new version downloads. Some things are the user's alone
 
 - **Sign-in.** The dev is blocked (exit 3) and its screen lists sign-in methods. Name the dev and ask the user to sign in
   in its terminal. Never choose a method, type a code or a key. Once it is idle, send the brief with `ask`.
+  An agent never signed in is passed over when another can run. The user signs in before any dev with **Sign in** in Settings > Agents.
 - **Held update.** `director-dev engines --json` shows `acp.state` `held` with its `problem`. The last working version still runs,
   so keep working and tell the user once. Never run `director-agents accept`, `add`, `rm` or `set`: this code runs with their rights.
 

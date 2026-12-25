@@ -2236,6 +2236,7 @@ def test_dispatch_refuses_any_conflicting_assignment(fake, settings, tmp_path, c
         assert cd.main([*args, "--dry-run"]) == 2 and not hc.calls
     assert cd.main(args) == 2
     assert f"T-2 is assigned to {owner}" in caplog.text
+    assert ("director-ticket set T-2 --assignee dev" in caplog.text) is (owner == "lead")  # the user's own stays theirs
     assert all(c[1] in ("get", "ls") for c in hc.calls)
     assert store.read_bytes() == before
 
@@ -4303,5 +4304,8 @@ def test_a_teammate_leaves_an_agent_waiting_for_sign_in(spread, crew, added, cap
     spread.setup(dev={"engine": "codex", "engines": ["acp:opencode"]})
     spread.engine("--as", "mia")
     assert _picked(capsys) == "codex" and "acp:opencode passed over. OpenCode needs you to sign in." in caplog.text
+    added({**OPENCODE, "state": "sign_in"})
+    spread.engine("--as", "mia")
+    assert _picked(capsys) == "codex" and "The user must click Sign in in Settings > Agents." in caplog.text
     spread.engine("--as", "sam")  # their only agent still starts: the user signs in there
     assert "director.engine=acp:opencode" in capsys.readouterr().out

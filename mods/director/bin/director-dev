@@ -353,7 +353,8 @@ class Engine:
         """Why an added agent would likely stop before its first brief, or ''. Another agent is preferred to it."""
         acp = self.acp or {}
         if acp.get("state") == "sign_in" or (acp.get("state") == "failed" and not acp.get("version")):
-            return _text(acp.get("problem")) or f"{self.name} needs attention in Settings > Agents."
+            todo = "needs a sign-in. The user must click Sign in in" if acp["state"] == "sign_in" else "needs attention in"
+            return _text(acp.get("problem")) or f"{self.name} {todo} Settings > Agents."
         return ""
 
 
@@ -1914,7 +1915,8 @@ def assigned_tickets(dev: DevTerminal) -> list[dict]:
     items = open_tickets(dev)
     for item in items:
         if item.get("assignee") in ("lead", "user"):
-            raise AssignmentMismatch(f"Cannot dispatch {dev.name}: {item['id']} is assigned to {item['assignee']}.")
+            fix = f" To give it to a dev: director-ticket set {item['id']} --assignee dev." if item["assignee"] == "lead" else ""
+            raise AssignmentMismatch(f"Cannot dispatch {dev.name}: {item['id']} is assigned to {item['assignee']}.{fix}")
     return items
 
 
