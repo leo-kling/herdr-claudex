@@ -838,14 +838,28 @@ def added_row(store: Store, entry: dict, copy: dict | None) -> dict:
             "state": p.state, "problem": p.problem, "hold": p.hold, "options": entry.get("options"), "added_at": entry.get("added_at")}
 
 
-def agent_row(store: Store, row: dict, added: set[str]) -> dict:
+def basic_engines(data: Path) -> set[str]:
+    """The engines Director starts in their own terminal: Herdr's catalog and config.json's own ones."""
+    found = set()
+    for name, key in (("agents.json", "agents"), ("config.json", "engines")):
+        try:
+            listed = json.loads((data / name).read_text(encoding="utf-8"))[key]
+            found |= {i["key"] for i in listed if isinstance(i, dict) and isinstance(i.get("key"), str)} if key == "agents" else set(listed)
+        except (OSError, ValueError, LookupError, TypeError, RecursionError):
+            continue
+    return found
+
+
+def agent_row(store: Store, row: dict, added: set[str], basic: set[str]) -> dict:
     launch, reason = best_way(row, store.loopback)
     own = own_launch(row, store.loopback)
     native = row["id"] in NATIVE
     return {**{k: v for k, v in row.items() if k != "distribution"}, "launch": launch["kind"] if launch else "",
             "command": command_text(launch) if launch else "", "checksum": bool(launch and launch.get("sha256")),
             "available": bool(launch), "reason": "Director already runs it in its own terminal." if native else reason,
-            "native": native, "local": own and own["command"], "added": row["id"] in added}
+            "native": native, "local": own and own["command"], "added": row["id"] in added,
+            # The same product, by its name: pi and pi-acp, copilot and github-copilot-cli.
+            "engines": [] if native else sorted(basic & {row["id"], *row["id"].split("-")})}
 
 
 # ---------------------------------------------------------------- commands
@@ -855,8 +869,9 @@ def listing(store: Store, args: argparse.Namespace) -> dict:
     error = store.refresh(LIST_WAIT) if args.refresh else None
     copy, saved = store.copy(), store.read()
     added = {a["id"] for a in saved["agents"] if a["source"] != "custom"}
+    basic = basic_engines(store.data)
     return {"registry": {"url": store.url, "fetched_at": copy and copy["fetched_at"], "stale": store.stale(copy), "error": error},
-            "agents": [agent_row(store, r, added) for r in copy["rows"].values()] if copy else [],
+            "agents": [agent_row(store, r, added, basic) for r in copy["rows"].values()] if copy else [],
             "added": [added_row(store, a, copy) for a in saved["agents"]], "revision": saved["revision"]}
 
 

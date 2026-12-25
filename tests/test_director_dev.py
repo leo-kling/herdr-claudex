@@ -1442,7 +1442,8 @@ def test_basic_dev_lifecycle(started, settings, tmp_path):
     assert hc.sent("kill")[0][-1] == hc.sent("rm")[0][-1] == "t9"
 
 
-def test_basic_missing_status_and_counter(started, settings, tmp_path, caplog):
+def test_basic_missing_status_and_counter(started, settings, tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(cd, "silent_engine", lambda *_: "It never said.")
     settings.write(agents=[GEMINI], config={"roles": {"dev": "gemini"}, "engines": KEEP_GEMINI})
     hc = started([None, "starting"])
     assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path)]) == 2
@@ -4222,6 +4223,31 @@ def test_acp_readiness(acp, settings, tmp_path, states, code, seconds):
     began = cd.time.monotonic()
     assert cd.main(["run", "x", "--cwd", settings.root, "--file", _brief(tmp_path), "--keep"]) == code
     assert abs(cd.time.monotonic() - began - seconds) < 15 and bool(hc.sent("send")) == (code == 0)
+
+
+@pytest.mark.parametrize("twins, said", [
+    ([], ""), ([{"id": "pi-acp", "name": "pi ACP", "added": False, "engines": ["pi"]}, {"id": "other", "name": "Other", "added": True, "engines": []}],
+               "The ACP registry has pi ACP: the user can add it in Settings > Agents > Add agent."),
+    ([{"id": "pi-acp", "name": "pi ACP", "added": True, "engines": ["pi"]}], "pi ACP is added as an ACP agent: use --engine acp:pi-acp"),
+    (None, ""),  # no answer: the reason still shows
+])
+def test_a_basic_engine_that_stays_silent_says_why_and_what_to_use(started, settings, monkeypatch, tmp_path, caplog, twins, said):
+    settings.write(agents=[{"key": "pi", "name": "Pi", "run": ["pi"], "installed": True}], state={"projects": {settings.root: {"dev": {"engine": "pi"}}}})
+    hc = started([None, *["starting"] * 900])
+    tool = tmp_path / "director-agents"
+    tool.write_text(f"print({json.dumps({'agents': twins})!r})" if twins is not None else "raise SystemExit(1)")
+    faked, asked = cd.subprocess.run, []
+
+    def run(args, **kw):
+        if str(args[1]).endswith("director-agents"):
+            asked.append(args[2:])
+            return REAL_RUN([args[0], str(tool)], **kw)
+        return faked(args, **kw)
+    monkeypatch.setattr(cd.subprocess, "run", run)
+    assert cd.main(["run", "x", "--cwd", settings.root, "--file", _brief(tmp_path)]) == 2
+    assert "Pi never told Herdr what it is doing" in caplog.text and "director-dev stop x" in caplog.text and said in caplog.text
+    assert ("ACP" in caplog.text) == bool(said) and not hc.sent("send")
+    assert asked == [["--data", str(settings.tmp), "list", "--json"]]
 
 
 def test_acp_dev_finds_the_leads_programs_without_changing_its_identity(acp, settings, monkeypatch, tmp_path):

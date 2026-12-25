@@ -449,8 +449,10 @@ the exact command. Director installs nothing before that.
 user's changes only, so a dev that starts never makes a save in Settings fail.
 
 An `agents` row: `{id, name, description, version, website, repository, license, authors, launch: "binary"\|"npx"\|"uvx"\|"", command, checksum: bool,
-available: bool, reason, native: bool, local: null\|"<path>", added: bool}`. `command` is the text shown before Add. `local` is a program with the same
-name found on this machine. It is only a suggestion until `check` succeeds.
+available: bool, reason, native: bool, local: null\|"<path>", added: bool, engines: [...]}`. `command` is the text shown before Add. `local` is a program with the same
+name found on this machine. It is only a suggestion until `check` succeeds. `engines` lists the basic engines of the same product: the keys
+of Herdr's catalog or of `config.json` equal to the id or to one of its words (`pi` for `pi-acp`). Settings and `director-dev` use it to name the
+agent to prefer. The basic engine keeps its settings and keeps working.
 
 `fetch ID` is the download process that `resolve` starts, not a command for people.
 
@@ -1341,7 +1343,8 @@ engine, working directory and launch settings.
   For every engine, `hc send` submits a single line pointing to the brief with Enter. A timed-out send to an
   idle dev is repeated (3 attempts, under 30 s) only while it stays idle on the same turn without the text on
   its last screen lines; a reaction counts as delivery, anything else exits 1. Herdr reports state via OSC 7501.
-  Without a status the terminal stays starting, startup times out after 90 seconds and
+  Without a status the terminal stays starting, startup times out after 90 seconds (for a basic engine the message says why and
+  names the ACP agent of the same product, when the registry copy has one) and
   `wait` exits 2 at `--timeout` (default 3600 seconds). After a send, an idle or done report can finish
   the wait after 60 seconds even if the turn counter never advances, or on the second idle poll in a row (3 s apart)
   once the dev was seen working. After an answer to a blocked dev, a first poll still blocked on the same turn is

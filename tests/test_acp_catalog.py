@@ -328,7 +328,8 @@ def test_one_bad_entry_never_hides_the_others(agents):
     assert (demo["id"], demo["name"], demo["available"], demo["checksum"]) == ("demo", "Demo", True, True)
     assert strange == {"id": "odd", "name": "Odd[31mName", "description": "", "version": "2", "website": "", "repository": "",
                        "license": "", "authors": [], "launch": "", "command": "", "checksum": False, "available": False,
-                       "reason": "It offers no way to start that Director knows.", "native": False, "local": None, "added": False}
+                       "reason": "It offers no way to start that Director knows.", "native": False, "local": None, "added": False,
+                       "engines": []}
 
 
 def offered(kind, spec, version="1.0.0"):
@@ -484,6 +485,19 @@ def test_revision_guard_counts_only_the_users_changes(agents):
     assert agents("set", "demo", "--follow", "no", "--if-revision", 1)["revision"] == 2
     assert "changed" in agents("set", "demo", "--follow", "yes", "--if-revision", 1, code=4)
     assert agents("list")["revision"] == 2
+
+
+def test_an_agent_names_the_basic_engines_of_the_same_product(agents):
+    agents.program("npx")
+    for name in ("pi-acp", "github-copilot-cli", "opencode", "opencode-v2", "kimchi", "codex-acp"):
+        agents.entry(name, "1.0.0", {"npx": {"package": f"{name}@1.0.0"}})
+    said = lambda: {a["id"]: a["engines"] for a in agents("list")["agents"]}  # noqa: E731
+    agents("list", "--refresh")
+    assert set(map(tuple, said().values())) == {()}  # Herdr's catalog was not read yet
+    (agents.data / "agents.json").write_text(json.dumps({"agents": [3, {}, *({"key": k} for k in ("pi", "copilot", "opencode", "codex", "kimi"))]}))
+    (agents.data / "config.json").write_text(json.dumps({"engines": {"kimchi": {"command": "kimchi"}}}))
+    assert said() == {"pi-acp": ["pi"], "github-copilot-cli": ["copilot"], "opencode": ["opencode"], "opencode-v2": ["opencode"],
+                      "kimchi": ["kimchi"], "codex-acp": []}
 
 
 def test_a_custom_command_follows_its_own_updates(agents):
