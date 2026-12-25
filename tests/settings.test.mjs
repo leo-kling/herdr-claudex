@@ -1294,3 +1294,20 @@ test("UiTest harness forwards cx to Director.render so Settings spawns defaults 
   view.opener = true;
   assert.equal(view.render(cx), "blank");
 });
+
+test("every command that names a section opens Settings on it", async () => {
+  const h = host(), { view } = await h.main();
+  h.files[state] = JSON.stringify({ projects: { "/project": {} } });
+  const ids = h.commands(view).map(item => item.id).filter(id => id.startsWith("settings-"));
+  assert.ok(ids.length >= 9, ids.join());
+  for (const [id, section] of [["settings", "general"], ["changelog", "changelog"], ...ids.map(id => [id, id.slice(9)])]) {
+    h.command(view, id);
+    const popup = h.init(h.overlay.props);
+    await h.drain();
+    popup.render(h.cx);
+    assert.equal(popup.section, section, id);
+    assert.equal(h.controls["s-section-" + section].aria_selected, true, id);
+    await popup.close(h.cx);
+    h.props = space;
+  }
+});

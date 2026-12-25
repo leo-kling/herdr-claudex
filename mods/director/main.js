@@ -57,7 +57,7 @@ import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
-import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
+import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { boardFrame, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
@@ -641,6 +641,7 @@ export default class Director extends View {
     if (this.part === "away") {
       cx.timer.every(1500, cx => {
         if (!this.ready || this.awaySaving || this.closed) return;
+        if (this.awayLead != null && this.awayLead !== leadRunning(this)) cx.notify();
         const m = this.mandates?.[this.mandates.length - 1];
         const current = live.get(this.spaceId);
         if (!this.loadingAway && current?.folder === this.folder()

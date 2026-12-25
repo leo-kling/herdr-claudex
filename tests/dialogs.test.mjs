@@ -370,7 +370,8 @@ test("Select all, the end time and the keyboard: Start works once a ticket is ch
   assert.ok(h.labels.includes("0 of 3") && h.labels.includes("Select all"));
   const enter = () => dialog.keys.key({ keystroke: "cmd-enter", key: "enter", modifiers: { platform: true } }, { ...h.cx, stop_propagation() {} });
   assert.ok(enter());
-  assert.match(dialog.awayError, /Choose at least one/);
+  assert.ok(h.labels.includes("Choose at least one ticket."));
+  assert.deepEqual([dialog.awayError, started.length], [null, 0]);
   h.clicks["away-all"]({}, h.cx);
   dialog.awayFields.note.type("Keep it small");
   enter();
@@ -415,4 +416,47 @@ test("a dialog never grows past the window, at any zoom", async () => {
     const away = open(() => h.command(view, "away")).width, exit = open(() => h.command(view, "exit")).width, { width, height } = open(() => view.openSettings());
     assert.deepEqual([away, exit, width, height], sizes, String(zoom));
   }
+});
+
+test("Start is off and says why without a lead, without a ready ticket and without a choice", async () => {
+  const h = host(), { view, pane } = await h.main();
+  let ready = [{ id: "T-1", title: "Work", assignee: "dev", snapshot: "h" }], started = 0;
+  h.exec = (_, args) => {
+    if (args[3] !== "away") return;
+    if (args[4] === "start") started++;
+    return { code: 0, stdout: JSON.stringify({ ready, mandates: [] }) };
+  };
+  h.command(view, "away");
+  const open = async () => { const dialog = h.init(h.overlay.props); await h.drain(); return dialog; };
+  const look = dialog => {
+    for (const map of [h.clicks, h.tips]) for (const id of Object.keys(map)) delete map[id];
+    h.labels.length = 0;
+    dialog.render();
+    return { on: Boolean(h.clicks["away-start"]), said: h.labels.join("|") };
+  };
+  const refused = (dialog, why) => {
+    const { on, said } = look(dialog);
+    assert.ok(!on && said.includes(why), said);
+    assert.equal(h.tips["away-start"], why);
+    dialog.keys.key({ key: "enter", keystroke: "enter", modifiers: { platform: true } }, h.cx);
+    assert.equal(started, 0, "nor from the keyboard");
+  };
+  const dialog = await open();
+  assert.ok(look(dialog).on);
+  h.clicks["away-T-1"]({}, h.cx);
+  refused(dialog, "Choose at least one ticket.");
+  h.clicks["away-T-1"]({}, h.cx);
+  assert.ok(look(dialog).on);
+  // The lead ends while the dialog is open: its timer draws it again.
+  let drawn = 0;
+  const { notify } = h.cx;
+  h.cx.notify = () => { drawn++; };
+  pane.program = shell;
+  h.timers.filter(timer => timer.ms === 1500 && !timer.done).at(-1).fn(h.cx);
+  h.cx.notify = notify;
+  assert.equal(drawn, 1);
+  refused(dialog, "The lead is not running. Start it first.");
+  pane.program = engine;
+  ready = [];
+  refused(await open(), "Nothing to start: no ticket is ready.");
 });

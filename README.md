@@ -315,7 +315,8 @@ Untick any you want to leave alone. Choose **1 hour**, **4 hours**, **Tomorrow 0
 at the project cap in Settings. Without a cap, it follows the number of selected **Dev** tickets
 (minimum 1) until you edit it. The project cap always applies when set.
 
-Click **Start** (Cmd+Enter, or Ctrl+Enter) and keep the Director tab open. You can hide it. The bar shows the deadline
+Click **Start** (Cmd+Enter, or Ctrl+Enter) and keep the Director tab open. **Start** stays off, with the reason beside it,
+while no ticket is chosen or the lead is not running. You can hide it. The bar shows the deadline
 and ticket count. Click it to review the mandate or **Stop** early. Director keeps the mandate
 in Herdr's private data for this project. New tickets stay outside it. Pauses and waits still apply.
 

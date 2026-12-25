@@ -15,7 +15,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-d
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
        scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--popover ID] [--bottom] | --menu ID | --import]
        scripts/ui-sandbox open chat [--chat C-n] [--mode new|invite|close] [--type TEXT [--send]]
-       scripts/ui-sandbox open away [--state new|active|back|empty] [--custom "YYYY-MM-DD HH:MM"] [--history]
+       scripts/ui-sandbox open away [--state new|active|back|empty|none|no-lead] [--custom "YYYY-MM-DD HH:MM"] [--history]
        scripts/ui-sandbox open exit [--devs N] [--clean] [--details]
        scripts/ui-sandbox open workflows [--n8n none|no-docker|starting|stopped|failed|ready] [--examples]
                               [--flow ID [--step ID] [--runs] [--run] [--edit JSON [--clash]] [--leave] [--drag]] [--real]

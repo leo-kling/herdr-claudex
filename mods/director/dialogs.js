@@ -113,15 +113,23 @@ export async function loadAway(view) {
   finally { view.loadingAway = false; }
 }
 
+// The main copy knows the lead. Without it nothing says that the lead is gone.
+export function leadRunning(view) {
+  const main = view.cockpit, lead = main?.leadOf(main.inTab());
+  return !main || Boolean(lead && !main.paneShell(lead));
+}
+// Why Start cannot work now, in the words of the foot.
+const awayBlock = view => !leadRunning(view) ? "The lead is not running. Start it first."
+  : !view.awayReady.length ? "Nothing to start: no ticket is ready." : !view.selectedTickets.size ? "Choose at least one ticket." : null;
+
 function changeAway(view, action, m, cx) {
-  if (view.awaySaving) return;
+  if (view.awaySaving || (action === "start" && awayBlock(view))) return;
   let args = [];
   if (action === "start") {
     const { limit, custom, note } = view.awayFields;
     const until = awayDeadline(view.preset, custom.value().trim()), value = limit.value().trim();
     if (!until) view.awayError = "Enter a future local time as YYYY-MM-DD HH:MM.";
     else if (!/^\d+$/.test(value) || !validDevLimit(Number(value))) view.awayError = "Enter a positive whole number of devs.";
-    else if (!view.selectedTickets.size) view.awayError = "Choose at least one ready ticket.";
     else view.awayError = null;
     if (view.awayError) { cx.notify(); return; }
     const selected = view.awayReady.filter(t => view.selectedTickets.has(t.id));
@@ -209,7 +217,9 @@ export function renderAway(view, t) {
     });
     return frame({ body: [!view.awayError && block(text(t, "Loading tickets…", "control", t.muted))], actions: [again] });
   }
-  const act = (key, label, variant, tip) => button(t, view, "away-" + key, label, view.settingsError && key === "start" ? null
+  view.awayLead = leadRunning(view); // the timer draws again when it changes
+  const blocked = awayBlock(view);
+  const act = (key, label, variant, tip) => button(t, view, "away-" + key, label, key === "start" && (view.settingsError || blocked) ? null
     : (_, cx) => changeAway(view, key, m, cx), variant, null, { loading: Boolean(view.awaySaving), tip });
   const { lead, dev } = view.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
   const policy = block(settingRow(t, { label: `Integration · ${integrationName(integration, lead)}`,
@@ -258,8 +268,8 @@ export function renderAway(view, t) {
       v_flex().gap(8).child(text(t, "Note", "control", t.text).font_medium()).child(input(t, view, "away-note", { label: "Note for the lead" }))),
       policy, ...(history || []),
     ],
-    note: "Only selected tickets. Keep the Director tab open.",
-    actions: [act("start", "Start", "primary", `Authorize this mandate  ${keyText("mod-enter")}`)],
+    note: blocked || "Only selected tickets. Keep the Director tab open.",
+    actions: [act("start", "Start", "primary", blocked || `Authorize this mandate  ${keyText("mod-enter")}`)],
   });
 }
 

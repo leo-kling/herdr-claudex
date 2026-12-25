@@ -752,7 +752,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
 - **Team** creates a ready team in one click. Saving a teammate, moving one and dropping a picture on theirs all show
   at once. Empty choices read **Same as Settings** with today's value, and agents not allowed in Settings cannot be chosen.
   Without a team, dev cards, headers and tickets look as before.
-- **I'm away** and **Exit**: `scripts/ui-sandbox open away --state new|active|back|empty` and `open exit [--devs N] [--clean] [--details]` show each
+- **I'm away** and **Exit**: `scripts/ui-sandbox open away --state new|active|back|empty|none|no-lead` and `open exit [--devs N] [--clean] [--details]` show each
   state with demo data. They start and stop nothing.
 - **Workflows**: `scripts/ui-sandbox open workflows` shows every state against a stand-in (`--n8n STATE`, `--flow ID`, `--run`,
   `--clash`), and `--real` the page in Director with the project's own `director-workflow`. `--flow wBig --drag` measures a drag on 60 steps.

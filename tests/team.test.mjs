@@ -442,6 +442,21 @@ test("import offers other projects, skips names already used and says so", async
   assert.ok(texts(other.draw()).includes("Not imported, the name is already used: Kit."));
 });
 
+test("an import with nobody to choose says why", async () => {
+  const h = host([mia]);
+  await h.open();
+  h.part.startImport({ notify() {} });
+  let root = h.draw();
+  assert.ok(texts(root).includes("No teammate to import"));
+  assert.equal(byId(root, "team-import-go"), undefined);
+  h.teams = [{ root: "/work/acme-docs", name: "acme-docs", members: 1 }];
+  h.sources["/work/acme-docs"] = { members: [member("mia", { name: "Mia" })] };
+  await h.part.loadOthers({ notify() {} });
+  h.part.leave({ notify() {} });
+  root = await h.click("team-import");
+  assert.ok(texts(root).includes("Everyone in acme-docs is already here."));
+});
+
 test("a ticket keeps the name of a removed teammate and shows an unknown id as it is", async () => {
   const h = host();
   h.files[h.teamPath("/work/acme-shop")] = JSON.stringify({ members: [mia], retired: [{ id: "noa", name: "Noa" }] });

@@ -497,7 +497,7 @@ export class TeamPart {
     this.closeForm();
     this.importing = {};
     cx.notify();
-    if (this.others.length === 1) this.openSource(this.others[0], cx);
+    if (this.others?.length === 1) this.openSource(this.others[0], cx);
   }
   openSource(source, cx) {
     const state = this.importing = { source, picked: new Set() };
@@ -799,12 +799,15 @@ export class TeamPart {
   importer(t) {
     const { source, members, picked, error } = this.importing, name = root => root.replace(/\/+$/, "").split("/").pop() || root;
     const header = viewHeader(t, this, { title: "Import teammates", count: source && `from ${name(source.root)}`, right: [
-      source && this.others.length > 1 && button(t, this, "team-import-back", "Other project", (_, cx) => { this.importing = {}; cx.notify(); }, "ghost"),
+      source && this.others?.length > 1 && button(t, this, "team-import-back", "Other project", (_, cx) => { this.importing = {}; cx.notify(); }, "ghost"),
       source && button(t, this, "team-import-go", picked.size ? `Import ${picked.size}` : "Import", picked.size ? (_, cx) => this.importPicked(cx) : null, "primary", null, { loading: this.saving, tip: keyText("mod-enter") })],
     back: cx => this.leave(cx) });
     const body = v_flex().id("team-import-list").flex_1().w_full().min_h(0).overflow_y_scrollbar().px(12).py(8), add = el => body.child(this.column().child(el));
     const said = (words, color) => text(t, words, "control", color).px(12).py(8).whitespace_normal();
     if (this.failed) add(said(this.failed, t.danger));
+    if (!source && !this.others?.length) return { header, body: line(0).flex_1().justify_center().child(emptyState(t, { icon: "team", title: "No teammate to import",
+      text: "Your other projects have no team yet. Teammates you add there can be copied here." })) };
+    if (members?.length && members.every(m => this.taken(m))) add(said(`Everyone in ${name(source.root)} is already here.`, t.secondary));
     if (!source) {
       add(said("Copy teammates from another project.", t.secondary));
       this.others.forEach((team, i) => add(row(t, this, "team-source-" + i, { height: 44, onOpen: (_, cx) => this.openSource(team, cx), label: `${name(team.root)}, ${team.members} teammates` })

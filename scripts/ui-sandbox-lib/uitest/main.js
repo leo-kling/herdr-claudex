@@ -148,7 +148,7 @@ export default class UiTest extends Director {
     cx.timer.after(0, () => this.keys.focus());
   }
 
-  // --state new|active|back: a mandate that never reaches the project's own queue.
+  // --state new|active|back|empty|none|no-lead: a mandate that never reaches the project's own queue.
   showAway(u, cx) {
     this.awaySet = true;
     const now = Math.floor(Date.now() / 1000), scope = Object.fromEntries(this.awayReady.map(ticket => [ticket.id, ticket]));
@@ -158,6 +158,9 @@ export default class UiTest extends Director {
     if (u.state === "active") this.mandates = [done, { id: "M-2", revision: 1, until: now + 12600, max_concurrent: 3, tickets, scope, changed: tickets.slice(1, 2), note: "Finish the refunds first. Leave the design tickets alone." }];
     else if (u.state === "back") this.mandates = [{ ...done, id: "M-0" }, { ...done, returned_at: null }];
     else if (u.state === "empty") { this.awayReady = []; this.selectedTickets = new Set(); }
+    else if (u.state === "none") this.selectedTickets.clear();
+    // The lead belongs to Director's own bar, in another mod: this stands in for one whose lead has ended.
+    else if (u.state === "no-lead") Object.defineProperty(this, "cockpit", { value: { inTab: () => [], leadOf: () => null } });
     if (u.custom != null) { this.preset = "custom"; this.awayFields.custom.set_value(u.custom); }
     if (u.history) this.awayHistory = true;
     cx.notify();
@@ -215,12 +218,12 @@ export default class UiTest extends Director {
         this.showPage("team", cx);
         this.team.poll(cx);
         const team = this.team;
-        if (!team?.team || this.teamSet || (u.import && !team.others?.length)) return;
+        if (!team?.team || this.teamSet) return;
         this.teamSet = true;
         if (u.teammate === "new") team.startForm({}, cx);
         else if (u.teammate === "lead") team.startForm({ lead: true }, cx);
         else if (u.teammate) team.startForm({ member: team.members.find(m => m.id === u.teammate) }, cx);
-        if (u.import) team.startImport(cx);
+        if (u.import) cx.spawn(async cx => { await team.loadOthers(cx); team.startImport(cx); });
         if (u.picture) team.useImage([u.picture], cx);
         if (u.menu) openMenu(team, u.menu.startsWith("team-") ? u.menu : "team-menu-" + u.menu, cx);
         if (u.popover) openPopover(team, u.popover, cx);
