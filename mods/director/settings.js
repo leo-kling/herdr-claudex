@@ -128,7 +128,8 @@ export function refreshIssues(view, cx, check, periodic = false) {
     } catch {
       const words = "Cannot read Auto issue settings";
       if (view.issueStatus === words) return;
-      view.issueStatus = words;
+      Object.assign(view, { issueSaved: false, issueStatus: words }); // off, and turning it on repairs the file
+      if (view.part === "settings" && view.draft) showSettings(view);
       cx.notify();
     }
   });

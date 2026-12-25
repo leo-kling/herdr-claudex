@@ -280,6 +280,25 @@ test("Auto issue uses the main checkout and stays checked while shared access pa
   assert.ok(h.issues.some(call => call.join(" ") === "_set off --root /project"));
 });
 
+test("a damaged Auto issue file shows off, and turning it on repairs it", async () => {
+  const h = host(), prefs = "/app/data/director/auto-issue.json";
+  h.files[prefs] = "{ damaged";
+  const s = await settingsHost({ h, section: "general" });
+  assert.equal(h.controls["s-auto-issue"].checked, false);
+  assert.ok(!h.controls["s-auto-issue"].disabled);
+  s.set("s-auto-issue", true);
+  await s.done();
+  assert.ok(h.issues.some(call => call.join(" ") === "_set on --root /project"));
+  h.files[prefs] = JSON.stringify({ projects: { "/project": { enabled: true, generation: "x" } }, status: "Active" });
+  h.now += 3000; h.tick(3000); await h.drain();
+  s.render();
+  assert.equal(h.controls["s-auto-issue"].checked, true);
+  h.files[prefs] = "{ damaged"; // while Settings is open
+  h.now += 3000; h.tick(3000); await h.drain();
+  s.render();
+  assert.equal(h.controls["s-auto-issue"].checked, false);
+});
+
 // ── Tech lead ──
 test("trying the other lead engine and coming back keeps the saved model, effort and account", async () => {
   const lead = { engine: "claude", model: "opus", effort: "high", account: "/work", mode: "safe" };
