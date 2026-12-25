@@ -765,11 +765,13 @@ export class TeamPart {
     const { agents } = this.form, quiet = (words, color = t.muted) => text(t, words, "small", color).whitespace_normal();
     if (!rules?.engines) return [quiet(rules?.error || "Loading the agents allowed in Settings…", rules?.error ? t.danger : t.muted)];
     const find = key => rules.engines.find(e => e.key === key), name = key => find(key)?.name || rules.name(key);
+    // Two agents can have one name, on their own and through ACP: the word Settings says for each.
+    const kind = e => !e || !rules.engines.some(other => other !== e && other.name === e.name) ? "" : e.key.startsWith("acp:") ? "ACP" : e.support === "basic" ? "Basic" : "";
     // Agents installed but not allowed are named: Settings is where that changes.
     const free = rules.engines.filter(e => e.installed && !agents.some(a => a.engine === e.key)), full = agents.length >= MAX_AGENTS;
     const items = free.filter(e => e.allowed || e.support !== "basic").sort((a, b) => Boolean(b.allowed) - Boolean(a.allowed))
-      .map(e => ({ id: e.key, label: e.name, icon: t => engineIcon(t, e.key), disabled: !e.allowed, hint: e.allowed ? "" : "Not allowed", tip: e.allowed ? "" : "Allow it in Settings → Agents" }));
-    return [...agents.length ? agents.map((a, i) => this.agentBlock(t, cx, rules, a, i, find(a.engine), name(a.engine)))
+      .map(e => ({ id: e.key, label: e.name, icon: t => engineIcon(t, e.key), disabled: !e.allowed, hint: [kind(e), !e.allowed && "Not allowed"].filter(Boolean).join(" · "), tip: e.allowed ? "" : "Allow it in Settings → Agents" }));
+    return [...agents.length ? agents.map((a, i) => this.agentBlock(t, cx, rules, a, i, find(a.engine), name(a.engine), kind(find(a.engine))))
       : [v_flex().id("team-any-agent").gap(2).child(text(t, "Any agent", "control", t.text).font_medium()).child(quiet(`Same as Settings (${rules.any}).`))],
     agents.length > 1 && quiet(rules.spread ? "Each task goes to the one with the most plan left. The order decides between equals." : "Each task goes to the first one that can run and has plan left."),
     full ? quiet(`A teammate has up to ${MAX_AGENTS} agents.`) : items.length > 0 && menu(t, this, "team-engine", { label: "Agents", items,
@@ -779,14 +781,14 @@ export class TeamPart {
     line(0).child(this.settingsButton(t, "team-facts-settings", "Open Settings", "agents").ml(-8))];
   }
   // One agent of the list, with its model and effort. An empty choice follows Settings.
-  agentBlock(t, cx, rules, a, i, engine, name) {
+  agentBlock(t, cx, rules, a, i, engine, name, kind) {
     const { agents } = this.form, id = "team-agent-" + a.engine, alone = agents.length === 1, can = { model: supports(engine, "model"), effort: supports(engine, "effort") };
     const problem = !engine ? `${name} is not on this machine any more.` : !engine.installed ? engine.acp?.problem || `${name} is not installed.`
       : !engine.allowed ? `${name} is not allowed in Settings → Agents.` : "";
     const drop = cx => { agents.splice(i, 1); cx.notify(); }, shift = step => cx => { agents.splice(i, 1); agents.splice(i + step, 0, a); cx.notify(); };
     const { rows, note } = can.model || can.effort ? rules.pickers(t, cx, id, a, can, (cx, run) => { Object.assign(a, run); cx.notify(); }) : { rows: [], note: "Uses its own model." };
     return v_flex().id(id).w_full().gap(4).child(line(8).h(24).when(!alone, el => el.child(text(t, i + 1, "small", t.muted).flex_none().w(8)))
-      .child(engineIcon(t, a.engine, 16).when(problem, el => el.opacity(0.5))).child(text(t, name, "control", t.text).font_medium().flex_1().min_w(0).truncate())
+      .child(engineIcon(t, a.engine, 16).when(problem, el => el.opacity(0.5))).child(line(8).flex_1().min_w(0).child(text(t, name, "control", t.text).font_medium().min_w(0).truncate()).when(kind, el => el.child(text(t, kind, "small", t.muted).flex_none())))
       .child(alone ? iconButton(t, this, id + "-remove", uiIcon(t, "close", buttonSize.smallIcon), `Remove ${name}`, (_, cx) => drop(cx), { small: true })
         : this.more(t, id + "-more", `More for ${name}`, [{ id: "up", label: "Move up", disabled: !i, run: shift(-1) }, { id: "down", label: "Move down", disabled: i === agents.length - 1, run: shift(1) },
           "-", { id: "remove", label: "Remove", run: drop }])))

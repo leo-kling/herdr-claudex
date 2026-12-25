@@ -302,6 +302,19 @@ test("agents are added, ordered and removed, and saved as one list", async () =>
   assert.equal(h.writes().at(-1)[2], "--agents=[]");
 });
 
+test("two agents of one name say which is the basic one, in the menu and once chosen", async () => {
+  const h = host([mia]);
+  h.rules.engines.push({ key: "opencode", name: "OpenCode", installed: true, allowed: true, support: "basic" });
+  await h.open();
+  await h.click("team-card-mia");
+  await h.click("team-engine");
+  const items = ["OpenCode", "Codex"].map(name => texts(h.item("team-engine", name)));
+  assert.ok(items[0].includes("ACP") && !items[1].includes("ACP"));
+  h.part.form.agents.push({ engine: "opencode", model: "", effort: "" }, { engine: "acp:opencode", model: "", effort: "" }, { engine: "codex", model: "", effort: "" });
+  const root = h.draw(), said = key => texts(byId(root, "team-agent-" + key)).filter(text => ["Basic", "ACP"].includes(text));
+  assert.deepEqual(["opencode", "acp:opencode", "codex"].map(said), [["Basic"], ["ACP"], []]);
+});
+
 test("a teammate has six agents at most", async () => {
   const h = host([member("mia", { agents: ["a", "b", "c", "d", "e", "f"].map(engine => ({ engine, model: "", effort: "" })) })]);
   await h.open();
