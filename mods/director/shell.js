@@ -211,7 +211,8 @@ export function barNotices(view, roles, lead) {
 }
 const NOTICES = "director-notice";
 const noticeIcon = (t, { icon, calm, failed }) => icon ? uiIcon(t, icon, 16, t.secondary) : calm ? null : statusIcon(t, failed ? "error" : "warning");
-function noticesPopover(view, t, found, wide) {
+// null when there is nothing to say: GPUI refuses it as a child.
+function noticesPopover(view, t, found) {
   const [first] = found, more = found.length - 1;
   if (!first) {
     // Nothing left to say while it was open: the keys belong to the bar again.
@@ -223,7 +224,7 @@ function noticesPopover(view, t, found, wide) {
     const el = line(6).id(NOTICES).min_w(28).max_w(320).h(size.sidebarItem).px(6).rounded(radius.action).role("status").tooltip(said)
       .when(open, el => el.bg(t.selected));
     if (!open) hover(t, el, view, NOTICES);
-    return pressable(t, view, el, NOTICES, toggle, said).child(noticeIcon(t, first))
+    return pressable(t, view, el, NOTICES, toggle, said).children([noticeIcon(t, first)].filter(Boolean))
       .child(text(t, first.label, "control", t.secondary).min_w(0).truncate()).when(more > 0, el => el.child(text(t, "+" + more, "small", t.muted).flex_none()));
   }, content: close => v_flex().w_full().gap(12).children(found.map((notice, i) => line(8).items_start().w_full().when(i > 0, el => el.pt(12).border_t_1().border_color(t.divider))
     .when(noticeIcon(t, notice), el => el.child(line(0).flex_none().h(18).child(noticeIcon(t, notice))))
@@ -265,7 +266,7 @@ export function renderBar(view, t, cx) {
     .child(div().min_w(0).child(project))
     .when(!narrow, el => el.child(div().flex_none().w(1).h(16).mx(6).bg(t.divider)).children(appPages.map(page => barItem(t, view, page, wide))))
     .when(narrow, el => el.child(pagesMenu(t, view)))
-    .child(line(0).flex_1().min_w(0).justify_end().child(noticesPopover(view, t, barNotices(view, roles, lead), wide)))
+    .child(line(0).flex_1().min_w(0).justify_end().children([noticesPopover(view, t, barNotices(view, roles, lead))].filter(Boolean)))
     .when(view.building, el => el.child(text(t, "Setting up…", "control", t.secondary).flex_none().px(6)))
     .when(lead?.program?.shell, el => el.child(smallButton(t, view, "director-start", guarded ? "Start anyway" : "Start lead", (_, cx) => {
       if (guarded) view.notice = null;

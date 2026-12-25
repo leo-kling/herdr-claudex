@@ -915,7 +915,7 @@ export class FilesPart {
     if (this.newFile) list.child(this.newFileRow(t, this.newFile, warnings));
     if (!S) return body.child(list.child(note(this.error || "Loading…", this.error && t.danger)));
     if (S.error) return body.child(list.child(note(S.error, t.danger)));
-    if (S.items.length) body.child(line(6).id("director-files-totals").flex_none().h(28).pl(12).pr(16).tooltip(S.label)
+    if (S.items.length) body.child(line(6).id("director-files-totals").flex_none().h(28).pl(12).pr(16).when(S.label, el => el.tooltip(S.label))
       .child(rowText(t, plural(S.sum.files, "changed file")).flex_1().min_w(0))
       .child(rowText(t, `+${thousands(S.sum.a)}`, t.working).flex_none()).child(rowText(t, `−${thousands(S.sum.d)}`, t.danger).flex_none()));
     if (/^(No commits|No common)/.test(S.label || "")) body.child(note(S.label, t.attention));

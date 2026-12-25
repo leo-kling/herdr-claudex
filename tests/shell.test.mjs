@@ -534,6 +534,17 @@ test("the bar is one row, and the project menu holds the version, Settings, Rest
   assert.equal(h.tips["director-files"], "Show the side panel");
 });
 
+test("the bar draws when it has nothing to say, and when it says it without an icon", async () => {
+  const h = host();
+  h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
+  const { view } = await h.main();
+  assert.deepEqual(drawBar(h, view, null), ["project", "Overview", "Decisions", "Board", "Chat", "Team", "Workflows", "Ask"]);
+  assert.equal(h.controls["director-notice"], undefined, "nothing to say");
+  h.updatesStore.checking = true;
+  assert.ok(drawBar(h, view, null).includes("Checking for updates…"));
+  h.updatesStore.checking = false;
+});
+
 test("the bar says one thing at a time, the most urgent first, and opens the others", async () => {
   const h = await updateHost(), { view } = h, ids = () => [...h.noticesOf(view).map(notice => notice.id)];
   h.files["/app/data/director/install.json"] = JSON.stringify({ version: "0.1.3" });
