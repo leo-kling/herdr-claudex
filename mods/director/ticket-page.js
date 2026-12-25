@@ -67,6 +67,9 @@ export function leaveTexts(view) {
   }
   for (const [id, kept] of view.kept ?? []) if (kept.comment || Object.keys(kept.unsaved).length) leftTexts.set(leftKey(view, id), kept);
 }
+// Is a comment or an edit of a ticket of this project written and not saved, on the open ticket or on another?
+export const leftText = view => pageDirty(view) || [...leftTexts.keys()].some(key => key.startsWith(leftKey(view, "")))
+  || [...view.kept?.values() ?? []].some(({ comment, unsaved }) => comment?.trim() || Object.keys(unsaved).length > 0);
 function stepPage(view, by, cx) {
   const { order, id } = view.current, next = order[order.indexOf(id) + by];
   if (order.includes(id) && next) openPage(view, next, cx);

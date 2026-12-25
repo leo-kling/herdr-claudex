@@ -802,6 +802,7 @@ Director checks for new releases after startup and about once an hour. When **Up
 click it to see what's new, then **Update**. Commit or stash any tracked changes in your Director clone first.
 The button fetches and inspects the upstream revision before advancing your clone and reinstalling
 with your saved options.
+It does not start while you have unsaved text on a page or in the side panel, and says where.
 It waits for other installations in the same Herdr home. If a message is pending in any open
 Director space, let it finish and click Update again. Updating leaves agents running.
 To pick up the new startup prompt, you can click **Restart lead** when the lead is idle.

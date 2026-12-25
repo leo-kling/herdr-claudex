@@ -19,6 +19,7 @@ export class NotesPart {
     this.input = createInput(owner, "director-note", { placeholder: "Leave an instruction for this dev…", rows: [2, 6], value: drafts.get(this.key) });
   }
   get key() { return this.folder + "\0" + this.slug; }
+  get unsaved() { return !this.closed && Boolean(this.input.value().trim()); }
   is(target) { return this.folder === target?.folder && this.slug === target?.slug; }
   close() {
     if (this.closed) return;

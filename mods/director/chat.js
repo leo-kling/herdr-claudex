@@ -189,6 +189,13 @@ export class ChatPart {
     this.directorFocus = this.composer = null;
   }
   get busy() { return Boolean(this.saving); } // a project switch waits for this
+  // A message or a new conversation not sent, also in one that is not open.
+  get unsaved() {
+    const open = this.composer && [this.composer, this.summary, this.form.title, this.form.text].some(field => field.value().trim());
+    const now = this.composer ? [this.key("new"), this.selected && this.key(this.selected)] : [];
+    return Boolean(open) || [...drafts].some(([key, left]) => key.startsWith(this.key("")) && !now.includes(key)
+      && (typeof left === "string" ? left : left.title + left.text).trim());
+  }
   get wide() { return (this.width || 1000) >= WIDE; }
   get chat() { return this.chats?.find(c => c.id === this.selected) ?? null; }
   get log() { return this.logs.get(this.selected); }

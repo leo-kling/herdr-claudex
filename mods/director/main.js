@@ -61,7 +61,7 @@ import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, op
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { pageFrame, renderShell, viewHeader } from "./shell.js";
-import { CHECK_SHOWN_MS, appKeys, leadRoles, releaseNotes, updateResult } from "./commands.js";
+import { CHECK_SHOWN_MS, appKeys, appPages, leadRoles, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
@@ -231,6 +231,13 @@ function checkNow(view, cx) {
 
 function applyUpdate(view, cx, space, version) {
   if (updates.busy || !version || updates.latest !== version) return;
+  // An update starts every copy again, in every space: what is typed and not saved would go.
+  for (const { view: bar } of live.values()) {
+    const place = bar?.unsavedPlace();
+    if (!place) continue;
+    Object.assign(updates, { failed: true, space, notice: `Unsaved text ${place}${bar.spaceId === space ? "" : ` of ${base(bar.folder())}`}. Save or discard it, then update.` });
+    return redraw();
+  }
   updates.busy = true;
   updates.busyAt = Date.now();
   updates.owner = MODULE;
@@ -3505,6 +3512,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.turnPage(cx);
     this.team.poll(cx); // read once ahead, so that Team opens on its people
     cx.notify();
+  }
+  // Where the user has typed something that is not saved, on screen or not. Each part of a page answers with unsaved.
+  unsavedPlace() {
+    const page = appPages.find(({ id }) => this[id]?.unsaved), panel = this.reviewState()?.files;
+    return page ? `on ${page.label}` : panel?.tickets?.unsaved || panel?.notesPart?.unsaved ? "in the side panel" : null;
   }
   closePages() {
     for (const part of [this.board, this.chat, this.decisions, this.team, this.workflows]) part?.close();

@@ -2877,3 +2877,42 @@ test("waiting stops when the pane closes, and follows a project change", async (
     assert.ok(part === "files" ? view.opened : view.projectFolder === "/other", part);
   }
 });
+
+test("Update never drops a text that is not saved: it says where, and works once the text is gone", async () => {
+  const h = await updateHost(), { view, cx } = h;
+  await h.poll(4000);
+  view.loadPages(cx);
+  await h.drain();
+  view.board.decisions = [{ id: "D-1", status: "open", revision: 1, linked_tickets: [], options: [] }];
+  view.decisions.init(cx);
+  view.decisions.selected = "D-1";
+  view.chat.init(cx);
+  const field = (part, id) => part.directorInputs.get(id), files = view.reviewState();
+  const texts = [
+    ["on Board", () => { view.board.startForm(null, cx); field(view.board, "ticket-new-title").set_value("A title"); }, () => { view.board.draft = null; }],
+    ["on Board", () => { view.board.kept = new Map([["T-1", { comment: "Not sent", unsaved: {} }]]); }, () => { view.board.kept = null; }],
+    ["on Board", () => { view.board.kept = new Map([["T-1", { unsaved: { detail: "Refused" } }]]); }, () => { view.board.kept = null; }],
+    ["on Decisions", () => view.decisions.keep({ words: "My answer" }), () => view.decisions.keep({ words: "" })],
+    ["on Chat", () => view.chat.composer.set_value("Hello"), () => view.chat.composer.set_value("")],
+    ["on Team", () => { view.team.startForm({}, cx); field(view.team, "team-name").set_value("Mia"); }, () => view.team.closeForm()],
+    ["on Workflows", () => view.workflows.ask.set_value("runs the tests"), () => view.workflows.ask.set_value("")],
+    ["on Workflows", () => { view.workflows.open = { history: { dirty: true, ops: [] } }; }, () => { view.workflows.open = null; }],
+    ["in the side panel", () => { files.files = { tickets: { unsaved: true } }; }, () => { files.files = null; }],
+  ];
+  assert.equal(view.unsavedPlace(), null);
+  for (const [place, type, drop] of texts) {
+    type();
+    for (const start of [() => { h.render(); h.click("director-update"); }, () => h.command(view, "update")]) {
+      start();
+      await h.drain();
+      assert.ok(!h.updates.includes("apply"), place);
+      assert.ok(h.render().some(label => label.startsWith(`Unsaved text ${place}. Save or discard it`)), place);
+    }
+    drop();
+    assert.equal(view.unsavedPlace(), null, place);
+  }
+  h.render();
+  h.click("director-update");
+  await h.drain();
+  assert.equal(h.updates.filter(cmd => cmd === "apply").length, 1);
+});

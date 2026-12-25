@@ -283,6 +283,9 @@ function start(view, batch, cx) {
 
 function settle(view, change, error, cx) {
   const { batch } = change, saved = Boolean(change.out);
+  // Its text is safe now: the page of the ticket has nothing left to offer again.
+  const kept = saved && view.kept?.get(change.id)?.unsaved;
+  for (const key of kept ? Object.keys(kept) : []) if (kept[key] === change.patch[key]) delete kept[key];
   if (!saved) {
     // What was asked on top of a refused value goes with it.
     const lost = view.changes.filter(c => c === change || (!c.out && c.id === change.id

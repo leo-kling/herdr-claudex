@@ -22,7 +22,7 @@ import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
-import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
+import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, leftText, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
 import { checkOffer, closeDraft, draftDirty, draftForm, draftKeys, keepDraft, openDraft } from "./new-ticket.js";
 import { dateTime } from "./terms.js";
 const POLL_MS = 2000;
@@ -118,6 +118,8 @@ export class TicketsPart {
     const open = this.layout !== "board" || pageDirty(this) || draftDirty(this);
     return !open ? null : this.draft ? { ticket: null } : this.current ? { ticket: currentTicket(this) ?? { id: this.current.id } } : null;
   }
+
+  get unsaved() { return draftDirty(this) || leftText(this); }
 
   setView(changes, cx) {
     this.move = this.drag = null;

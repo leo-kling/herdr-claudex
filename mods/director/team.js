@@ -231,7 +231,8 @@ export class TeamPart {
     this.directorFocus = this.scroll = this.list = null;
   }
   // A project switch waits for this, as it waits for an open ticket.
-  get busy() { return Boolean(this.saving || (this.form && this.dirty)); }
+  get unsaved() { return Boolean(this.form && this.dirty); }
+  get busy() { return Boolean(this.saving || this.unsaved); }
 
   // The router of the tab asks for these.
   pageKeys() {

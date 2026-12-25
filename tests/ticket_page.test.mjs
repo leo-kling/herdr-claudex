@@ -130,6 +130,7 @@ test("a text that could not be saved stays on the page until it is edited again 
   h.field("ticket-title").set_value("My title");
   await h.key("mod-enter");
   assert.ok(h.has("Your title was not saved", "Your description was not saved"));
+  assert.ok(h.part.unsaved, "an update waits for it");
   await h.tap("ticket-unsaved-title-drop");
   h.saveError = null;
   await h.key("j", "k");
@@ -138,6 +139,7 @@ test("a text that could not be saved stays on the page until it is edited again 
   assert.equal(h.field("ticket-detail").value(), "Mine");
   h.field("ticket-detail").blur();
   await h.render();
+  assert.ok(!h.part.unsaved, "saved, even before the ticket is read again");
   await reread(h, [{ ...some[0], detail: "Mine" }, some[1], some[2]]);
   assert.ok(h.has("Mine") && !h.has("Your description was not saved"));
 });

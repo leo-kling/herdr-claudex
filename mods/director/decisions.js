@@ -20,6 +20,7 @@ const LATER = "decision-later", MORE = "decision-more"; // the menus
 // What the user chose or typed and did not send, by project and decision. It outlives the page.
 const answers = new Map(), questions = new Map(); // questions: the one being written when its page closed, by project
 const toReview = d => d.status === "decided_by_lead" && !d.acknowledged_at;
+const worded = ({ question, why, options }) => [question, why, ...options.flat()].some(words => words.trim());
 const pending = d => d.status === "open" || d.status === "deferred";
 const number = d => Number(d.id.slice(2));
 
@@ -66,7 +67,7 @@ export class DecisionsPart {
     if (!this.directorFocus) return;
     this.directorInputs.get(this.directorTyping)?.blur();
     const left = this.draft && this.written();
-    if (left && [left.question, left.why, ...left.options.flat()].some(words => words.trim())) questions.set(this.board.root, left);
+    if (left && worded(left)) questions.set(this.board.root, left);
     releaseControls(this);
     this.directorFocus = this.draft = null;
   }
@@ -74,6 +75,11 @@ export class DecisionsPart {
   get wide() { return (this.width || 1000) >= INBOX.wide; }
   get decisions() { return this.board.decisions || []; }
   get decision() { return this.decisions.find(d => d.id === this.selected) ?? null; }
+  // An answer or a question that is written and not sent.
+  get unsaved() {
+    return Boolean(this.draft ? worded(this.written()) : questions.has(this.board.root)) || Boolean(this.step && this.ask?.value().trim())
+      || this.decisions.some(d => pending(d) && answers.get(this.key(d.id))?.words.trim());
+  }
   get locked() { return Boolean(this.board.saving || this.board.error); }
   // A confirmation belongs to the revision it was opened on.
   get step() { return this.mode && this.mode.id === this.decision?.id && this.mode.revision === this.decision.revision ? this.mode.name : null; }
