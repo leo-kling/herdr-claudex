@@ -15,7 +15,23 @@ function contrast(first, second) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-test("the same mounted view follows GPUI appearance and ignores host accent overrides", () => {
+test("Herdr's theme decides light or dark, whatever the system says, and a new theme shows at the next draw", () => {
+  let own;
+  const { directorTheme } = directorHost(undefined, undefined, undefined, { theme: () => own });
+  const system = appearance => ({ theme: () => ({ appearance }) });
+  own = { background: "#ffffff" };
+  assert.equal(directorTheme(system("dark")).appearance, "light");
+  assert.equal(directorTheme(system("dark"), true).appearance, "light");
+  own = { background: "#141518" };
+  assert.equal(directorTheme(system("light")).appearance, "dark");
+  assert.equal(directorTheme(system("light")).backdrop, dark.backdrop);
+  assert.equal(directorTheme().appearance, "dark", "a view without a context");
+  // Without a color to read, the system's answer is the next best one.
+  for (own of [undefined, {}, { background: "canvas" }]) for (const appearance of ["light", "dark"])
+    assert.equal(directorTheme(system(appearance)).appearance, appearance);
+});
+
+test("without Herdr's colors, the same mounted view follows GPUI and ignores host accent overrides", () => {
   const { directorTheme } = directorHost();
   const theme = { appearance: "dark", colors: { accent: "#123456" } };
   const cx = { theme: () => theme };

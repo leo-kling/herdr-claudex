@@ -61,7 +61,7 @@ export function viewScope() {
 // host: what team.js, chat.js and agents.js take from Herdr and gpui-base beyond the plain elements. Without it, no project has a team.
 export function directorHost(element, shared = () => null, viewport = { height: 800, zoom: 1 }, host = {}) {
   const directorTheme = load("theme", "directorTheme", {
-    ...tokens, ...accent, shared, fonts: () => ["Helvetica Neue", "Menlo"], settings: () => ({}), theme: () => ({}),
+    ...tokens, ...accent, shared, fonts: () => ["Helvetica Neue", "Menlo"], settings: () => ({}), theme: () => host.theme?.() ?? {},
   });
   // Rows of a lazy list are drawn at once here: all of them, unless the test says which part is on screen.
   const lazy = (id, count, sizes, key, render) => element().id(id).children(render(host.range?.(id, count) ?? { start: 0, end: count }));

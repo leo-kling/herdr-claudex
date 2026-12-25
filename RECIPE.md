@@ -36,8 +36,8 @@ Use the wordmark on dark backgrounds at 136 px or wider. The banner, icon, wordm
 `mods/director/director.js` exports the two palettes, `palette(appearance, reducedMotion, accent)`,
 `agentIdentity`, `type`, `lineHeight`, `size`, `buttonSize`, `spacing`, `radius`, `motionMs` and `easing`. In a view, call
 `directorTheme(cx, reducedMotion)` from `theme.js` on every render and pass the result down as
-`t`. Most surfaces already receive it. Use the named roles below. The adapter follows
-`cx.theme().appearance` live and falls back to the terminal background on hosts without this field.
+`t`. Most surfaces already receive it. Use the named roles below. The background of Herdr's own `theme()` decides, light or dark.
+`cx.theme().appearance` follows the system instead, so it is only the fallback. Never read either one yourself.
 Herdr draws native terminal contents and system controls. Director owns its panels and syntax colors.
 GPUI fixes syntax at editor creation, so a change of appearance rebuilds the code control from
 the current buffer and selection. Its native undo history and scroll position may reset.

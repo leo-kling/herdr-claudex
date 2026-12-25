@@ -44,7 +44,7 @@ const palettes = {
   dark: [tokens(dark, false), tokens(dark, true)],
 };
 
-// GPUI's theme has an appearance. Older hosts expose just Herdr's terminal background.
+// appearance: "light", "dark", or Herdr's theme, whose background tells which one it is.
 export function palette(appearance, reducedMotion = false, accent) {
   const bg = appearance?.background;
   let mode = appearance?.appearance ?? appearance;
