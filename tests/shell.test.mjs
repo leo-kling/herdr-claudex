@@ -58,6 +58,26 @@ test("clicks faster than Herdr's zoom end on the last page asked for", async () 
   }
 });
 
+test("a zoom that ends after the focus does not keep the keyboard on the bar", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  h.focus = h.panes.find(p => p.pane === "lead");
+  h.tick(150, 1);
+  await openPage(h, view, "chat");
+  view.goTo("overview", h.cx);
+  const bar = view.mine().pane;
+  h.focus = { pane: bar, tab: view.mine().tab };
+  h.calls.length = 0;
+  for (let i = 0; i < 4; i++) { h.now += 150; for (const t of h.timers.filter(t => t.ms === 150 && !t.done)) t.fn(h.cx); }
+  assert.deepEqual(h.calls.filter(([cmd]) => cmd === "pane.focus").map(([, args]) => args.pane), ["lead"], "once");
+  assert.equal(h.focus.pane, "lead");
+  // Later, the bar may have the keyboard: nobody takes it away.
+  h.focus = { pane: bar, tab: view.mine().tab };
+  h.calls.length = 0;
+  for (let i = 0; i < 4; i++) { h.now += 600; for (const t of h.timers.filter(t => t.ms === 150 && !t.done)) t.fn(h.cx); }
+  assert.ok(!h.calls.some(([cmd]) => cmd === "pane.focus"));
+});
+
 test("Herdr's own zoom turns the page, and another pane it zooms is not a page", async () => {
   const h = host(), { view, pane } = await h.main();
   h.git = () => noGit;
@@ -172,6 +192,26 @@ test("behind a page nothing is split, resized or read, and Overview catches up o
   await elapse(h, 8000, () => { if (h.calls.some(([cmd]) => cmd === "pane.split")) h.done = true; });
   assert.ok(h.calls.some(([cmd]) => cmd === "pane.split"), "the missing header comes back");
   assert.equal(reads.length, before);
+});
+
+test("a repair asked for from a page waits until the terminals have their room", async () => {
+  for (const act of [(h, view) => h.command(view, "layout"), (h, view) => h.command(view, "side-panel"), (h, view) => { h.panes = h.panes.filter(p => p.pane !== "lead"); view.startLead(h.cx); }]) {
+    const h = host(), { view } = await settledTab(h);
+    h.git = () => noGit;
+    view.builtAt = h.now;
+    await openPage(h, view);
+    h.panes = h.panes.filter(p => p.pane !== "head-feed");
+    h.calls.length = 0;
+    h.lag = [];
+    act(h, view);
+    for (let i = 0; i < 4; i++) { h.now += 60; for (const t of h.timers.filter(t => t.ms === 150 && !t.done)) t.fn(h.cx); }
+    assert.ok(!h.calls.some(([cmd]) => ["pane.split", "pane.close"].includes(cmd)), "nothing changes under the zoom");
+    for (const go of h.lag.splice(0)) go();
+    h.lag = null;
+    await elapse(h, 1500, () => h.calls.some(([cmd]) => cmd === "pane.split") && (h.done = true));
+    assert.ok(h.calls.some(([cmd]) => cmd === "pane.split"), "then it is repaired");
+    assert.equal(view.page, "overview");
+  }
 });
 
 test("Start lead from a page keeps the page, and the lead has the keyboard on return", async () => {
@@ -529,25 +569,27 @@ test("the bar gives way in steps, the same for the same width on every page, at 
     return { labels, names: labels.filter(label => PAGE_NAMES.includes(label)), out: PAGE_NAMES.filter(name => h.controls["director-" + name.toLowerCase()]), menu: Boolean(h.controls["director-pages"]) };
   };
   draw(1400);
-  const steps = [[1400, PAGE_NAMES, PAGE_NAMES, true], [900, PAGE_NAMES, PAGE_NAMES, false], [700, ["Overview"], PAGE_NAMES, false], [620, ["Overview"], PAGE_NAMES.slice(0, 4), false], [470, ["Overview"], [], false]];
-  for (const [width, names, out, word] of steps) {
+  // Width, the pages in the bar, the words of the right side, then what the menu says on Overview and on Team.
+  for (const [width, out, word, calm, team] of [[1400, 6, true], [900, 6, false], [850, 4, false, "More", "Team"], [780, 3, false, "More", "Team"], [700, 2, false, "More", "Team"], [470, 0, false, "Overview", "Team"]]) {
+    const names = said => [...PAGE_NAMES.slice(0, out), ...(said ? [said] : [])];
+    const check = (drawn, said) => assert.deepEqual([drawn.out, drawn.labels.includes("Ask"), drawn.menu, drawn.labels.filter(label => [...PAGE_NAMES, "More"].includes(label))],
+      [PAGE_NAMES.slice(0, out), word, out < 6, names(said)], String(width));
     const drawn = draw(width);
-    assert.deepEqual([drawn.names, drawn.out, drawn.labels.includes("Ask"), drawn.menu], [names, out, word, out.length < 6], String(width));
-    assert.equal(drawn.labels.includes("2"), out.length > 0, "a mark stays with its page");
+    check(drawn, calm);
+    assert.equal(drawn.labels.includes("2"), out > 0, "a mark stays with its page");
     for (const id of ["autonomy", "away", "new-ticket", "settings"]) assert.ok(h.controls["director-" + id], id);
-    // Another page: the same elements. Only the name of the current one changes.
+    // Another page: the same elements at the same places. A menu that holds the page says its name.
     view.goTo("team", h.cx);
-    const other = draw(width);
-    assert.deepEqual([other.out, other.menu, other.names], [out, drawn.menu, names.length > 1 ? names : ["Team"]], String(width));
+    check(draw(width), team);
     view.goTo("overview", h.cx);
   }
   // What waits behind the menu is said by the menu.
   draw(470);
   assert.equal(h.tips["director-pages"], "Overview\nDecisions · 2 decisions need you");
   view.live.chatWaits = 1;
-  draw(560);
+  draw(700);
   assert.equal(h.tips["director-pages"], "More pages\nChat · A conversation waits for you");
-  assert.deepEqual(draw(560, "director-pages").names, ["Board", "Chat", "Team", "Workflows", "Overview"]);
+  assert.deepEqual(draw(700, "director-pages").names.sort(), [...PAGE_NAMES].sort());
   assert.ok(h.labels.includes("Waits for you"));
   assert.deepEqual(draw(470, "director-pages").names.sort(), ["Overview", ...PAGE_NAMES].sort());
   assert.ok(!draw(300).labels.includes("project"), "the project is only its mark");
@@ -560,12 +602,12 @@ test("one width has one step: growing never takes anything away, and all of it f
   for (const facts of [{ name: "acme-shop" }, { name: "a-project-with-a-long-name", away: true, extra: ["Start lead"] }]) {
     let last = -1;
     for (let width = 300; width < 1700; width++) {
-      const step = h.barStep(width, facts), rank = [step.bare, step.single, step.shown === 2, step.shown === 3, step.shown === 4, !step.words, !step.right, false].findIndex((on, i) => on || i === 7);
+      const step = h.barStep(width, facts), rank = [step.bare, step.single, step.shown === 2, step.shown === 3, step.shown === 4, !step.right, true].findIndex(Boolean);
       assert.ok(rank >= last, `${width}: ${rank} after ${last}`);
       assert.ok(step.spare >= 0);
       last = rank;
     }
-    assert.equal(last, 7);
+    assert.equal(last, 6);
   }
 });
 
@@ -700,7 +742,7 @@ test("a long notice keeps whole words beside Start lead, and its full tooltip", 
   assert.equal(h.tips["director-notice"], notice);
   assert.equal(h.controls["director-start"].flex_none, true);
   assert.equal(h.controls["director-start"].bg, ui.primary);
-  view.barWidth = 560;
+  view.barWidth = 770;
   assert.ok(!drawBar(h, view, null).some(label => label.startsWith("Long")), "its icon stays");
   assert.equal(h.tips["director-notice"], notice);
   view.barWidth = 1440;

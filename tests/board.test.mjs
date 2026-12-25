@@ -381,7 +381,7 @@ test("every control of the page can be reached with Tab and has a name", async (
       return node && !(node.tab || inside.some(n => n.tab)) || !(node?.accessibility_label || inside?.some(n => n.accessibility_label || n.text));
     });
     assert.deepEqual(bare, []);
-    assert.ok(h.clicks.size > 12, String(h.clicks.size));
+    assert.ok(h.clicks.size > 11, String(h.clicks.size));
   }
 });
 

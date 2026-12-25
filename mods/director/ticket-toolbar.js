@@ -124,8 +124,7 @@ export function boardHeader(view, t) {
       .child(menu(t, view, FILTER, { label: "Filter by", search: true, multi: true, anchor: "right", width: 240, items: () => filterItems(view), onPick() {},
         trigger: (click, on) => iconButton(t, view, FILTER, uiIcon(t, "filter", undefined, filtering ? t.text : t.secondary), "Filter (F)", click, { active: on || filtering }) }))
       .child(popover(t, view, DISPLAY, { label: "Display options", anchor: "right", width: 300, content: () => displayOptions(t, view),
-        trigger: (click, on) => iconButton(t, view, DISPLAY, uiIcon(t, "display"), `Display (${keyText("shift-v")})`, click, { active: on }) }))
-      .child(iconButton(t, view, "tickets-new", uiIcon(t, "plus"), "New ticket (C)", (_, cx) => view.newTicket(cx)))] });
+        trigger: (click, on) => iconButton(t, view, DISPLAY, uiIcon(t, "display"), `Display (${keyText("shift-v")})`, click, { active: on }) }))] });
 }
 
 // One line, only while something is filtered: "Owner │ is │ Sam, Mia │ ×".

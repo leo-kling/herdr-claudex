@@ -796,6 +796,7 @@ export default class Director extends View {
       if (this.panelAsked) {
         this.panelAsked = false;
         if (!this.filesWanted()) this.toggleFiles(cx);
+        else { this.goTo("overview", cx); this.ensure(true, cx); } // wanted, but its pane is gone
       }
       if (!this.ready || this.building) return;
       const now = Date.now(), last = this.feedCheck || 0;
@@ -2263,7 +2264,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         this.statusMissing = !late;
       }
       finally { this.polling = false; }
-      cx.notify();
+      // A new answer has redrawn every copy. Without one, only a failure or its end changes what the bar says.
+      const trouble = `${this.statusMissing}${this.statusLate}`;
+      if (trouble !== this.statusTrouble) { this.statusTrouble = trouble; cx.notify(); }
     });
   }
   // Plan usage for the side panel's card, from the last poll: the accounts the Dev Team header reads, then the
@@ -3124,8 +3127,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       () => {
         localStorage.setItem("director.layout", LAYOUT);
         this.saveSize(); // only once every pane has its size: a cut pass starts again
+        // A header that was just made has the keyboard, and nothing to type in. The side panel keeps it.
         const l = lead(), current = focused()?.pane;
-        if (!this.live.brief && firstLayout && l && t().some((p) => p.pane === current && p.mod === MOD)) run("pane.focus", { pane: l.pane });
+        if (!this.live.brief && l && t().some((p) => p.pane === current && p.mod === MOD && (firstLayout || p.pane !== files()?.pane))) run("pane.focus", { pane: l.pane });
       }, null);
     const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown") };
     this.publishBuild(d, cx);
@@ -3434,11 +3438,23 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (this.board?.items && !this.board.error) Object.assign(this.reviewState(), { count: openCount(this.board), decisions: decisionCount(this.board) });
         const tab = this.inTab(), back = tab.find(p => p.pane === this.backTo) || this.leadOf(tab);
         // After Herdr's own zoom, a pane the user has chosen meanwhile keeps the keyboard.
-        if (back && (this.turning || focused()?.pane === me.pane)) run("pane.focus", { pane: back.pane });
+        if (back && (this.turning || focused()?.pane === me.pane)) {
+          run("pane.focus", { pane: back.pane });
+          this.giveBack = { pane: back.pane, until: Date.now() + TURN_MAX };
+        }
       }
       cx.notify();
     }
-    if (!paged) return this.keepPlace();
+    if (!paged) {
+      // A zoom that Herdr makes after that focus takes the keyboard to the bar again: once it is over, give it back.
+      const again = this.giveBack;
+      if (again && !this.turning && !me.zoomed) {
+        this.giveBack = null;
+        if (Date.now() < again.until && focused()?.pane === me.pane && !menuOpen(this) && !popoverOpen(this)) run("pane.focus", { pane: again.pane });
+      }
+      return this.keepPlace();
+    }
+    this.giveBack = null;
     // The page that just came on screen gets the keyboard, unless the user is already typing in it.
     if (!me.zoomed || this.keysOn === this.page || focused()?.pane !== me.pane) return;
     this.keysOn = this.page;

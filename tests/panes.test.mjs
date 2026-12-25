@@ -977,7 +977,7 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   h.spaces[0].active = true;
   await tick();
   assert.equal(reads.length, 3);
-  h.clicks["tickets-new"]({}, h.cx);
+  first.newTicket(h.cx);
   first.directorInputs.get("ticket-new-title").set_value("Not saved yet");
   term.labels = { "director.project": "/next" };
   h.tick(200);
@@ -1000,7 +1000,8 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   assert.equal(reads.at(-1), "/next");
   assert.deepEqual(board.devs(h.terms, board.board.root).map(d => d.address), ["t4"]);
   board.render();
-  h.clicks["tickets-new"]({}, h.cx);
+  assert.ok(!h.clicks["tickets-new"], "New ticket is in the bar, once");
+  board.board.newTicket(h.cx);
   const title = board.board.directorInputs.get("ticket-new-title");
   let released = 0;
   title.release = () => released++;

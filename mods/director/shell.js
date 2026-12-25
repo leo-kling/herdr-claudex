@@ -60,17 +60,16 @@ const GAP = 4, PAD = 10, COUNT = 20;
 // Herdr measures no text for a mod. This is a little more than what the letters of the interface take at 13 px.
 const room = words => Math.ceil(words.length * 7.2);
 const nameRoom = () => Math.max(...appPages.map(page => room(page.label)));
-const pageRoom = (page, words) => 32 + (page.id === "board" ? 6 + COUNT : 0) + (words ? 6 + room(page.label) : 0);
+const pageRoom = page => 38 + room(page.label) + (page.id === "board" ? 6 + COUNT : 0);
 const total = rooms => rooms.reduce((sum, wide) => sum + wide + GAP, 0);
 
-/* How the bar gives way, from all its words to the least. right: the words of Autonomy and Away. words: the names of the
- * pages; without them the name of the current one stands after the icons, at the same place for every page. shown: how
- * many pages stay out of the "More" menu. single: one menu for all of them. bare: the project is only its mark. */
-const STEPS = [{ right: true, words: true }, { words: true }, {}, { shown: 4 }, { shown: 3 }, { shown: 2 }, { single: true }, { single: true, bare: true }];
+/* How the bar gives way: the words of Autonomy and Away first (right), then the last pages, which go in the "More" menu
+ * at their end (shown: how many stay out of it), then one menu for all of them (single), and last the project's name (bare).
+ * A page always has its name: the menu says the current one when it holds it. */
+const STEPS = [{ right: true }, {}, { shown: 4 }, { shown: 3 }, { shown: 2 }, { single: true }, { single: true, bare: true }];
 function needed(step, { name, away, extra }) {
   const project = step.bare ? 50 : Math.min(200, 58 + room(name));
-  const pages = step.single ? 52 + nameRoom() + GAP : total(appPages.slice(0, step.shown).map(page => pageRoom(page, step.words)))
-    + (step.shown ? 32 + GAP : 0) + (step.words ? 0 : 8 + nameRoom() + GAP);
+  const pages = total([...(step.single ? [] : appPages.slice(0, step.shown).map(pageRoom)), ...(step.single || step.shown ? [56 + nameRoom()] : [])]);
   // The widest word of Autonomy, so that another choice moves nothing. A notice always has room for its icon.
   const right = [50, ...extra.map(words => 24 + room(words)), step.right ? 52 + room("Auto push") : 28, step.right && away ? 38 + room("Summary") : 28, 28, 28];
   return 2 * PAD + project + GAP + 13 + GAP + pages + total(right);
@@ -91,21 +90,20 @@ function pageIcon(t, page, { count, waiting, failed }, active, own = waiting) {
     : line(0).top(-6).right(-4).h(14).min_w(14).px(3).justify_center().bg(failed ? t.danger : t.action).child(text(t, count, "micro", t.ink));
   return div().relative().flex_none().child(icon).child(mark.absolute().rounded_full());
 }
-// A page of the bar. Without room for its words, they go to the tooltip.
-function barItem(t, view, page, words) {
+function barItem(t, view, page) {
   const state = pageState(view, page), { count, waiting, tip } = state, active = view.page === page.id, id = "director-" + page.id;
   const said = tip ? `${page.label} · ${tip}` : page.label;
   const el = line(6).id(id).relative().flex_none().h(size.barItem).px(8).rounded(radius.action).aria_selected(active)
-    .tooltip(words ? said : `${said} (${keyText("g " + page.key)})`).child(highlight(t, id, active));
+    .tooltip(said).child(highlight(t, id, active));
   if (!active) hover(t, el, view, id);
   return pressable(t, view, el, id, (_, cx) => view.goTo(page.id, cx), said)
     .child(pageIcon(t, page, state, active))
-    .when(words, el => el.child(text(t, page.label, "control", active ? t.text : t.secondary).flex_none()))
+    .child(text(t, page.label, "control", active ? t.text : t.secondary).flex_none())
     // Its room stays when nothing is open, so that the pages after it never move.
     .when(page.id === "board", el => el.child(line(0).id("director-board-count").flex_none().min_w(COUNT).when(count != null, el => el.child(text(t, count, "small", t.muted)))));
 }
 const PAGES_MENU = "director-pages";
-// The pages that have no room: "More" at the end of the others, or one menu that names the current page.
+// The pages without room: "More" at the end of the others, or all of them. It names the current page, in a room of its own.
 function pagesMenu(t, view, pages, single) {
   const now = pages.find(page => page.id === view.page), states = pages.map(page => [page, pageState(view, page)]);
   const waits = states.filter(([page, { waiting }]) => waiting && page !== now).map(([page, { tip }]) => `${page.label} · ${tip}`);
@@ -115,10 +113,10 @@ function pagesMenu(t, view, pages, single) {
     const said = [single ? now?.label ?? "Pages" : "More pages", ...waits].join("\n");
     const el = line(6).id(PAGES_MENU).relative().flex_none().h(size.barItem).px(8).rounded(radius.action).tooltip(said).child(highlight(t, PAGES_MENU, single || Boolean(now) || open));
     if (!single && !now && !open) hover(t, el, view, PAGES_MENU);
-    const icon = single && now ? now.icon : "more";
     return pressable(t, view, el, PAGES_MENU, toggle, said.replaceAll("\n", ", "))
-      .child(pageIcon(t, { icon }, { waiting: waits.length > 0 }, single || Boolean(now), false))
-      .when(single, el => el.child(text(t, now?.label ?? "Pages", "control", t.text).flex_none().w(nameRoom())).child(uiIcon(t, "chevron-down", 12, t.muted)));
+      .child(pageIcon(t, { icon: now?.icon ?? "more" }, { waiting: waits.length > 0 }, single || Boolean(now), false))
+      .child(text(t, now?.label ?? (single ? "Pages" : "More"), "control", single || now ? t.text : t.secondary).flex_none().w(nameRoom()))
+      .child(uiIcon(t, "chevron-down", 12, t.muted));
   } });
 }
 
@@ -219,14 +217,12 @@ export function renderShell(view, t, cx) {
   }, "right");
   const until = state === "away" && `Away until ${awayTime(away.until)} · ${away.tickets.length} ticket${away.tickets.length === 1 ? "" : "s"}`;
   const awayTip = until ? `${until} · Review or stop` : state === "back" ? "Return summary · What happened while you were away" : "I'm away · Let the lead go on alone for a while";
-  const now = appPages.find(page => page.id === view.page);
   // The same elements at the same places on every page. Only the highlight moves.
   const bar = line(GAP).id("director-bar").relative().flex_none().w_full().h(size.viewHeader).px(PAD).overflow_hidden().bg(t.backdrop).text_color(t.text).font_family(t.type.ui)
     .on_size_change((size, cx) => measureBar(view, size, cx))
     .child(div().min_w(0).child(project)).child(div().flex_none().w(1).h(16).mx(6).bg(t.divider))
-    .when(!step.single, el => el.children(appPages.slice(0, step.shown).map(page => barItem(t, view, page, step.words))))
+    .when(!step.single, el => el.children(appPages.slice(0, step.shown).map(page => barItem(t, view, page))))
     .when(step.shown || step.single, el => el.child(pagesMenu(t, view, step.single ? appPages : appPages.slice(step.shown), step.single)))
-    .when(!step.words && !step.single, el => el.child(div().flex_none().w(nameRoom() + 8).pl(8).child(text(t, now?.label ?? "", "control", t.text))))
     .child(line(0).flex_1().min_w(0).justify_end().children([noticesPopover(view, t, barNotices(view, roles, lead), step.spare)].filter(Boolean)))
     .when(view.building, el => el.child(text(t, "Setting up…", "control", t.secondary).flex_none().px(6)))
     .when(start, el => el.child(smallButton(t, view, "director-start", start, (_, cx) => {
