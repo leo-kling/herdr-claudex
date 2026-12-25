@@ -481,6 +481,28 @@ def test_check_uses_the_ssh_command_git_would_use(clone, ssh, tmp_path, monkeypa
     assert used() == ("ssh", False)
 
 
+@pytest.mark.parametrize("command", ["check", "changelog"])
+def test_a_lookup_never_closes_projects_but_still_excludes_an_installation(clone, ssh, tmp_path, command):
+    """migration/runtime.py refuses a project at once while the home lock is exclusive."""
+    clone.cache.write_text(json.dumps({"checked_at": int(time.time()), "current": "1.0.9", "latest": "1.0.10",
+                                       "available": True, "source": str(clone.repo), "error": None}))
+    seen = tmp_path / "locks"
+    (tmp_path / "ssh").write_text(f"""#!/usr/bin/env python3
+import fcntl, os, sys
+for mode in (fcntl.LOCK_SH, fcntl.LOCK_EX):
+    fd = os.open({str(clone.manifest.parents[1] / ".director-install.lock")!r}, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        print("free", file=open({str(seen)!r}, "a"))
+    except BlockingIOError:
+        print("held", file=open({str(seen)!r}, "a"))
+    os.close(fd)
+sys.exit(255)
+""")
+    update(*([command, "--max-age", "0"] if command == "check" else [command]))
+    assert seen.read_text().split() == ["free", "held"]
+
+
 @pytest.mark.parametrize("branch", ["side", "main"])
 def test_apply_refuses_a_branch_without_the_offered_release(clone, branch):
     c = clone

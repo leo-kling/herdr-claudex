@@ -355,8 +355,11 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
         raise ValueError(f"Update deferred, retry when idle ({reason}).")
 
 
-def installation_locks(data: Path, *, inherit=False, maintenance=False):
-    """The home gate survives the data rename. Never queue for it holding only the old lock."""
+def installation_locks(data: Path, *, inherit=False, maintenance=False, shared=False):
+    """The home gate survives the data rename. Never queue for it holding only the old lock.
+
+    Shared still waits for an installation, but lets the other commands open projects meanwhile."""
+    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
     parent = data.parent
     gate = parent / ".director-install.lock"
     lock = data / "install.lock"
@@ -383,14 +386,14 @@ def installation_locks(data: Path, *, inherit=False, maintenance=False):
                     or not os.path.samestat(info, path.lstat())):
                 raise ValueError(f"Wrong installation lock: {path}")
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, mode | fcntl.LOCK_NB)
             except BlockingIOError:
                 if inherited is not None:
                     raise
                 # Only for a person watching: Director shows this command's stderr as an error message.
                 if sys.stderr.isatty():
                     print("Waiting for another Director installation to finish…", file=sys.stderr, flush=True)
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                fcntl.flock(fd, mode)
             if not os.path.samestat(info, path.lstat()):
                 raise ValueError(f"Changed installation lock: {path}")
             return fd
@@ -535,7 +538,7 @@ def main() -> int:
         os.environ.pop(name, None)
     data = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app").absolute() / "data/director"
     try:
-        gate_fd, lock_fd = installation_locks(data)
+        gate_fd, lock_fd = installation_locks(data, shared=args.cmd != "apply")
     except (OSError, ValueError) as exc:
         print(f"director-update: cannot lock installation: {exc}", file=sys.stderr)
         return 1
