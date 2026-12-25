@@ -1338,10 +1338,23 @@ def test_only_user_force_now_promotes_backlog(tmp_path):
         ("user", "status", "backlog", "todo"), ("user", "priority", None, "now")]
 
 
+def test_undo_uses_the_revision_the_change_returned_and_stops_once_the_lead_picked_it_up(tmp_path):
+    queue = tmp_path / "q.json"
+    ticket(tmp_path, "add", "Later", "--status", "backlog")
+    moved = view(tmp_path, queue, "set", "T-1", "--status", "todo")
+    undone = view(tmp_path, queue, "set", "T-1", "--status", "backlog", "--if-revision", moved["revision"])
+    assert undone["notify"] is None and pending(tmp_path, queue) is None  # the lead never hears of it
+    moved = view(tmp_path, queue, "set", "T-1", "--status", "todo")
+    event = pending(tmp_path, queue)
+    ticket(tmp_path, "ack", "T-1", "--kind", event["kind"], "--revision", str(event["revision"]), "--queue", queue)
+    view(tmp_path, queue, "set", "T-1", "--status", "backlog", "--if-revision", moved["revision"], exit_code=4)
+
+
 def test_view_add_is_delivered_once(tmp_path):
     project, queue = tmp_path / "p", tmp_path / "app/data/director/ticket-queue.json"
     project.mkdir()
     out = view(project, queue, "add", "  Fix it  ", "--assignee", "dev")
+    assert out.pop("revision") == json.loads(ticket(project, "show", "T-1", "--json", "--with-revision"))["revision"]
     assert out == {"id": "T-1", "root": str(project), "changed": True,
                    "notify": {"kind": "new", "revision": 1}, "queued": True, "dev": None, "activity": None, "spent_min": 0,
                    "waiting_on": [], "blocks": []}

@@ -1694,7 +1694,7 @@ def write_command(meta: Folder, root: str, args: argparse.Namespace) -> int:
 def result(root: str, data: dict, ticket: dict, changed: bool, event: dict | None, queue: Queue | None) -> dict:
     index = TicketIndex(data["tickets"], now())
     return {"id": ticket["id"], "root": root, "changed": changed, "notify": event,
-            "queued": bool(event and queue), "dev": ticket.get("dev"),
+            "queued": bool(event and queue), "revision": ticket_revision(ticket), "dev": ticket.get("dev"),
             **{k: ticket[k] for k in ("dev_number", "member") if k in ticket}, **index.computed(ticket)}
 
 

@@ -1857,8 +1857,9 @@ a decision. Its revision starts at 1 and increases on every change.
   to tell the lead to leave it alone, without interrupting the dev or setting `paused_at`. Only `pause`
   can be delivered while parked. Moving it to `todo` queues `new`, or `now` for Force now.
 - `--json` on `add`, `set`, `comment` and `done` prints
-  `{id, root, changed, notify: {kind, revision} | null, queued, dev, dev_number?, activity, spent_min, waiting_on, blocks}`
-  (`root` is the resolved project root).
+  `{id, root, changed, notify: {kind, revision} | null, queued, revision, dev, dev_number?, activity, spent_min, waiting_on, blocks}`
+  (`root` is the resolved project root, `revision` the stored ticket after this command, for `--if-revision`: the view's Undo
+  sends the previous value with it, so it never overwrites a later change).
 - **Trust boundary.** A pending `notify_lead` in `tickets.json` is never enough: the file travels with the
   project (clone, pull, checkout). The mod delivers only events in the user's private queue
   `<appHome>/data/director/ticket-queue.json` (outside every checkout, under `ticket-queue.json.lock`):
