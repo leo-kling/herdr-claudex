@@ -14,6 +14,14 @@ export const HEAD = { lead: "Tech lead", feed: "Dev team" };
 export const live = new Map();
 export const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
 export const unverified = "Unverified panes. Wait for reconnection or reset the layout.";
+// Herdr builds every object of these lists again at each call, and one turn of a timer asks many times: one reading does for all of it.
+const seen = new Map();
+export const forget = () => seen.clear();
+export function once(read) {
+  if (!seen.size) Promise.resolve().then(forget);
+  if (!seen.has(read)) seen.set(read, read());
+  return seen.get(read);
+}
 export const redraw = () => setShared("director.rev", (Number(shared("director.rev")) || 0) + 1);
 export const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
 export const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)

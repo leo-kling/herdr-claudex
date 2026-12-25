@@ -366,6 +366,7 @@ test("a command that cannot run after the layout says why", async () => {
   for (const [change, words] of [[view => { view.live.folder = "/other"; }, /project changed/], [(view, h) => { h.panes = h.panes.filter(p => p.pane !== "lead"); view.endBuild(h.cx); }, /could not be finished/]]) {
     const { h, view, started } = await waitingLayout({ program: shell });
     view.startLead(h.cx);
+    await null; // another turn
     change(view, h);
     if (view.building) view.endBuild(h.cx);
     assert.match(view.notice, words);

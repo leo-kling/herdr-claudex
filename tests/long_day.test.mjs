@@ -164,3 +164,15 @@ test("a closed Director tab leaves nothing behind", async () => {
   assert.equal(h.timers.filter(timer => !timer.done).length, 0);
   assert.equal(h.bars.size, 0);
 });
+
+test("at rest, the window asks Herdr for its lists only a few times a second", async () => {
+  const h = host(), { view } = await settledTab(h), asked = {};
+  await elapse(h, 5000);
+  for (const name of ["panes", "spaces", "terms"]) {
+    const list = h[name];
+    Object.defineProperty(h, name, { get() { asked[name] = (asked[name] ?? 0) + 1; return list; } });
+  }
+  await elapse(h, 10000);
+  for (const [name, times] of Object.entries(asked)) assert.ok(times / 10 < 30, `${name}: ${times / 10} a second`);
+  assert.ok(view.mine());
+});

@@ -12,7 +12,7 @@ import { NotesPart, notesDialog } from "./notes.js";
 import { TicketsPart } from "./tickets.js";
 import { readBoard } from "./ticket-model.js";
 import { readTeam, teamOf, teammate } from "./team.js";
-import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText } from "./common.js";
+import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText, once } from "./common.js";
 import { returnCard } from "./dialogs.js";
 import { devAccountBlocked } from "./settings.js";
 
@@ -144,7 +144,7 @@ export function pollDevCards(view, cx) {
       team = await readTeam(cards.root);
       cards.selectedBranch = files.worktrees?.find(w => w.path === files.sel)?.branch;
       const limit = view.ready && !view.settingsError && awayLimit(view.roles().dev.max_concurrent, live.get(view.spaceId)?.away);
-      const full = limit && view.devs(terminals()).length >= limit;
+      const full = limit && view.devs(once(terminals)).length >= limit;
       cards.tasks = [];
       for (const ticket of open) {
         const { id, title, dev, dev_number, dev_instance, status, progress, progress_at, member } = ticket;
@@ -378,10 +378,10 @@ function renderDevs(view, t, devs, status, head, roles, cx) {
   if (addr) return root.child(v_flex().py(2).child(draw(devs.find(d => d.address === addr) || { address: addr, state: "exited" }, true).element));
   const pending = (cards?.tasks || []).filter(item => item.pending && !TicketsPart.matchDev(item, running));
   // A disconnected local session is display-only. Never add it to the live count or attach its terminal.
-  const disconnected = terminals().filter(d => d.state === "disconnected" && !d.machine && d.address && !d.address.includes("/")
+  const disconnected = once(terminals).filter(d => d.state === "disconnected" && !d.machine && d.address && !d.address.includes("/")
     && d.labels?.[ROLE] === "dev" && d.labels[PROJECT] && d.labels[PROJECT] === cards?.root && d.labels["director.slug"]);
   const m = live.get(view.spaceId)?.away, showReturn = m && !awayActive(m) && !m.returned_at;
-  const filter = view.teamFilter, attached = new Set(panes().map(p => p.terminal));
+  const filter = view.teamFilter, attached = new Set(once(panes).map(p => p.terminal));
   const rows = (filter ? devs.filter(dev => devEngine(dev, status?.[dev.address]) === filter) : devs).map(dev => draw(dev, false, attached.has(dev.address)));
   if (!filter) {
     for (const review of reviews) if (!told.has(review.id)) rows.push(ticketRow(view, t, review, cards.tasks?.find(task => task.id === review.id)));
@@ -577,9 +577,9 @@ function leadHead(view, t, pub, roles, brief, cx) {
   if (face?.name && room > 260) { head.child(text(t, cut(face.name, 20), "control", t.text).font_medium().flex_none()); room -= cut(face.name, 20).length * 7 + 8; }
   let state = null, off = false;
   if (st) {
-    const session = terminals().find(term => term.address === pub.lead);
+    const session = once(terminals).find(term => term.address === pub.lead);
     // Only the shell of its pane is there: before the first start, or after the lead ended.
-    off = panes().some(p => p.terminal === pub.lead && p.program?.shell);
+    off = once(panes).some(p => p.terminal === pub.lead && p.program?.shell);
     state = off ? "stopped" : paneStatus(stateOf(session) || st.state, st, null, session?.state);
     st = { ...st, state };
   }
@@ -614,7 +614,7 @@ function leadHead(view, t, pub, roles, brief, cx) {
 export function renderHead(view, t, cx) {
   const pub = live.get(view.space()?.id)?.batch || {}, roles = view.ready && !view.settingsError ? view.roles() : null;
   if (props()?.slot === "feed") {
-    const devs = view.devs(terminals());
+    const devs = view.devs(once(terminals));
     return renderDevs(view, t, devs, pub.status, teamHead(view, t, roles, devs, pub, cx), roles, cx);
   }
   const data = live.get(view.spaceId), brief = data?.brief, header = leadHead(view, t, pub, roles, brief, cx);
@@ -623,7 +623,7 @@ export function renderHead(view, t, cx) {
     if (data.brief !== brief) return;
     view.openItem({ folder: view.folder(), id });
   };
-  const cards = data.review?.cards, teamDevs = view.devs(terminals());
+  const cards = data.review?.cards, teamDevs = view.devs(once(terminals));
   const running = cards?.root && TicketsPart.liveDevs(cards.root, teamDevs);
   const team = teamDevs.map(dev => {
     const { ticket, progress } = devWork(view, dev, cards, running), status = pub.status?.[dev.address], engine = devEngine(dev, status);

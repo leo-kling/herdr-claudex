@@ -6,7 +6,7 @@ import { exec, hc, appHome, readTextFile, terminals, run, props, openOverlay, cl
 import { button, checkMark, createInput, data, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
 import { buttonSize, devTerminalName, radius, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
-import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
+import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit, once } from "./common.js";
 import { dateTime } from "./terms.js";
 
 const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
@@ -321,7 +321,7 @@ export function initExit(view, cx, P) {
 
 export function exitDevs(view, root) {
   // Display heuristics may use cwd for legacy cards. Shutdown requires an exact project label.
-  return view.devs(terminals()).filter(d => d.labels[PROJECT] === root);
+  return view.devs(once(terminals)).filter(d => d.labels[PROJECT] === root);
 }
 
 export function exitCurrent(view, req) {
@@ -330,7 +330,7 @@ export function exitCurrent(view, req) {
       || !req.root || view.project !== req.root || view.folder() !== req.folder) return false;
   const lead = view.leadOf(view.inTab());
   if (!lead) return !req.target;
-  const term = terminals().find(t => t.address === lead.terminal);
+  const term = once(terminals).find(t => t.address === lead.terminal);
   return req.target === view.owned.lead && term?.labels?.[ROLE] !== "dev" && view.leadFolder(term) === req.folder;
 }
 
@@ -341,7 +341,7 @@ export function renderExit(view, t) {
   const body = [], say = (words, color = t.text) => body.push(block(text(t, words, "control", color).whitespace_normal()));
   if (!current) say("Project or panes changed. Cancel and open Exit again.");
   else {
-    const term = terminals().find(item => item.address === req.target?.terminal), devs = main.exitDevs(req.root), trees = view.exitTrees;
+    const term = once(terminals).find(item => item.address === req.target?.terminal), devs = main.exitDevs(req.root), trees = view.exitTrees;
     const lead = term && !main.paneShell(main.leadOf(main.inTab())), count = devs.length && `${devs.length} dev${devs.length === 1 ? "" : "s"}`;
     const who = lead ? "the lead" + (count ? ` and ${count}` : "") : count;
     say(`${who ? `Stops ${who}` : "Closes this project’s panes"}. Worktrees, tickets and settings stay.`);
@@ -397,7 +397,7 @@ async function quitLead(view, req, engine, cx) {
     const term = JSON.parse(r.stdout);
     if (!localTerminal(term) || term.address !== target.terminal || term.created_ms !== target.created
         || term.labels?.[ROLE] === "dev" || view.leadFolder(term) !== req.folder) {
-      // Core can know about a replacement before panes() does. Do not close its tab or end its registry entry.
+      // Core can know about a replacement before once(panes) does. Do not close its tab or end its registry entry.
       req.changed = true;
       throw new Error();
     }

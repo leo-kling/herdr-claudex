@@ -114,6 +114,7 @@ test("a bar whose pane has gone is forgotten, and the tab's own pane is found ag
   h.publish();
   h.spaces[0].tabs = h.spaces[0].tabs.filter((t) => t.id !== "launch");
   h.panes = h.panes.filter((p) => p.tab !== "launch");
+  await null; // another turn
   assert.equal(main.mine()?.pane, "bar");
   await h.drain();
   assert.equal(main.onScreen(), true);

@@ -58,7 +58,7 @@ import { DecisionsPart, leftAnswers } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionCount, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, outsideGit, paneStatus, programs, projectTag, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionCount, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, outsideGit, paneStatus, programs, projectTag, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText, once, forget } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
@@ -381,7 +381,7 @@ const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 // Claude Code stays "working" once its turn is over while a command of its runs in the background, and hc's turn counter
 // does not move. Only then does the status detail count these commands, and hc holds as many working records. A lead at
 // work shows no detail, even with such commands. The wording is Claude Code's: read it here only. In doubt, it works.
-// The detail is in `status` when hc get answers, in `report` (beside a one-word status) in Herdr's terminals().
+// The detail is in `status` when hc get answers, in `report` (beside a one-word status) in Herdr's once(terminals).
 function turnOver(term) {
   const state = stateOf(term), said = (typeof term?.status === "object" ? term.status : term?.report) || {};
   if (state === "idle" || state === "done") return true;
@@ -590,7 +590,7 @@ export default class Director extends View {
       }
       if (this.part === "main") {
         // Open where this space's terminals are now (focused one first), not where the space was made.
-        const ps = panes(), inSpace = new Set((space.tabs ?? []).map((t) => t.id));
+        const ps = once(panes), inSpace = new Set((space.tabs ?? []).map((t) => t.id));
         const here = (ps.find((p) => p.focused && inSpace.has(p.tab) && p.cwd) || ps.find((p) => inSpace.has(p.tab) && p.cwd))?.cwd;
         this.spaceFolder = norm(P.folder || here || space.folder || home());
         this.live = { folder: this.spaceFolder, view: this, sending: () => this.deliveringEvents || this.deliveringTickets };
@@ -1005,7 +1005,7 @@ export default class Director extends View {
     if (manifest.recovery && this.part === "main") {
       const pins = Object.values(this.owned || {});
       const unresolved = pins.some(id => id?.marker && !/^director-(lead|feed)-/.test(id.marker)
-        && terminals().some(term => localTerminal(term) && term.address === id.terminal));
+        && once(terminals).some(term => localTerminal(term) && term.address === id.terminal));
       if (unresolved) throw new Error("Previous session preserved. Verify and close its old shell before reopening Director.");
     }
     const until = Date.now() + PROJECT_WAIT_MS;
@@ -1556,7 +1556,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const start = `${register("start")}; ${fresh}`;
       return resume ? `${register("resume")}; ${build([...system, claude ? "--resume" : "resume", resume])} || { ${start}; }` : start;
     };
-    const run = launch(system, fresh);
+    const run = `PATH="$lead_path" command -v -- ${quote(argv[0])} > /dev/null || printf '%s\\n' ${
+      quote(`Director: ${program} is not installed. Install it, or choose another agent in Settings, then use Start lead.`)}\n${launch(system, fresh)}`;
     if (!file) return `${run}\n${register("end")}`;
     // An older Claude Code rejects the option, and a wrapper may not see the file: both stop at once with code 1.
     return `began=$SECONDS\n{ ${run}; } || if [[ $? == 1 && $((SECONDS - began)) -lt 60 ]]; then
@@ -1686,10 +1687,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   // ── Launcher copy: open (or show) the real tab of the shown space, then close itself ──
   captureLauncher() {
-    const all = spaces();
+    const all = once(spaces);
     if (all.some((s) => s.active && s.machine)) { this.unavailable = localOnly; return null; }
     const sole = new Map(), candidates = [];
-    for (const p of panes()) sole.set(p.tab, sole.has(p.tab) ? null : p);
+    for (const p of once(panes)) sole.set(p.tab, sole.has(p.tab) ? null : p);
     for (const sp of all) {
       if (sp.machine) continue;
       const bar = live.get(sp.id)?.bar;
@@ -1722,11 +1723,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const id = this.launcher;
     const current = () => {
-      const sp = spaces().find((s) => s.id === id?.space);
+      const sp = once(spaces).find((s) => s.id === id?.space);
       if (sp?.machine) { this.unavailable = localOnly; return null; }
       const tab = sp?.tabs?.find((t) => t.id === id.tab);
       if (!tab || tab.panes > 1 || live.get(sp.id)?.bar?.tab === id.tab) return null;
-      const ps = panes().filter((p) => p.tab === id.tab);
+      const ps = once(panes).filter((p) => p.tab === id.tab);
       return ps.length === 1 && ps[0].pane === id.pane && ps[0].mod === MOD && !ps[0].name && !isBoard(ps[0], tab) ? sp : null;
     };
     const sp = id && current();
@@ -1735,7 +1736,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // Another launcher is opening it: wait for that tab rather than open a second one.
     if (!other && Date.now() < opening.get(sp.id)) { cx.timer.after(250, (cx) => this.launch(cx, attempt)); return; }
     // barIn's fallback can also match a second launcher on its own.
-    if (other && (live.has(sp.id) || panes().some((p) => p.tab === other.tab && p.pane !== other.pane)))
+    if (other && (live.has(sp.id) || once(panes).some((p) => p.tab === other.tab && p.pane !== other.pane)))
       run("tab.select", { id: other.tab });
     else {
       opening.set(sp.id, Date.now() + 5000);
@@ -1748,12 +1749,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   // ── Where this copy lives ──
   space() {
-    const P = props() || {}, all = spaces();
+    const P = props() || {}, all = once(spaces);
     const s = all.find((s) => s.id === (this.spaceId || P.space));
     if (!s || s.machine) return null;
     // Restored remote props can still carry the machine-local id. Never resolve those by folder.
     if (all.some((r) => r.machine && r.id === `${r.machine}/${s.id}`
-      && r.tabs?.some((t) => panes().some((p) => p.tab === t.id && p.mod === MOD)))) return null;
+      && r.tabs?.some((t) => once(panes).some((p) => p.tab === t.id && p.mod === MOD)))) return null;
     return s;
   }
   panelFolder() {
@@ -1774,7 +1775,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const id = this.owned.lead;
     if (!id || this.launching || this.restarting?.stopping) return false;
     const address = id.terminal || this.leadOf(this.inTab())?.terminal;
-    const term = terminals().find((t) => t.address === address);
+    const term = once(terminals).find((t) => t.address === address);
     const folder = this.leadFolder(term);
     // A project label can select a folder only after the pane passes normal ownership checks.
     if (folder === this.live.folder || !this.leadOf(this.inTab())) return false;
@@ -1817,7 +1818,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   barIn(s, except) {
     const tabs = new Map(s.tabs.map((t) => [t.id, t]));
     const bar = live.get(s.id)?.bar;
-    const matches = panes().filter((p) => p.mod === MOD && p.tab !== except && tabs.has(p.tab) && !launchers.has(p.pane)
+    const matches = once(panes).filter((p) => p.mod === MOD && p.tab !== except && tabs.has(p.tab) && !launchers.has(p.pane)
       && !isHead(p) && !Object.values(OLD_HEAD).flat().includes(p.name) && !isFiles(p) && !isBoard(p, tabs.get(p.tab)));
     if (bar) return matches.find((p) => p.pane === bar.pane && p.tab === bar.tab);
     // Another pane of Director can have lost its name, or never got it: the bar is then the one of last time.
@@ -1829,7 +1830,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (s && this.live && !live.has(s.id)) live.set(s.id, this.live);
     if (!s || (this.live && live.get(s.id) !== this.live)) return null;
     // A bar whose pane has gone (closed launcher, closed pane) is forgotten, so the tab's own pane is found again.
-    if (this.live?.bar && !panes().some((p) => p.pane === this.live.bar.pane)) this.live.bar = null;
+    if (this.live?.bar && !once(panes).some((p) => p.pane === this.live.bar.pane)) this.live.bar = null;
     const bar = this.barIn(s);
     if (bar && this.live && !this.live.bar) {
       this.live.bar = { tab: bar.tab, pane: bar.pane };
@@ -1840,12 +1841,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   inTab() {
     const bar = this.mine();
-    return bar ? panes().filter((p) => p.tab === bar.tab) : [];
+    return bar ? once(panes).filter((p) => p.tab === bar.tab) : [];
   }
   onScreen() {
     if (window()?.visible === false) return false;
     const me = this.mine();
-    return Boolean(me) && spaces().find((x) => x.active)?.tabs?.find((x) => x.active)?.id === me.tab
+    return Boolean(me) && once(spaces).find((x) => x.active)?.tabs?.find((x) => x.active)?.id === me.tab
       && (this.part === "main" || !me.zoomed); // a page covers the headers and the side panel
   }
   // The panes themselves are on screen, not a page over them. Only then may anything be split, resized or shown there.
@@ -1923,7 +1924,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   ownedPane(tab, slot) {
     if (!this.owned || !tab.length || tab[0].tab !== this.live?.bar?.tab) return;
-    const all = terminals();
+    const all = once(terminals);
     if (!this.owned[slot] && !this.building) this.adoptLegacy(tab, all);
     const id = this.owned[slot];
     if (!id || id.tab !== tab[0].tab) return;
@@ -1950,7 +1951,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   feedOf(tab) { return this.ownedPane(tab, "feed"); }
   // Copy each owned split's marker from argv to a core label while argv still proves it, so it survives a core restart.
   labelPanes(cx, tab) {
-    const all = terminals();
+    const all = once(terminals);
     for (const slot of ["lead", "feed"]) {
       const id = this.owned[slot], pane = this.ownedPane(tab, slot);
       const t = pane && id?.marker && all.find((t) => t.address === pane.terminal);
@@ -1972,7 +1973,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   recoverLead(cx) {
     if (this.needsConsent() || this.recovering || this.launching || this.restarting || this.restartPending || this.building || !this.onScreen()) return;
     const id = this.owned.lead, pane = this.currentLead(id);
-    const term = pane && id.marker && terminals().find((t) => t.address === pane.terminal);
+    const term = pane && id.marker && once(terminals).find((t) => t.address === pane.terminal);
     const cut = id?.stopped < this.bornAt;
     if (cut && engineIn(pane) && Date.now() - id.stopped > RESTART_WAIT) this.markStopped(id, null); // it never left, or runs again
     if (!term || !Array.isArray(term.argv) || (term.argv.includes(id.marker) && !cut) || !this.paneShell(pane)) return;
@@ -1998,7 +1999,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   recoverFeed(cx) {
     const id = this.owned.feed;
     if (!id?.marker || this.recoveringFeed || !this.paneShell(this.feedOf(this.inTab()))) return;
-    const term = terminals().find((t) => t.address === id.terminal);
+    const term = once(terminals).find((t) => t.address === id.terminal);
     if (term?.labels?.[MARKER] !== id.marker || !this.shellArgv(term.argv) || (id.recovered && id.recovered === term.pid)) return;
     this.recoveringFeed = true;
     cx.spawn(async () => {
@@ -2037,7 +2038,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   upgradeFeed(cx) {
     const id = this.owned.feed;
     if (!id?.pane || !this.activityRevision || this.upgradingFeed || this.failedUpgrade === id) return;
-    const old = terminals().find(t => t.address === id.terminal);
+    const old = once(terminals).find(t => t.address === id.terminal);
     if (!this.staleFeed(id, old)) return;
     const eligible = () => {
       if (!this.ready || this.building || this.restarting || this.restartPending || this.launching
@@ -2045,14 +2046,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const tab = this.inTab(), pane = this.feedOf(tab), lead = this.leadOf(tab);
       if (!pane || pane.mod || !lead || lead.pane === id.pane || lead.terminal === id.terminal
           || !this.headOf(tab, "feed") || tab.some(p => p.zoomed)) return;
-      const term = terminals().find(t => t.address === id.terminal);
+      const term = once(terminals).find(t => t.address === id.terminal);
       return this.staleFeed(id, term) && sameArgv(term.argv, old.argv);
     };
     if (!eligible()) return;
     const marker = id.upgrade || splitMarker("feed");
     const argv = ["bash", "-c", feedCommand(this), marker];
     const replacement = () => {
-      const matches = terminals().filter(t => localTerminal(t) && sameArgv(t.argv, argv));
+      const matches = once(terminals).filter(t => localTerminal(t) && sameArgv(t.argv, argv));
       const t = matches[0];
       if (matches.length !== 1 || !Number.isFinite(t.created_ms) || !feedLabels(t, id.tab, marker)
           || t.address === id.terminal || t.address === this.owned.lead?.terminal) return;
@@ -2141,7 +2142,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         || !this.mine() || live.get(this.spaceId) !== this.live) return;
     if (this.live.inboxes?.root !== root) this.live.inboxes = { root, idle: new Map(), notes: new Map() };
     const view = this.live.inboxes, now = Date.now(), idle = new Map(), slugs = new Set();
-    for (const dev of this.devs(terminals())) {
+    for (const dev of this.devs(once(terminals))) {
       const slug = dev.labels["director.slug"];
       if (!validDevSlug(slug) || dev.labels[PROJECT] !== root) continue;
       slugs.add(slug);
@@ -2189,7 +2190,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   chosen(devs) {
     // Files visibility belongs to the main copy's localStorage. Files itself consumes the branch.
     if (this.live?.review?.branch && !this.filesWanted()) this.setFilesWanted(true);
-    const attached = new Set(panes().map((p) => p.terminal));
+    const attached = new Set(once(panes).map((p) => p.terminal));
     const available = devs.filter((d) => !attached.has(d.address));
     const req = shared("director.pick");
     if (req?.at > this.pickAt) {
@@ -2212,7 +2213,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       redraw();
     }
     if (!feed || !this.onOverview() || !this.headOf(tab, "feed")) return true;
-    const devs = this.devs(terminals()), pick = this.chosen(devs), addr = pick?.address ?? null;
+    const devs = this.devs(once(terminals)), pick = this.chosen(devs), addr = pick?.address ?? null;
     if (this.feedPane !== feed.pane) {
       this.feedPane = feed.pane;
       this.feedSize = null;
@@ -2254,7 +2255,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   // One director-status call for the lead and all live project devs, including those in the overview.
-  poll(cx, devs = this.devs(terminals())) {
+  poll(cx, devs = this.devs(once(terminals))) {
     if (this.polling) return;
     const lead = this.leadOf(this.inTab()), folder = this.folder(), target = this.owned.lead;
     const addrs = [lead?.terminal, ...devs.map((d) => d.address)].filter(Boolean);
@@ -2292,7 +2293,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         const status = Object.fromEntries(Object.entries(got).map(([addr, st]) => [addr, keepKnown(st, this.live.batch?.status?.[addr])]));
         const batch = { lead: lead?.terminal, status, profiles: Object.fromEntries(kept ?? read) };
         // Each redraw reaches every mod. Without news, only the ages in minutes need one.
-        const text = JSON.stringify([batch, this.devs(terminals()).map(d => [d.address, stateOf(d)])],
+        const text = JSON.stringify([batch, this.devs(once(terminals)).map(d => [d.address, stateOf(d)])],
           (k, v) => k === "updated_at" ? undefined : v); // the time of the call itself
         const news = !this.live.batch || text !== this.batchText || Date.now() - this.batchDrawn >= REDRAW_MS;
         this.live.batch = batch;
@@ -2345,7 +2346,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // Observe the same lead session continuously, including while a scan or an hc lookup is in flight.
   eventLead(playbook = false) {
     const pane = this.leadOf(this.inTab()), engine = engineIn(pane);
-    const term = engine && terminals().find(t => t.address === pane.terminal && localTerminal(t));
+    const term = engine && once(terminals).find(t => t.address === pane.terminal && localTerminal(t));
     const rev = shared("director.settings.rev") || 0;
     if (!term || term.program?.shell || term.labels?.[ROLE] === "dev" || !turnOver(term)
         || !Number.isFinite(term.created_ms) || this.leadFolder(term) !== this.folder()
@@ -2378,7 +2379,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   syncPlaybook(cx, idle) {
     if (!this.ready || this.launching || this.restarting || this.closed) return;
     const pane = this.leadOf(this.inTab()), engine = engineIn(pane), target = this.owned.lead;
-    const term = engine && terminals().find(t => t.address === pane.terminal && localTerminal(t));
+    const term = engine && once(terminals).find(t => t.address === pane.terminal && localTerminal(t));
     if (!term || term.program?.shell || term.labels?.[ROLE] === "dev" || !Number.isFinite(target?.created)) {
       this.outdated = this.remindLead = this.syncedLead = this.firstLeadTurn = null;
       this.nextLeadSync = 0;
@@ -2461,7 +2462,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   submitMessage(cx) {
     const data = live.get(this.spaceId), text = this.composer.value();
     if (!data?.brief || this.composerFolder !== data.folder || !text.trim() || data.message?.pending) return;
-    const { target, engine } = data.brief, term = terminals().find(t => t.address === target?.terminal);
+    const { target, engine } = data.brief, term = once(terminals).find(t => t.address === target?.terminal);
     if (!engine || !target || !localTerminal(term) || term.program?.shell || term.created_ms !== target.created
         || term.labels?.[ROLE] === "dev" || /[\x00-\x1f\x7f]/.test(text)) {
       data.message = { status: "Not sent · check terminal or input" };
@@ -2476,7 +2477,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const req = this.live?.message;
     if (!req?.pending || req.sending || this.closed || this.exiting) return;
     const lead = this.leadOf(this.inTab());
-    const term = terminals().find(t => t.address === lead?.terminal);
+    const term = once(terminals).find(t => t.address === lead?.terminal);
     if (req.target !== this.owned.lead || engineIn(lead) !== req.engine || !localTerminal(term) || term.program?.shell
         || term.foreground?.pid !== req.pid || term.labels?.[ROLE] === "dev" || this.leadFolder(term) !== this.folder()) {
       req.pending = false;
@@ -2531,7 +2532,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         || Date.now() < this.nextWatch) return;
     const warning = "Cannot check project events. Retrying…";
     this.nextWatch = Date.now() + POLL_MS;
-    const devs = this.devs(terminals()).filter(d => d.labels[PROJECT] === root && d.labels["director.instance"]
+    const devs = this.devs(once(terminals)).filter(d => d.labels[PROJECT] === root && d.labels["director.instance"]
       && d.labels["director.slug"] && d.labels[TASK]).map(d => ({
         slug: devSlug(d), instance: d.labels["director.instance"], state: stateOf(d), turn: d.turn, started: d.created_ms,
       }));
@@ -2580,7 +2581,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // checkout) against tickets.json, so a file that arrives with a pending notify_lead is never sent.
     const idleLead = () => {
       const lead = this.leadOf(this.inTab()), addr = lead?.terminal;
-      const term = addr && terminals().find((t) => t.address === addr);
+      const term = addr && once(terminals).find((t) => t.address === addr);
       const over = turnOver(term);
       if (this.ticketLead !== addr) {
         this.ticketLead = addr;
@@ -2653,7 +2654,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (Date.now() < until) { this.ticketNothing = { key, ok: false, at: Date.now() }; return; }
           delivered.set(receipt, Date.now() + 130000); // longer than the send timeout
           // Keep observing turns even while hc send waits for the engine to start working.
-          this.ticketSent = { at: Date.now(), turn: terminals().find((t) => t.address === terminal)?.turn ?? null };
+          this.ticketSent = { at: Date.now(), turn: once(terminals).find((t) => t.address === terminal)?.turn ?? null };
           const sent = await hcSend(terminal, message).catch(() => null);
           if (sent?.code !== 0) { delivered.delete(receipt); this.ticketSent = null; return; }
           delivered.set(receipt, Infinity);
@@ -2674,7 +2675,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   paneShell(pane) {
     if (pane?.program?.shell !== true) return false;
-    const term = terminals().find((t) => t.address === pane.terminal);
+    const term = once(terminals).find((t) => t.address === pane.terminal);
     return localTerminal(term) && (!term.program || term.program.shell === true);
   }
   shellArgv(argv) {
@@ -2740,7 +2741,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       }
       const target = this.owned.lead;
       // Start anyway (or a click before the repair timer) can be the first launch after a reboot.
-      const term = terminals().find(t => t.address === l.terminal);
+      const term = once(terminals).find(t => t.address === l.terminal);
       const recover = target.stopped || (target.marker && term?.labels?.[MARKER] === target.marker && this.shellArgv(term.argv)
         && (!target.recovered || target.recovered !== term.pid));
       this.startInShell(target, recover, cx);
@@ -2881,7 +2882,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   restartIdle(req) {
     const pane = this.currentLead(req.target), engine = engineIn(pane);
-    const term = engine && terminals().find((t) => t.address === pane.terminal && localTerminal(t));
+    const term = engine && once(terminals).find((t) => t.address === pane.terminal && localTerminal(t));
     if (!term || term.program?.shell || !["idle", "done"].includes(stateOf(term))
         || (this.spaceFolder && this.leadFolder(term) !== this.folder())) {
       req.since = null;
@@ -2916,7 +2917,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const attached = () => {
       const id = req.target;
       if (id !== this.owned.lead || !this.inTab().some((p) => p.pane === id.pane && p.terminal === id.terminal)) return false;
-      const term = terminals().find((t) => t.address === id.terminal);
+      const term = once(terminals).find((t) => t.address === id.terminal);
       return !term || (term.created_ms === id.created && localTerminal(term));
     };
     if (!attached()) {
@@ -3224,7 +3225,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const task = cx.timer.every(150, (cx) => {
       // The computer slept: that time is not part of the build.
       if (Date.now() - d.tick > 5000) { d.at += Date.now() - d.tick; d.tick = Date.now(); }
-      if (Date.now() - d.at > 60000 || !panes().some((p) => p.pane === me.pane) || d.i >= steps.length) {
+      if (Date.now() - d.at > 60000 || !once(panes).some((p) => p.pane === me.pane) || d.i >= steps.length) {
         task.cancel();
         return this.endBuild(cx);
       }
@@ -3640,7 +3641,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const { page } = this;
     if (page === "team") this.pollRules(cx);
     if (page !== "board") this.pagePart?.poll(cx);
-    const sig = TicketsPart.devSig(this.devs(terminals(), this.board.root));
+    const sig = TicketsPart.devSig(this.devs(once(terminals), this.board.root));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
   // Earlier versions showed the pages in a tab of their own, and Herdr restores it. Its copy hands its page and filters
@@ -3648,7 +3649,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   leaveOldBoard(P) {
     const s = this.space(), main = live.get(s?.id)?.view;
     if (!s) return;
-    const open = s.tabs.some(tab => tab.active && panes().some(p => p.tab === tab.id && isBoard(p, tab)));
+    const open = s.tabs.some(tab => tab.active && once(panes).some(p => p.tab === tab.id && isBoard(p, tab)));
     if (!open && oldBoards.has(s.id)) return;
     const key = "director.tickets.view." + (main?.project || norm(P.folder || ""));
     oldBoards.set(s.id, { open, key, view: localStorage.getItem(key) });
@@ -3659,7 +3660,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const me = this.mine(), tabs = this.space()?.tabs ?? [];
     if (!me || this.building || this.inTab().length < 2) return;
     for (const tab of tabs) {
-      const here = panes().filter(p => p.tab === tab.id), old = here.find(p => isBoard(p, tab));
+      const here = once(panes).filter(p => p.tab === tab.id), old = here.find(p => isBoard(p, tab));
       if (!old || tab.id === me.tab) continue;
       const last = oldBoards.get(this.spaceId);
       if (tab.active && !last) continue; // it reads its page first
@@ -3758,7 +3759,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // The frame of the page at once, never the tickets of another project.
     if (this.boardNeedsProject()) return pageFrame(t, {}, { header: viewHeader(t, {}, {}),
       body: div().p(16).child(text(t, "Loading…", "control", t.muted)) });
-    const { root } = this.board, devs = this.devs(terminals(), root);
+    const { root } = this.board, devs = this.devs(once(terminals), root);
     this.board.limit = awayLimit(leadRoles(this)?.dev.max_concurrent, this.live.away);
     this.board.used = devs.length;
     const liveDevs = TicketsPart.liveDevs(root, devs, d => this.statusOf(d.address));
@@ -3792,11 +3793,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   btn(t, id, label, tip, action, color) {
     return this.buttonFrame(t, id, tip, Boolean(action), color)
       .when(Boolean(action), el => pressable(t, this, el, id, (_e, cx) => action(cx), label, 6)).child(label);
-  }
-  pill(t, label, color, tip) {
-    return h_flex().min_w(40).px(6).h(18).items_center().rounded(5).text_size(11).border_1().border_color(color || t.border)
-      .text_color(color || t.dim).when(Boolean(tip), (el) => el.tooltip(tip))
-      .child(div().min_w(0).truncate().child(label));
   }
   badgeTip(engine, acc, reported) {
     const name = this.engineName(engine, reported);
@@ -3857,6 +3853,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   render(cx) {
     this.drawing = true; // still true if this draw is stopped
+    forget(); // Herdr draws again what has read its lists here
     // All copies follow Herdr on each render, including already open overlays.
     const reduced = live.get(this.spaceId)?.reducedMotion ?? (this.config?.reduced_motion === true);
     const t = directorTheme(cx, reduced);

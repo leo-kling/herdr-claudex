@@ -354,3 +354,13 @@ test("rules match the main checkout from a subdirectory and safe options stay in
   assert.deepEqual(v.leadBase.argv, ["codex", "--sandbox", "read-only", "--ask-for-approval=on-request", "--no-alt-screen",
     "--no-daemon", "-m", "custom", "-c", 'model_reasoning_effort="high"']);
 });
+
+test("a lead whose agent is not installed says what to do next, and keeps quiet otherwise", async t => {
+  const f = fixture(t), v = f.view(), missing = /^Director: claude is not installed\. Install it, or choose another agent in Settings/m;
+  f.save({ lead: { engine: "claude" } });
+  assert.ok(await v.loadSettings());
+  await v.loadPrompts();
+  assert.doesNotMatch(f.ok(...v.leadArgv()), missing);
+  rmSync(f.env.HOME + "/claude");
+  assert.match(f.ok(...v.leadArgv()), missing);
+});

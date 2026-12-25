@@ -446,9 +446,11 @@ test("restart needs 1.5 s of consecutive idle/done observations of the same turn
   }
   term.status = "done";
   h.sample(3);
+  await h.drain();
   h.terms = [];
   h.sample();
-  h.terms.push(term);
+  await h.drain();
+  h.terms = [term];
   h.sample(3);
   term.turn = 5;
   h.sample(3);
@@ -1814,7 +1816,7 @@ test("both engine launchers stamp the lead before fresh start, resume and fresh 
     const { view } = await h.main();
     const start = `_lead start '/app/data/director' '/project' ${key}`;
     const fresh = view.leadArgv()[2], resume = view.leadArgv("old", false)[2];
-    assert.ok(fresh.includes(start) && fresh.indexOf(start) < fresh.indexOf(`'${key}'`));
+    assert.ok(fresh.includes(start) && fresh.indexOf(start) < fresh.lastIndexOf(`'${key}'`));
     assert.match(resume, /_lead resume .*'old' \|\| \{ .*_lead start /);
     assert.ok(view.legacyLead(view.leadArgv(null, true, false)));
   }
