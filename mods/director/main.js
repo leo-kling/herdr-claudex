@@ -1975,7 +1975,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const id = this.owned.lead, pane = this.currentLead(id);
     const term = pane && id.marker && once(terminals).find((t) => t.address === pane.terminal);
     const cut = id?.stopped < this.bornAt;
-    if (cut && engineIn(pane) && Date.now() - id.stopped > RESTART_WAIT) this.markStopped(id, null); // it never left, or runs again
+    if (id?.stopped && engineIn(pane) && Date.now() - id.stopped > RESTART_WAIT) this.markStopped(id, null); // it never left, or runs again
     if (!term || !Array.isArray(term.argv) || (term.argv.includes(id.marker) && !cut) || !this.paneShell(pane)) return;
     this.recovering = true;
     cx.spawn(async (cx) => {

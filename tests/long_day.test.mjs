@@ -54,6 +54,21 @@ test("Start lead resumes the conversation of a restart that failed on the way", 
   assert.match(script(h), /'--resume' 'long-talk'/);
 });
 
+test("a lead that never left for its restart starts afresh when the user quits it later", async () => {
+  const { h, view, lead } = await talkingLead();
+  h.hc = ([command]) => ({ code: command === "keys" ? 1 : 0 });
+  view.restartLead(h.cx, "Restart requested");
+  await elapse(h, 5000);
+  assert.ok(view.owned.lead.stopped);
+  await elapse(h, 70000);
+  lead.pane.program = shell;
+  lead.term.status = null;
+  view.startLead(h.cx);
+  await elapse(h, 3000);
+  assert.equal(sends(h), 1);
+  assert.doesNotMatch(script(h), /--resume/);
+});
+
 test("Update waits for a lead that starts, restarts or stops, and a restart waits for the update", async () => {
   const h = await updateHost(), { view } = h;
   await h.poll(4000);
