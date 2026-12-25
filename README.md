@@ -897,6 +897,9 @@ Even with a long path, the window and terminal sockets stay within macOS's 103-b
 The script creates a short link under `/tmp/dr-<hash>` to the sandbox and removes it on `stop`.
 Run `scripts/ui-sandbox env` to see the paths and session it uses.
 
+To check a first start, use `scripts/ui-sandbox start --empty --up-to-date`: a folder without Git, and no ticket,
+dev, teammate, conversation or connection. The bar then has nothing to say either.
+
 The window must be on screen, so keep your desktop unlocked. Run `scripts/ui-sandbox --help` for every option.
 
 To refresh the images in `docs/screenshots/`, set `export DIRECTOR_UI_SANDBOX=/tmp/acme` before

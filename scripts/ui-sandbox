@@ -3,7 +3,7 @@
 # fake devs, to look at and screenshot every Director screen without touching your own window.
 usage() {
   cat <<'EOF'
-Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
+Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox devs start|stop
        scripts/ui-sandbox size narrow|wide|demo
        scripts/ui-sandbox view files [--worktree SLUG] [--uncommitted] [--all-files]
@@ -34,6 +34,8 @@ start   installs Director with ./install.sh --link --no-bin into a private HERDR
         no model is called. ACP agents come from a small registry on loopback, in every state, and npx and uvx are
         stand-ins too (seed-agents, fake-acp): nothing is installed. So are the outside tools of
         Settings → Connections (seed-connections, fake-tools), on loopback, with invented keys kept in the sandbox. --no-devs leaves the Devs list empty (start them later with `devs start`).
+        --empty is a first start: a folder without Git, and no ticket, dev, teammate, conversation, connection
+        or added agent.
         --wide / --demo start at that size. A newer Director release is published to the sandbox's update
         source, so the bar shows "Update to v…"; --up-to-date publishes none (the bar shows Check for updates).
 view    what the Files column shows: Files, or Tickets as List or Board with these filters. Director reads its
@@ -549,9 +551,9 @@ PY
 }
 
 start() {
-  local devs=yes size=narrow newer=yes arg
+  local devs=yes size=narrow newer=yes empty=no arg
   for arg in "$@"; do
-    case "$arg" in --no-devs) devs=no ;; --wide) size=wide ;; --demo) size=demo ;; --up-to-date) newer=no ;;
+    case "$arg" in --no-devs) devs=no ;; --empty) empty=yes devs=no ;; --wide) size=wide ;; --demo) size=demo ;; --up-to-date) newer=no ;;
       *) usage >&2; exit 2 ;; esac
   done
   alive "$sb/app.pid" && die "already running (scripts/ui-sandbox stop first)"
@@ -573,6 +575,7 @@ start() {
   [[ ! -e $sb/bin ]] || die "install wrote $sb/bin despite --no-bin"
   echo "Making the update source, the project and its tickets…"
   make_update_source "$newer" > "$sb/update-source.log" 2>&1 || { cat "$sb/update-source.log" >&2; die "update source failed"; }
+  if [[ $empty == yes ]]; then mkdir "$project"; else
   (make_project) > "$sb/project.log" 2>&1 || { cat "$sb/project.log" >&2; die "project setup failed"; }
   seed_agents > "$sb/agents.log" 2>&1 || { cat "$sb/agents.log" >&2; die "agent setup failed"; }
   seed_connections > "$sb/connections.log" 2>&1 || { cat "$sb/connections.log" >&2; die "connection setup failed"; }
@@ -581,6 +584,7 @@ start() {
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
   sx python3 "$lib/seed-chats" "$home/mods/director/bin/director-chat" "$project" > "$sb/chats.log" \
     || die "chat seeding failed (see $sb/chats.log)"
+  fi
   # Antigravity's model labels, cached as Settings would ask for them (from the stand-in agy).
   sx env XDG_CACHE_HOME="$sb/cache" python3 "$home/mods/director/bin/director-status" models --engine agy --json \
     > /dev/null 2>&1 || true
