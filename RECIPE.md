@@ -8,7 +8,7 @@ own terminal when you click it. A side panel on the far right shows what changed
 account's plan usage. A thin
 bar on top shows the project, notices and controls.
 
-![The Director tab on a demo project: the lead's conversation on the left, the Dev Team header and four dev cards in the middle, the side panel with changed files and Plan usage on the right, the bar on top](preview.png)
+![The Director tab on a demo project: the lead's conversation on the left, the four devs grouped by state in the middle, the Inspector with changed files and plan usage on the right, the bar with the pages on top](preview.png)
 
 ## Director design system
 

@@ -100,7 +100,7 @@ export function pieces(line, known) {
       if (!known.has(name)) continue;
       const at = found.index + found[1].length;
       add(part.slice(last, at));
-      add(found[2], name === "user" ? "you" : "mention");
+      name === "user" ? add("@you", "you") : add(found[2], "mention");
       last = at + found[2].length;
     }
     add(part.slice(last));
@@ -634,7 +634,7 @@ export class ChatPart {
   }
   event(t, chat, { m, event }, known) {
     const { from, who = [], at } = m.metadata, by = this.who(from.id, chat).name, others = this.names(chat, who);
-    const words = { opened: `${by} started this with ${others}`, invited: `${by} invited ${others}`, joined: `${by} brought in ${others}`,
+    const words = { opened: `${by} started this with ${others}`, invited: `${by} invited ${others}`, joined: `${by} added ${others}`,
       left: `${by} left`, closed: `${by} closed this`, reopened: `${by} opened this again` }[event] || `${by}: ${oneLine(event)}`;
     return v_flex().w_full().items_center().gap(8)
       .child(text(t, `${words} · ${clock(at)}`, "small", t.muted).max_w("100%").text_center().whitespace_normal())

@@ -243,8 +243,8 @@ test("code stays as written, can be copied, and mentions stand out", async () =>
   assert.deepEqual(h.blocks("```\nnever closed").map(b => b.lines), [["never closed"]]);
   const words = h.pieces(h.blocks(code)[2].lines[0], h.handlesOf({ people: [PEOPLE.mia, PEOPLE.two] }));
   assert.deepEqual(words.flat().filter(piece => piece.kind).map(piece => [piece.kind, piece.text]),
-    [["code", "x"], ["code", "@two"], ["mention", "@mia"], ["you", "@user"]]);
-  assert.deepEqual(words.map(word => word.map(piece => piece.text).join("")).join(" "), "and x @two for @mia, @user and @nobody. me@mia.test");
+    [["code", "x"], ["code", "@two"], ["mention", "@mia"], ["you", "@you"]]);
+  assert.deepEqual(words.map(word => word.map(piece => piece.text).join("")).join(" "), "and x @two for @mia, @you and @nobody. me@mia.test");
   assert.equal(h.pieces("no mention", new Set()), null);
   assert.equal(h.excerpt("```\nx\n```"), "Code");
   await h.tick();

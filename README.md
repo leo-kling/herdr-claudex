@@ -7,7 +7,7 @@ Tell one lead what you want. It breaks the work into tickets, briefs dev agents 
 When a product question comes up, see the trade-offs behind each option and the lead’s recommendation.
 Make the call yourself or delegate it to the lead.
 
-[Quick start](#quick-start) · [See how decisions work](#to-decide) · [Update](#update) · [Watch the video](https://youtu.be/hQsPNk3Fm7k) · [MIT license](LICENSE)
+[Quick start](#quick-start) · [See how decisions work](#the-decisions-page) · [Update](#update) · [Watch the video](https://youtu.be/hQsPNk3Fm7k) · [MIT license](LICENSE)
 
 ![Director Overview in the acme-shop demo with a Claude Code lead, four devs and the Inspector showing changed files and plan usage](docs/screenshots/overview.png)
 
@@ -22,7 +22,7 @@ The invoice export is ready for review.*
   or send a [note](#leave-a-note-for-a-busy-dev) to a running dev. Ask for an [investigation](#investigations)
   when you want evidence before committing to a change.
 - **Product decisions in context.** Should an empty invoice export still include column headers?
-  Answer in [Decisions](#to-decide) or delegate **Product choices** in [Decisions](#decisions).
+  Answer in [Decisions](#the-decisions-page) or delegate **Product choices** in [Decisions](#decisions).
   Integration is a separate setting.
 - **Review in the same workspace.** Watch a dev’s terminal, inspect changed files and line counts in the
   Inspector, and open a file in the editor. The lead reviews diffs, reruns checks and can [follow GitHub CI](#follow-github-ci).
@@ -168,7 +168,7 @@ If Director cannot verify the old feed and its running program, it leaves the pa
 
 ### Leave a note for a busy dev
 
-On a dev card, click **+ Note** or the note count. Type an instruction and click **Add note**.
+Point at a dev in **Dev team** and click the note icon. A number on the row counts the pending notes. Type an instruction and click **Add note**.
 The dev keeps working and checks its inbox at each milestone. With the Director tab open,
 an idle dev gets one reminder for a batch of new notes, even with **Wake on events** off.
 The reminder contains no note text. A stopped dev can pick up notes when it resumes the same task.
@@ -189,6 +189,8 @@ and `director-dev inbox --mine --done N` after handling each one.
 Your devs and the lead can ask each other questions without going through you. A dev opens a conversation, invites
 someone, mentions them with `@mia` or `@dev-2`, and closes it with a summary. A mention wakes an idle agent. A busy one
 sees it at its next milestone. Paused tickets, stopped devs and **I'm away** are respected.
+
+![A conversation in Chat: two devs, the lead and you agree on how long a session lasts](docs/screenshots/chat.png)
 
 - **You stay in charge.** What an agent writes is information. It never approves a command, a merge or a decision.
 - **They cannot go on forever.** A dev stops after 20 messages without you or the lead, and a conversation after 200 without you.
@@ -275,11 +277,11 @@ A text that could not be saved stays there with **Edit again**, and a comment yo
 | **⌘ Enter** | Save the text, or send the comment |
 | **Esc** | Leave the field, then the ticket |
 
-**C** writes a new ticket over the page. It goes to a dev, in the backlog, unless the filters or the column you started from say
+**C** writes a new ticket over the page you are on, in the Board tab. **+** in the bar does the same. It goes to a dev, in the backlog, unless the filters or the column you started from say
 otherwise. **Create more** keeps the window open for the next one. **Esc** closes it and keeps your text for the next time.
 
 If the tickets cannot be read, the last ones stay on screen under the error. You can change them again at the next good read.
-A ticket, decision or new ticket you ask for in the meantime opens then, if you are still on the Board.
+A ticket or decision you ask for in the meantime opens then, if you are still on the Board.
 
 ![List view with tickets grouped by status and the invoice export open beside it](docs/screenshots/list.png)
 
@@ -367,7 +369,7 @@ changes flagged during the mandate.
 Click an ID to open it on the Board. If the lead is busy or offline, the card waits for its report.
 Choose **Resume** to lift the hold or **New mandate** to select another set of tickets.
 
-#### To decide
+#### The Decisions page
 
 Open **Decisions** in the sidebar. Its count is the number of questions that wait for you, including those on
 closed tickets. No count means nothing needs you, even when the lead made choices.
@@ -403,7 +405,7 @@ Choose **Cautious** (all off), **Product** (only product choices) or **Free** (a
 **Customize** lists every choice and says how many are on.
 Run `director-dev decisions` from any project folder to see each setting.
 
-- **The lead decides alone** covers product choices, merge conflicts, checks that can't run locally,
+- **The lead decides** covers product choices, merge conflicts, checks that can't run locally,
   implementing investigation recommendations, canceled or closed work, canceled dependencies,
   ambiguous scope and the lead's own follow-ups. **Files, CI, migrations and dependencies**
   delegates [repository changes](#safety-and-control). Look for a line that starts with **Flagged** on the ticket and hover for details.
@@ -440,7 +442,9 @@ always stops integration.
 Open **Team** in the sidebar to give your devs a name, a role, a picture and a way of working. The lead picks from
 this team when it hands out work. The team is optional: without one, devs work as before.
 
-- **Start** with one click: **Product trio**, **Quality squad** or **Solo helper**. Or choose **New teammate**.
+![The Team page with the tech lead, four teammates, their agents and the ticket each one works on](docs/screenshots/team.png)
+
+- **Start** with one click: **Product trio**, **Quality squad** or **Solo helper**. Or add someone with **+**.
   **Import** appears when another project on this computer has a team.
 - **Roles** fills the role, **What to give them** (your lead reads it to pick someone) and **How they work** (the teammate reads it
   before each task). Your own text is never replaced.
@@ -467,7 +471,7 @@ Teams stay on your computer, outside the repository. From a terminal, use `direc
 #### Investigations
 
 Choose **Kind → Investigation** in a new ticket for a diagnosis, audit or plan.
-**Change** is the default. The lead asks for a Markdown report with evidence and recommendations.
+**Code change** is the default. The lead asks for a Markdown report with evidence and recommendations.
 An investigation can finish without any commits.
 
 In review, its card says **Report ready**. Click **Open report** in the ticket or in **Dev team**.
@@ -485,11 +489,13 @@ A workflow repeats a job on a schedule, when something happens or when you ask: 
 dev, look into each new issue and ask you what to do. Workflows run in [n8n](https://n8n.io), on your own machine. Your lead
 writes them. You look at them, run them and touch them up on the **Workflows** page, or in n8n's own editor.
 
-- **Set up** starts n8n in Docker, on this machine only, and connects Director to it. The first time downloads about 310 MB. You can
+![A workflow that runs the tests every night and asks a dev to fix what fails, with the settings of that step](docs/screenshots/workflows.png)
+
+- **Start n8n** runs it in Docker, on this machine only, and connects Director to it. The first time downloads about 310 MB. You can
   also use an n8n you already have: add it in **Settings → Connections**, with an API key and its MCP access token.
 - **Five examples** are ready to use: nightly tests fixed by a dev, a weekly dependency check, GitHub issues triaged with you, a
   database report, and a ticket from any tool.
-- **A step can ask the team**: a dev, your lead, or you in [**To decide**](#to-decide). The workflow waits for the answer and goes on.
+- **A step can ask the team**: a dev, your lead, or you in [**Decisions**](#the-decisions-page). The workflow waits for the answer and goes on.
   A dev with a question asks your lead, and the workflow waits for that too.
   Your limits, approvals and pauses apply. A dev's work stays on its branch until your lead reviews it.
 - **Commands** in your project folder are off until you allow them for that project.
@@ -938,12 +944,13 @@ dev, teammate, conversation or connection. The bar then has nothing to say eithe
 The window must be on screen, so keep your desktop unlocked. Run `scripts/ui-sandbox --help` for every option.
 
 To refresh the images in `docs/screenshots/`, set `export DIRECTOR_UI_SANDBOX=/tmp/acme` before
-starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Capture Overview, then
-`scripts/ui-sandbox open board --board` and `scripts/ui-sandbox open board --list --form T-11`.
-Use `scripts/ui-sandbox open decisions --decision T-11` for the seeded invoice question.
-Set `"appearance": "light"` in the sandbox's `home/settings.json` before
-`scripts/ui-sandbox open settings --agent codex`. Use `scripts/ui-sandbox shot` with a PNG path for each view.
-Crop to the relevant panel and scale large captures to 1600 px wide (`sips -Z 1600`).
+starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Capture Overview, then the
+**Board**, **Decisions**, **Chat** and **Team** pages of the Board tab. For the list, choose **List** in the
+display menu and press `Space` on T-11. The workflow is
+`scripts/ui-sandbox open workflows --n8n ready --flow wNightly --step n5`. Set `"appearance": "light"` in the
+sandbox's `home/settings.json` before `scripts/ui-sandbox open settings --section lead`.
+Use `scripts/ui-sandbox shot` with a PNG path for each view.
+Crop to the page, without Herdr's own tabs, and scale large captures to 1600 px wide (`sips -Z 1600`).
 Check every picture for account details, paths and names before you commit it.
 
 ## Versioning

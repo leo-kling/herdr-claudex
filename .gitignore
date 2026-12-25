@@ -2,5 +2,7 @@ __pycache__/
 .pytest_cache/
 mods/director/gpui-kit.d.ts
 mods/director/herdr.d.ts
+scripts/ui-sandbox-lib/uitest/*.d.ts
+scripts/ui-sandbox-lib/uitest/jsconfig.json
 /.director/
 /.remember/

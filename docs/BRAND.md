@@ -57,5 +57,5 @@ launcher icon. Preserve the native appearance in screenshots.
 
 Show the invoice decision at its original size. Use dark Overview, Board and List views and
 light Settings in the README. Keep the full window in `preview.png` and the payment-provider
-form and dark Settings in the standalone images under `docs/`. Check that only demo paths,
+ticket and dark Settings in the standalone images under `docs/`. Check that only demo paths,
 accounts and ticket data appear.

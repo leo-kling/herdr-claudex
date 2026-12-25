@@ -704,7 +704,7 @@ export class WorkflowsPart {
     const el = this.header(t, "flow-toolbar").pl(8).child(line(4).flex_1().min_w(0)
       .child(this.icon(t, "flow-back", "back", "Back to Workflows (Esc)", (_, cx) => this.leave(cx)))
       .child(tiny ? text(t, name, "control", t.text).font_medium().min_w(0).truncate().px(4).tooltip(name) : crumbs(t, this, "flow-from", "Workflows", name, cx => this.leave(cx)).ml(4))
-      .when(!small && row?.trigger, el => el.child(text(t, row.trigger, "small", t.muted).min_w(0).truncate())));
+      .when(!small && row?.trigger, el => el.child(text(t, row.trigger, "small", t.muted).ml(4).min_w(0).truncate())));
     if (!history) return el;
     const run = this.canRun ? (_, cx) => this.run(o.id, cx) : null, starting = Boolean(this.saving?.startsWith?.("run")), here = this.main === "run", ink = here ? t.ink : t.text;
     const right = line(4).flex_none();

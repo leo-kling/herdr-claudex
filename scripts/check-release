@@ -40,7 +40,8 @@ def main():
             Path("assets/brand/Director-icon.svg").read_bytes(), "launcher artwork differs from brand artwork")
     for name in ("preview", "docs/board", "docs/list", "docs/settings", "docs/screenshots/board",
                  "docs/screenshots/overview", "docs/screenshots/list", "docs/screenshots/decision",
-                 "docs/screenshots/settings"):
+                 "docs/screenshots/settings", "docs/screenshots/chat", "docs/screenshots/team",
+                 "docs/screenshots/workflows"):
         path = name + ".png"
         require(index.get(path) == "100644" and Path(path).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"),
                 f"missing preview {path}")
