@@ -72,7 +72,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
     ...Object.fromEntries(["Switch", "Input", "Textarea", "Popup"].map(name => [name, { new: element }])),
     ...Object.fromEntries(["div", "h_flex", "v_flex", "image", "svg"].map(name => [name, element])), ...host.ui };
   const components = {};
-  for (const name of ["icons", "controls", "menu", "components"]) Object.assign(components, load(name, null, { ...base, ...components }));
+  for (const name of ["icons", "controls", "menu", "rows", "components"]) Object.assign(components, load(name, null, { ...base, ...components }));
   const team = load("team", "({ TeamPart, readTeam, teamOf, teammate, teamPath, parseTeam, memberArgs, memberFields, memberError, avatarArg, freeName, doing, ROLES, READY_TEAMS })", {
     ...tokens, ...components, div: element, h_flex: element, v_flex: element, createHash, settings: () => ({ zoom: viewport.zoom }),
     ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),

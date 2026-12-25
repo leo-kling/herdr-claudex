@@ -468,12 +468,12 @@ test("an Antigravity dev and its team badge tooltip show its weekly limit, effor
 test("a live dev without agent status has a dim unknown state and no engine background", () => {
   for (const opened of [false, true]) {
     const card = render("feed", 640, true, { state: null, opened, session: { ...dev, state: "live" } })("director-dev-t2");
-    assert.equal(card[0].attrs.bg, theme.tile);
+    assert.equal(card[0].attrs.bg, theme.raised);
     assert.ok(card.some(el => el.attrs.text_color === theme.muted && labels(tree(el)).includes("Unknown")));
     assert.ok(!labels(card).includes("Idle"));
     const idle = render("feed", 640, true, { state: "idle", opened })("director-dev-t2");
     assert.ok(labels(idle).includes("Idle"));
-    assert.equal(idle[0].attrs.bg, theme.tile);
+    assert.equal(idle[0].attrs.bg, theme.raised);
   }
 });
 

@@ -6,10 +6,12 @@ import { agentIdentity, buttonSize, motionMs, paneHeader, radius, type } from ".
 import { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
 import { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport } from "./controls.js";
 import { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select } from "./menu.js";
+import { card, cell, createList, groupHeader, row, rowList, rowText, rowTitle } from "./rows.js";
 // One place to import from: each part lives in its own file, and RECIPE.md has an example of each.
 export { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon };
 export { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport };
 export { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select };
+export { card, cell, createList, groupHeader, row, rowList, rowText, rowTitle };
 
 export const directorMarkPath = "mods/director/brand/Director.svg";
 export function directorMark(t, { compact = false, size = 28, tint = t.mark } = {}) {
@@ -166,8 +168,6 @@ export function agentTile(t, number, size = 36, { engine, caption, history, memb
     .child(label(t, caption, 12).truncate().text_color(t.secondary)));
 }
 
-export const card = (t, selected = false) => v_flex().min_w(0).gap(12).p(16).rounded(radius.card)
-  .border_1().border_color(selected ? t.action : t.stroke).bg(t.tile).text_color(t.text).font_family(t.type.ui);
 // All three panes reserve the same header height, even while status is loading.
 export function paneBanner(t, id, stacked) {
   return v_flex().id(id).w_full().h(paneHeader.height).max_h("100%").flex_none().overflow_hidden()
