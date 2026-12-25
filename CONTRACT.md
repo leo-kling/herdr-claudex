@@ -1722,10 +1722,11 @@ a decision. Its revision starts at 1 and increases on every change.
   "recommended": "CSV", "why": "Works with the current importer",
   "linked_tickets": ["T-2", "T-3"], "wait": true, "kind": "user_choice",
   "status": "open", "revision": 1, "answer": null, "answer_text": null,
-  "answered_at": null, "defer_until": null
+  "answered_at": null, "defer_until": null, "created_at": "2026-07-26T10:00:00Z"
 }
 ```
 
+- `created_at` is the UTC time of the question. Decisions written by older versions may not have it: show no time then.
 - `decide add T-2 "Which export format?" --option CSV "No formatting" --option XLSX "One extra day"
   --recommend CSV --why "Works with the current importer" [--link T-3,T-4] [--wait]
   [--kind user_choice|external_wait] [--category KEY[,KEY...]] [--user-limit QUOTE]`

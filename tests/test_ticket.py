@@ -1840,6 +1840,14 @@ def ask(root, *extra, exit_code=0):
                   exit_code=exit_code).strip()
 
 
+def test_a_question_says_when_it_was_asked(tmp_path):
+    ticket(tmp_path, "add", "Export")
+    ask(tmp_path)
+    [question] = json.loads(ticket(tmp_path, "decide", "list", "--json"))
+    asked = datetime.fromisoformat(question["created_at"].replace("Z", "+00:00"))
+    assert abs((datetime.now(timezone.utc) - asked).total_seconds()) < 60
+
+
 @pytest.fixture
 def decision_settings(tmp_path, monkeypatch):
     home = tmp_path / "app"

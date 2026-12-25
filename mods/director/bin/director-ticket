@@ -1280,7 +1280,7 @@ def add_decision(root: str, tickets: list[dict], args: argparse.Namespace) -> di
          "options": [{"label": label, "cost": cost} for label, cost in args.option],
          "recommended": args.recommend, "why": args.why, "linked_tickets": links, "wait": args.wait,
          "kind": args.kind, "status": "open", "revision": 1, "answer": None, "answer_text": None,
-         "answered_at": None, "defer_until": None}
+         "answered_at": None, "defer_until": None, "created_at": now()}
     if args.created_by == "user":
         if args.decided_by_lead is not None:
             raise ValueError("A Board question cannot be decided by the lead.")
