@@ -122,7 +122,7 @@ def test_sandbox_offers_the_newer_release(tmp_path):
         assert sandbox("stop").returncode == 0
 
 
-def test_view_reaches_the_side_panel_and_the_board(tmp_path):
+def test_view_reaches_the_side_panel_and_the_pages(tmp_path):
     folder, sandbox, _ = start_without_herdr(tmp_path, "exit 0")
     try:
         root, stores = str(folder.resolve() / "acme-shop"), folder.resolve() / "home/data/director"
@@ -142,8 +142,8 @@ def test_view_reaches_the_side_panel_and_the_board(tmp_path):
         assert json.loads(found[panel]["director.files.view"]) == {
             root: {"sel": f"{root}/.director/worktrees/auth", "filter": "all", "base": "head"}}
         if sys.version_info >= (3, 11):  # without a seed, Python hashes bytes the way Herdr names its stores
-            props = [json.dumps({"folder": root, "part": part, "space": "sp1"}, separators=(",", ":"), ensure_ascii=False)
-                     for part in ("files", "board")]
+            props = [json.dumps({"folder": root, **part, "space": "sp1"}, separators=(",", ":"), ensure_ascii=False)
+                     for part in ({"part": "files"}, {})]
             out = subprocess.check_output([sys.executable, "-c", "import sys\nfor p in sys.argv[1:]:"
                                            "print(f'store-{hash(p.encode() + bytes([255])) % 2 ** 64:016x}')", *props],
                                           env=dict(os.environ, PYTHONHASHSEED="0"), text=True).split()

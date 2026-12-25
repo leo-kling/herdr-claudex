@@ -52,6 +52,20 @@ export function host() {
       return { view, pane, term };
     },
   };
+  // Herdr keeps one store per props. Only the "Director Board" tab of earlier versions has its own here.
+  h.oldStorage = {};
+  const store = () => scope.view()?.part === "board" ? h.oldStorage : storage;
+  // What Herdr does with a pane or a tab, at once, or once the test calls what h.lag holds.
+  // A pane that gets the keyboard behind a zoom takes the zoom over.
+  function act(name, args) {
+    const pane = h.panes.find(p => p.pane === args?.pane), others = pane ? h.panes.filter(p => p.tab === pane.tab && p !== pane) : [];
+    if (name === "tab.select") for (const tab of h.spaces.flatMap(s => s.tabs)) tab.active = tab.id === args.id;
+    if (!pane || !["pane.zoom", "pane.focus"].includes(name)) return;
+    if (name === "pane.zoom") pane.zoomed = !pane.zoomed && others.length > 0;
+    else if (others.some(p => p.zoomed)) pane.zoomed = true;
+    if (pane.zoomed) for (const other of others) other.zoomed = false;
+    h.focus = { pane: pane.pane, tab: pane.tab, terminal: pane.terminal ?? null };
+  }
   function register(ms, fn) {
     const closed = scope.closed();
     const t = { ms, fn: scope.bind(fn), cancel() { this.done = true; }, set done(on) { this.stopped = on; }, get done() { return this.stopped || closed(); }, is_done() { return this.done; } };
@@ -132,8 +146,12 @@ export function host() {
     ...directorHost(element, k => shared[k], undefined, { page: () => h.page, ui: { InputState: Field, TextareaState: Field } }), settings: () => ({ zoom: h.zoom }), window: () => ({ visible: h.visible ?? true }), Date: class extends Date { static now() { return h.now; } },
     home: () => "/home/test", appHome: () => "/app",
     shared: (k) => shared[k], setShared(k, v) { published.push([k, v]); shared[k] = v; },
-    localStorage: { getItem: (k) => storage[k] ?? null, setItem(k, v) { storage[k] = v; } },
-    run(name, args) { calls.push([name, args]); h.run?.(name, args); },
+    localStorage: { getItem: k => store()[k] ?? null, setItem(k, v) { store()[k] = v; } },
+    run(name, args) {
+      calls.push([name, args]);
+      if (h.lag) h.lag.push(() => act(name, args)); else act(name, args);
+      h.run?.(name, args);
+    },
     async hc(args) {
       assert.notEqual(args[0], "send", "Herdr's hc carries the id of the terminal Herdr started from");
       keys.push(args);
@@ -221,17 +239,30 @@ export function host() {
 
 export const noGit = { code: 128, stdout: "", stderr: "fatal: not a git repository" };
 
-export function publishBoard(h) {
-  const tab = { id: "board", name: "Director Board", panes: 1, active: true };
-  const pane = { tab: tab.id, pane: "kanban", mod: "director" };
-  h.spaces[0].tabs[0].active = false;
+// The "Director Board" tab of earlier versions, as Herdr restores it.
+export function oldBoard(h, { active = true, name = "Director Board" } = {}) {
+  const tab = { id: "board", name: "Director Board", panes: 1, active };
+  const pane = { tab: tab.id, pane: "kanban", mod: "director", name };
+  if (active) h.spaces[0].tabs[0].active = false;
   h.spaces[0].tabs.push(tab);
   h.panes.push(pane);
-  h.run = (cmd, args) => {
-    if (cmd === "pane.rename" && args.pane === pane.pane) pane.name = args.name;
-    if (cmd === "tab.rename" && args.id === tab.id) tab.name = args.name;
-  };
   return { tab, pane };
+}
+
+// A page under the bar, with its tickets read, as a while after a click.
+export async function openPage(h, view, page = "board") {
+  view.goTo(page, h.cx);
+  await turnPage(h, view);
+  return view;
+}
+export async function turnPage(h, view, turns = 2) {
+  for (let i = 0; i < turns; i++) {
+    await h.drain();
+    h.now += 500;
+    view.followPage(h.cx);
+    view.syncPage(h.cx);
+  }
+  await h.drain();
 }
 
 // A Board that has read its tickets once, then cannot read them until repair(). first: not even once.
@@ -244,17 +275,14 @@ export async function unreadableBoard({ first = false } = {}) {
   let broken = first;
   h.exec = (_, args) => args[1] === "board" ? broken ? { code: 1, stderr: "busy" }
     : { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
-  const { tab: boardTab } = publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  const poll = async () => { h.now += 2000; tab.syncBoard(h.cx); await h.drain(); tab.syncBoard(h.cx); };
+  await openPage(h, view);
+  const poll = async () => { h.now += 2000; view.syncPage(h.cx); await h.drain(); view.syncPage(h.cx); };
   broken = true;
   await poll();
-  assert.match(tab.board.error, /Cannot read tickets/);
-  return { h, view, tab, tickets, poll, board: tab.board,
-    ask(id, mode) { view.live.awayTarget = { id, mode, revision: 1, folder: "/project" }; tab.syncBoard(h.cx); },
-    show(on) { boardTab.active = on; h.spaces[0].tabs[0].active = !on; tab.syncBoard(h.cx); },
-    async repair() { broken = false; await poll(); assert.equal(tab.board.error, null); } };
+  assert.match(view.board.error, /Cannot read tickets/);
+  return { h, view, tickets, poll, board: view.board,
+    ask(id) { view.openItem({ id, folder: "/project" }, h.cx); },
+    async repair() { broken = false; await poll(); assert.equal(view.board.error, null); } };
 }
 
 // The bar with a popover open, as after a click on its trigger: the words of both.

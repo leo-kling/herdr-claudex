@@ -88,7 +88,7 @@ test("a custom accent moves direction only: surfaces, hover, selection and contr
 test("the size scale of the design system", () => {
   assert.deepEqual([type.title, type.section, type.body, type.control, type.small, type.micro], [20, 15, 14, 13, 12, 11]);
   assert.deepEqual(radius, { mark: 4, action: 6, card: 8, panel: 10, dialog: 12 });
-  for (const target of [buttonSize.height, buttonSize.small, size.row, size.compactRow, size.group, size.menuItem, size.property, size.sidebarItem])
+  for (const target of [buttonSize.height, buttonSize.small, size.row, size.compactRow, size.group, size.menuItem, size.property, size.barItem])
     assert.ok(target >= 24, "a pointer target is at least 24 px");
   assert.ok(motionMs.hover < motionMs.menu && motionMs.menu < motionMs.view && motionMs.view < motionMs.drawer);
 });

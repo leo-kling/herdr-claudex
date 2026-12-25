@@ -2,7 +2,7 @@
 import test from "node:test";
 import { palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
-import { host, state, shell, space, watchHost, ui, publishBoard, statusHost, settledTab, elapse, settle, hold, updateHost } from "./helpers/panes.mjs";
+import { host, state, shell, space, watchHost, ui, turnPage, statusHost, settledTab, elapse, settle, hold, updateHost } from "./helpers/panes.mjs";
 
 const LEAD_VIEW = { "lead-brief": "director-lead-view-0", "lead-terminal": "director-lead-view-1" };
 
@@ -136,17 +136,14 @@ test("Brief attributes evidence and opens the linked decision without assuming a
   view.live.brief.tickets[0].comments = [{ by: "lead", text: "Nothing merged. Waiting for your approval." }];
   assert.match(render().join(" "), /Nothing merged.* T-1 · Lead comment/);
   h.clicks["lead-brief-D-1"]({}, h.cx);
-  assert.equal(view.live.awayTarget.id, "D-1");
+  assert.equal(view.asked.id, "D-1");
   h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [
     { ...view.live.brief.tickets[0], assignee: "dev", created_at: "2026-01-01" }] }) } : { code: 1 };
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  tab.syncBoard(h.cx);
-  assert.equal(tab.page, "decisions");
-  assert.equal(tab.decisions.selected, "D-1");
-  assert.equal(view.live.awayTarget, null);
+  await turnPage(h, view);
+  assert.equal(view.page, "decisions");
+  assert.equal(view.decisions.selected, "D-1");
+  assert.equal(view.asked, null);
   assert.deepEqual(h.keys, []);
 });
 

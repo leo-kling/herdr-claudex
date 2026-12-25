@@ -31,7 +31,7 @@ const typingNow = (views, e) => views.map(view => {
  * page and global are maps of { chord: cx => ... }, or functions that return one. A chord is "c", "shift-f", "mod-k", "escape" or
  * "g b". An action that returns false did not want the key. list is the list on screen, or a function that returns it.
  * dialog is the map of an open dialog, or null: while there is one, only its keys work.
- * quiet: a click never takes the keyboard. Use it for a bar that shares its tab with a terminal.
+ * quiet: a click never takes the keyboard, true or a function that says it. Use it for a bar that shares its tab with a terminal.
  * part: a function that returns the object that draws the page, when it holds its own menus, fields and toast. */
 export function keyRouter(view, cx, { page, list, dialog, global, part, quiet = false }) {
   const handle = own(view, cx.focus_handle()), read = part => typeof part === "function" ? part() : part;
@@ -87,7 +87,7 @@ export function keyRouter(view, cx, { page, list, dialog, global, part, quiet = 
     // The root of the page. It hears the keys and, unless quiet, gets the keyboard when its background is clicked.
     root(el) {
       el.on_key_down((e, cx) => { router.key(e, cx); });
-      return quiet ? el.relative().child(div().absolute().size(0).track_focus(handle).tab_index(-1)) : el.track_focus(handle).tab_index(-1);
+      return read(quiet) ? el.relative().child(div().absolute().size(0).track_focus(handle).tab_index(-1)) : el.track_focus(handle).tab_index(-1);
     },
     // "G …" at the bottom of the page. Draw it last in the page's root, which must be relative().
     hint(t) {

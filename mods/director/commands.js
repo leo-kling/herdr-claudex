@@ -1,13 +1,12 @@
 // The pages of the app, and everything it can do by name: one list for the command menu, the project menu, the
-// shortcuts and their tooltips. view is the main class's instance, on Overview or in the Board tab. Never import main.js.
-import { run } from "herdr";
+// shortcuts and their tooltips. view is the main class's instance, the copy that draws the bar. Never import main.js.
 import { keyRouter, openCommands, openPopover, statusIcon, terminalBack } from "./components.js";
 import { boardPages } from "./director.js";
 import { ticketProgress } from "./ticket-model.js";
 import { awayDialog, newTicketDialog } from "./dialogs.js";
 import { awayActive, base, decisionCount, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
 
-// A page is one line here, its name in boardPages (director.js) and its content in renderBoard() (main.js). A page that is
+// A page is one line here, its name in boardPages (director.js) and its content in renderPage() (main.js). A page that is
 // not in boardPages does not exist yet, and is listed nowhere.
 export const appPages = [
   { id: "overview", label: "Overview", icon: "overview", key: "o", tip: "The lead's terminal and the devs" },
@@ -26,7 +25,7 @@ const settingsSections = [["general", "General"], ["lead", "Tech lead"], ["auton
 export function pageState(view, { id, tip }) {
   const tickets = view.navTickets(), known = view.reviewState();
   if (id === "chat") {
-    const waits = view.cockpit?.live?.chatWaits;
+    const waits = view.live?.chatWaits;
     return waits ? { waiting: true, tip: waits === 1 ? "A conversation waits for you" : `${waits} conversations wait for you` } : { tip };
   }
   if (id !== "board" && id !== "decisions") return { tip };
@@ -37,34 +36,24 @@ export function pageState(view, { id, tip }) {
   return count > 0 ? { count, waiting: true, tip: count === 1 ? "1 decision needs you" : `${count} decisions need you` } : { tip: count === 0 ? tip : null };
 }
 
-export function goPage(view, id, cx) {
-  if (id === view.page) return;
-  if (id !== "overview") return view.goTo(id, cx);
-  const space = view.space(), bar = space && view.barIn(space);
-  if (bar) run("tab.select", { id: bar.tab });
-}
 // preset: a patch for the new ticket, such as { status: "todo" }.
 export function newTicket(view, cx, preset) {
-  const board = view.part === "board" && view.page === "board" && !view.boardNeedsProject() ? view.board : null;
+  const board = view.page === "board" && !view.boardNeedsProject() ? view.board : null;
   if (!board || board.error) return newTicketDialog(view);
   if (board.newTicket) board.newTicket(cx, preset);
   else if (!board.locked) board.startForm(null, cx, preset?.status);
 }
-export function openAway(view) {
-  const main = view.cockpit;
-  if (main) awayDialog(main);
-}
+export const openAway = view => awayDialog(view);
 export const awayState = main => {
   const m = main?.live?.away;
   return awayActive(m) ? "away" : m && !m.returned_at ? "back" : null;
 };
-// The lead and dev as the project's settings describe them, and the view that saves a change. null while they are read.
-export const leadRoles = view => view.part === "board" ? view.boardNeedsProject() ? null : view.teamRules?.roles : view.ready && !view.settingsError ? view.roles() : null;
-export const rolesView = view => view.part === "board" ? view.teamRules?.view : view;
+// The lead and dev as the project's settings describe them. null while they are read.
+export const leadRoles = view => view.ready && !view.settingsError ? view.roles() : null;
 
 const pageCommands = view => [
   ...appPages.map(({ id, label, icon, key }) => ({ id: "go-" + id, label, icon, section: "Go to", keys: "g " + key, keywords: "go to page",
-    when: () => id !== view.page, run: cx => goPage(view, id, cx) })),
+    when: () => id !== view.page, run: cx => view.goTo(id, cx) })),
   { id: "settings", label: "Settings", icon: "settings", section: "Go to", keys: "g s", keywords: "preferences", run: () => view.openSettings() },
   { id: "new-ticket", label: "New ticket", icon: "plus", section: "Create", keys: "c", run: cx => newTicket(view, cx) },
 ];
@@ -72,13 +61,11 @@ const pageCommands = view => [
 const ticketCommands = view => (view.navTickets()?.items || []).map(ticket => ({ id: "ticket-" + ticket.id, label: `${ticket.id}  ${ticket.title}`,
   keywords: [ticket.title, ticket.external?.key].filter(Boolean).join(" "), section: "Tickets", typed: true,
   icon: t => statusIcon(t, ticket.status, { pct: ticketProgress(ticket), paused: Boolean(ticket.paused_at) }),
-  run: () => view.openItem({ id: ticket.id, folder: view.boardFolder || view.folder() }) }));
+  run: cx => view.openItem({ id: ticket.id, folder: view.folder() }, cx) }));
 
 function leadCommands(view) {
-  const main = view.cockpit;
-  if (!main) return [];
-  const show = brief => cx => { main.selectLead(brief); goPage(view, "overview", cx); };
-  const roles = leadRoles(view), dev = roles?.dev, away = awayState(main);
+  const show = brief => cx => { view.selectLead(brief); view.goTo("overview", cx); };
+  const roles = leadRoles(view), dev = roles?.dev, away = awayState(view);
   const swap = !roles ? "Settings are not loaded yet" : dev.mode === "auto" ? "Engine review is for devs only"
     : leadEngine(dev.engine) ? null : "Only Claude Code or Codex can lead";
   const section = "Lead";
@@ -89,11 +76,11 @@ function leadCommands(view) {
       run: cx => openPopover(view, AUTONOMY, cx) },
     { id: "away", label: away === "away" ? "Away, review or stop" : away === "back" ? "Read the return summary" : "I'm away", icon: "moon", section, run: () => openAway(view) },
     { id: "restart-lead", label: "Restart lead", icon: "play", section, hint: "When it is idle", run: cx => {
-      if (!main.restartLead(cx, "Restart requested")) main.notice = "The lead is not running.";
+      if (!view.restartLead(cx, "Restart requested")) view.notice = "The lead is not running.";
       cx.notify();
     } },
     { id: "swap", label: "Swap lead and devs", icon: "merge", section, disabled: Boolean(swap), tip: swap, keywords: "roles engine",
-      items: [{ id: "swap-now", label: "Swap and restart the lead", hint: roles && `${main.engineName(dev.engine)} leads`, run: cx => main.swapRoles(cx) }] },
+      items: [{ id: "swap-now", label: "Swap and restart the lead", hint: roles && `${view.engineName(dev.engine)} leads`, run: cx => view.swapRoles(cx) }] },
   ];
 }
 export const AUTONOMY = "director-autonomy";
@@ -105,18 +92,15 @@ export const releaseNotes = () => (updates.releases || []).filter(r => r.new && 
   .map(r => [`v${r.version}`, ...r.entries.map(entry => `• ${entry}`)].join("\n")).join("\n\n");
 
 function appCommands(view) {
-  const main = view.cockpit, version = view.versionInfo(), folder = (view.part === "board" && view.boardFolder) || view.folder();
-  const tag = view.part === "board" ? view.board?.tag : leadRoles(view) && projectTag(view), label = tag && tag !== "none" && projectTags[tag];
+  const version = view.versionInfo(), folder = view.folder(), tag = leadRoles(view) && projectTag(view), label = tag && tag !== "none" && projectTags[tag];
   const update = updates.latest && !updates.busy;
   return [
     ...settingsSections.map(([id, label]) => ({ id: "settings-" + id, label, icon: "settings", section: "Settings", keywords: "settings " + label,
       keys: id === "keyboard" ? "?" : undefined, run: () => view.openSettings(id) })),
-    { id: "sidebar", label: view.sidebarFolded ? "Unfold the sidebar" : "Fold the sidebar", icon: "sidebar", section: "View",
-      when: () => view.part === "board" && view.canFold?.(), run: cx => view.foldSidebar(cx) },
     { id: "side-panel", label: view.filesWanted() ? "Hide the side panel" : "Show the side panel", icon: "panel", section: "View", keywords: "files tickets usage",
-      when: () => view === main, run: cx => view.toggleFiles(cx) },
+      run: cx => view.toggleFiles(cx) },
     { id: "layout", label: "Reset the layout", icon: "grid", section: "View", keywords: "panes columns sizes", tip: "Recreate missing panes and set the sizes again",
-      when: () => view === main, run: cx => view.ensure(true, cx) },
+      run: cx => { view.goTo("overview", cx); view.ensure(true, cx); } },
     { id: "changelog", label: "Changelog", icon: "note", section: "App", keywords: "releases what's new", run: () => view.openSettings("changelog") },
     { id: "update", label: update ? `Update to v${updates.latest}` : updates.busy ? "Updating…" : updates.checking ? "Checking for updates…" : "Check for updates",
       icon: "push", section: "App", disabled: Boolean(updates.busy || updates.checking), run: cx => update ? view.installUpdate(cx) : view.checkForUpdate(cx) },
@@ -125,7 +109,7 @@ function appCommands(view) {
     { id: "folder", label: base(folder), icon: "folder", section: "App", hint: "Copy path", tip: tilde(folder), keywords: "folder path copy " + folder,
       run: cx => cx.write_to_clipboard(folder) },
     { id: "tag", label: "Project tag", icon: "label", section: "App", hint: label || "None", run: () => view.openSettings("general") },
-    { id: "exit", label: "Exit Director", icon: "close", section: "App", danger: true, when: () => Boolean(main), run: () => view.exitDirector() },
+    { id: "exit", label: "Exit Director", icon: "close", section: "App", danger: true, run: () => view.exitDirector() },
   ];
 }
 
@@ -140,15 +124,15 @@ export function pickCommands(view, ids) {
   return found.filter((item, i) => item !== "-" || (i > 0 && found[i - 1] !== "-" && found.slice(i).some(next => next !== "-")));
 }
 // The menu gives the keyboard back to the page, or to the terminal that had it.
-export const openSearch = (view, cx) => openCommands(view, cx, { back: view.part === "board" ? view.keys?.handle : terminalBack() || view.keys?.handle });
+export const openSearch = (view, cx) => openCommands(view, cx, { back: (!view.paged && terminalBack()) || view.keys?.handle });
 
 // The keys that work on every page. A page adds its own letters, never one of these.
 function globalKeys(view) {
   return { "mod-k": cx => openSearch(view, cx), "?": () => view.openSettings("keyboard"),
     ...Object.fromEntries(pageCommands(view).map(item => [item.keys, item.run])) };
 }
-/* One router per tab, made in init. On the Board tab it asks the page on screen, all optional: pageKeys() → { chord: cx => … },
+/* One router, made in init. It asks the page on screen, all optional: pageKeys() → { chord: cx => … },
  * pageList() → the createList() it shows, pageDialog() → the keys of an open dialog, or null. On Overview it is quiet: a
  * click there must leave the keyboard to the terminals. */
-export const appKeys = (view, cx) => keyRouter(view, cx, { quiet: view.part !== "board", part: () => view.pagePart, global: () => globalKeys(view),
+export const appKeys = (view, cx) => keyRouter(view, cx, { quiet: () => !view.paged, part: () => view.pagePart, global: () => globalKeys(view),
   page: () => view.pagePart?.pageKeys?.(), list: () => view.pagePart?.pageList?.(), dialog: () => view.pagePart?.pageDialog?.() });

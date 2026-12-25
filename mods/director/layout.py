@@ -118,9 +118,8 @@ def owners():
                 content = node.get("content", {})
                 props = content.get("props") or {}
                 if content.get("mod") == "director" and isinstance(props, dict) and props.get("space") == space["id"]:
-                    part = props.get("part", "main")
-                    if part in ("main", "board"):
-                        result.append(dict(space=space["id"], tab=tab["id"], pane=node["id"], part=part))
+                    if props.get("part", "main") == "main":
+                        result.append(dict(space=space["id"], tab=tab["id"], pane=node["id"], part="main"))
     return result
 
 

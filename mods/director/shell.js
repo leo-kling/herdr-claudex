@@ -1,10 +1,10 @@
-// The shell of both tabs: the sidebar and the frame of the pages on the Board tab, the bar on Overview.
+// The shell of the app: the bar, the same on every page, and the frame of the page under it.
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { terminals, window, settings } from "herdr";
-import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, popover, popoverOpen, pressable, showToast, smallButton, statusIcon, text, toastLayer, uiIcon } from "./components.js";
-import { AUTONOMY, appPages, awayState, commands, goPage, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, rolesView, updateResult } from "./commands.js";
+import { window, settings } from "herdr";
+import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, popover, popoverOpen, pressable, smallButton, statusIcon, text, toastLayer, uiIcon } from "./components.js";
+import { AUTONOMY, appPages, awayState, commands, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, updateResult } from "./commands.js";
 import { radius, size, type } from "./director.js";
 import { INTEGRATIONS, base, changedPlaybookCopy, engineIn, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
 import { awayTime } from "./dialogs.js";
@@ -20,120 +20,41 @@ function barSpace(view) {
   return view.barWidth ? view.barWidth / (settings().zoom || 1) : view.viewport?.width || 1440;
 }
 
-// ── The Board tab: a sidebar, and the page beside it ──
-const FOLDED = "director.sidebar"; // "rail" once the user folded it, for every project
-const RAIL_UNDER = 1080, NONE_UNDER = 720;
 const spoken = (t, words, active) => text(t, words, "control").text_color(active ? t.text : t.secondary).when(active, el => el.font_medium());
-
-// "full", "rail" (icons only) or "none": then the page's header starts with a button that holds the same items.
-function sidebarMode(view) {
-  const width = barSpace(view);
-  view.sidebarFolded ??= localStorage.getItem(FOLDED) === "rail";
-  return width < NONE_UNDER ? "none" : width < RAIL_UNDER || view.sidebarFolded ? "rail" : "full";
-}
-export const canFold = view => barSpace(view) >= RAIL_UNDER;
-export function foldSidebar(view, cx) {
-  view.sidebarFolded = !view.sidebarFolded;
-  localStorage.setItem(FOLDED, view.sidebarFolded ? "rail" : "full");
-  cx.notify();
-}
-
-// One line of the sidebar. In the rail its words go to the tooltip and its count to a dot, for what waits for the user.
-function sidebarItem(t, view, id, { icon, label, tip = label, keys, active = false, waiting = false, open = false, end, click }, rail) {
-  const ink = waiting ? t.action : active ? t.text : t.secondary;
-  const el = line(8).id(id).flex_none().h(size.sidebarItem).rounded(radius.action).aria_selected(active)
-    .when(rail, el => el.w(32).justify_center()).when(!rail, el => el.w_full().px(8))
-    .when(active || open, el => el.bg(t.selected)).tooltip(keys ? `${tip} (${keyText(keys)})` : tip);
-  if (!active && !open) hover(t, el, view, id);
-  return pressable(t, view, el, id, click, tip === label ? label : `${label}, ${tip}`)
-    .child(typeof icon === "string" ? uiIcon(t, icon, 16, ink) : icon)
-    .when(!rail, el => el.child(spoken(t, label, active).flex_1().min_w(0).truncate()).when(end, el => el.child(end)))
-    .when(rail && waiting, el => el.child(div().absolute().top(3).right(3).size(8).rounded_full().bg(t.action).border_1().border_color(t.backdrop)));
-}
-const pageItem = (t, view, page, rail) => {
-  const { count, waiting, tip } = pageState(view, page), active = view.page === page.id;
-  return sidebarItem(t, view, "director-" + page.id, { ...page, tip: tip ? `${page.label} · ${tip}` : page.label, keys: "g " + page.key, active, waiting,
-    click: (_, cx) => goPage(view, page.id, cx),
-    end: count != null ? text(t, count, "small", waiting ? t.action : t.muted).flex_none() : waiting ? div().flex_none().size(6).rounded_full().bg(t.action) : null }, rail);
-};
 
 const searchItem = view => ({ id: "search", label: "Search", icon: "search", keys: "mod-k", run: cx => openSearch(view, cx) });
 // The project's own menu. The commands come from commands.js, in this order.
-const PROJECT_MENU = ["folder", "tag", "version", "-", "new-ticket", "settings", "changelog", "update", "-", "restart-lead", "swap", "layout", "-", "exit"];
+const PROJECT_MENU = ["folder", "tag", "version", "-", "settings", "changelog", "update", "-", "restart-lead", "swap", "layout", "-", "exit"];
 function projectMenu(t, view, trigger, ids = PROJECT_MENU) {
-  // The bar has a button for a new ticket and none for Search. The sidebar has it the other way round.
-  const items = () => view.part === "board" ? pickCommands(view, ids) : [searchItem(view), "-", ...pickCommands(view, ids.filter(id => id !== "new-ticket"))];
-  return menu(t, view, "director-project", { label: "Project", search: false, width: 260, trigger, items, quiet: view.part !== "board" });
+  const items = () => [searchItem(view), "-", ...pickCommands(view, ids)];
+  return menu(t, view, "director-project", { label: "Project", search: false, width: 260, trigger, items, quiet: true });
 }
-const projectName = view => base((view.part === "board" && !view.boardNeedsProject() && view.boardFolder) || view.folder());
 
 // How much the lead does alone, and how many devs work now.
 const integrationWord = roles => INTEGRATIONS.find(level => level.value === roles?.lead.integration)?.label;
 function autonomyPopover(t, view, trigger, anchor) {
   const roles = leadRoles(view);
-  return popover(t, view, AUTONOMY, { trigger, width: 320, anchor, label: "Autonomy", quiet: view.part !== "board", content: () => roles
+  return popover(t, view, AUTONOMY, { trigger, width: 320, anchor, label: "Autonomy", quiet: true, content: () => roles
     ? autonomyFields(t, view, { lead: roles.lead, change: (cx, edit) => saveLead(view, cx, roles, edit) })
-    : text(t, view.settingsError || view.teamRules?.error || "Loading settings…", "control", t.muted).whitespace_normal() });
+    : text(t, view.settingsError || "Loading settings…", "control", t.muted).whitespace_normal() });
 }
-function devsItem(t, view, rail) {
-  const devs = view.devs(terminals()).length, word = integrationWord(leadRoles(view));
-  const label = [`${devs} dev${devs === 1 ? "" : "s"}`, word].filter(Boolean).join(" · ");
-  const dot = line(0).flex_none().size(16).justify_center().child(div().size(8).rounded_full().bg(devs ? t.working : t.control));
-  return autonomyPopover(t, view, (toggle, open) => sidebarItem(t, view, AUTONOMY, { icon: rail ? "shield" : dot, label, open, click: toggle,
-    tip: `${label} · How much the lead does alone` }, rail));
-}
-function updateItem(t, view, rail) {
-  const { busy, latest, checking } = updates, result = updateResult();
-  if (!busy && !latest && !checking && !result) return null;
-  const label = busy ? "Updating…" : latest ? `Update to v${latest}` : checking ? "Checking…" : result.ok ? "Up to date" : "Check failed";
-  return sidebarItem(t, view, "director-update", { icon: "push", label, tip: latest && !busy ? [label, releaseNotes()].filter(Boolean).join("\n") : result?.tip ? `${label} · ${result.tip}` : label,
-    click: (_, cx) => { if (latest && !busy) view.installUpdate(cx); } }, rail);
-}
-
-export function sidebar(view, t) {
-  const rail = sidebarMode(view) === "rail", name = projectName(view), fold = view.sidebarFolded ? "Unfold the sidebar" : "Fold the sidebar";
-  const project = projectMenu(t, view, (toggle, open) => pressable(t, view, line(8).id("director-project").h(size.sidebarItem).rounded(radius.action)
-    .when(rail, el => el.w(32).justify_center()).when(!rail, el => el.min_w(0).px(7)).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-    .tooltip(`${name} · Project, version and Exit`), "director-project", toggle, `Project ${name}`)
-    .child(directorMark(t, { size: 18 }))
-    .when(!rail, el => el.child(text(t, name, "control", t.text).font_medium().min_w(0).truncate()).child(uiIcon(t, "chevron-down", 12, t.muted))));
-  const foldButton = () => iconButton(t, view, "director-fold", uiIcon(t, "sidebar", 16, t.muted), fold, (_, cx) => foldSidebar(view, cx));
-  return v_flex().id("director-sidebar").flex_none().w(rail ? size.rail : size.sidebar).h_full().p(rail ? 7 : 8).gap(2).bg(t.backdrop)
-    .border_r_1().border_color(t.divider).role("navigation").accessibility_label("Pages")
-    .child(line(4).flex_none().h(36).pb(8).when(rail, el => el.justify_center()).child(div().min_w(0).when(!rail, el => el.flex_1()).child(project)).when(!rail, el => el.child(foldButton())))
-    .child(sidebarItem(t, view, "director-search", { icon: "search", label: "Search", tip: "Search or run a command", keys: "mod-k", click: (_, cx) => openSearch(view, cx),
-      end: text(t, keyText("mod-k"), "small", t.muted).flex_none() }, rail))
-    .child(div().flex_none().h(8))
-    .children(appPages.map(page => pageItem(t, view, page, rail)))
-    .child(div().flex_1())
-    .when(rail && canFold(view), el => el.child(foldButton().w(32)))
-    .children([updateItem(t, view, rail)].filter(Boolean))
-    .child(devsItem(t, view, rail))
-    .child(sidebarItem(t, view, "director-settings", { icon: "settings", label: "Settings", keys: "g s", click: () => view.openSettings() }, rail));
-}
-// A window too narrow for the sidebar: one button with the same items.
+// A window too narrow for the pages: one button with the same items.
 function pagesMenu(t, view) {
-  view.pagesShown = true;
   const items = () => [...appPages.map(page => {
     const { count, tip } = pageState(view, page);
-    return { id: page.id, label: page.label, icon: page.icon, keys: "g " + page.key, checked: view.page === page.id, hint: count == null ? null : String(count), tip, run: cx => goPage(view, page.id, cx) };
+    return { id: page.id, label: page.label, icon: page.icon, keys: "g " + page.key, checked: view.page === page.id, hint: count == null ? null : String(count), tip, run: cx => view.goTo(page.id, cx) };
   }), "-", searchItem(view),
   ...pickCommands(view, ["autonomy", "settings", "update", "version", "-", "exit"])];
-  const waiting = appPages.some(page => pageState(view, page).waiting), quiet = view.part !== "board";
-  return div().relative().flex_none().child(menu(t, view, "director-pages", { label: "Pages", search: false, width: 260, items, quiet, trigger: (toggle, open) =>
-    iconButton(t, view, "director-pages", uiIcon(t, "sidebar", 16, waiting ? t.action : t.secondary), waiting ? "Pages · Something waits for you" : "Pages", toggle, { active: open, quiet }) }))
+  const waiting = appPages.some(page => pageState(view, page).waiting);
+  return div().relative().flex_none().child(menu(t, view, "director-pages", { label: "Pages", search: false, width: 260, items, quiet: true, trigger: (toggle, open) =>
+    iconButton(t, view, "director-pages", uiIcon(t, "sidebar", 16, waiting ? t.action : t.secondary), waiting ? "Pages · Something waits for you" : "Pages", toggle, { active: open, quiet: true }) }))
     .child(div().absolute().top(0).left(0).child(autonomyPopover(t, view)));
 }
 
-// For a page with a header of its own: that button, or null beside the sidebar.
-export const pagesButton = (t, view) => sidebarMode(view) === "none" ? pagesMenu(t, view) : null;
-
-/* The 44 px header of a page. part draws the page and part.owner is its Herdr view. title: words or an element. count: words
+/* The 44 px header of a page, under the bar. part draws the page. title: words or an element. count: words
  * beside it. back(cx) puts a back button first. left and right: elements after the title and at the end. */
 export function viewHeader(t, part, { title, count, back, left = [], right = [] }) {
-  const owner = part.owner, narrow = owner && sidebarMode(owner) === "none";
-  return line(8).id("view-header").flex_none().w_full().h(size.viewHeader).pl(narrow || back ? 8 : 16).pr(narrow ? 8 : 12).bg(t.panel).border_b_1().border_color(t.divider)
-    .when(narrow, el => el.child(pagesMenu(t, owner)))
+  return line(8).id("view-header").flex_none().w_full().h(size.viewHeader).pl(back ? 8 : 16).pr(12).bg(t.panel).border_b_1().border_color(t.divider)
     .when(back, el => el.child(iconButton(t, part, "view-back", uiIcon(t, "back"), `Back (${keyText("escape")})`, (_, cx) => back(cx))))
     .child(typeof title === "string" ? text(t, title, "control", t.text).font_medium().min_w(0).truncate().role("heading") : title)
     .when(count != null, el => el.child(text(t, count, "small", t.muted).flex_none()))
@@ -149,31 +70,17 @@ export function pageFrame(t, part, { header, filters, body, side }) {
       .when(side, el => el.child(v_flex().flex_none().min_h(0).border_l_1().border_color(t.divider).child(side))))
     .child(toastLayer(t, part));
 }
-// The whole tab. content is drawn first, so a narrow page that has no viewHeader still gets the button of the pages.
-export function boardFrame(view, t, content) {
-  const mode = sidebarMode(view), bare = mode === "none" && !view.pagesShown;
-  view.pagesShown = false;
-  const page = bare ? v_flex().size_full().min_h(0).child(viewHeader(t, { owner: view }, { title: appPages.find(page => page.id === view.page)?.label || "Director" }))
-    .child(div().flex_1().min_h(0).child(content)) : content;
-  view.pagesShown = false;
-  const root = h_flex().id("director-page").relative().size_full().min_h(0).items_stretch().bg(t.panel).text_color(t.text)
-    .on_size_change((size, cx) => measureBar(view, size, cx))
-    .when(mode !== "none", el => el.child(sidebar(view, t))).child(div().flex_1().h_full().min_w(0).min_h(0).child(page))
-    .child(commandMenu(t, view, { commands: () => commands(view) })).child(toastLayer(t, view)).when(view.keys, el => el.child(view.keys.hint(t)));
-  return view.keys ? view.keys.root(root) : root;
-}
-
-// ── Overview: one row above the native terminals, where a click never takes the keyboard ──
+// ── The bar: one row above the terminals or the page. A click there never takes the keyboard from a terminal. ──
 const LABELS_FROM = 1120;
 
-// A page of the bar: the same item as in the sidebar, lying down. Without room for its words, they go to the tooltip.
+// A page of the bar. Without room for its words, they go to the tooltip.
 function barItem(t, view, page, wide) {
   const { count, waiting, tip } = pageState(view, page), active = view.page === page.id, id = "director-" + page.id;
   const said = tip ? `${page.label} · ${tip}` : page.label;
-  const el = line(6).id(id).flex_none().h(size.sidebarItem).px(wide ? 8 : 6).rounded(radius.action).aria_selected(active)
+  const el = line(6).id(id).flex_none().h(size.barItem).px(wide ? 8 : 6).rounded(radius.action).aria_selected(active)
     .when(active, el => el.bg(t.selected)).tooltip(said);
   if (!active) hover(t, el, view, id);
-  return pressable(t, view, el, id, (_, cx) => goPage(view, page.id, cx), said)
+  return pressable(t, view, el, id, (_, cx) => view.goTo(page.id, cx), said)
     .child(uiIcon(t, page.icon, 16, waiting ? t.action : active ? t.text : t.secondary))
     .when(wide, el => el.child(spoken(t, page.label, active)))
     .when(count != null, el => el.child(text(t, count, "small", waiting ? t.action : t.muted)))
@@ -195,7 +102,7 @@ function barNotices(view, roles, lead) {
   if (mine && updates.failed) add("update-failed", mine, { failed: true, dismiss: dropUpdate });
   if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit);
   else if (view.notice) add("notice", view.notice, { dismiss: () => { view.notice = null; },
-    actions: view.notice === unverified ? [["layout", "Reset the layout", cx => view.ensure(true, cx)]] : [] });
+    actions: view.notice === unverified ? [["layout", "Reset the layout", cx => { view.goTo("overview", cx); view.ensure(true, cx); }]] : [] });
   if (mine && !updates.failed) add("updated", mine, { dismiss: dropUpdate, actions: engineIn(lead) ? [["update-restart", "Restart lead", cx => {
     if (view.restartLead(cx, "Director updated")) dropUpdate();
   }, "Restarts when the lead is idle"]] : [] });
@@ -225,7 +132,7 @@ function noticesPopover(view, t, found) {
   }
   const said = first.label + (more ? `, and ${more} more` : "");
   return popover(t, view, NOTICES, { width: 360, anchor: "right", label: "Notices", quiet: true, shrink: true, trigger: (toggle, open) => {
-    const el = line(6).id(NOTICES).min_w(28).max_w(320).h(size.sidebarItem).px(6).rounded(radius.action).role("status").tooltip(said)
+    const el = line(6).id(NOTICES).min_w(28).max_w(320).h(size.barItem).px(6).rounded(radius.action).role("status").tooltip(said)
       .when(open, el => el.bg(t.selected));
     if (!open) hover(t, el, view, NOTICES);
     return pressable(t, view, el, NOTICES, toggle, said).children([noticeIcon(t, first)].filter(Boolean))
@@ -240,15 +147,17 @@ function noticesPopover(view, t, found) {
         .when(notice.dismiss, el => el.child(smallButton(t, view, `director-${notice.id}-dismiss`, "Dismiss", (_, cx) => { close(cx); notice.dismiss(); cx.notify(); }, "ghost", null, { quiet: true })))))))) });
 }
 
-export function renderBar(view, t, cx) {
+// The bar, with the page under it unless Overview is on screen. Until Herdr has made the pane small again, the page stays.
+export function renderShell(view, t, cx) {
+  const open = view.paged || Boolean(view.mine()?.zoomed);
   if (view.exiting) return line(8).size_full().px(16).font_family(t.type.ui).child(text(t, "Exiting Director…", "control", t.secondary));
-  if (view.building ? !view.building.expired : view.barAlone()) return view.renderLoader(t);
+  if (!open && (view.building ? !view.building.expired : view.barAlone())) return view.renderLoader(t);
   const lead = view.leadOf(view.inTab());
   // The pane list can still be incomplete while the window is hidden.
-  if (!view.building && !view.builtAt && !lead && !view.legacyIssue && window()?.visible === false) return view.renderLoader(t);
-  const roles = leadRoles(view), width = barSpace(view), wide = width >= LABELS_FROM, narrow = width < 720, name = projectName(view);
+  if (!open && !view.building && !view.builtAt && !lead && !view.legacyIssue && window()?.visible === false) return view.renderLoader(t);
+  const roles = leadRoles(view), width = barSpace(view), wide = width >= LABELS_FROM, narrow = width < 720, name = base(view.folder());
   const project = projectMenu(t, view, (toggle, open) => {
-    const el = line(8).id("director-project").min_w(0).max_w(200).h(size.sidebarItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
+    const el = line(8).id("director-project").min_w(0).max_w(200).h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
       .tooltip(`${name} · Project, version and Exit`);
     if (!open) hover(t, el, view, "director-project");
     return pressable(t, view, el, "director-project", toggle, `Project ${name}`).child(directorMark(t, { size: 18 }))
@@ -256,7 +165,7 @@ export function renderBar(view, t, cx) {
   });
   const word = integrationWord(roles), away = view.live?.away, state = awayState(view);
   const autonomy = () => autonomyPopover(t, view, (toggle, open) => {
-    const el = line(6).id(AUTONOMY).flex_none().h(size.sidebarItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
+    const el = line(6).id(AUTONOMY).flex_none().h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
       .tooltip(`Autonomy${word ? " · " + word : ""} · How much the lead does alone`);
     if (!open) hover(t, el, view, AUTONOMY);
     return pressable(t, view, el, AUTONOMY, toggle, `Autonomy, ${word || "loading"}`).child(uiIcon(t, "shield"))
@@ -282,30 +191,29 @@ export function renderBar(view, t, cx) {
     .child(iconButton(t, view, "director-new-ticket", uiIcon(t, "plus"), `New ticket (${keyText("c")})`, (_, cx) => newTicket(view, cx), { quiet: true }))
     .child(iconButton(t, view, "director-files", uiIcon(t, "panel", 16, panel ? t.text : t.secondary), panel ? "Hide the side panel" : "Show the side panel",
       (_, cx) => view.toggleFiles(cx), { quiet: true, active: panel }))
-    .child(commandMenu(t, view, { commands: () => commands(view), popup: true })).when(view.keys, el => el.child(view.keys.hint(t)));
-  // The rest of the pane is under Herdr's own line.
-  return v_flex().size_full().bg(t.backdrop).child(view.keys ? view.keys.root(bar) : bar);
+;
+  // On Overview the rest of the pane is under Herdr's own line, and too low for the command menu.
+  const root = v_flex().id("director-root").relative().size_full().bg(t.backdrop).child(bar)
+    .when(open, el => el.child(div().id("director-page").flex_1().w_full().min_h(0).border_t_1().border_color(t.divider).child(view.renderPage(t, cx))))
+    .child(commandMenu(t, view, { commands: () => commands(view), popup: !open })).when(view.keys, el => el.child(view.keys.hint(t)));
+  return view.keys ? view.keys.root(root) : root;
 }
 
 // One change of the lead's settings, in the order of the clicks: each one merges into the write before it.
 function saveLead(view, cx, roles, lead) {
-  const edits = view.leadEdits ??= [], folder = rolesView(view)?.folder();
+  const edits = view.leadEdits ??= [], folder = view.folder();
   edits.push({ folder, roles, lead });
   if (edits.length > 1) return;
   cx.spawn(async cx => {
     while (edits.length) {
-      const edit = edits[0], saver = rolesView(view);
+      const edit = edits[0];
       try {
-        if (saver && edit.folder === saver.folder()) {
-          await saver.saveRoles({ lead: edit.lead }, edit.roles);
-          const now = saver.roles();
-          if (view.part === "board") view.teamRules.roles = now; // before its next read of the file
-          if (edits[1]?.folder === edit.folder) edits[1].roles = now;
+        if (edit.folder === view.folder()) {
+          await view.saveRoles({ lead: edit.lead }, edit.roles);
+          if (edits[1]?.folder === edit.folder) edits[1].roles = view.roles();
         }
       } catch (e) {
-        const text = String(e?.message ?? e);
-        if (view.part === "board") showToast(view, cx, { text, failed: true });
-        else view.notice = text;
+        view.notice = String(e?.message ?? e);
       }
       edits.shift();
       cx.notify();

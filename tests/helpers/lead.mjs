@@ -131,7 +131,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-
     if (part === "main") live.set("s", data);
     return Object.assign(new Director(), { part, ready: true, folder: () => folder, live: data, spaceId: "s",
       owned: { lead: { tab: "tab", pane: "p", terminal: "t", created: 1, marker: "lead-marker" } },
-      inTab: () => [pane], onScreen: () => true, space: () => ({ id: "s" }), config: {}, stateFile: {} });
+      inTab: () => [pane], onScreen: () => true, space: () => ({ id: "s" }), mine: () => ({ tab: "tab", pane: "bar" }), config: {}, stateFile: {} });
   };
   const cx = { spawn(fn) { this.task = fn(cx); }, notify() {}, get now() { return now; },
     async sleep(ms) { now += ms; probe.onSleep?.(now, term); } };

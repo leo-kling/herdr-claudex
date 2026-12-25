@@ -1,7 +1,7 @@
 // node --test tests/dialogs.test.mjs — The I'm away and Exit dialogs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { host, noGit, ui, space, engine, shell, editor, state, deliverEvent, watchHost, publishBoard } from "./helpers/panes.mjs";
+import { host, noGit, ui, space, engine, shell, editor, state, deliverEvent, watchHost, turnPage } from "./helpers/panes.mjs";
 
 test("Exit says in one line what stops and what stays, and folds the list", async () => {
   const h = host(), { view } = await h.main();
@@ -303,15 +303,13 @@ test("away bar expires locally, Stop names the revision and the summary links in
   assert.ok(h.labels.includes("Summary"));
   h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
   h.clicks["away-M-1-D-4"]({}, h.cx);
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  tab.syncBoard(h.cx);
-  assert.equal(tab.page, "decisions");
-  assert.equal(tab.decisions.selected, "D-4");
+  await turnPage(h, view);
+  assert.equal(view.page, "decisions");
+  assert.equal(view.decisions.selected, "D-4");
   h.clicks["away-M-1-T-1"]({}, h.cx);
-  tab.syncBoard(h.cx);
-  assert.equal(tab.board.current.id, "T-1");
+  assert.equal(view.page, "board", "at once");
+  await turnPage(h, view);
+  assert.equal(view.board.current.id, "T-1");
 });
 
 test("a hidden tab delivers an away start to the idle project lead, then leaves normal requests queued", async () => {

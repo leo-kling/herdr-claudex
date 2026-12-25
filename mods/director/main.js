@@ -1,10 +1,10 @@
 // Director — two AIs at full speed, one in charge. A Herdr mod.
 //
-// One cockpit per space, plus an optional Board tab:
-//   [ Director · project · Overview / Board / Decisions · updates · Side panel · Settings · ⋯ ]
-//   [ branch · Integration · lead decisions · I'm away · status · Start lead · devs · New ticket ]
+// One tab per space. Its bar is a pane that never moves:
+//   [ project · Overview / Decisions / Board / Chat / Team / Workflows · notices · Autonomy · Away · New ticket ]
 //   [ lead header  | Dev Team header               ]
 //   [ LEAD session | dev list or dev header + feed ]
+// Any page but Overview is the pane of the bar zoomed over the tab, with the page drawn under the bar.
 // · The LEAD (Claude Code or Codex, your choice) is the only one you talk to. It splits the work, briefs devs,
 //   answers their questions, reviews and integrates; it brings you only what is yours to decide.
 // · The DEVS (Codex, Claude, Antigravity or another Herdr agent) run in herdr-core terminals without a pane, driven by the lead with `director-dev`.
@@ -20,16 +20,16 @@
 //
 // Copies of this mod, told apart by props:
 //   {}                                   launcher (palette / New tab): opens the real tab of the shown space, closes
-//   {space, folder}                      main: the bar (also shows layout progress), the layout, the status poller
+//   {space, folder}                      main: the bar (also shows layout progress), the pages, the layout, the status poller
 //   {space, folder, part: "head", slot}  header of the lead ("lead") or of the feed ("feed") (overview.js)
 //   {space, folder, part: "settings"}    settings popup (settings.js)
 //   {space, folder, part: "files"}       the side panel (pane "Inspector", right): changed files and +/− lines of
 //                                        the main checkout or a dev's worktree, tickets, and a Plan usage card
 //                                        (files.js, git parsers in gitstat.js)
-//   {space, folder, part: "board"}       full-tab ticket board (tickets.js), with Decisions and Team
+//   {space, folder, part: "board"}       the "Director Board" tab of earlier versions: main closes it
 //   {space, folder, part: "editor", file, root}  the editor window, one for all tabs (editor.js)
 // This file keeps the start, the project, the panes and layout, the lead's launch, events, and reading and saving
-// settings. Each screen draws in its own file, as functions that take the view first: shell.js (the bar), overview.js,
+// settings. Each screen draws in its own file, as functions that take the view first: shell.js (the bar and its pages), overview.js,
 // settings.js and dialogs.js (I'm away, Exit). They share common.js and never import this file.
 // A tab mod has no props().pane: the space in the props is how a copy finds its tab (one Director tab per space).
 // Header panes are recognised by their NAME (pane.rename right after their split).
@@ -42,7 +42,7 @@ import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus, dateTime } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
 import { acpAgents, acpName, badge, button, directorMark, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
-import { buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
+import { boardPages, buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
@@ -56,16 +56,14 @@ import { DecisionsPart } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionCount, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, outsideGit, paneStatus, programs, projectTag, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { boardFrame, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
-import { CHECK_SHOWN_MS, appKeys, appPages, releaseNotes, updateResult } from "./commands.js";
+import { pageFrame, renderShell, viewHeader } from "./shell.js";
+import { CHECK_SHOWN_MS, appKeys, appPages, leadRoles, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
-// The Board copy of each space, so that Overview can turn its page before it selects its tab.
-const boardTabs = new Map();
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
 // Herdr can publish the new tab after the main copy's init, when the launcher's pane is the only candidate.
 const launchers = new Set();
@@ -76,14 +74,11 @@ const delivered = new Map();
 const opening = new Map();
 const localOnly = "Director needs a local space. Remote spaces are not supported.";
 const BOARD_EDITING = "Finish editing the current ticket first";
-// tab.new can publish the tab before the Board copy has named its pane. Never take it for a launcher or bar.
+// The "Director Board" tab of earlier versions, which Herdr restores. Never take it for a launcher or the bar.
 const isBoard = (p, tab) => p?.mod === MOD && (p.name === BOARD_TITLE
   || (!p.name && (tab?.name === BOARD_TITLE || tab?.name === "Board") && (tab.panes ?? 1) === 1));
-function boardIn(space) {
-  const tabs = new Map(space.tabs.map(tab => [tab.id, tab]));
-  const candidates = panes().filter(p => tabs.has(p.tab) && isBoard(p, tabs.get(p.tab)));
-  return candidates.find(p => p.name) || candidates[0];
-}
+// What such a tab showed last, per space: { open, key, view }. Herdr keeps one localStorage per props, so only its own copy can read it.
+const oldBoards = new Map();
 // The lead and feed terminals also carry their split marker as a core label. Labels, the address and the creation time
 // survive a core restart (the core relaunches a lost terminal as a plain shell); the marker in argv does not.
 const MARKER = "director.marker";
@@ -95,6 +90,7 @@ const STRIP_LIFT = 12;                       // lift both minimised terminal tit
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
 const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000, REDRAW_CUT_MS = 700, UPDATE_WATCH_MS = 900, GONE_MS = 3000;
 const RESTART_WAIT = 60000;
+const TURN_MS = 200, TURN_MAX = 1000; // a zoom Herdr has published counts after the first, one it never makes ends at the second
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
 // lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
@@ -482,7 +478,7 @@ export default class Director extends View {
         exit: ["exit-cancel", "exit-confirm"],
       };
       initControls(this, cx, ids[this.part] || [], true);
-      if (["main", "board"].includes(this.part)) this.keys = appKeys(this, cx);
+      if (this.part === "main") this.keys = appKeys(this, cx);
     }
     // A busy machine can make Herdr stop a draw midway. Its error banner stays until the next one, so ask for it soon.
     this.cuts = 0;
@@ -498,6 +494,10 @@ export default class Director extends View {
     this.pick = null;
     this.pickAt = Date.now();
     this.feedShows = null;
+    if (this.part === "board") {
+      if (!checking()) cx.timer.every(300, () => this.leaveOldBoard(P));
+      return;
+    }
     if (this.part === "launcher") {
       if (checking()) { this.lost = true; return; }
       this.launcherFocus = focused();
@@ -514,9 +514,8 @@ export default class Director extends View {
       const space = this.space();
       if (!space) { this.unavailable = localOnly; return; }
       this.spaceId = space.id;
-      if (this.part === "board") boardTabs.set(this.spaceId, this);
-      if (["files", "editor", "board", "inbox", "new-ticket"].includes(this.part)) {
-        if (this.part !== "board") this.unavailable = "Checking project…"; // the Board shows its page, still empty
+      if (["files", "editor", "inbox", "new-ticket"].includes(this.part)) {
+        this.unavailable = "Checking project…";
         cx.spawn(cx => this.openPart(P, cx));
         return;
       }
@@ -555,11 +554,6 @@ export default class Director extends View {
         initNewTicket(this, cx);
         return;
       }
-      if (this.part === "board") {
-        this.syncBoard(cx, true);
-        cx.timer.every(500, cx => this.syncBoard(cx));
-        return;
-      }
       if (this.part === "main" || this.part === "settings") {
         cx.spawn(cx => this.refreshAgents(cx));
         cx.timer.every(15 * 60 * 1000, cx => this.refreshIssues(cx, true, true));
@@ -573,6 +567,7 @@ export default class Director extends View {
         this.spaceFolder = norm(P.folder || here || space.folder || home());
         this.live = { folder: this.spaceFolder, view: this, sending: () => this.deliveringEvents || this.deliveringTickets };
         live.set(space.id, this.live);
+        (globalThis[Symbol.for("director.bars")] ??= new Map()).set(space.id, this); // for scripts/ui-sandbox page
         try { this.owned = JSON.parse(localStorage.getItem("director.panes")) || {}; } catch { this.owned = {}; }
         this.mine();
       }
@@ -690,13 +685,13 @@ export default class Director extends View {
     const kick = cx.timer.every(150, (cx) => {
       if (!this.ready || window()?.visible === false) return;
       kick.cancel();
-      if (!this.building && this.onScreen() && !this.leadOf(this.inTab())) { this.builtAt = Date.now(); this.ensure(false, cx); }
+      if (!this.building && this.onOverview() && !this.leadOf(this.inTab())) { this.builtAt = Date.now(); this.ensure(false, cx); }
     });
     // Saved settings and "Save and restart lead" requests: two shared reads, checked often so Save acts at once.
     cx.timer.every(200, (cx) => {
       if (this.projectBlocked && this.opened && this.followProject(cx)) return;
       this.retryProject(cx);
-      if (!this.ready || (this.building && this.onScreen())) return;
+      if (!this.ready || (this.building && this.onOverview())) return;
       // Project and watcher settings can change while the tab is hidden.
       if (this.followProject(cx)) return;
       const rev = shared("director.settings.rev") || 0;
@@ -717,8 +712,10 @@ export default class Director extends View {
         this.restartAt = req.at;
         if (this.launching) this.settingsRev = rev; // Start lead already reloads the saved settings.
       }
-      this.syncLeadView(cx);
-      this.checkResize(cx);
+      if (this.onOverview()) {
+        this.syncLeadView(cx);
+        this.checkResize(cx);
+      }
       if (rev === this.settingsRev) return;
       this.settingsRev = rev;
       cx.spawn(async (cx) => { await this.loadSettings(cx); cx.notify(); });
@@ -757,6 +754,8 @@ export default class Director extends View {
       this.deliverTickets(cx);
       this.watchProject(cx);
       this.pollInboxes(cx);
+      this.closeOldBoard();
+      this.syncPage(cx);
     });
     cx.timer.every(1500, (cx) => {
       if (!this.ready || this.building || !this.onScreen()) return;
@@ -771,7 +770,7 @@ export default class Director extends View {
       const broken = !this.leadOf(t) || !this.feedOf(t) || !this.headOf(t, "lead") || !this.headOf(t, "feed") || this.lowHead(t)
         || localStorage.getItem("director.layout") !== LAYOUT || has !== this.filesWanted();
       if (!broken && this.notice === unverified) { this.notice = null; cx.notify(); }
-      if (broken && Date.now() - (this.builtAt || 0) > 5000) { this.builtAt = Date.now(); this.ensure(false, cx); }
+      if (broken && this.onOverview() && Date.now() - (this.builtAt || 0) > 5000) { this.builtAt = Date.now(); this.ensure(false, cx); }
       this.labelPanes(cx, t);
       if (!broken) {
         this.recoverLead(cx);
@@ -793,6 +792,7 @@ export default class Director extends View {
         cx.spawn(cx => exitProject(this, req, cx));
         return;
       }
+      this.followPage(cx);
       if (!this.ready || this.building) return;
       const now = Date.now(), last = this.feedCheck || 0;
       if (now - last < 1000 && (shared("director.pick")?.at || 0) < last) return;
@@ -831,12 +831,9 @@ export default class Director extends View {
       redraw();
     }
     if (this.launcherPane) launchers.delete(this.launcherPane);
-    if (boardTabs.get(this.spaceId) === this) boardTabs.delete(this.spaceId);
-    this.board?.close();
-    this.closeTeam();
+    this.closePages();
     this.agentsPart?.close();
     this.connections?.close();
-    this.workflows?.close();
     this.accentInput?.release();
     this.pageScroll?.release();
     this.closeLoader();
@@ -1744,8 +1741,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (this.restarting) this.restarting.cancelled = true;
       this.notice = "Restart cancelled. The lead changed projects.";
     }
-    this.live.page = null;
-    this.live.away = this.live.awayTarget = this.awayStamp = null;
+    this.wanted = this.asked = null;
+    this.live.away = this.awayStamp = null;
     this.awayPending = this.returnPending = false;
     this.nextAway = 0;
     this.live.folder = folder;
@@ -1804,8 +1801,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   onScreen() {
     if (window()?.visible === false) return false;
     const me = this.mine();
-    return Boolean(me) && spaces().find((x) => x.active)?.tabs?.find((x) => x.active)?.id === me.tab;
+    return Boolean(me) && spaces().find((x) => x.active)?.tabs?.find((x) => x.active)?.id === me.tab
+      && (this.part === "main" || !me.zoomed); // a page covers the headers and the side panel
   }
+  // The panes themselves are on screen, not a page over them. Only then may anything be split, resized or shown there.
+  onOverview() { return this.onScreen() && !this.paged && !this.mine().zoomed; }
   legacyLead(argv) {
     if (argv?.length !== 3 || argv[0] !== "bash" || argv[1] !== "-c" || typeof argv[2] !== "string") return false;
     // Guarded launches also existed before split markers. Never match the bare shell used on settings errors.
@@ -2063,8 +2063,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   headOf(tab, slot) { return tab.find((p) => p.mod === MOD && (p.name === HEAD[slot] || OLD_HEAD[slot].includes(p.name))); }
 
   // ── Devs of this project ──
-  devs(all) {
-    const f = this.board?.root || (this.projectFolder && this.projectFolder !== this.folder() ? null : this.project)
+  devs(all, root) {
+    const f = root || (this.projectFolder && this.projectFolder !== this.folder() ? null : this.project)
       || this.sub?.mainPath || this.folder();
     const ours = (t) => {
       const proj = norm(t.labels?.[PROJECT]);
@@ -2159,7 +2159,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       delete this.live.shown;
       redraw();
     }
-    if (!feed || !this.onScreen() || !this.headOf(tab, "feed")) return true;
+    if (!feed || !this.onOverview() || !this.headOf(tab, "feed")) return true;
     const devs = this.devs(terminals()), pick = this.chosen(devs), addr = pick?.address ?? null;
     if (this.feedPane !== feed.pane) {
       this.feedPane = feed.pane;
@@ -2295,7 +2295,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const rev = shared("director.settings.rev") || 0;
     if (!term || term.program?.shell || term.labels?.[ROLE] === "dev" || !turnOver(term)
         || !Number.isFinite(term.created_ms) || this.leadFolder(term) !== this.folder()
-        || !this.ready || (this.building && this.onScreen()) || this.launching || this.restarting || this.restartPending
+        || !this.ready || (this.building && this.onOverview()) || this.launching || this.restarting || this.restartPending
         || this.settingsError || this.loadingSettings || rev !== this.settingsRev || this.ticketSent
         || this.needsConsent() || (!playbook && this.roles().lead.watch === false && !this.returnPending)) {
       this.eventIdle = null;
@@ -2656,7 +2656,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.notice === restartQueued || this.notice?.startsWith("Restart cancelled.")) this.notice = null;
     if (this.restarting && !this.restarting.stopping) this.restarting.cancelled = true;
     const l = this.leadOf(this.inTab());
-    if (!l) { this.ensure(true, cx); return; }
+    if (!l) { this.goTo("overview", cx); this.ensure(true, cx); return; }
     const shell = this.paneShell(l);
     if (shell && !this.restarting?.stopping && !this.launching) {
       if (this.needsConsent()) {
@@ -2673,7 +2673,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.notice = "Return to the lead shell before using Start lead.";
       cx.notify();
     }
-    run("pane.focus", { pane: l.pane });
+    // Focusing a pane behind a page would zoom that pane instead. It gets the keyboard on return.
+    if (this.paged) this.backTo = l.pane;
+    else run("pane.focus", { pane: l.pane });
   }
   startInShell(target, recover, cx) {
     this.launching = true;
@@ -3006,7 +3008,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   ensure(force, cx, resizeOnly = false) {
     const me = this.mine();
-    if (!me || this.building || this.restarting || this.launching) return;
+    if (!me || this.paged || this.building || this.restarting || this.launching) return;
     const t = () => this.inTab();
     const lead = () => this.leadOf(t()), feed = () => this.feedOf(t()), head = (slot) => this.headOf(t(), slot);
     const files = () => this.filesOf(t()), want = this.filesWanted();
@@ -3029,7 +3031,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const complete = lead() && feed() && head("lead") && head("feed") && !this.lowHead(t()) && Boolean(files()) === want
       && localStorage.getItem("director.layout") === LAYOUT;
     // Leave missing panes and manual Files closures to the normal repair timer.
-    const shown = () => this.onScreen() && (!resizeOnly || !t().some((p) => p.zoomed));
+    const shown = () => this.onOverview() && (!resizeOnly || !t().some((p) => p.zoomed));
     if (resizeOnly ? !complete || !shown() : complete && !force) return;
     const steps = [];
     const P = props() || {};
@@ -3106,7 +3108,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       }, raise, null);
     }
     steps.push("shown",
-      () => { if (this.mine()?.zoomed) run("pane.zoom", { pane: me.pane }); }, null,
       () => run("pane.resize", { pane: me.pane, direction: "up", px: 3000 }), null,
       () => run("pane.resize", { pane: me.pane, direction: "down", px: BAR }), null,
       () => run("pane.resize", { pane: lead().pane, direction: this.live.brief ? "down" : "up", px: 3000 }), null,
@@ -3342,125 +3343,219 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   filesOf(tab) { return tab.find(isFiles); }
   toggleFiles(cx) {
+    this.goTo("overview", cx);
     this.setFilesWanted(!this.filesWanted());
     if (!this.building) { this.builtAt = Date.now(); this.ensure(true, cx); } // else the 1500 ms check picks it up
     cx.notify();
   }
 
-  // ── Board is its own tab. Only the cockpit owns the layout and the lead. ──
-  // The live data holds what was asked for until the Board tab takes it: a page, and an item to open on it.
-  openBoard(page = "board", { target = null } = {}) {
-    const space = this.space();
-    if (!space || this.closed) return;
-    const data = live.get(this.spaceId);
-    if (!data) return;
-    data.page = page;
-    data.awayTarget = target;
-    const pane = boardIn(space);
-    if (pane) {
-      data.openingBoard = null;
-      // Turn the page while the tab is still hidden. At its next timer tick, the old page would show first.
-      boardTabs.get(this.spaceId)?.takePage({ notify() {} });
-      redraw();
-      return run("tab.select", { id: pane.tab });
-    }
-    // Ignore repeat clicks until Herdr publishes the new pane. Allow a retry if creation failed.
-    if (Date.now() < data.openingBoard) return;
-    data.openingBoard = Date.now() + 3000;
-    run("tab.new", { space: space.id, mod: MOD, name: BOARD_TITLE,
-      props: { space: space.id, folder: this.folder(), part: "board" } });
+  // ── The pages. This view draws the bar and the page under it, in the bar's own pane: Herdr's zoom makes that pane
+  // fill the tab, without resizing a terminal. The page on screen follows the real zoom, so Herdr's chip, its key or a
+  // restart never leave the bar on one page and the window on another. A new page needs its name in boardPages
+  // (director.js), a line in appPages (commands.js) and its content in renderPage(). ──
+  // Herdr publishes a zoom a moment after the command: until then, what was asked counts.
+  get paged() {
+    if (this.part !== "main") return false;
+    const zoomed = Boolean(this.mine()?.zoomed), asked = this.turning;
+    if (asked && Date.now() - asked.at >= (asked.open === zoomed ? TURN_MS : TURN_MAX)) this.turning = null;
+    return this.turning ? asked.open : zoomed;
   }
-  openItem(target) { this.openBoard(target.id.startsWith("D-") ? "decisions" : "board", { target }); }
-
-  // The Overview copy of this space: it owns the lead, its settings and the update. The Board tab acts through it.
-  get cockpit() { return this.part === "main" ? this : live.get(this.spaceId)?.view ?? null; }
-  installUpdate(cx) { applyUpdate(this.cockpit || this, cx, this.spaceId, updates.latest); }
-  checkForUpdate(cx) { checkNow(this.cockpit || this, cx); }
-  exitDirector() { if (this.cockpit) openExit(this.cockpit); }
-  canFold() { return canFold(this); }
-  foldSidebar(cx) { foldSidebar(this, cx); }
-
-  // ── The page on screen, one state: "overview" is the Director tab, boardPages share the Board tab, which keeps its
-  // page in the project's saved view. A new page needs its name in boardPages (director.js), a line in appPages
-  // (commands.js) and its content in renderBoard(). ──
-  get page() {
-    if (this.part !== "board") return "overview";
-    // Until the project's tickets are there: the page asked for, or none. Never the page of another project.
-    if (this.boardNeedsProject()) return live.get(this.spaceId)?.page ?? null;
+  // The page the bar highlights. null: still unknown, because its project is loading. Never the page of another project.
+  get page() { return this.paged ? this.lastPage : "overview"; }
+  // The page the project showed last, also while Overview is on screen: a trip to Overview forgets nothing.
+  get lastPage() {
+    if (this.boardNeedsProject()) return this.wanted ?? null;
     const { boardView } = this.board.view;
     return boardView === "list" ? "board" : boardView;
   }
   // What draws that page, for its keys, its commands and its toast.
   get pagePart() {
-    return this.part === "board" && !this.boardNeedsProject() ? { board: this.board, decisions: this.decisions, chat: this.chat, team: this.team, workflows: this.workflows }[this.page] : null;
+    return this.paged && !this.boardNeedsProject() ? { board: this.board, decisions: this.decisions, chat: this.chat, team: this.team, workflows: this.workflows }[this.lastPage] : null;
   }
-  // A click on a page in the navigation, in either tab.
-  goTo(page, cx) {
-    if (this.part !== "board") return this.openBoard(page);
-    const data = live.get(this.spaceId);
-    if (!this.boardNeedsProject()) this.showPage(page, cx);
-    else if (data) data.page = page; // takePage() shows it once the project has loaded
-    cx.notify();
+  // item: { id, folder }, a ticket or a decision to open there. The other copies (the side panel, a header, a dialog) go
+  // through the bar's, and have no cx for it: its own timer reads the page then.
+  goTo(page, cx, item = null) {
+    const main = this.cockpit;
+    if (main !== this) return main?.goTo(page, null, item);
+    const me = this.mine(), open = page !== "overview", tell = cx || { notify: redraw };
+    if (!me || this.closed) return;
+    if (!this.space().tabs.find(tab => tab.id === me.tab)?.active) run("tab.select", { id: me.tab });
+    this.dropAsked(tell);
+    if (open) {
+      this.asked = item;
+      this.wanted = page;
+      if (!this.boardNeedsProject()) this.showPage(page, tell);
+    }
+    if (open !== this.paged) {
+      this.keepPlace();
+      run("pane.zoom", { pane: me.pane });
+      this.turning = { open, at: Date.now() };
+    }
+    if (cx) {
+      this.followPage(cx);
+      this.syncPage(cx);
+    }
+    tell.notify();
   }
+  openBoard() { this.goTo("board"); }
+  openItem(item, cx) { this.goTo(item.id.startsWith("D-") ? "decisions" : "board", cx, item); }
+
+  // Overview gives the keyboard back to the pane that had it, or to the lead.
+  keepPlace() {
+    const me = this.mine(), at = focused();
+    if (me && at?.pane && at.pane !== me.pane && at.tab === me.tab) this.backTo = at.pane;
+  }
+  // The page or the terminals have just come on screen, by a click, a key or Herdr's own zoom.
+  followPage(cx) {
+    const { paged } = this, me = this.mine();
+    if (!me) return;
+    if (paged !== Boolean(this.wasPaged)) {
+      this.wasPaged = paged;
+      this.keysOn = null;
+      if (paged) this.syncPage(cx);
+      else {
+        this.dropAsked(cx);
+        this.feedCheck = 0; // a dev can have started or ended meanwhile
+        // Without the side panel, the bar counts what the header of the devs reads next.
+        if (this.board?.items && !this.board.error) Object.assign(this.live.review, { count: openCount(this.board), decisions: decisionCount(this.board) });
+        const tab = this.inTab(), back = tab.find(p => p.pane === this.backTo) || this.leadOf(tab);
+        // After Herdr's own zoom, a pane the user has chosen meanwhile keeps the keyboard.
+        if (back && (this.turning || focused()?.pane === me.pane)) run("pane.focus", { pane: back.pane });
+      }
+      cx.notify();
+    }
+    if (!paged) return this.keepPlace();
+    // The page that just came on screen gets the keyboard, unless the user is already typing in it.
+    if (!me.zoomed || this.keysOn === this.page || focused()?.pane !== me.pane) return;
+    this.keysOn = this.page;
+    if (!this.pagePart?.directorTyping && !menuOpen(this) && !popoverOpen(this)) (this.pagePart?.keys || this.keys)?.focus();
+  }
+
+  // The copy that draws the bar. It owns the lead, the pages and the update: a dialog or the side panel acts through it.
+  get cockpit() { return this.part === "main" ? this : live.get(this.spaceId)?.view ?? null; }
+  installUpdate(cx) { applyUpdate(this, cx, this.spaceId, updates.latest); }
+  checkForUpdate(cx) { checkNow(this, cx); }
+  exitDirector() { openExit(this); }
+
   showPage(page, cx) {
-    if (page === this.page) return;
+    if (page === this.lastPage) return;
     if (page === "board") this.board.showTickets(cx);
     else this.board.setView({ boardView: page }, cx);
-    if (page === "decisions") this.decisions.poll(cx); // it opens on the question that waits
-    if (this.page === "team" && this.teamRules?.error) this.teamRulesRev = null; // try again
-  }
-  // Shows the page asked for in Overview. A link never turns the page under an unfinished edit.
-  takePage(cx) {
-    const data = live.get(this.spaceId), page = data?.page;
-    if (!page || this.boardNeedsProject()) return;
-    data.page = null;
-    this.dropRequest(cx);
-    const { form, prompt, saving } = this.board;
-    const editing = data.awayTarget && (form || prompt || saving);
-    this.showPage(editing && page === "board" ? "board" : page, cx);
+    if (page === "decisions" && cx.spawn) this.decisions.poll(cx); // it opens on the question that waits
+    if (page === "team" && this.teamRules?.error) this.teamRulesRev = null; // try again
   }
   // One decision, or the page alone without an ID.
   showDecision(id, cx) {
+    if (this.part !== "main") return this.openItem({ id, folder: this.folder() });
     if (this.boardNeedsProject()) return;
     this.showPage("decisions", cx);
     if (id) this.decisions.open(id, cx);
   }
-  visibleBoard(space = this.space()) {
-    if (window()?.visible === false) return;
-    if (!space?.active) return;
-    const tab = space.tabs.find(t => t.active);
-    return tab && panes().find(p => p.tab === tab.id && isBoard(p, tab) && (!tab.zoomed || p.zoomed));
-  }
+  // Typed text keeps its project on screen: the pages follow the lead's folder once it is saved or dropped.
   boardNeedsProject() {
-    return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.saving
-      && !this.team?.busy && !this.chat?.busy && !this.workflows?.busy);
+    return !this.board || (this.boardFolder !== this.folder() && !this.board.form && !this.board.prompt && !this.board.saving
+      && !this.team.busy && !this.chat.busy && !this.workflows.busy);
   }
-  // The Board shows the project's capacity: see limit and used in renderBoard.
-  createBoard(root) { return new TicketsPart(root, { layout: "board", owner: this }); }
-  pollBoard(cx) {
-    const board = this.board;
-    board.poll(cx);
-    const rev = shared("director.settings.rev") || 0;
-    if (board.settingsRev === rev) return;
-    board.settingsRev = rev;
-    cx.spawn(async cx => {
-      const saved = await this.readSettings(board.root).catch(() => null);
-      if (this.closed || board !== this.board || board.settingsRev !== rev) return;
-      board.tag = projectTag(saved);
-      board.projectLimit = saved?.stateFile.projects?.[saved.stateKey]?.dev?.max_concurrent;
-      cx.notify();
-    });
+  loadPages(cx) {
+    if (!this.ready || !this.boardNeedsProject()) return;
+    const root = this.project || this.folder();
+    this.closePages();
+    this.boardFolder = this.folder();
+    this.board = new TicketsPart(root, { layout: "board", owner: this });
+    this.chat = new ChatPart(root, this);
+    this.decisions = new DecisionsPart(this.board, this);
+    const open = (id, cx) => this.openItem({ id, folder: this.boardFolder }, cx);
+    this.team = new TeamPart(root, this, { openTicket: open });
+    this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings("connections"),
+      openDecision: (id, cx) => this.showDecision(id, cx) });
+    this.workflows.init(cx); // it reads nothing before its page is shown
+    if (this.wanted) this.showPage(this.wanted, cx);
+    this.team.poll(cx); // read once ahead, so that Team opens on its people
+    cx.notify();
+  }
+  closePages() {
+    for (const part of [this.board, this.chat, this.decisions, this.team, this.workflows]) part?.close();
+    this.board = this.chat = this.decisions = this.team = this.workflows = null;
+    this.teamRules = this.teamRulesRev = null;
   }
 
-  // ── Team: a page of the Board tab. Settings keeps the rules, so the page only reads them. ──
-  closeTeam() {
-    this.team?.close();
-    this.chat?.close();
-    this.decisions?.close();
-    this.chat = this.decisions = null;
-    this.team = this.teamRules = this.teamRulesRev = null;
+  // A ticket asked for waits for readable tickets, with a notice. Another request, page or project ends it.
+  dropAsked(cx) {
+    const notice = this.asked?.notice;
+    this.asked = null;
+    if (notice && this.board?.closeNotice === notice) { this.board.closeNotice = null; cx.notify(); }
   }
-  // The rules of the Team page, and what the sidebar says and changes about the lead.
+  openAsked(cx) {
+    const { board, asked } = this, say = notice => { board.closeNotice = notice; cx.notify(); };
+    if (!asked) {
+      if (board.closeNotice === BOARD_EDITING && !board.form && !board.prompt) say(null);
+      return;
+    }
+    if (!(board.items || board.error) || board.saving) return;
+    if (asked.id.startsWith("D-") && this.boardFolder === asked.folder) {
+      this.dropAsked(cx);
+      return this.showDecision(asked.id, cx);
+    }
+    if (board.error) {
+      if (!asked.notice) say(asked.notice = board.locked);
+      return;
+    }
+    this.dropAsked(cx);
+    // Say why nothing opened. A request kept behind an edit would open by itself much later.
+    if (board.form || board.prompt || this.boardFolder !== asked.folder) {
+      if (asked.id !== board.form?.ticket?.id) say(BOARD_EDITING);
+      return;
+    }
+    const ticket = board.items.find(item => item.id === asked.id);
+    if (!ticket) return say(`${asked.id} is no longer on this Board.`);
+    this.showPage("board", cx);
+    board.startForm(ticket, cx);
+  }
+  // Every 500 ms, and at once when a page opens. Nothing here runs while Overview is on screen.
+  syncPage(cx) {
+    if (this.closed || !this.paged || !this.onScreen()) return;
+    this.loadPages(cx);
+    if (this.boardNeedsProject()) return;
+    this.openAsked(cx);
+    this.board.poll(cx); // its counts are in the bar, whatever the page
+    const { page } = this;
+    if (page === "team") this.pollRules(cx);
+    if (page !== "board") this.pagePart?.poll(cx);
+    const sig = TicketsPart.devSig(this.devs(terminals(), this.board.root));
+    if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
+  }
+  // Earlier versions showed the pages in a tab of their own, and Herdr restores it. Its copy hands its page and filters
+  // to the bar, and opens the Director tab when it is alone on screen. The bar then closes it.
+  leaveOldBoard(P) {
+    const s = this.space(), main = live.get(s?.id)?.view;
+    if (!s) return;
+    const open = s.tabs.some(tab => tab.active && panes().some(p => p.tab === tab.id && isBoard(p, tab)));
+    if (!open && oldBoards.has(s.id)) return;
+    const key = "director.tickets.view." + (main?.project || norm(P.folder || ""));
+    oldBoards.set(s.id, { open, key, view: localStorage.getItem(key) });
+    const bar = open && !main && this.barIn(s);
+    if (bar) run("tab.select", { id: bar.tab });
+  }
+  closeOldBoard() {
+    const me = this.mine(), tabs = this.space()?.tabs ?? [];
+    if (!me || this.building || this.inTab().length < 2) return;
+    for (const tab of tabs) {
+      const here = panes().filter(p => p.tab === tab.id), old = here.find(p => isBoard(p, tab));
+      if (!old || tab.id === me.tab) continue;
+      const last = oldBoards.get(this.spaceId);
+      if (tab.active && !last) continue; // it reads its page first
+      oldBoards.delete(this.spaceId);
+      if (last?.view && !localStorage.getItem(last.key)) localStorage.setItem(last.key, last.view);
+      if (last?.open) {
+        let page;
+        try { page = JSON.parse(last.view).boardView; } catch {}
+        this.goTo(boardPages.includes(page) ? page : "board");
+      }
+      run(...(here.length === 1 && (tab.panes ?? 1) === 1 ? ["tab.close", { id: tab.id }] : ["pane.close", { pane: old.pane }]));
+    }
+  }
+
+  // ── Team. Settings keeps the rules, so the page only reads them. ──
   pollRules(cx) {
     const rev = shared("director.settings.rev") || 0;
     if (this.teamRulesRev === rev || this.loadingRules) return;
@@ -3472,8 +3567,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       try {
         const saved = await this.readSettings(root);
         const rows = await this.engineRows(root);
-        // The Settings pickers read their own view. Give them one with this project's rules and leave the Board's alone.
-        const view = Object.assign(Object.create(this), saved, { project: root, projectFolder: this.panelFolder(), engines: rows,
+        // The Settings pickers read their own view. Give them one with this project's rules and leave the bar's alone.
+        const view = Object.assign(Object.create(this), saved, { project: root, projectFolder: this.boardFolder, engines: rows,
           catalogs: this.teamRules?.view?.catalogs || new Map() });
         rules = { view, roles: view.roles(), engines: rows };
       } catch (e) { rules = { error: String(e?.message ?? e) }; }
@@ -3539,142 +3634,30 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     return found;
   }
-  // A request that waits for readable tickets ends, with its notice.
-  dropRequest(cx) {
-    const { board, notice } = this.boardRequest || {};
-    this.boardRequest = null;
-    if (notice && board.closeNotice === notice) { board.closeNotice = null; cx.notify(); }
-  }
-  syncBoard(cx, mount = false) {
-    if (this.closed) return;
-    const space = this.space();
-    const pane = mount ? boardIn(space) : this.visibleBoard(space);
-    // One request can wait for readable tickets. Another tab, project or request ends it. A hidden window does not.
-    const wait = asked => {
-      const board = this.board, notice = board.closeNotice = board.locked;
-      this.boardRequest = { asked, folder: this.boardFolder, board, notice };
-      cx.notify();
-    };
-    if (!mount && !pane) {
-      this.keysOn = null;
-      if (window()?.visible !== false) this.dropRequest(cx);
-      return;
-    }
-    const data = live.get(this.spaceId);
-    if (data?.openingBoard && pane) data.openingBoard = null;
-    const tab = pane && space.tabs.find(t => t.id === pane.tab);
-    if (tab?.name === "Board") run("tab.rename", { id: tab.id, name: BOARD_TITLE });
-    if (pane && pane.name !== BOARD_TITLE) run("pane.rename", { pane: pane.pane, name: BOARD_TITLE });
-    if (this.boardRequest && this.boardRequest.folder !== this.panelFolder()) this.dropRequest(cx);
-    if (this.boardNeedsProject()) {
-      if (this.loadingBoard || (this.boardError && Date.now() < this.retryBoardAt)) return;
-      const folder = this.panelFolder();
-      this.loadingBoard = true;
-      this.board?.close();
-      this.closeTeam();
-      this.workflows?.close();
-      this.board = this.boardError = this.workflows = null;
-      cx.notify();
-      cx.spawn(async cx => {
-        let root;
-        try {
-          root = this.reviewState()?.files?.tickets?.root || (await projectWorktrees(folder))[0]?.path || folder;
-          if (this.closed || folder !== this.panelFolder()) return;
-          this.boardFolder = folder;
-          this.board = this.createBoard(root);
-          this.chat = new ChatPart(root, this);
-          this.decisions = new DecisionsPart(this.board, this);
-          const open = (id, cx) => { live.get(this.spaceId).awayTarget = { folder: this.boardFolder, id }; this.syncBoard(cx); };
-          this.team = new TeamPart(root, this, { openTicket: open });
-          this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings("connections"),
-            openDecision: (id, cx) => this.showDecision(id, cx), pages: t => pagesButton(t, this) });
-          this.workflows.init(cx); // it reads nothing before its page is shown
-          this.takePage(cx);
-          this.pollBoard(cx);
-          this.team.poll(cx); // read once ahead, so that Team opens on its people
-        } catch (e) {
-          modFault(root, "board", e);
-          this.boardError = String(e.message || e);
-          this.retryBoardAt = Date.now() + 2000;
-        } finally {
-          this.loadingBoard = false;
-          cx.notify();
-        }
-      });
-      return;
-    }
-    this.takePage(cx);
-    const board = this.board, waiting = this.boardRequest;
-    if (data?.awayTarget) this.dropRequest(cx);
-    else if (waiting && data && !board.error) {
-      this.dropRequest(cx);
-      Object.assign(data, waiting.asked);
-    }
-    const target = data?.awayTarget;
-    if (target?.id.startsWith("D-") && (board.items || board.error) && this.boardFolder === target.folder) {
-      data.awayTarget = null;
-      this.showDecision(target.id, cx);
-    } else if (target && (board.items || board.error) && !board.saving && !board.form && !board.prompt && this.boardFolder === target.folder) {
-      data.awayTarget = null;
-      if (board.error) wait({ awayTarget: target });
-      else {
-        const ticket = board.items.find(item => item.id === target.id);
-        if (ticket) {
-          this.showPage("board", cx);
-          board.startForm(ticket, cx);
-        } else {
-          board.closeNotice = `${target.id} is no longer on this Board.`;
-          cx.notify();
-        }
-      }
-    }
-    else if (target && board.items && !board.saving && this.boardFolder === target.folder) {
-      // Say why nothing opened. A request kept behind an edit would open by itself much later.
-      data.awayTarget = null;
-      if (target.id !== board.form?.ticket?.id) {
-        board.closeNotice = BOARD_EDITING;
-        cx.notify();
-      }
-    } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.prompt) {
-      board.closeNotice = null;
-      cx.notify();
-    }
-    // The page that just came on screen gets the keyboard, unless the user is already typing in it.
-    if (pane && this.keysOn !== this.page && focused()?.pane === pane.pane) {
-      this.keysOn = this.page;
-      if (!this.pagePart?.directorTyping && !menuOpen(this) && !popoverOpen(this)) (this.pagePart?.keys || this.keys)?.focus();
-    }
-    this.pollBoard(cx);
-    this.pollRules(cx);
-    if (this.page === "decisions") this.decisions.poll(cx);
-    if (this.page === "team") this.team.poll(cx);
-    if (this.page === "chat") this.chat.poll(cx);
-    if (this.page === "workflows") this.workflows.poll(cx);
-    const sig = TicketsPart.devSig(this.devs(terminals()));
-    if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
-  }
-  renderBoard(t, cx) {
-    const { page } = this;
-    const frame = content => boardFrame(this, t, content);
-    // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
-    if (this.boardNeedsProject()) return frame(pageFrame(t, { owner: this }, { header: viewHeader(t, { owner: this }, { title: appPages.find(item => item.id === page)?.label || "" }),
-      body: div().p(16).child(text(t, this.boardError || "Loading…", "control", this.boardError ? t.danger : t.muted)) }));
-    const devs = this.devs(terminals());
-    this.board.limit = awayLimit(this.board.projectLimit, live.get(this.spaceId)?.away);
+  renderPage(t, cx) {
+    const page = this.lastPage;
+    // The frame of the page at once, never the tickets of another project.
+    if (this.boardNeedsProject()) return pageFrame(t, {}, { header: viewHeader(t, {}, { title: appPages.find(item => item.id === page)?.label || "" }),
+      body: div().p(16).child(text(t, "Loading…", "control", t.muted)) });
+    const { root } = this.board, devs = this.devs(terminals(), root);
+    this.board.limit = awayLimit(leadRoles(this)?.dev.max_concurrent, this.live.away);
     this.board.used = devs.length;
-    const liveDevs = TicketsPart.liveDevs(this.board.root, devs, d => this.statusOf(d.address));
+    const liveDevs = TicketsPart.liveDevs(root, devs, d => this.statusOf(d.address));
     if (page === "team") {
       const work = this.teamWork(devs, liveDevs);
-      return frame(this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) }));
+      return this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) });
     }
-    if (page === "decisions") return frame(this.decisions.render(t, cx, liveDevs));
-    if (page === "chat") return frame(this.chat.render(t, cx));
-    if (page === "workflows") return frame(this.workflows.render(t, cx));
-    return frame(this.board.render(t, liveDevs, cx));
+    if (page === "decisions") return this.decisions.render(t, cx, liveDevs);
+    if (page === "chat") return this.chat.render(t, cx);
+    if (page === "workflows") return this.workflows.render(t, cx);
+    return this.board.render(t, liveDevs, cx);
   }
 
-  // The tickets the navigation counts: this Board's own, or those the side panel has read.
-  navTickets() { return (this.part === "board" && !this.boardNeedsProject() && this.board) || this.reviewState()?.files?.tickets; }
+  // The tickets the bar counts: the pages' own, or those the side panel has read since.
+  navTickets() {
+    const own = !this.boardNeedsProject() && this.board.items ? this.board : null, panel = this.reviewState()?.files?.tickets;
+    return own && (this.paged || (panel && own.lastAt > (panel.lastAt ?? 0))) ? own : panel;
+  }
 
   // Keep the existing actions that only take cx while using Director controls.
   actionButton(t, id, label, tip, action, variant = "secondary", icon) {
@@ -3780,7 +3763,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.part === "exit") return this.renderExit(t);
     if (this.part === "new-ticket") return this.sub ? this.sub.dialog(t) : div();
     if (this.part === "away") return this.renderAway(t);
-    if (this.part === "board") return this.renderBoard(t, cx);
+    if (this.part === "board") return h_flex().size_full().p(16).bg(t.panel)
+      .child(text(t, "This page is now in the Director tab. This tab closes by itself once Director is open.", "control", t.muted));
     if (this.filesFolder && this.filesFolder !== this.panelFolder() && this.sub.tickets?.form) {
       return v_flex().size_full().child(div().p(8).text_size(12).text_color(t.ansi3)
         .child(`Save or cancel the ticket in ${this.filesFolder} to switch projects.`))
@@ -3792,7 +3776,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return this.renderBar(t, cx);
   }
 
-  // For Settings. The bar and the sidebar have their own line.
+  // For Settings. The bar has its own line.
   updateButton(t) {
     if (updates.busy) return badge(t, "Updating…", t.doing);
     const version = updates.latest;
@@ -3821,7 +3805,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   exitDevs(root) { return exitDevs(this, root); }
   exitCurrent(req) { return exitCurrent(this, req); }
   renderExit(t) { return renderExit(this, t); }
-  renderBar(t, cx) { return renderBar(this, t, cx); }
+  renderBar(t, cx) { return renderShell(this, t, cx); }
 
   // ── Dev Team header: every agent the lead may start devs on ──
   teamMulti(roles) { return fullEngine(roles.dev.engine) && roles.dev.multi_account?.enabled === true; } // roles() requires a non-blank ack_at

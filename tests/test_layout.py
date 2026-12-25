@@ -201,8 +201,7 @@ def test_mod_props_only_in_the_correct_local_space(monkeypatch):
         return layout.subprocess.CompletedProcess(args, 0, stdout=json.dumps(dict(result=dict(value=doc))))
 
     monkeypatch.setattr(layout.subprocess, "run", rpc)
-    assert layout.owners() == [dict(space="s", tab="tab", pane="board", part="board"),
-                               dict(space="s", tab="tab", pane="bar", part="main")]
+    assert layout.owners() == [dict(space="s", tab="tab", pane="bar", part="main")]
 
 
 @pytest.fixture

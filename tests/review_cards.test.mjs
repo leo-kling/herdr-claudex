@@ -90,11 +90,11 @@ function host() {
   const notes = load("notes", "({ NotesPart, notesDialog })", { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees });
   const FilesPart = load("files", "FilesPart", { ...imports, ...tickets, ...git, ...notes });
   const { Director, live, devCounts, ticketMessage, pageState } = load("main", "({ Director, live, devCounts, ticketMessage, pageState })",
-    { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees, FilesPart });
+    { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees, FilesPart, WorkflowsPart: class { init() {} } });
   const newView = () => Object.assign(new Director(), { spaceId: "s", project: "/repo", settingsError: true });
   h.teamPath = imports.teamPath;
   h.ticketMessage = ticketMessage;
-  // What the sidebar and the bar say about a page.
+  // What the bar says about a page.
   h.pageState = id => pageState(h.main, { id, tip: "Calm" });
   h.cx = cx;
   h.dialog = input => {
@@ -565,9 +565,9 @@ test("Board, List and Files share the verified live number and task and reject a
   h.tickets = [{ ...ticket, dev_number: 2, dev_instance: "first" }];
   const files = await h.openFiles();
   files.tab = "tickets";
-  const board = h.main.board = h.main.createBoard("/repo");
-  h.main.part = "board";
-  h.main.boardNeedsProject = () => false;
+  Object.assign(h.main, { part: "main", ready: true });
+  h.main.loadPages(h.cx);
+  const { board } = h.main;
   board.poll(h.cx);
   await h.drain();
   const render = () => {
@@ -575,10 +575,8 @@ test("Board, List and Files share the verified live number and task and reject a
     for (const boardView of ["board", "list"]) {
       board.view.boardView = boardView;
       h.images.length = 0;
-      h.main.renderBoard(palette("dark"));
-      assert.equal(h.images.filter(path => path === "mods/director/brand/Director.svg").length, 1);
+      h.main.renderPage(palette("dark"));
     }
-    assert.equal(h.labels.filter(label => label === "sub").length, 2, "the sidebar names the project");
     files.render(palette("dark"), h.cx);
     assert.ok(h.labels.includes(ticket.title));
   };

@@ -36,6 +36,7 @@ export function viewScope() {
   const within = (store, fn) => (...args) => scope.run(store, () => fn(...args));
   return {
     run: (view, fn) => scope.run({ view }, fn),
+    view: () => scope.getStore()?.view,
     // A timer of a closed view never fires again.
     closed: () => { const store = scope.getStore(); return () => over(store); },
     // A callback keeps the view that registered it.
@@ -98,8 +99,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
     ScrollHandle: { new: element }, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
   // The header and the frame of a page, without the rest of the shell.
   const shell = read("shell").match(/^export function viewHeader[\s\S]*?^export function pageFrame[\s\S]*?^}/m)[0].replace(/^export /gm, "");
-  const frame = Function("tokens", "components", "h_flex", "v_flex", "div", `const { size, type } = tokens, { iconButton, keyText, line, text, toastLayer, uiIcon } = components,
-    sidebarMode = () => "wide", pagesMenu = null;\n${shell}\nreturn { viewHeader, pageFrame };`)(tokens, components, element, element, element);
+  const frame = Function("tokens", "components", "h_flex", "v_flex", "div", `const { size, type } = tokens, { iconButton, keyText, line, text, toastLayer, uiIcon } = components;\n${shell}\nreturn { viewHeader, pageFrame };`)(tokens, components, element, element, element);
   return { ...tokens, ...accent, ...terms, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element,
     v_virtual_list: base.v_virtual_list, Scrollbar: base.Scrollbar, VirtualListScrollHandle: base.VirtualListScrollHandle };
 }

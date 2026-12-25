@@ -4,165 +4,261 @@ import { boardPages, palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { host, ui, space, noGit, publishBoard, unreadableBoard, shell, updateHost, assertRelease, drawBar, state, decisionsBar, decisionLabels, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
+import { host, ui, space, noGit, oldBoard, openPage, turnPage, unreadableBoard, shell, updateHost, assertRelease, drawBar, state, decisionsBar, decisionLabels, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
 
-test("Board opens once per space, tolerates delayed publication and reopens after close", async () => {
-  const h = host(), { view } = await h.main();
-  h.spaces.push({ id: "other", tabs: [{ id: "other-board", name: "Board" }] });
-  h.panes.push({ tab: "other-board", pane: "other-board-pane", mod: "director", name: "Director Board" });
-  h.spaces[0].tabs.push({ id: "user", name: "Board" });
-  h.panes.push({ tab: "user", pane: "user-shell", terminal: "user" });
-  view.renderBar(ui);
-  const click = () => h.clicks["director-board"]({}, h.cx);
-  click();
-  click();
-  const props = { ...space, part: "board" };
-  assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [
-    ["tab.new", { space: "s", mod: "director", name: "Director Board", props }],
-  ]);
-  h.git = () => noGit;
-  const board = h.init(props);
-  await h.drain();
-  assert.equal(board.board.root, space.folder);
-  assert.equal(h.calls.length, 1, "no pane was named before the new tab appeared");
-  const { tab, pane } = publishBoard(h);
-  click();
-  assert.equal(h.calls.at(-1)[1].id, tab.id);
-  h.tick(500, 2);
-  assert.equal(pane.name, "Director Board");
-  tab.name = "Renamed";
-  click();
-  assert.equal(h.calls.at(-1)[0], "tab.select");
-  assert.equal(h.calls.at(-1)[1].id, tab.id);
-  await board.close(h.cx);
-  h.spaces[0].tabs.pop();
-  h.panes.pop();
-  click();
-  assert.equal(h.calls.at(-1)[0], "tab.new");
-});
-
-test("Director selects the current destination and New ticket preserves an open Board draft", async () => {
-  const h = host(), { view } = await h.main();
+test("a page opens in the same tab, over the terminals, and Overview gives the keyboard back", async () => {
+  const h = host(), { view, pane } = await h.main();
   h.git = () => noGit;
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : undefined;
-  const click = id => h.clicks["director-" + id]({}, h.cx);
-  view.renderBar(ui);
-  assert.equal(h.controls["director-overview"].aria_selected, true);
-  assert.equal(h.controls["director-board"].aria_selected, false);
-  h.command(view, "settings");
-  assert.equal(h.overlay.props.part, "settings");
-  click("decisions");
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  tab.syncBoard(h.cx);
-  tab.render();
-  assert.equal(h.controls["director-decisions"].aria_selected, true);
-  assert.equal(tab.board.view.boardView, "decisions");
+  h.panes.push({ pane: "feed", tab: "tab", terminal: "t-feed" });
+  const click = id => { view.render(h.cx); h.clicks["director-" + id]({}, h.cx); };
+  const on = () => { view.render(h.cx); return ["overview", "decisions", "board", "chat", "team", "workflows"].filter(id => h.controls["director-" + id].aria_selected); };
+  h.focus = { pane: "feed", tab: "tab" };
+  assert.deepEqual(on(), ["overview"]);
   click("board");
-  tab.render();
-  assert.equal(h.controls["director-board"].aria_selected, true);
-  tab.board.setView({ boardView: "list" }, h.cx);
-  tab.render();
-  click("decisions");
-  tab.render();
-  h.controls["director-board-key"].on_key_down({ keystroke: "enter", key: "enter" }, h.cx);
-  assert.equal(tab.board.view.boardView, "list", "the Board tab goes back to the List");
-  tab.board.setView({ boardView: "board" }, h.cx);
-  tab.render();
-  click("decisions");
+  assert.deepEqual(h.calls.map(([cmd, args]) => [cmd, args.pane]), [["pane.zoom", "bar"]], "no tab is made and no pane is resized");
+  assert.deepEqual(on(), ["board"]);
+  assert.ok(h.childIds["tickets-page"]);
+  click("team");
+  assert.equal(h.calls.length, 1, "from one page to another, nothing moves");
+  assert.deepEqual(on(), ["team"]);
   click("overview");
-  assert.equal(h.calls.at(-1)[0], "tab.select");
-  assert.equal(h.calls.at(-1)[1].id, "tab");
-  tab.board.newTicket(h.cx);
-  assert.equal(tab.board.view.boardView, "board");
-  const title = tab.board.directorInputs.get("ticket-new-title");
-  assert.equal(tab.board.form, null, "nothing typed yet, so nothing to lose");
-  title.set_value("Keep this draft");
-  assert.equal(tab.board.form.ticket, null);
-  const calls = h.calls.length;
-  click("new-ticket");
-  tab.syncBoard(h.cx);
-  assert.equal(h.calls.length, calls, "no tab is selected");
-  assert.deepEqual({ ...h.overlay.props }, { part: "new-ticket", space: "s", folder: "/project" }, "over the Overview");
-  assert.equal(title.value(), "Keep this draft");
-  tab.board.pageDialog().escape(h.cx);
-  assert.equal(tab.board.draft, null);
+  assert.deepEqual(h.calls.slice(1).map(([cmd, args]) => [cmd, args.pane]), [["pane.zoom", "bar"], ["pane.focus", "feed"]]);
+  assert.deepEqual(on(), ["overview"]);
+  assert.ok(!h.panes[0].zoomed);
+  // Without a pane to go back to, the lead gets it.
+  h.panes.pop();
+  click("board");
+  click("overview");
+  assert.equal(h.calls.at(-1)[1].pane, pane.pane);
 });
 
-// The first frame after a click, as Herdr draws it: the tab is selected and drawn before any timer runs.
-const NAV = { board: "director-board", decisions: "director-decisions", chat: "director-chat", team: "director-team", workflows: "director-workflows" };
-async function navHost({ page = "board", mounted = true } = {}) {
+test("clicks faster than Herdr's zoom end on the last page asked for", async () => {
+  const h = host(), { view } = await h.main();
+  h.git = () => noGit;
+  h.focus = { pane: "lead", tab: "tab" };
+  for (const pages of [["board", "overview"], ["board", "overview", "team"], ["chat", "team", "overview", "board", "overview"]]) {
+    h.lag = [];
+    for (const page of pages) {
+      view.goTo(page, h.cx);
+      view.render(h.cx);
+      assert.equal(h.controls["director-" + page].aria_selected, true, "the bar answers at once");
+    }
+    // Herdr can show each step before the next one.
+    for (const act of h.lag.splice(0)) { act(); h.now += 30; h.tick(150); }
+    for (const act of h.lag.splice(0)) act();
+    h.lag = null;
+    for (let i = 0; i < 4; i++) { h.now += 150; h.tick(150); }
+    assert.equal(view.page, pages.at(-1), pages.join());
+    assert.equal(Boolean(h.panes[0].zoomed), view.page !== "overview");
+    assert.equal(h.focus.pane, view.page === "overview" ? "lead" : "bar");
+    view.goTo("overview", h.cx);
+    h.now += 1000;
+    h.tick(150);
+  }
+});
+
+test("Herdr's own zoom turns the page, and another pane it zooms is not a page", async () => {
+  const h = host(), { view, pane } = await h.main();
+  h.git = () => noGit;
+  const zoom = id => { h.now += 1000; const p = h.panes.find(p => p.pane === id), on = !p.zoomed;
+    for (const other of h.panes) other.zoomed = false; p.zoomed = on; h.focus = { pane: id, tab: "tab" }; h.tick(150); };
+  h.focus = { pane: "lead", tab: "tab" };
+  h.tick(150);
+  await openPage(h, view, "chat");
+  zoom("bar");
+  assert.equal(view.page, "overview", "the chip Zoomed takes the page away");
+  assert.equal(h.focus.pane, pane.pane);
+  zoom("bar");
+  assert.equal(view.page, "chat", "zooming the bar shows its last page, never an empty pane");
+  view.render(h.cx);
+  assert.ok(h.childIds["chat-page"]);
+  zoom("bar");
+  zoom("lead");
+  assert.equal(view.page, "overview");
+  view.goTo("board", h.cx);
+  assert.equal(view.page, "board");
+  assert.ok(h.panes[0].zoomed && !pane.zoomed);
+});
+
+test("a restart on a page shows the project's last page, under the bar", async () => {
+  const last = await navHost({ page: "team" }), h = host();
+  Object.assign(h.storage, last.storage);
+  h.git = () => noGit;
+  h.panes[0].zoomed = true;
+  h.add("lead");
+  h.storage["director.panes"] = JSON.stringify({ lead: { marker: "lead", tab: "tab" } });
+  const view = h.init(space), drawn = () => { h.labels.length = 0; view.render(h.cx); return view.page; };
+  assert.equal(drawn(), null, "no page is named before the project is known");
+  assert.ok(h.labels.includes("Loading…"));
+  await h.drain();
+  h.tick(150);
+  h.tick(150);
+  assert.equal(drawn(), "team");
+  assert.ok(h.childIds["team-page"]);
+  assert.ok(!h.calls.some(([cmd]) => cmd === "pane.zoom"));
+});
+
+const OLD_VIEW = JSON.stringify({ boardView: "decisions", hidePaused: true });
+test("the Director Board tab of an earlier version closes by itself, with its page and filters kept", async () => {
+  for (const [active, name] of [[true, "Director Board"], [false, "Director Board"], [true, undefined]]) {
+    const n = await navHost({ page: null }), { view } = n, { tab } = oldBoard(n, { active, name });
+    n.oldStorage["director.tickets.view./project"] = OLD_VIEW;
+    n.spaces.push({ id: "other", tabs: [{ id: "far", name: "Director Board", panes: 1 }] });
+    n.panes.push({ pane: "far", tab: "far", mod: "director", name: "Director Board" });
+    n.calls.length = 0;
+    if (active) {
+      n.tick(500, 1);
+      assert.deepEqual(n.calls, [], "its page is read first");
+      n.init({ ...space, part: "board" });
+      n.tick(300);
+    }
+    n.tick(500, 1);
+    assert.deepEqual(n.calls.filter(([cmd]) => cmd.endsWith("close")).map(([cmd, { id }]) => [cmd, id]), [["tab.close", tab.id]], "only in this space");
+    await turnPage(n, view);
+    assert.equal(view.page, active ? "decisions" : "overview");
+    assert.equal(n.calls.some(([cmd, { id }]) => cmd === "tab.select" && id === "tab"), active);
+    if (active) assert.equal(view.board.view.filters.map(filter => filter.field).join(), "paused");
+  }
+  const n = await navHost({ page: null }), { tab } = oldBoard(n, { active: false });
+  tab.panes = 2;
+  n.panes.push({ pane: "mine", tab: tab.id, terminal: "own" });
+  n.calls.length = 0;
+  n.tick(500, 1);
+  assert.deepEqual(n.calls.map(([cmd, args]) => [cmd, args.pane]), [["pane.close", "kanban"]], "a terminal beside it keeps its tab");
+});
+
+test("a restart on the old Director Board tab leads to the Director tab, on the same page", async () => {
+  const h = host();
+  h.git = () => noGit;
+  oldBoard(h);
+  h.oldStorage["director.tickets.view./project"] = OLD_VIEW;
+  const old = h.init({ ...space, part: "board" });
+  old.render(h.cx);
+  assert.match(h.labels.join(), /now in the Director tab/);
+  h.tick(300);
+  assert.deepEqual(h.calls.map(([cmd, { id }]) => [cmd, id]), [["tab.select", "tab"]]);
+  const { view } = await h.main();
+  h.tick(500, 1);
+  await turnPage(h, view);
+  assert.equal(view.page, "decisions");
+  assert.ok(h.calls.some(([cmd, { id }]) => cmd === "tab.close" && id === "board"));
+});
+
+test("behind a page nothing is split, resized or read, and Overview catches up on return", async () => {
+  const h = host(), { view } = await settledTab(h);
+  h.git = () => noGit;
+  const reads = [];
+  h.exec = (_, args) => { if (args[1] !== "board") return; reads.push(h.now); return { code: 0, stdout: JSON.stringify({ tickets: [] }) }; };
+  await elapse(h, 3000);
+  assert.equal(reads.length, 0, "no page is read before it is shown");
+  await openPage(h, view);
+  h.calls.length = 0;
+  // Another window size, a dev that starts and is picked, and a header closed by mistake.
+  view.sizedFor = { width: 500, height: 500, zoom: 1 };
+  h.panes = h.panes.filter(p => p.pane !== "head-feed");
+  h.terms.push({ address: "d", name: "dr-new", state: "live", status: "working", created_ms: 1, labels: { "director.role": "dev", "director.project": "/project", "director.slug": "new", "director.task": "New" } });
+  h.shared["director.pick"] = { terminal: "d", at: h.now + 1 };
+  view.ensure(true, h.cx);
+  await elapse(h, 12000);
+  assert.deepEqual(h.calls, [], "the page never leaves under the user");
+  assert.ok(!view.building && reads.length >= 4);
+  const head = h.init({ ...space, part: "head", slot: "feed" });
+  assert.equal(head.onScreen(), false, "the headers and the side panel stop reading too");
+  view.goTo("overview", h.cx);
+  assert.equal(head.onScreen(), true);
+  await head.close(h.cx);
+  const before = reads.length;
+  await elapse(h, 8000, () => { if (h.calls.some(([cmd]) => cmd === "pane.split")) h.done = true; });
+  assert.ok(h.calls.some(([cmd]) => cmd === "pane.split"), "the missing header comes back");
+  assert.equal(reads.length, before);
+});
+
+test("Start lead from a page keeps the page, and the lead has the keyboard on return", async () => {
+  const h = host(), { view, pane } = await h.main();
+  h.git = () => noGit;
+  await openPage(h, view, "team");
+  pane.program = shell;
+  h.calls.length = 0;
+  view.render(h.cx);
+  h.clicks["director-start"]({}, h.cx);
+  await h.drain();
+  assert.deepEqual(h.calls, []);
+  assert.equal(view.page, "team");
+  h.command(view, "layout");
+  assert.equal(view.page, "overview", "Reset the layout needs the terminals on screen");
+  assert.equal(h.calls.at(-1)[1].pane, "lead");
+  await openPage(h, view, "chat");
+  view.building = null;
+  h.command(view, "side-panel");
+  assert.equal(view.page, "overview");
+  assert.equal(view.filesWanted(), false);
+});
+
+test("New ticket preserves an open Board draft", async () => {
+  const n = await navHost({ page: "board" }), h = n, { view } = n;
+  const click = id => { view.render(h.cx); h.clicks["director-" + id]({}, h.cx); };
+  view.board.setView({ boardView: "list" }, h.cx);
+  click("decisions");
+  view.render(h.cx);
+  h.controls["director-board-key"].on_key_down({ keystroke: "enter", key: "enter" }, h.cx);
+  assert.equal(view.board.view.boardView, "list", "the Board goes back to the List");
+  view.board.newTicket(h.cx);
+  const title = view.board.directorInputs.get("ticket-new-title");
+  assert.equal(view.board.form, null, "nothing typed yet, so nothing to lose");
+  title.set_value("Keep this draft");
+  assert.equal(view.board.form.ticket, null);
+  click("overview");
+  click("new-ticket");
+  assert.deepEqual({ ...h.overlay.props }, { part: "new-ticket", space: "s", folder: "/project" }, "over the Overview");
+  click("board");
+  assert.equal(title.value(), "Keep this draft");
+  view.board.pageDialog().escape(h.cx);
+  assert.equal(view.board.draft, null);
+});
+
+// The first frame after a click, as Herdr draws it: before any timer runs.
+const NAV = { overview: "director-overview", board: "director-board", decisions: "director-decisions", chat: "director-chat", team: "director-team", workflows: "director-workflows" };
+const PAGES = Object.keys(NAV).slice(1);
+async function navHost({ page = "board" } = {}) {
   const h = host(), { view } = await h.main();
   h.git = () => noGit;
   const decision = { id: "D-1", question: "Q?", status: "open", revision: 1, linked_tickets: ["T-1"], options: [] };
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [
     { id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01", decisions: [decision] }] }) } : undefined;
-  const props = { ...space, part: "board" };
-  let tab;
-  const n = Object.assign(h, { view, decision, mount() { return n.tab = tab = h.init(props); },
-    // Which tab is highlighted and which page is under it.
-    frame(from = tab) {
-      for (const id of Object.keys(h.controls)) delete h.controls[id];
-      for (const id of Object.keys(h.childIds)) delete h.childIds[id];
-      for (const id of Object.keys(h.clicks)) delete h.clicks[id];
+  const n = Object.assign(h, { view, decision,
+    // Which page is highlighted and which one is under the bar.
+    frame() {
+      for (const map of [h.controls, h.childIds, h.clicks]) for (const id of Object.keys(map)) delete map[id];
       h.labels.length = 0;
-      from.render(h.cx);
+      view.render(h.cx);
       const on = Object.keys(NAV).filter(key => h.controls[NAV[key]]?.aria_selected);
-      const drawn = [h.childIds["tickets-page"] && "board", h.childIds["decisions-page"] && "decisions",
-        h.childIds["team-page"] && "team", h.childIds["chat-page"] && "chat", h.childIds["workflows-page"] && "workflows"].filter(Boolean);
+      const drawn = [["tickets-page", "board"], ["decisions-page", "decisions"], ["team-page", "team"], ["chat-page", "chat"], ["workflows-page", "workflows"]]
+        .filter(([id]) => h.childIds[id]).map(([, page]) => page);
       return { on: on.join(), drawn: drawn.join() };
     },
-    async settle() { for (let i = 0; i < 3; i++) { h.now += 500; tab.syncBoard(h.cx); await h.drain(); } },
-    overview() { for (const t of h.spaces[0].tabs) t.active = t.id === "tab"; },
-    clickIn(from, id) { n.frame(from); h.clicks[id]({}, h.cx); },
+    settle: () => turnPage(h, view, 3),
+    click(id) { n.frame(); h.clicks[NAV[id] ?? id]({}, h.cx); },
   });
-  if (!mounted) return n;
-  publishBoard(h);
-  const rename = h.run;
-  h.run = (cmd, args) => {
-    rename(cmd, args);
-    if (cmd === "tab.select") for (const t of h.spaces[0].tabs) t.active = t.id === args.id;
-  };
-  n.mount();
-  await h.drain();
-  await n.settle();
-  n.clickIn(tab, NAV[page]);
+  if (!page) return n;
+  await openPage(h, view, page);
   await n.settle();
   assert.deepEqual(n.frame(), { on: page, drawn: page });
   return n;
 }
 
-test("the first frame after a click on Board, Decisions, Chat, Team or Workflows shows that page, from every page", async () => {
-  for (const page of Object.keys(NAV)) for (const next of Object.keys(NAV)) {
-    const inside = await navHost({ page });
-    inside.clickIn(inside.tab, NAV[next]);
-    assert.deepEqual(inside.frame(), { on: next, drawn: next }, `${page} → ${next}`);
+test("the first frame after a click on a page shows that page, from every page and from Overview", async () => {
+  for (const page of PAGES) for (const next of PAGES) {
     const n = await navHost({ page });
-    n.overview();
-    n.clickIn(n.view, NAV[next]);
-    assert.deepEqual(n.frame(), { on: next, drawn: next }, `${page} → Overview → ${next}`);
+    n.click(next);
+    assert.deepEqual(n.frame(), { on: next, drawn: next }, `${page} → ${next}`);
+    n.click("overview");
+    assert.deepEqual(n.frame(), { on: "overview", drawn: "" });
+    n.click(page);
+    assert.deepEqual(n.frame(), { on: page, drawn: page }, `Overview → ${page}`);
     await n.settle();
-    assert.deepEqual(n.frame(), { on: next, drawn: next }, "and it stays");
+    assert.deepEqual(n.frame(), { on: page, drawn: page }, "and it stays");
   }
-});
-
-test("the sidebar is full from 1080 px, a rail from 720 px, and one menu button under that", async () => {
-  const n = await navHost({ page: "team" }), h = n;
-  const show = width => { h.controls["director-page"].on_size_change({ width }, h.cx); n.frame(); return h; };
-  assert.ok(show(1300).controls["director-sidebar"]);
-  for (const label of ["Search", "Overview", "Decisions", "Board", "Chat", "Team", "Settings"]) assert.ok(h.labels.includes(label), label);
-  assert.ok(h.labels.includes("1"));
-  assert.match(h.tips["director-board"], /^Board · 1 open ticket \(G B\)$/);
-  show(1079);
-  assert.ok(h.controls["director-sidebar"]);
-  for (const label of ["Search", "Overview", "Board", "Settings"]) assert.ok(!h.labels.includes(label), label);
-  assert.match(h.tips["director-decisions"], /1 decision needs you/);
-  assert.ok(!h.controls["director-fold"], "a rail that has no room to unfold has no button for it");
-  show(719);
-  assert.ok(!h.controls["director-sidebar"]);
-  assert.ok(h.controls["director-pages"], "a page without its own header still gets the button");
-  assert.equal(h.controls["view-header"].h, 44);
 });
 
 test("Chat has a dot while a conversation waits for the user, from the file the app already reads", async () => {
@@ -187,15 +283,15 @@ test("Chat has a dot while a conversation waits for the user, from the file the 
 test("the keys of the app work on every page: G and a letter, C, ? and Cmd K", async () => {
   const letters = { o: "overview", d: "decisions", b: "board", c: "chat", t: "team", w: "workflows" };
   for (const page of Object.keys(NAV)) {
-    const n = await navHost({ page }), { tab } = n;
+    const n = await navHost({ page: page === "overview" ? null : page }), { view: tab } = n;
+    if (page === "overview") await turnPage(n, tab);
     const key = (name, more = {}) => tab.keys.key({ key: name, keystroke: name, key_char: name.length === 1 ? name : undefined, modifiers: {}, ...more }, n.cx);
     for (const [letter, next] of Object.entries(letters)) {
       if (next === page) continue;
       n.calls.length = 0;
       assert.ok(key("g") && key(letter), `${page}: G ${letter}`);
-      if (next === "overview") assert.ok(n.calls.some(([cmd, { id }]) => cmd === "tab.select" && id === "tab"), "Overview is the other tab");
-      else assert.deepEqual(n.frame(), { on: next, drawn: next });
-      tab.showPage(page, n.cx);
+      assert.deepEqual(n.frame(), { on: next, drawn: next === "overview" ? "" : next });
+      tab.goTo(page, n.cx);
       await n.settle();
     }
     n.overlay = null;
@@ -210,111 +306,54 @@ test("the keys of the app work on every page: G and a letter, C, ? and Cmd K", a
     assert.equal(key("c"), false, "an open menu keeps the letters");
     tab.directorMenu = null;
     key("c");
-    assert.equal(Boolean(tab.board.draft), page === "board", page);
+    assert.equal(Boolean(tab.board?.draft), page === "board", page);
     if (page !== "board") assert.equal(n.overlay?.props.part, "new-ticket", `over ${page}`);
     assert.equal(n.frame().on, page);
-  }
-});
-
-test("folding the sidebar is remembered on this computer", async () => {
-  const n = await navHost();
-  n.frame();
-  n.clicks["director-fold"]({}, n.cx);
-  assert.equal(n.storage["director.sidebar"], "rail");
-  n.frame();
-  assert.ok(!n.labels.includes("Settings"));
-  assert.match(n.tips["director-fold"], /Unfold/);
-  const again = await navHost({ mounted: false });
-  again.storage["director.sidebar"] = "rail";
-  publishBoard(again);
-  again.mount();
-  again.frame();
-  assert.ok(!again.labels.includes("Settings"));
-});
-
-test("every page of the Board tab is in the sidebar, and nothing else", async () => {
-  const n = await navHost();
-  n.frame();
-  assert.deepEqual(Object.keys(NAV).sort(), [...boardPages].sort());
-  for (const page of boardPages) assert.ok(n.controls[NAV[page]], page);
-});
-
-test("a Board tab that is still opening shows an empty frame of the page asked for, never another one", async () => {
-  for (const last of Object.keys(NAV)) for (const next of Object.keys(NAV)) {
-    const n = await navHost({ page: last });
-    const storage = { ...n.storage };
-    const fresh = await navHost({ mounted: false });
-    Object.assign(fresh.storage, storage); // the page this project showed last
-    fresh.clickIn(fresh.view, NAV[next]);
-    publishBoard(fresh);
-    fresh.mount();
-    assert.deepEqual(fresh.frame(), { on: next, drawn: "" }, `${last}, then ${next}`);
-    let frames = 0;
-    for (; frames < 50 && !fresh.tab.board; frames++) {
-      await new Promise(setImmediate);
-      assert.equal(fresh.frame().on, next);
-    }
-    await fresh.drain();
-    assert.equal(fresh.frame().on, next);
-    await fresh.settle();
-    assert.deepEqual(fresh.frame(), { on: next, drawn: next });
-  }
-});
-
-test("a restored Board tab names no page until it knows the project's last one", async () => {
-  for (const last of Object.keys(NAV)) {
-    const n = await navHost({ page: last }), fresh = await navHost({ mounted: false });
-    Object.assign(fresh.storage, n.storage);
-    publishBoard(fresh);
-    fresh.mount();
-    assert.deepEqual(fresh.frame(), { on: "", drawn: "" });
-    await fresh.drain();
-    assert.deepEqual(fresh.frame(), { on: last, drawn: last });
-    await fresh.settle();
-    assert.deepEqual(fresh.frame(), { on: last, drawn: last });
   }
 });
 
 test("a click while another project loads is the page that project opens on", async () => {
   const n = await navHost({ page: "team" });
   n.view.live.folder = "/other";
-  assert.deepEqual(n.frame(), { on: "", drawn: "" });
+  Object.assign(n.view, { ready: false, project: "/other" });
+  assert.deepEqual(n.frame(), { on: "team", drawn: "" });
   n.clicks[NAV.decisions]({}, n.cx);
   assert.deepEqual(n.frame(), { on: "decisions", drawn: "" });
+  n.view.ready = true;
   await n.settle();
-  assert.equal(n.tab.board.root, "/other");
+  assert.equal(n.view.board.root, "/other");
   assert.deepEqual(n.frame(), { on: "decisions", drawn: "decisions" });
-  n.view.live.folder = "/project";
+  n.view.live.folder = n.view.project = "/project";
+  n.view.wanted = null; // as followProject does
   await n.settle();
   assert.deepEqual(n.frame(), { on: "team", drawn: "team" }, "each project keeps its own page");
 });
 
 test("a ticket draft survives a trip to another page", async () => {
   const n = await navHost();
-  n.tab.board.startForm(null, n.cx);
-  const title = n.tab.board.directorInputs.get("ticket-new-title");
+  n.view.board.startForm(null, n.cx);
+  const title = n.view.board.directorInputs.get("ticket-new-title");
   title.set_value("Keep this draft");
   for (const next of ["team", "board"]) {
-    n.overview();
-    n.clickIn(n.view, NAV[next]);
+    n.click("overview");
+    n.click(next);
     assert.equal(n.frame().on, next);
     await n.settle();
   }
-  assert.ok(n.tab.board.draft && title.value() === "Keep this draft");
+  assert.ok(n.view.board.draft && title.value() === "Keep this draft");
 });
 
 test("a link from the Brief shows its page in the first frame", async () => {
-  for (const page of Object.keys(NAV)) {
+  for (const page of PAGES) {
     const n = await navHost({ page });
-    n.overview();
     for (const [id, shown] of [["D-1", "decisions"], ["T-1", "board"]]) {
-      n.overview();
+      n.click("overview");
       n.view.openItem({ id, folder: "/project" });
       assert.deepEqual(n.frame(), { on: shown, drawn: shown }, `${page} → ${id}`);
       await n.settle();
       assert.equal(n.frame().on, shown);
     }
-    assert.equal(n.tab.board.current.id, "T-1");
+    assert.equal(n.view.board.current.id, "T-1");
   }
 });
 
@@ -322,7 +361,7 @@ test("a filter set in one space never moves another space's Board to its page", 
   const n = await navHost({ page: "board" });
   const key = "director.tickets.view./project";
   n.storage[key] = JSON.stringify({ ...JSON.parse(n.storage[key] || "{}"), boardView: "team" });
-  n.tab.board.setView({ showDone: true }, n.cx);
+  n.view.board.setView({ showDone: true }, n.cx);
   assert.deepEqual(n.frame(), { on: "board", drawn: "board" });
 });
 
@@ -331,13 +370,8 @@ test("Open ticket behind an unfinished Board edit is dropped with a notice, not 
   h.git = () => noGit;
   const tickets = ["T-1", "T-2"].map(id => ({ id, title: id, status: "todo", assignee: "dev", created_at: "2026-01-01" }));
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  tab.syncBoard(h.cx);
-  await h.drain();
-  const board = tab.board, notice = "Finish editing the current ticket first";
-  const ask = id => { view.live.awayTarget = { id, folder: "/project" }; tab.syncBoard(h.cx); };
+  const tab = await openPage(h, view), board = tab.board, notice = "Finish editing the current ticket first";
+  const ask = id => view.openItem({ id, folder: "/project" }, h.cx);
   ask("T-2");
   assert.equal(board.current.id, "T-2");
   board.editTicket("title", h.cx);
@@ -346,12 +380,12 @@ test("Open ticket behind an unfinished Board edit is dropped with a notice, not 
   ask("T-2");
   assert.equal(board.closeNotice ?? null, null, "the requested ticket is already open");
   ask("T-1");
-  assert.equal(view.live.awayTarget, null);
+  assert.equal(view.asked, null);
   assert.equal(board.closeNotice, notice);
   assert.equal(title.value(), "Draft");
   tab.board.pageKeys().escape(h.cx);
   tab.board.pageKeys().escape(h.cx);
-  tab.syncBoard(h.cx);
+  tab.syncPage(h.cx);
   assert.ok(!board.current, "the old request does not open on its own");
   assert.equal(board.closeNotice, null, "the notice leaves with the edit");
   ask("T-1");
@@ -369,7 +403,7 @@ test("a Board request made while tickets cannot be read says why and opens at th
     await b.repair();
     assert.equal(b.board.current?.id, "T-2");
     assert.equal(b.board.closeNotice, null);
-    b.tab.board.pageKeys().escape(b.h.cx);
+    b.view.board.pageKeys().escape(b.h.cx);
     await b.poll();
     assert.ok(!b.board.current, "it opens once");
   }
@@ -383,10 +417,10 @@ test("only the newest Board request opens once tickets can be read", async () =>
   assert.equal(b.board.current.id, "T-2");
   const decisions = await unreadableBoard();
   decisions.ask("T-1");
-  decisions.view.live.page = "decisions";
+  decisions.view.goTo("decisions", decisions.h.cx);
   await decisions.repair();
   assert.ok(!decisions.board.current);
-  assert.equal(decisions.tab.page, "decisions");
+  assert.equal(decisions.view.page, "decisions");
   assert.equal(decisions.board.closeNotice, null);
 });
 
@@ -422,28 +456,28 @@ test("a waiting Board request ends when the user leaves the Board or changes pro
     const ask = b => b.ask("T-1");
     const left = await unreadableBoard();
     ask(left);
-    left.show(false);
+    left.view.goTo("overview", left.h.cx);
     assert.equal(left.board.closeNotice, null);
-    left.show(true);
+    left.view.goTo("board", left.h.cx);
     await left.repair();
     assert.ok(!left.board.current && !left.board.draft);
 
     const minimized = await unreadableBoard();
     ask(minimized);
     minimized.h.visible = false;
-    minimized.tab.syncBoard(minimized.h.cx);
+    minimized.view.syncPage(minimized.h.cx);
     minimized.h.visible = true;
     await minimized.repair();
     assert.ok(minimized.board.current || minimized.board.draft, "a hidden window is not another tab");
 
     const moved = await unreadableBoard();
     ask(moved);
-    moved.view.live.folder = "/another-project";
+    Object.assign(moved.view, { asked: null, project: "/another-project" }).live.folder = "/another-project"; // as followProject does
     await moved.poll();
-    moved.view.live.folder = "/project";
+    moved.view.live.folder = moved.view.project = "/project";
     await moved.repair();
     await moved.poll();
-    assert.ok(!moved.tab.board.current && !moved.tab.board.draft);
+    assert.ok(!moved.view.board.current && !moved.view.board.draft);
   }
 });
 
@@ -478,27 +512,6 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   assert.equal(nav(), 0);
   assert.equal(h.tips["director-decisions"], "Decisions · 1 decision needs you");
   assert.equal(ink(), ui.action);
-});
-
-test("Workflows has one title in a tab too narrow for the sidebar, with the button of the pages", async () => {
-  const n = await navHost({ page: "workflows" });
-  n.tab.workflows.status = { state: "none", docker: true };
-  const titles = width => { n.controls["director-page"].on_size_change({ width }, n.cx); n.frame(); return n.labels.filter(label => label === "Workflows").length; };
-  assert.equal(titles(1300), 2, "in the sidebar and on the page");
-  assert.ok(!n.controls["director-pages"]);
-  assert.equal(titles(560), 1);
-  assert.ok(n.clicks["director-pages"]);
-});
-
-test("the Board and its ticket have one header in a tab too narrow for the sidebar, with the button of the pages", async () => {
-  const n = await navHost({ page: "board" });
-  const headers = () => { n.frame(); return n.labels.filter(label => label === "Board").length; };
-  n.controls["director-page"].on_size_change({ width: 560 }, n.cx);
-  assert.equal(headers(), 1);
-  assert.ok(n.clicks["director-pages"] && n.clicks["tickets-new"]);
-  n.tab.board.openTicket("T-1", n.cx);
-  assert.equal(headers(), 1, "the way back");
-  assert.ok(n.clicks["director-pages"] && n.clicks["view-back"]);
 });
 
 test("the bar uses the pane width at host zoom: words, then icons, then one button", async () => {
@@ -766,26 +779,23 @@ test("Autonomy saves only this project's level and refreshes open dialogs withou
   }
 });
 
-test("Autonomy on the Board tab reads and saves the lead's settings itself", async () => {
-  const n = await navHost(), h = n, { tab } = n;
-  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "merge" } } } });
-  h.shared["director.settings.rev"] = 1;
-  await n.settle();
+test("Autonomy works the same from a page", async () => {
+  const n = await navHost(), h = n, { view } = n;
+  const word = () => { n.frame(); return ["Ask", "Local", "Auto push"].filter(label => h.labels.includes(label)); };
+  assert.deepEqual(word(), ["Ask"]);
+  view.directorPopover.open = "director-autonomy";
   n.frame();
-  assert.ok(h.labels.some(label => /^0 devs · Local$/.test(label)), h.labels.join(" "));
-  tab.directorPopover.open = "director-autonomy";
+  h.clicks["autonomy-integration-0"]({}, h.cx);
+  await h.drain();
+  view.directorPopover.open = null;
+  assert.deepEqual(word(), ["Local"]);
+  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "merge");
+  h.conflict = true;
+  view.directorPopover.open = "director-autonomy";
   n.frame();
   h.clicks["autonomy-integration-2"]({}, h.cx);
   await h.drain();
-  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "push");
-  n.frame();
-  assert.ok(h.labels.some(label => /^0 devs · Auto push$/.test(label)));
-  h.conflict = true;
-  h.clicks["autonomy-integration-1"]({}, h.cx);
-  await h.drain();
-  n.frame();
-  assert.ok(h.labels.includes("changed"), "a refused write is said, not hidden");
-  assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.integration, "push");
+  assert.ok(h.noticesOf(view).some(notice => notice.label === "changed"), "a refused write is said, not hidden");
 });
 
 test("Autonomy shows both groups, strict booleans and legacy defaults", async () => {
@@ -935,7 +945,7 @@ test("Director starts the workflow bridge once per opened project, only when a w
 
 // Settings → Keyboard is a written table: a new shortcut that is not in it, or an old one that is gone, fails here.
 test("the keyboard page lists every key the pages listen to, and no other", async () => {
-  const n = await navHost(), { tab } = n;
+  const n = await navHost(), { view: tab } = n;
   const listed = new Map(n.shortcuts.map(([title, keys]) => [title, keys.flatMap(([chord, , other]) => other ? [chord, other] : [chord])]));
   const source = name => readFileSync(new URL(`../mods/director/${name}.js`, import.meta.url), "utf8");
   const workflows = tab.workflows.constructor.prototype.pageKeys, decision = { ...n.decision, options: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(label => ({ label })) };

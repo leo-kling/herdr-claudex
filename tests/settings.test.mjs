@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as terms from "../mods/director/terms.js";
-import { updateHost, host, gemini, catalog, settingsHost, space, state, ui, config, publishBoard, decisionLabels, watchHost } from "./helpers/panes.mjs";
+import { updateHost, host, gemini, catalog, settingsHost, space, state, ui, config, decisionLabels, watchHost } from "./helpers/panes.mjs";
 
 const full = (key, name, more = {}) => ({ key, name, support: "full", installed: true, allowed: true, ...more });
 const CODEX = full("codex", "Codex", { default: true }), CLAUDE = full("claude", "Claude Code");
@@ -227,10 +227,6 @@ test("Project tag stays local to the main checkout, saves at once and fits the b
   assert.match(s.error("s-tag"), /Project tag changed elsewhere/);
   assert.equal(s.chosen("s-tag"), "Personal");
   h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
-  publishBoard(h);
-  const board = h.init({ ...space, part: "board" });
-  await h.drain();
-  assert.equal(board.board.tag, "personal");
 });
 
 test("Auto issue uses the main checkout and stays checked while shared access pauses and resumes", async () => {

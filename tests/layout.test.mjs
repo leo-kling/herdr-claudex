@@ -10,11 +10,10 @@ test("the D follows registered owners and pinned terminals only, even after rena
   const code = readFileSync(new URL("../mods/director/layout.js", import.meta.url), "utf8")
     .replace(/^import .*$/gm, "").replace(/^export /gm, "");
   const bar = { tab: "a", pane: "1", mod: "director", name: "Custom" };
-  const board = { ...bar, tab: "b", pane: "2" };
   const lead = { tab: "a", pane: "3", terminal: "t1" }, feed = { ...lead, pane: "4", terminal: "t2" };
   const other = { ...lead, name: "Director", pane: "5", terminal: "t3" };
-  const all = [bar, board, lead, feed, other, { ...bar, tab: "c", pane: "6" }];
-  const owners = [{ ...bar, space: "s", part: "main" }, { ...board, space: "s", part: "board" }];
+  const all = [bar, lead, feed, other, { ...bar, tab: "c", pane: "6" }];
+  const owners = [{ ...bar, space: "s", part: "main" }];
   const terms = [lead, feed].map(p => ({ address: p.terminal, created_ms: 10, state: "live", argv: ["pin"] }));
   let color, tint;
   const element = () => strict({}, { get: (_, method) => value => {
@@ -34,9 +33,9 @@ test("the D follows registered owners and pinned terminals only, even after rena
   syncTabs(cx, all);
   await task;
   const icon = (tab, p) => picture(all, tab, p)?.icon;
-  assert.ok(icon("a") && icon("b") && icon("a", lead) && icon("a", feed) && icon("a", bar));
+  assert.ok(icon("a") && icon("a", lead) && icon("a", feed) && icon("a", bar));
   assert.equal(icon("c"), undefined);
-  for (const mark of [picture(all, "a"), picture(all, "b"), picture(all, "a", lead)]) {
+  for (const mark of [picture(all, "a"), picture(all, "a", lead)]) {
     for (color of [null, "#FF7952", "invalid"]) assert.equal(mark.directorIcon(), null);
     for (color of ["#000000", "#FF8791", "#539BFF"]) {
       mark.directorIcon();
@@ -56,5 +55,4 @@ test("the D follows registered owners and pinned terminals only, even after rena
   bar.mod = "director";
   main.releasePicture();
   assert.equal(icon("a", feed), undefined);
-  assert.ok(icon("b"));
 });

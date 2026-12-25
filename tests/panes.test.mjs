@@ -4,7 +4,7 @@ import test from "node:test";
 import { palette, shareWork } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import * as terms from "../mods/director/terms.js";
-import { host, space, shell, editor, engine, ui, noGit, publishBoard, unreadableBoard, updateHost, assertRelease, drawBar, state, source, decisionsBar, config, deliverEvent, gemini, catalog, watchHost, settledTab, elapse, statusHost, hold, settle, alive } from "./helpers/panes.mjs";
+import { host, space, shell, editor, engine, ui, noGit, openPage, turnPage, unreadableBoard, updateHost, assertRelease, drawBar, state, source, decisionsBar, config, deliverEvent, gemini, catalog, watchHost, settledTab, elapse, statusHost, hold, settle, alive } from "./helpers/panes.mjs";
 
 function terminalOnly() {
   const h = host();
@@ -125,7 +125,7 @@ test("the launcher tolerates later focus changes but never closes a replaced, re
 });
 
 test("remote launcher and restored copies reject identical local paths before any I/O", async () => {
-  for (const part of ["launcher", "main", "files", "board", "editor", "head", "settings"]) {
+  for (const part of ["launcher", "main", "files", "editor", "head", "settings"]) {
     const h = host();
     h.spaces[0].machine = "other";
     h.spaces.push({ id: "local", folder: space.folder, tabs: [] });
@@ -142,7 +142,7 @@ test("remote launcher and restored copies reject identical local paths before an
 });
 
 test("project maintenance blocks first open, including Files and ticket delivery, until a verified retry", async () => {
-  for (const part of ["main", "files", "board", "head"]) {
+  for (const part of ["main", "files", "head"]) {
     const h = host();
     h.files["/app/data/director/install.json"] = JSON.stringify({ schema: 3 });
     const gates = [];
@@ -895,16 +895,11 @@ test("a project label for the opening worktree keeps the lead's original subdire
 });
 
 test("the Team page gets every live dev of a teammate, by number, with its ticket", async () => {
-  const h = host();
-  await h.main();
+  const h = host(), { view } = await h.main();
   h.git = () => noGit;
   const tickets = [["T-12", "cart"], ["T-15", "orders"]].map(([id, dev]) => ({ id, title: id, status: "doing", assignee: "dev", dev, created_at: "2026-01-01" }));
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  tab.syncBoard(h.cx);
-  await h.drain();
+  const tab = await openPage(h, view);
   const dev = (address, slug, number, member) => ({ address, name: "dr-" + slug, state: "live", status: "working",
     labels: { "director.slug": slug, "director.number": number, ...(member && { "director.member": member }) } });
   const devs = [dev("d4", "orders", "4", "mia"), dev("d2", "cart", "2", "mia"), dev("d1", "docs", "1", "sam"), dev("d3", "blog", "3")];
@@ -917,86 +912,9 @@ test("the Team page gets every live dev of a teammate, by number, with its ticke
 test("a decision opens for reading while tickets cannot be read", async () => {
   const b = await unreadableBoard();
   b.ask("D-1");
-  assert.equal(b.tab.page, "decisions");
-  assert.equal(b.tab.decisions.selected, "D-1");
+  assert.equal(b.view.page, "decisions");
+  assert.equal(b.view.decisions.selected, "D-1");
   assert.equal(b.board.closeNotice ?? null, null);
-});
-
-test("Board selects a legacy tab both before and after the pane has been named", async () => {
-  for (const named of [false, true]) {
-    const h = host(), { view } = await h.main();
-    const { tab, pane } = publishBoard(h);
-    tab.name = named ? "Custom title" : "Board";
-    if (named) pane.name = "Director Board";
-    view.openBoard();
-    assert.deepEqual(h.calls.map(([cmd, args]) => [cmd, args.id]), [["tab.select", tab.id]]);
-    h.git = () => noGit;
-    h.init({ ...space, part: "board" });
-    await h.drain();
-    assert.equal(pane.name, "Director Board");
-    view.openBoard();
-    assert.equal(h.calls.at(-1)[0], "tab.select");
-    assert.equal(h.calls.at(-1)[1].id, tab.id);
-  }
-});
-
-test("Board migrates only its exact legacy tab title and leaves custom titles alone", async () => {
-  for (const title of ["Board", "Board notes", "Director Board"]) {
-    const h = host();
-    const { tab, pane } = publishBoard(h);
-    tab.name = title;
-    pane.name = "Director Board";
-    h.spaces[0].tabs.push({ id: "unrelated", name: "Board" });
-    h.git = () => noGit;
-    h.init({ ...space, part: "board" });
-    await h.drain();
-    h.tick(500);
-    const renamed = h.calls.filter(([cmd]) => cmd === "tab.rename").map(([, args]) => [args.id, args.name]);
-    const legacy = title === "Board";
-    assert.deepEqual(renamed, legacy ? [[tab.id, "Director Board"]] : []);
-    assert.equal(tab.name, legacy ? "Director Board" : title);
-  }
-});
-
-test("restoring and closing Board leaves the cockpit verified and the launcher selects only the cockpit", async () => {
-  for (const named of [false, true]) {
-    const h = host();
-    const { tab, pane } = publishBoard(h);
-    if (named) pane.name = "Director Board";
-    h.add("lead");
-    h.add("feed", shell);
-    h.storage["director.panes"] = JSON.stringify({ lead: { marker: "lead", tab: "tab" }, feed: { marker: "feed", tab: "tab" } });
-    h.storage["director.layout"] = "director-9";
-    for (const name of ["Tech lead", "Dev team", "Inspector"])
-      h.panes.push({ tab: "tab", pane: name, name, mod: "director" });
-    const main = h.init(space);
-    await h.drain();
-    assert.equal(main.mine().pane, "bar");
-    h.panes[0].name = "Director";
-    assert.equal(main.onScreen(), false);
-    assert.ok(main.inTab().every(p => p.tab === "tab"));
-    h.spaces[0].tabs.push({ id: "launcher" });
-    h.panes.push({ tab: "launcher", pane: "launch", mod: "director" });
-    h.focus = null;
-    h.init({});
-    h.tick(250);
-    assert.deepEqual(h.calls.map(([cmd, a]) => [cmd, a.id]), [["tab.select", "tab"], ["tab.close", "launcher"]]);
-    h.spaces[0].tabs[0].active = true;
-    tab.active = false;
-    for (const closed of [false, true]) {
-      if (closed) {
-        h.spaces[0].tabs = h.spaces[0].tabs.filter(t => t !== tab);
-        h.panes = h.panes.filter(p => p !== pane);
-      }
-      h.tick(1500);
-      main.ensure(false, h.cx);
-      assert.equal(main.leadOf(main.inTab()).pane, "lead");
-      assert.equal(main.feedOf(main.inTab()).pane, "feed");
-      assert.doesNotMatch(main.notice || "", /Unverified/);
-      assert.ok(!main.building);
-      assert.equal(h.calls.length, 2);
-    }
-  }
 });
 
 test("Board renders the linked checkout's live devs, polls only while visible and pins edits through save", async () => {
@@ -1017,19 +935,20 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   };
   const main = h.init(linked);
   await h.drain();
-  const { tab } = publishBoard(h);
+  const [tab] = h.spaces[0].tabs;
   const dev = { address: "t1", state: "live", status: { state: "working" }, name: "dr-fix",
     labels: { "director.role": "dev", "director.engine": "codex", "director.project": "/project",
       "director.slug": "fix", "director.task": "Fix the issue", "director.instance": "launch-1", "director.number": "7" } };
   h.terms.push(dev, { ...dev, address: "t2", state: "exited" }, { ...dev, address: "remote/t3" },
     { ...dev, address: "t4", labels: { ...dev.labels, "director.project": "/next" } });
-  const board = h.init({ ...linked, part: "board" });
-  const tick = async () => { h.now += 500; h.tick(500, 2); await h.drain(); };
+  const board = main, tick = async () => { h.now += 500; board.syncPage(h.cx); await h.drain(); };
+  assert.deepEqual(reads, [], "nothing is read for a page that was never shown");
+  board.goTo("board", h.cx);
   await h.drain();
   const first = board.board;
   assert.deepEqual(reads, ["/project"]);
   assert.equal(first.layout, "board");
-  assert.deepEqual(board.devs(h.terms).map(d => d.address), ["t1"]);
+  assert.deepEqual(board.devs(h.terms, board.board.root).map(d => d.address), ["t1"]);
   board.render();
   assert.ok(h.labels.includes("Backlog") && h.labels.includes("Doing"));
   assert.ok(h.labels.includes("Test card"));
@@ -1066,7 +985,7 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   assert.equal(main.folder(), "/next");
   await tick();
   assert.equal(board.board, first);
-  assert.deepEqual(board.devs(h.terms).map(d => d.address), ["t1"]);
+  assert.deepEqual(board.devs(h.terms, board.board.root).map(d => d.address), ["t1"]);
   assert.equal(first.directorInputs.get("ticket-new-title").value(), "Not saved yet");
   first.pageDialog().escape(h.cx);
   first.saving = "new";
@@ -1079,7 +998,7 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   await tick();
   assert.equal(board.board.root, "/next");
   assert.equal(reads.at(-1), "/next");
-  assert.deepEqual(board.devs(h.terms).map(d => d.address), ["t4"]);
+  assert.deepEqual(board.devs(h.terms, board.board.root).map(d => d.address), ["t4"]);
   board.render();
   h.clicks["tickets-new"]({}, h.cx);
   const title = board.board.directorInputs.get("ticket-new-title");
@@ -1087,7 +1006,7 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   title.release = () => released++;
   await board.close(h.cx);
   assert.equal(released, 1);
-  assert.equal(board.board.form, null);
+  assert.equal(board.board, null);
 });
 
 test("only an available release shows Update, with new notes shared across hourly checks", async () => {
@@ -1261,17 +1180,12 @@ test("leaving the Team page releases its menus, also one that was opened", async
     made.push(handle);
     return handle;
   };
-  await h.main();
+  const { view: tab } = await h.main();
   h.git = () => noGit;
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : undefined;
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  tab.syncBoard(h.cx);
-  await h.drain();
+  await openPage(h, tab, "team");
   const { team } = tab, before = made.length;
   team.team = { members: [{ id: "mia", name: "Mia", role: "Frontend" }] };
-  tab.showPage("team", h.cx);
   const draw = async () => { tab.render(h.cx); await h.drain(); };
   await draw();
   await draw();
@@ -1283,7 +1197,7 @@ test("leaving the Team page releases its menus, also one that was opened", async
   for (const item of [input, scroll]) { const { release } = item; item.release = () => { freed.push(item); release.call(item); }; }
   const own = new Set([...team.directorFocus.values(), list]);
   assert.ok(own.size > 3 && made.length > before);
-  tab.closeTeam();
+  tab.closePages();
   assert.deepEqual([...own].map(handle => handle.released), [...own].map(() => 1), "each one once");
   assert.ok(freed.includes(input) && freed.includes(scroll) && freed.length === 2);
   assert.equal(tab.team, null);
@@ -1303,7 +1217,7 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   const groupKey = el => ["radio_button", "tab"].includes(el.role) && [...h.interactive].find(key => key.id === el.id?.replace(el.role === "tab" ? /-[a-z]+$/ : /-\d+$/, "") + "-key");
   const option = el => el.on_click && groupKey(el);
   // A field takes the keyboard itself. Its frame, the page and the shortcut around it only listen.
-  const field = el => !el.on_click && (!el.id || ["director-note", "director-bar", "connections-page", "s-dev-max", "s-dev-command", "s-accent-hex"].includes(el.id));
+  const field = el => !el.on_click && (!el.id || ["director-note", "director-root", "connections-page", "s-dev-max", "s-dev-command", "s-accent-hex"].includes(el.id));
   const pointerOnly = { bar: [/^director-notice$/, /^director-project$/, /^director-new-ticket$/, /^director-files$/], head: [],
     "settings agents": [/^s-agent-codex$/] };
   const optionsOf = { "settings general": [/^s-tag-\d$/, /^s-section-lead$/], "settings lead": [/^s-lead-engine-\d$/, /^s-lead-mode-\d$/],
@@ -1459,17 +1373,15 @@ test("Board and List show slot waits only for ready dev tickets, until exit or a
   const tickets = items.map((fields, i) => ({ id: `T-${i + 1}`, title: "Test", created_at: "2026-01-01",
     status: "todo", assignee: "dev", ...fields }));
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets }) } : undefined;
-  h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
-  publishBoard(h);
+  const { view: board } = await h.main();
   const dev = { address: "t1", state: "live", status: "idle", name: "dr-fix",
     labels: { "director.role": "dev", "director.project": "/project", "director.engine": "codex",
       "director.slug": "fix", "director.task": "Fix the issue", "director.instance": "launch-1" } };
   h.terms.push(dev, { ...dev, address: "remote/t2" }, { ...dev, address: "t3", state: "exited" });
-  const board = h.init({ ...space, part: "board" });
-  await h.drain();
+  await openPage(h, board);
   const check = async (slots, count) => {
-    board.syncBoard(h.cx);
-    await h.drain();
+    h.tick(200);
+    await turnPage(h, board);
     h.labels.length = h.tooltips.length = 0;
     board.render();
     assert.ok(h.tooltips.some(tip => tip.includes(slots)), h.tooltips.join(" | "));
@@ -2584,7 +2496,7 @@ function gated(answer) {
 const verified = { code: 0, stdout: JSON.stringify({ root: "/main", git: true }) };
 
 test("every pane waits out an installation, says so, then shows its normal view", async () => {
-  for (const part of ["main", "files", "board", "editor", "inbox", "new-ticket", "settings", "away", "head"]) {
+  for (const part of ["main", "files", "editor", "inbox", "new-ticket", "settings", "away", "head"]) {
     const waiting = [];
     const h = gated((n) => n < 4 ? { code: 1, stderr: installing + "\n" } : verified);
     let view;
@@ -2604,8 +2516,8 @@ test("every pane waits out an installation, says so, then shows its normal view"
 const checksProject = args => args[1]?.endsWith("migration/runtime.py");
 
 test("a view closed while it checks the project never leaves the others loading", async () => {
-  for (const first of ["settings", "board", "main"]) for (const waiting of [true, false]) {
-    const h = gated(() => verified), parts = ["head", "board", "settings"];
+  for (const first of ["settings", "files", "main"]) for (const waiting of [true, false]) {
+    const h = gated(() => verified), parts = ["head", "away", "settings"];
     const open = () => parts.map(part => [part, h.init({ ...space, part, slot: "feed" })]);
     const check = hold(h, checksProject), closed = h.init({ ...space, part: first });
     // The others either wait for that check already or open once it is lost.
@@ -2618,7 +2530,7 @@ test("a view closed while it checks the project never leaves the others loading"
     for (const [part, view] of waiting ? early : open()) {
       await settle(h);
       assert.ok(!view.unavailable && !view.waiting, `${part} after ${first}`);
-      if (part !== "board") assert.equal(view.ready, true, `${part} after ${first}`);
+      assert.equal(view.ready, true, `${part} after ${first}`);
     }
     assert.ok(h.gates <= 4, "at most one more check for each of the others");
   }
@@ -2705,11 +2617,11 @@ test("a Board or side panel closed during its first ticket read never leaves the
     h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
     const tickets = [{ id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01" }];
     h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ root: "/project", tickets }) } : undefined;
-    publishBoard(h);
     const open = async (part) => {
-      const view = h.init({ ...space, part });
+      const view = h.init({ ...space, ...(part === "files" && { part }) });
       await settle(h);
-      view.scoped(() => (view.board ?? view.sub.tickets).poll(h.cx));
+      if (part === "board") view.scoped(() => { view.goTo("board", h.cx); view.syncPage(h.cx); });
+      else view.scoped(() => view.sub.tickets.poll(h.cx));
       await settle(h);
       return view;
     };

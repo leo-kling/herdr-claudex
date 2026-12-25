@@ -12,7 +12,7 @@ export const lineHeight = Object.freeze({ title: "28px", section: "22px", body: 
 export const buttonSize = Object.freeze({ height: 28, small: 24, padding: 10, smallPadding: 6, gap: 6, icon: 16, smallIcon: 14 });
 export const size = Object.freeze({
   row: 36, compactRow: 32, group: 32, menuItem: 28, property: 28, input: 28,
-  viewHeader: 44, filterBar: 36, paneHeader: 36, devRow: 52, sidebar: 208, rail: 48, sidebarItem: 28,
+  viewHeader: 44, filterBar: 36, paneHeader: 36, devRow: 52, barItem: 28,
   pageMax: 1200, readMax: 720, properties: 264, peek: 440,
 });
 export const radius = Object.freeze({ mark: 4, action: 6, card: 8, panel: 10, dialog: 12 });

@@ -9,6 +9,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-d
        scripts/ui-sandbox view files [--worktree SLUG] [--uncommitted] [--all-files]
        scripts/ui-sandbox view list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused]
                                 [--hide-waiting]
+       scripts/ui-sandbox page overview|decisions|board|chat|team|workflows   turn the page in the Director tab
        scripts/ui-sandbox open gallery | open settings [--section NAME] [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
        scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT] [--add]   the Add agent page
        scripts/ui-sandbox open settings --connections [list|add|PROVIDER|NAME] [--bottom]   the Connections page
@@ -45,7 +46,7 @@ view    what the Files column shows: Files, or Tickets as List or Board with the
         show "Unverified panes" for a while: for Tickets shots, `open tickets` avoids the restart.
 open    a view only a click reaches, through mods/director-uitest (sandbox only): Director's own code in a dialog.
         Settings (any section, an agent's page), the side panel's Tickets view with a ticket form open,
-        the Director Board (Board or List, in a dialog: no tab is opened) or its Team or Chat page. The Workflows page runs
+        and the pages of the bar in a dialog of any size: Board or List, Decisions, Team, Chat. The Workflows page runs
         against a stand-in for director-workflow (scripts/ui-sandbox-lib/fake-workflow): no n8n, no Docker. Its
         workflows are wNightly, wTriage, wReport and wBig (60 steps). --drag moves a step for a few seconds and
         writes the frame times to data/director-uitest/drag-*.json. --real shows the page in Director itself, with
@@ -446,6 +447,20 @@ install_harness() { # mods/director-uitest: copies of this checkout's Director m
   printf '{"place": "none", "overlay": {"width": 40, "height": 40}}\n' > "$h/mod.json"
 }
 
+run_harness() { # opens what data/director-uitest/next.json describes
+  sx herdr-app do overlay.close >/dev/null 2>&1 || true
+  # A small overlay that closes itself: a new pane would close the page that is open in the Director tab.
+  sx herdr-app do mod.open --name director-uitest >/dev/null || die "could not open the harness"
+  sleep 2
+}
+
+open_page() {
+  [[ -f $sb/space.id ]] || die "not started"
+  case "${1:-}" in overview|decisions|board|chat|team|workflows) ;; *) die "page: overview, decisions, board, chat, team or workflows" ;; esac
+  printf '{"space": %s, "page": "%s"}\n' "$(json_str "$(cat "$sb/space.id")")" "$1" > "$home/data/director-uitest/next.json"
+  run_harness
+}
+
 open_harness() { # settings [--agent KEY] [--changelog] | form T-n|new | tickets|board [--board|--list] [--done] [--set JSON]
   # [--width PX] [--height FRACTION]; --set passes a tickets view patch, e.g. '{"onlyNow": true}'.
   [[ -f $sb/space.id ]] || die "not started"
@@ -498,15 +513,7 @@ while rest:
     else: sys.exit(f"open: unknown option {flag}")
 open(path, "w").write(json.dumps(spec) + "\n")
 PY
-  sx herdr-app do overlay.close >/dev/null 2>&1 || true
-  # A short-lived pane in the sandbox's Director tab opens the dialog; the dialog outlives it.
-  local bar opener
-  bar=$(sx herdr-app ls | json 'next(t["terminals"][0]["pane"] for s in d["spaces"] for t in s["tabs"] if t["name"] == "Director")') \
-    || die "no Director tab in the sandbox"
-  opener=$(sx herdr-app do pane.split --direction down --pane "$bar" --mod director-uitest --props '{"opener": true}' | json 'd["pane"]') \
-    || die "could not open the harness"
-  sleep 2
-  sx herdr-app do pane.close --pane "$opener" >/dev/null || true
+  run_harness
 }
 
 set_view() { # files|list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused] [--hide-waiting]
@@ -518,7 +525,7 @@ folder, space, root, mode, *rest = sys.argv[1:]
 if mode not in ("files", "list", "board"):
     sys.exit("view: files, list or board")
 def store(part): # Herdr keeps one store per props: the file is named after their JSON, hashed as Rust does (SipHash-1-3)
-    props = json.dumps({"folder": root, "part": part, "space": space}, separators=(",", ":"), ensure_ascii=False).encode() + b"\xff"
+    props = json.dumps({"folder": root, **({"part": part} if part else {}), "space": space}, separators=(",", ":"), ensure_ascii=False).encode() + b"\xff"
     full = (1 << 64) - 1
     turn = lambda x, n: (x << n | x >> (64 - n)) & full
     a, b, c, d = 0x736f6d6570736575, 0x646f72616e646f6d, 0x6c7967656e657261, 0x7465646279746573
@@ -551,7 +558,7 @@ while rest:
     else: sys.exit(f"view: unknown option {flag}")
 saved = {f"director.tickets.view.{root}": json.dumps(view)}
 panel = {f"director.files.tab.{space}": "files" if mode == "files" else "tickets", "director.files.view": json.dumps({root: files})}
-for path, values in ((store("files"), {**saved, **panel}), (store("board"), saved)): # the side panel, and the Board tab
+for path, values in ((store("files"), {**saved, **panel}), (store(None), saved)): # the side panel, and the bar with its pages
     data = json.load(open(path)) if os.path.exists(path) else {}
     with open(path, "w") as file:
         json.dump({**data, **values}, file)
@@ -652,6 +659,7 @@ case "$cmd" in
   shot) [[ $# -eq 1 ]] || { usage >&2; exit 2; }; sx herdr-app shot "$1" ;;
   ls|status) sx herdr-app "$cmd" ;;
   view) set_view "$@" ;;
+  page) open_page "$@" ;;
   open) open_harness "$@" ;;
   restart) quit_app; launch_app ;;
   hc) sx hc "$@" ;;

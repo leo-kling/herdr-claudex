@@ -1,7 +1,7 @@
 // node --test tests/decisions.test.mjs. The Decisions page in the Board tab: its list, answers, drafts and keys.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { host, noGit, publishBoard, space } from "./helpers/panes.mjs";
+import { host, noGit, openPage, space } from "./helpers/panes.mjs";
 
 const options = [{ label: "CSV", cost: "No formatting" }, { label: "XLSX", cost: "One more day" }];
 const question = (n, more) => ({ id: `D-${n}`, question: `Question ${n}?`, status: "open", revision: 1, kind: "user_choice", wait: true, linked_tickets: ["T-1"],
@@ -30,11 +30,10 @@ async function page(decisions, { width = 1300 } = {}) {
     store.decisions = action === "add" ? [...store.decisions, next] : store.decisions.map(d => d.id === id ? next : d);
     return { code: 0, stdout: JSON.stringify(next) };
   };
-  publishBoard(h);
-  view.openBoard("decisions");
-  const tab = h.init({ ...space, part: "board" });
+  await openPage(h, view, "decisions");
+  const tab = view;
   const p = Object.assign(h, { store, commands, tab,
-    async settle(ms = 500) { for (let i = 0; i < 2; i++) { h.now += ms; tab.syncBoard(h.cx); await h.drain(); } p.draw(); },
+    async settle(ms = 500) { for (let i = 0; i < 2; i++) { h.now += ms; tab.syncPage(h.cx); await h.drain(); } p.draw(); },
     async reread() { await p.settle(2500); },
     draw() {
       for (const map of [h.controls, h.clicks, h.tips]) for (const id of Object.keys(map)) delete map[id];
@@ -139,7 +138,7 @@ test("an answer refused by the store says why and stays", async () => {
   assert.equal(p.part.selected, "D-1");
 });
 
-test("a draft waits for its question: after another one, another page and a closed tab", async () => {
+test("a draft waits for its question: after another one, another page and a closed page", async () => {
   const p = await page([question(1), question(2)]);
   await p.click("decision-option-1");
   p.part.note.type("Draft");
@@ -332,7 +331,7 @@ test("a link opens its decision, even one that is done", async () => {
   assert.ok(row("D-2", p) || p.draw() && row("D-2", p), "its group unfolds");
   assert.ok(p.has("Your note"));
   p.part.openTicket("T-1", p.cx);
-  assert.equal(p.view?.live?.awayTarget?.id ?? "T-1", "T-1");
+  assert.equal(p.tab.board.current?.id ?? p.tab.asked?.id, "T-1");
 });
 
 test("without any question, one empty page says it at every width", async () => {

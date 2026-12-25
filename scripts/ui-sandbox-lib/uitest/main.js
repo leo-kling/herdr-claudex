@@ -1,9 +1,9 @@
 // UI sandbox harness (scripts/ui-sandbox open …), installed only in the sandbox's HERDR_APP_HOME as mods/director-uitest.
 // Herdr has no command that clicks inside a mod, so this opens Director's own views (its real modules, unchanged) in
 // states that only a click reaches: a ticket form, an agent's detail, the Changelog, and
-// the Director Board (its own tab in Director, shown here in a dialog so no tab is opened).
-// scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
-// data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
+// the pages of the bar, in a dialog of any size (`page NAME` turns the page of the real bar instead).
+// scripts/ui-sandbox opens this mod as a small overlay without props; it reads data/director-uitest/next.json, opens
+// what it describes, and closes itself.
 import { div } from "gpui-kit";
 import { props, readTextFile, writeTextFile, appHome, openOverlay, closeOverlay, setShared, settings } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
@@ -11,6 +11,7 @@ import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { radius, size, type } from "./director.js";
 import { avatar, badge, button, card, cell, checkbox, commandMenu, createInput, createList, data, emptyState, gaugeIcon, iconButton, initControls, input, keycap, keyRouter, labelChip, line, menu, openCommands, openMenu, openPopover, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, syncControls, text, textarea, titleLines, toastLayer, toggle, uiIcon } from "./components.js";
+import { appKeys } from "./commands.js";
 import Director from "./director-main.js";
 import { WorkflowsPart, cli, workflowCommand } from "./workflows.js";
 
@@ -19,13 +20,14 @@ const updates = globalThis[Symbol.for("director.updates")] ??= {};
 export default class UiTest extends Director {
   init(p, cx) {
     const P = props() || {};
-    if (P.opener) {
+    if (!P.space) {
       this.opener = true;
       cx.spawn(async () => {
         let next = {};
         try { next = JSON.parse(await readTextFile(`${appHome()}/data/director-uitest/next.json`)) || {}; } catch {}
         const base = { space: next.space, folder: next.folder, uitest: next };
-        if (next.view === "gallery") {
+        if (next.page) globalThis[Symbol.for("director.bars")]?.get(next.space)?.goTo(next.page);
+        else if (next.view === "gallery") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "gallery" } });
         } else if (["board", "decisions", "team", "chat"].includes(next.view) || next.real) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
@@ -53,6 +55,7 @@ export default class UiTest extends Director {
     if (P.part === "exit") return this.initExitDemo(P, cx);
     super.init(p, cx);
     this.uitest = P.uitest || {};
+    if (P.part === "board") this.initPages(P, cx);
     cx.timer.every(300, (cx) => this.drive(cx));
   }
 
@@ -60,6 +63,21 @@ export default class UiTest extends Director {
     if (this.gallery) releaseControls(this.gallery);
     else if (this.flows) this.flows.close();
     else if (!this.opener) await super.close(cx);
+  }
+
+  // The bar and its pages as in Director, but in this dialog: always a page, and no terminal behind it.
+  initPages(P, cx) {
+    Object.assign(this, { part: "main", spaceId: P.space, owned: {}, live: { folder: P.folder, view: this }, wanted: P.uitest.real ? "workflows" : P.uitest.view });
+    this.mine = () => ({ tab: "uitest", pane: "uitest", zoomed: true });
+    this.inTab = () => [];
+    this.onScreen = () => true;
+    this.goTo = (page, cx, item = null) => {
+      if (page === "overview") return;
+      Object.assign(this, { asked: item, wanted: page });
+      if (!this.boardNeedsProject()) this.showPage(page, cx || { notify() {} });
+    };
+    this.keys = appKeys(this, cx);
+    cx.spawn(async cx => { await this.loadSettings(cx); this.ready = true; cx.notify(); });
   }
 
   // The page alone, over the stand-in for director-workflow. The states come from --n8n, --flow and the others.
@@ -203,20 +221,15 @@ export default class UiTest extends Director {
         cx.notify();
       }
     }
-    if (this.part === "board") {
-      // Director polls a Board only while its tab is visible: in a dialog, keep it mounted and polled here.
-      this.syncBoard(cx, true);
+    if (this.part === "main") {
+      this.syncPage(cx);
       const tickets = this.board;
       if (u.real && this.board) {
         cli.path = null;
-        this.showPage("workflows", cx);
-        this.workflows.poll(cx);
         if (!this.flowSet) this.showFlow(this.workflows, this.flowSet = u, null, cx);
         return;
       }
       if (u.view === "team" && this.board) {
-        this.showPage("team", cx);
-        this.team.poll(cx);
         const team = this.team;
         if (!team?.team || this.teamSet) return;
         this.teamSet = true;
@@ -231,8 +244,6 @@ export default class UiTest extends Director {
         return;
       }
       if (u.view === "chat" && this.board) {
-        this.showPage("chat", cx);
-        this.chat.poll(cx);
         if (!this.chat.chats || this.chatSet) return;
         this.chatSet = true;
         const chat = u.chat && this.chat.chats.find(c => c.id === u.chat);
@@ -252,7 +263,7 @@ export default class UiTest extends Director {
         }
         return;
       }
-      const boardView = u.board == null ? null : u.board ? "board" : "list"; // the Board tab's own Board | List
+      const boardView = u.board == null ? null : u.board ? "board" : "list"; // the page's own Board | List
       if (boardView && tickets.view.boardView !== boardView) tickets.setView({ boardView }, cx);
       if (u.showDone && !this.doneSet) { this.doneSet = true; tickets.setView({ view: "all" }, cx); }
       // Besides the saved view, --set takes what only the keyboard or a click reaches: { keys: ["down", "x"], search, menu, popover }.

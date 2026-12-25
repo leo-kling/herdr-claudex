@@ -29,7 +29,7 @@ function host() {
   }
   const Director = vm.runInNewContext(source + "\nDirector", {
     View: class {}, checking: () => false, props: () => ({ space: "s", folder: "/project" }),
-    spaces: () => [{ id: "s", active: true, tabs: [tab] }], window: () => win,
+    spaces: () => [{ id: "s", active: true, tabs: [tab] }], window: () => win, focused: () => null,
     panes: () => panes, terminals: () => terms, Date: { now: () => now },
     ...directorHost(element), TicketsPart: { decisionTab: () => element() }, div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, localStorage: { getItem() {}, setItem() {} },

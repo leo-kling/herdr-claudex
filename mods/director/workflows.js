@@ -563,8 +563,7 @@ export class WorkflowsPart {
   waits(t, words) { return text(t, words, "control", t.muted).p(16); }
   center(el) { return v_flex().flex_1().min_h(0).justify_center().pb(80).child(el); }
   header(t, id) {
-    const pages = this.owner?.pages?.(t);
-    return line(8).id(id).flex_none().w_full().h(size.viewHeader).pl(pages ? 8 : 16).pr(12).bg(t.panel).border_b_1().border_color(t.divider).children(pages ? [pages] : []);
+    return line(8).id(id).flex_none().w_full().h(size.viewHeader).pl(16).pr(12).bg(t.panel).border_b_1().border_color(t.divider);
   }
   icon(t, id, name, tip, click, options) { return iconButton(t, this, id, uiIcon(t, name, options?.small ? buttonSize.smallIcon : buttonSize.icon, click ? t.secondary : t.muted), tip, click, options); }
   strip(t, id, words, color, { actions = [], clear } = {}) {
