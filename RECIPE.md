@@ -345,6 +345,15 @@ The narrow stacked layout does not change.
   Confirmation creates a linked Dev ticket in `todo` and notifies the lead. **Show all** includes
   acknowledged choices that can still be reverted and reverted choices with their follow-up IDs. Deferred,
   answered and dropped questions appear under **Postponed or closed**.
+- **Team** opens from its navigation tab, with the same margins and header as Decisions, up to 1360 px wide.
+  Without a teammate it offers three ready teams and **Start from scratch**. With one, **Who takes the tickets** comes
+  first (**Team only**, **Team and lead**, **Lead decides**), then the lead's card, then the teammates in as many
+  280 px columns as fit. **Team only** warns when no teammate can take a ticket.
+  A card shows the picture, name, role, what to give them, their agents and what they are doing now. **⋯** edits, pauses,
+  moves, duplicates or removes. A problem with their agents names it and offers **Open Settings**.
+  Editing opens a drawer of up to 480 px on the right, or the whole page below 760 px. **Runs on** lists up to six agents,
+  best first, with arrows to reorder and one model and effort open at a time. A change made elsewhere meanwhile
+  is named and needs a second **Save**. **Esc** works as in the ticket editor.
 
 A lead comment starting with `Flagged:` adds a **Flagged** pill in `ansi3` on both Board cards and
 List rows. Hover to read the flags. During **I'm away**, new flags on selected tickets appear under
@@ -438,6 +447,13 @@ of allowed agents and copies the original default's settings to its entry in `de
 - **Basic support** offers Mode and an optional Command. An empty field uses the configured or catalog
   command. The hint shows which flags **Auto-approve** (`yolo`) adds or when to supply your own. **Ask first**
   (`safe`) adds no flags. A basic default disables **⇄ Swap**.
+- **Add agent** replaces the form with the list of ACP agents, whose edits wait behind it. Search filters by name,
+  description and publisher. What can be added comes first, then **Already built in**, then **Cannot run on this machine**
+  with the reason. ↑, ↓ and Enter work from the search field and **Esc** goes back. The next page shows the publisher,
+  license, checksum and exact command before **Add**. **Use a custom command…** asks for a name and a command.
+  An added agent shows its state above the usual settings (ready, not checked, sign-in needed, update to review, update
+  failed, cannot run) with the button that helps. **In every project** holds its version, **Update automatically**, the
+  command and **Remove…**, which apply at once, without **Save**.
 - **Gemini CLI** is not listed: Antigravity replaces it. A saved Gemini default or allowed entry is ignored (the
   default falls back to `roles.dev`, else Codex) unless `config.json`'s `engines` has a `gemini` entry.
 
@@ -566,6 +582,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
   `{…, part: "board"}` the Board tab (`tickets.js`) and its Team page (`team.js`);
+  `agents.js` draws the Add agent pages inside Settings;
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds each engine's words and the plan usage wording.
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
@@ -575,14 +592,16 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `pane.focus`, `pane.zoom`, `pane.close`, `terminal.show`.
 - **Programs it runs**: `python3` (its tools: `director-status` for the headers, `director-accounts` for the
   Account lists, `director-issue` for opt-in public reports, `director-statusline` as Claude Code's
-  status line, `director-ticket` for the Tickets view),
+  status line, `director-ticket` for the Tickets view, `director-team` for the Team page, `director-agents` for the
+  agents to add),
   `git` (read-only), `sh`, `grep`, `test`, `mkdir`, `mktemp`, `bash`, `hc send` / `hc keys` / `hc interrupt` /
   `hc get`, and `claude` or `codex` in the lead pane. The lead itself runs `director-dev` (starts devs as
   herdr-core terminals without a pane, labelled `director.role=dev`, `director.task`, `director.engine`,
   `director.lead`, `director.project`), `director-ticket`, `director-restart-lead` and, for GitHub issues,
   `director-github`.
 - **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
-  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `restart-<terminal>.json`, `ticket-queue.json`), the project's
+  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `restart-<terminal>.json`, `ticket-queue.json`, `agents.json`, `team/`
+  with the pictures, `acp/` with the added agents and their downloads), the project's
   `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
   `worktrees/`), project files through the editor, and `~/.claude*` / `~/.codex*` (session status, usage,
   account email; tokens are never read out), `~/.gemini/antigravity-cli/` (read only: `settings.json`'s model and
@@ -597,7 +616,8 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   into terminals), reads and writes files outside its folder (the project, `~/.claude*`, `~/.codex*`,
   `data/director/`; it only reads `~/.gemini/antigravity-cli/`), and starts agents with no approvals and no sandbox
   by default (Settings can switch each role to the engine's default approvals). It checks for updates.
-  Antigravity’s `agy models` and `agy usage` contact Google.
+  Antigravity’s `agy models` and `agy usage` contact Google. Opening the list of agents to add reads the public ACP
+  registry. Adding one downloads and runs its publisher's code, now and at each update.
   Follow GitHub CI uses `gh` to read checks. When asked to handle GitHub issues, the lead uses
   `gh` to post AI-labelled replies from the user's account. Auto issue uses `gh` to publish public reports from the
   user’s GitHub account only for projects they enable.
