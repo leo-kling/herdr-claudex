@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -4394,3 +4395,27 @@ def test_a_teammate_leaves_an_agent_waiting_for_sign_in(spread, crew, added, cap
     assert _picked(capsys) == "codex" and "The user must click Sign in in Settings > Agents." in caplog.text
     spread.engine("--as", "sam")  # their only agent still starts: the user signs in there
     assert "director.engine=acp:opencode" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])  # the caller's time limit, its closed terminal
+def test_a_send_that_is_cut_gives_the_report_back(tmp_path, name):
+    root, sending = str(tmp_path.resolve()), tmp_path / "sending"
+    labels = {"director.role": "dev", "director.slug": "x", "director.project": root, "director.task": "T"}
+    info = {"state": "live", "name": "dr-x", "address": "t9", "cwd": root, "labels": labels, "status": {"state": "idle"}, "turn": 1}
+    (tmp_path / "bin").mkdir()
+    fake_hc = tmp_path / "bin/hc"
+    fake_hc.write_text(f"#!/bin/sh\ncase $1 in get) echo '{json.dumps(info)}';; send) touch '{sending}'; exec sleep 5;; *) echo '{{}}';; esac\n")
+    fake_hc.chmod(0o755)
+    report = tmp_path / "report.json"
+    report.write_text("before")
+    env = {**os.environ, "HERDR_APP_HOME": str(tmp_path / "app"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    with subprocess.Popen([sys.executable, str(_PATH), "ask", "x", "--file", _brief(tmp_path), "--expect", str(report)], cwd=root, env=env,
+                          stderr=subprocess.PIPE, text=True) as ask:
+        deadline = time.monotonic() + 20
+        while not sending.exists():
+            assert ask.poll() is None and time.monotonic() < deadline, ask.stderr.read()
+            time.sleep(0.02)
+        number = getattr(signal, name)
+        ask.send_signal(number)
+        assert ask.wait(10) == 128 + number
+    assert report.read_text() == "before" and not list(tmp_path.glob(".director-previous-*"))

@@ -1390,8 +1390,8 @@ engine, working directory and launch settings.
   cannot be saved is left unchanged with a warning and the turn keeps its exit code. `stop --log`
   fails instead and keeps the dev. Stage an existing report beside the original before sending. Restore it on
   failed delivery unless a concurrent writer has taken the path. On a failed turn, keep the previous
-  report under the reported `.director-previous-*` name so `wait` cannot accept stale output. SIGTERM follows
-  the same rules, then exits 143. A `reply` to a dev that stopped to ask leaves a report written since its turn began:
+  report under the reported `.director-previous-*` name so `wait` cannot accept stale output. SIGTERM and
+  SIGHUP (a closed terminal) follow the same rules, then exit 143 and 129. A `reply` to a dev that stopped to ask leaves a report written since its turn began:
   the slug's `.lock` holds hc's turn number at the last send, which also counts a stop to ask, and when the turn began.
 - `stop` succeeds when another command has already removed the terminal.
 

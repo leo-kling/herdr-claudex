@@ -3793,8 +3793,11 @@ def cli():
         paths = [str(Path(__file__).resolve().parent), os.environ.get("PATH", os.defpath), os.environ.pop("DIRECTOR_PATH", "")]
         os.environ["PATH"] = os.pathsep.join(filter(None, paths))
         feed_exec(sys.argv[2], sys.argv[3:])
-    # Ended by the caller's time limit: exit normally, so the previous report is restored or its new name printed.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    # Ended by the caller's time limit or its closed terminal: exit normally, so the previous report is restored or its
+    # new name printed.
+    for ending in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(ending) != signal.SIG_IGN:  # nohup
+            signal.signal(ending, lambda number, _: sys.exit(128 + number))
     sys.exit(main())
 
 
