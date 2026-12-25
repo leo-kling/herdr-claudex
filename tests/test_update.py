@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -501,6 +502,25 @@ sys.exit(255)
 """)
     update(*([command, "--max-age", "0"] if command == "check" else [command]))
     assert seen.read_text().split() == ["free", "held"]
+
+
+@pytest.mark.parametrize("command", ["check", "changelog"])
+def test_two_windows_can_look_at_once(clone, command):
+    """Each git holds its ref locks for a moment here: a second fetch at that time fails, and its notes were lost."""
+    release(clone)
+    assert update("check")["available"]
+    hook = clone.repo / ".git/hooks/reference-transaction"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\ncat >/dev/null\n[ "$1" != prepared ] || sleep 0.5\n')
+    hook.chmod(0o755)
+    args = [command, "--max-age", "0"] if command == "check" else [command]
+    with ThreadPoolExecutor(3) as pool:
+        found = list(pool.map(lambda _: update(*args), range(3)))
+    if command == "check":
+        assert all(r["latest"] == "1.0.10" and r["available"] and not r["error"] for r in found)
+        assert json.loads(clone.cache.read_text()) in found
+    else:
+        assert [r["releases"][0]["version"] for r in found] == ["1.0.10"] * 3
 
 
 @pytest.mark.parametrize("branch", ["side", "main"])

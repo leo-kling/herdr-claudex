@@ -834,6 +834,7 @@ remains a snapshot of the last install.
 lock on `data/.director-install.lock`, then `data/director/install.lock` before reading installation state. Keep it through the pull,
 publication and hook writes. Nested installs inherit the locked descriptor.
 `director-update check` and `changelog` take both locks shared: they wait for an installation, but projects still open during a lookup.
+Only one `changelog` at a time fetches (a lock on the clone folder).
 A run that has to wait says so on stderr, only when that is a terminal. The separate data
 directory lock still serializes account registrations with manifest writes. Save absolute
 `destinations.bin` and `destinations.skills`. Recover older paths from consistent manifest entries.

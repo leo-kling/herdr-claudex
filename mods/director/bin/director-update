@@ -222,7 +222,12 @@ def changelog(path: Path, source: str, current: str, base: list | None = None) -
         if current and version_key(latest) > version_key(current):
             try:
                 require_clone(source)
-                git(source, "fetch", "--quiet", "origin", "main", "--tags")
+                turn = os.open(source, os.O_RDONLY)
+                try:
+                    fcntl.flock(turn, fcntl.LOCK_EX)  # of two fetches at once, one fails on a ref the other holds
+                    git(source, "fetch", "--quiet", "origin", "main", "--tags")
+                finally:
+                    os.close(turn)
                 remote = git(source, "show", "origin/main:CHANGELOG.md")
                 for version, release in sections(remote, current).items():
                     releases.setdefault(version, release)
