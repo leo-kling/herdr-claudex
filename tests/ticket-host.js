@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { directorHost, moduleSource } from "./director-host.js";
 import { strict } from "./helpers/strict.mjs";
+import { ago } from "../mods/director/terms.js";
 
 export function load(name, result, imports = {}) {
   // In a block, so a module may use a name that another one exports.
@@ -114,7 +115,7 @@ export function host({ width = 1300, height = 690 } = {}) {
       if (h.files[path] instanceof Error) throw h.files[path];
       return h.files[path] ?? null;
     },
-    Date: class extends Date { static now() { return h.now; } },
+    Date: class extends Date { static now() { return h.now; } }, ago: (at, now = h.now) => ago(at, now),
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     async exec(cmd, args) {
       if (args[1] === "show") {

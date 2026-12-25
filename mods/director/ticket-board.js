@@ -8,11 +8,12 @@ import { buttonSize, motionMs, radius, size } from "./director.js";
 import { avatar, card, cell, checkMark, emptyState, engineIcon, focusKey, iconButton, labelChip, labelDot, line, menu, pressable, priorityIcon, rowList, rowText, rowTitle, smallButton, statusIcon, text, titleLines, transition, uiIcon } from "./components.js";
 import { pageFrame } from "./shell.js";
 import { VIEWS, groupTickets, orderTickets, shownTickets } from "./ticket-filters.js";
-import { age, changed, closed, expectsDev, investigationReview, needsReason, notSent, overEstimate, queuedRequest, reasonText, savingKeys, shownTicket, ticketDev, ticketProgress } from "./ticket-model.js";
-import { countWords, membersOf, minutesWords, openActions, ownerIcon, requestChange, ticketMenus } from "./ticket-actions.js";
+import { changed, closed, expectsDev, investigationReview, needsReason, notSent, overEstimate, queuedRequest, reasonText, savingKeys, shownTicket, ticketDev, ticketProgress } from "./ticket-model.js";
+import { countWords, membersOf, openActions, ownerIcon, requestChange, ticketMenus } from "./ticket-actions.js";
 import { ticketPage, ticketSheet } from "./ticket-page.js";
 import { draftDialog } from "./new-ticket.js";
 import { boardHeader, clearFilters, filterBar, selectionBar } from "./ticket-toolbar.js";
+import { ago, duration } from "./terms.js";
 
 // Columns shrink to SLIM when that shows them all: five of them beside the navigation of a 1300 px window.
 const PAD = 12, GAP = 8, INNER = 4, HEAD = 36, CARD_GAP = 6, FOLDED = 40, HIDDEN = 200, WIDE = 300, SLIM = 200;
@@ -87,7 +88,7 @@ function waitTip(view, ticket) {
 }
 const ciLook = ci => ci?.state === "passed" ? ["check", "working", "CI passed"] : ci?.state === "pending" ? ["clock", "attention", "CI pending"]
   : ci && ci.state !== "failed" ? ["clock", "muted", "CI not followed"] : null;
-export const estimateText = ticket => overEstimate(ticket) ? `${minutesWords(ticket.spent_min)} / ${minutesWords(ticket.estimate_min)}` : minutesWords(ticket.estimate_min);
+export const estimateText = ticket => overEstimate(ticket) ? `${duration(ticket.spent_min)} / ${duration(ticket.estimate_min)}` : duration(ticket.estimate_min);
 
 // The small facts of a ticket with the width each takes: [{ key, width, draw() }].
 function factsOf(t, view, ticket) {
@@ -293,9 +294,9 @@ function listCells(t, view, ticket, live, width) {
     ...(on("labels") && width >= 760 ? labels.slice(0, 2).map(label => dim(labelChip(t, label), saving, "labels")) : []),
     on("labels") && width >= 760 && labels.length > 2 && rowText(t, "+" + (labels.length - 2)).flex_none().tooltip(labels.slice(2).map(l => l.name).join("\n")),
     !narrow && on("external") && ticket.external?.key && rowText(t, ticket.external.key).flex_none(),
-    width >= 640 && on("estimate") && dim(cell(small ? 64 : 104, "right").when(ticket.estimate_min, el => el.child(rowText(t, small && over ? minutesWords(ticket.spent_min) : estimateText(ticket), over ? t.attention : t.muted)
+    width >= 640 && on("estimate") && dim(cell(small ? 64 : 116, "right").when(ticket.estimate_min, el => el.child(rowText(t, small && over ? duration(ticket.spent_min) : estimateText(ticket), over ? t.attention : t.muted)
       .tooltip(over ? `${estimateText(ticket)}: time in doing, over its estimate` : "Estimate"))), saving, "estimate_min"),
-    !small && on("age") && cell(80, "right").child(rowText(t, age(ticket.updated_at)).tooltip("Last change")),
+    !small && on("age") && cell(80, "right").child(rowText(t, ago(ticket.updated_at) || "").tooltip("Last change")),
     on("owner") && dim(line(0).flex_none().w(24).justify_center().child(ownerMark(t, view, ticket, live)), saving, "assignee", "member"),
   ];
 }

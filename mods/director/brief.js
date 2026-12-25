@@ -4,6 +4,7 @@ import { settings } from "herdr";
 import { v_flex, Input } from "gpui-base";
 import { cell, emptyState, line, row, rowText, rowTitle, smallButton, statusIcon, text, uiIcon } from "./components.js";
 import { lineHeight, radius, size, type } from "./director.js";
+import { ago } from "./terms.js";
 
 const clipped = (s, n = 140) => s.length > n ? s.slice(0, n - 1) + "…" : s;
 const paragraph = (t, words, color = t.text) => text(t, words, "body", color).min_w(0).max_w("100%").whitespace_normal();
@@ -51,15 +52,16 @@ export function renderBrief(t, view, brief, team, message, navigate, date) {
   const narrow = view.headW < 480;
   const body = v_flex().id("lead-brief-scroll").flex_1().min_h(0).min_w(0).overflow_y_scrollbar()
     .when(view.headW < 160, el => el.overflow_scrollbar()).py(12).gap(20);
-  const stamped = (label, at) => [label, date(at)].filter(Boolean).join(" · ");
+  // How long ago in the line, the exact time on hover.
+  const stamped = (label, at) => [label, ago(at)].filter(Boolean).join(" · "), exact = (label, at) => [label, date(at)].filter(Boolean).join(" · ");
   const section = (title, ...children) => body.child(v_flex().w_full().flex_none().gap(4)
     .child(text(t, title, "section", t.text).font_semibold().px(12)).children(children));
   const update = ({ source, at, text: words, tone }, i) => row(t, view, `lead-brief-${tone}-${i}-${source}`, { height: size.compactRow })
     .child(cell(16, "center").child(toneIcon(t, tone))).child(rowTitle(t, words).font_normal().tooltip(words))
-    .child(rowText(t, stamped(source, at)).flex_none().max_w(narrow ? 120 : 220).tooltip(stamped(source, at)));
+    .child(rowText(t, stamped(source, at)).flex_none().max_w(narrow ? 120 : 220).tooltip(exact(source, at)));
   const turn = ({ role, text: words, at }) => v_flex().flex_none().gap(2).px(12).pb(8)
     .child(line(8).child(text(t, role === "assistant" ? "Tech lead" : "You", "control", t.secondary).font_medium())
-      .child(text(t, stamped(role === "assistant" && (brief.transcriptEngine === "codex" ? "Codex" : "Claude Code"), at), "small", t.muted).truncate()))
+      .child(text(t, stamped(role === "assistant" && (brief.transcriptEngine === "codex" ? "Codex" : "Claude Code"), at), "small", t.muted).truncate().tooltip(date(at) || "No date")))
     .child(paragraph(t, words, role === "assistant" ? t.text : t.secondary));
 
   if (!turns.length && !checks && !results.length && !decisions.length && !waits.length && !team.length && !handoff?.text)
@@ -86,14 +88,14 @@ export function renderBrief(t, view, brief, team, message, navigate, date) {
       .child(rowTitle(t, label).flex_none().max_w("40%").tooltip([label, name].filter(Boolean).join(" · "))).child(rowText(t, title).flex_1().min_w(0))
       .when(pct != null, el => el.child(cell(36, "right").child(rowText(t, pct + "%", t.secondary))))));
   if (waits.length) section("Waiting", ...waits.map(update));
-  if (handoff?.text) section("Handoff", v_flex().px(12).gap(4).child(paragraph(t, handoff.text)).child(text(t, stamped("lead-state.md", handoff.at), "small", t.muted)));
+  if (handoff?.text) section("Handoff", v_flex().px(12).gap(4).child(paragraph(t, handoff.text)).child(text(t, stamped("lead-state.md", handoff.at), "small", t.muted).tooltip(exact("lead-state.md", handoff.at))));
   if (turns.length > 2) section("Earlier", ...turns.slice(0, -2).map(turn));
 
   const stamp = brief.synced ? Math.min(brief.synced, brief.boardAt || Infinity) : brief.boardAt;
   const said = message && text(t, message.status, "small", message.pending ? t.attention : message.status === "Sent" ? t.working : t.danger);
   const restore = message?.text && !message.pending && !view.composer.value();
   const composer = v_flex().flex_none().gap(8).p(12).border_t_1().border_color(t.divider)
-    .child(line(8).h(20).child(text(t, stamped(stamp ? "Last sync" : "Sync pending", stamp), "small", t.muted).flex_1().min_w(0).truncate())
+    .child(line(8).h(20).child(text(t, stamp ? `Last sync ${ago(stamp)}` : "Sync pending", "small", t.muted).flex_1().min_w(0).truncate().tooltip(exact(stamp ? "Last sync" : "Sync pending", stamp)))
       .when(said, el => el.child(said.min_w(0).truncate().tooltip(message.status).role("status")))
       .when(restore, el => el.child(smallButton(t, view, "lead-restore", "Restore", (_, cx) => {
         if (view.composer.value() || view.composerFolder !== view.folder()) return;

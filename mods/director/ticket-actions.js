@@ -3,8 +3,9 @@
 import { v_flex } from "gpui-base";
 import { avatar, avatarColor, button, createInput, input, labelDot, line, menu, openMenu, openPopover, closePopover, popover, popoverOpen, priorityIcon, showToast, statusIcon, text, uiIcon } from "./components.js";
 import { teamOf } from "./team.js";
-import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, changeRefused, changeTickets, closed, commentError, commentRequired, formatMinutes, keepsRunning, shownTicket } from "./ticket-model.js";
+import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, changeRefused, changeTickets, closed, commentError, commentRequired, keepsRunning, shownTicket } from "./ticket-model.js";
 import { labelList, ownerKey, ownerPatch } from "./ticket-filters.js";
+import { duration } from "./terms.js";
 
 const REASON = "tickets-reason";
 export const SET = "tickets-set-", MORE = "tickets-more"; // the ids of the menus
@@ -15,7 +16,6 @@ export const membersOf = view => teamOf(view.teamRoot)?.members || [];
 export const keysOf = view => view.owner?.keys ?? view.keys;
 export const askingNow = view => popoverOpen(view) === REASON ? view.asking : null;
 // The tickets an action is for, as they show now.
-export const minutesWords = minutes => minutes && minutes < 60 ? `${minutes} min` : formatMinutes(minutes);
 const ticketsOf = (view, ids) => ids.map(id => view.byId?.get(id)).filter(ticket => ticket?.status).map(ticket => shownTicket(view, ticket));
 const all = (list, test) => list.length > 0 && list.every(test);
 export const countWords = (count, word = "ticket") => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -54,7 +54,7 @@ const choices = {
   // Minutes of a dev, typed or picked.
   estimate(view, [ticket]) {
     const typed = view.directorMenu?.input?.value().trim() || "", now = ticket.estimate_min ?? null, own = /^[1-9]\d{0,5}$/.test(typed) ? [Number(typed)] : [];
-    const item = minutes => ({ id: minutes, label: minutesWords(minutes), keywords: `${minutes} minutes`, checked: minutes === now, patch: { estimate_min: minutes } });
+    const item = minutes => ({ id: minutes, label: duration(minutes), keywords: `${minutes} minutes`, checked: minutes === now, patch: { estimate_min: minutes } });
     return [...own, ...[5, 10, 15, 20, 30, 45, 60, 90, 120, 180].filter(minutes => !own.includes(minutes))].map(item)
       .concat(now == null ? [] : [{ id: "none", label: "No estimate", icon: "close", patch: { estimate_min: null } }]);
   },

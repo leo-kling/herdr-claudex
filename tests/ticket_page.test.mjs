@@ -199,7 +199,7 @@ test("the activity is one list of changes and comments, the oldest first and the
     { at: at(10), by: "dev", field: "depends_on", from: [], to: ["T-2"] }];
   const comments = [{ at: at(50), by: "bot", text: "Imported note" }, { at: at(5), by: "dev", text: "Missing key" }];
   const h = await start([ticket(1, "todo", { created_at: earlier, history, comments })], { open: "T-1" });
-  const lines = h.labels.slice(h.labels.indexOf("Activity") + 1).filter(label => !/ago$|^·/.test(label));
+  const lines = h.labels.slice(h.labels.indexOf("Activity") + 1).filter(label => !/ago$|^·|^Dec 18$/.test(label));
   assert.deepEqual(lines.slice(0, 7), ["Lead created it", "Lead gave it to mia", "bot", "Imported note", "You set its priority to High", "Dev made it wait for T-2", "Dev"]);
   assert.ok(!h.has(/estimated/), "a change taken back is not worth a line");
   const long = await start([ticket(1, "todo", { comments: Array.from({ length: 30 }, (_, i) => ({ at: at(30 - i), by: "user", text: "Note " + i })) })], { open: "T-1" });
@@ -324,7 +324,7 @@ test("its properties use the menus of the page, and Now moves it out of the back
   await h.menu("ticket-new-priority", "Now");
   assert.equal(h.part.draft.values.status, "todo");
   await h.menu("ticket-new-owner", "You");
-  await h.menu("ticket-new-estimate", "1h");
+  await h.menu("ticket-new-estimate", "1 h");
   await h.tap("ticket-new-create");
   const [args] = sent(h, "add");
   for (const arg of ["--status=todo", "--priority", "now", "user", "60"]) assert.ok(args.includes(arg), arg);

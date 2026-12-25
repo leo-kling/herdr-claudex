@@ -143,19 +143,19 @@ test("dev numbers lead live, opened and review cards without changing counts or 
   h.tickets = [{ ...ticket, dev_number: 7 }];
   await h.tick(2000);
   const who = start => h.render().some(text => text.startsWith(start));
-  assert.ok(who("Dev 2 · T-1 · readme-overview"));
+  assert.ok(who("Dev #2 · T-1 · readme-overview"));
   assert.ok(h.labels.includes("1 dev · 1 working"));
   assert.ok(h.names.some(name => name.startsWith("Dev #2 · Add overview. Working")));
   h.feed.shownDev = () => dev.address;
-  assert.ok(who("Dev 2 · T-1"));
+  assert.ok(who("Dev #2 · T-1"));
   h.click("director-back");
   assert.equal(h.shared.get("director.pick").terminal, null);
   h.feed.shownDev = () => null;
   delete dev.labels["director.number"];
-  assert.ok(who("Dev 7 · T-1"));
+  assert.ok(who("Dev #7 · T-1"));
   dev.state = "exited";
   assert.ok(who("T-1 · readme-overview"));
-  assert.ok(h.tips.includes("Last: Dev 7 · readme-overview"));
+  assert.ok(h.tips.includes("Last: Dev #7 · readme-overview"));
   assert.ok(h.labels.includes(ticket.title));
   assert.ok(h.labels.includes("0 devs"));
   h.click();
@@ -320,7 +320,7 @@ test("progress uses the open Files cache, supports zero and clears stale or inel
   active.progress_at = new Date().toISOString();
   await h.tick(2000);
   assert.ok(h.render().includes("1%"));
-  assert.ok(h.tips.includes("Reported less than 1 min ago"));
+  assert.ok(h.tips.includes("Reported just now"));
   active.progress = 100;
   await h.tick(2000);
   assert.ok(h.render().includes("100%"));
@@ -507,7 +507,7 @@ test("CI stays visible on review cards after worktree cleanup and links directly
   await h.tick(2000);
   assert.ok(h.render().includes("CI failed"));
   assert.ok(h.tips.some(tip => tip.includes("Target aaaaaaa")) && h.shows("In review"));
-  assert.ok(h.tips.includes("Last: Dev 2 · readme-overview"));
+  assert.ok(h.tips.includes("Last: Dev #2 · readme-overview"));
   h.click("director-tickets-T-1-ci-dev");
   await h.drain();
   assert.equal(h.commands.at(-1).at(-1), link);
@@ -559,7 +559,7 @@ test("Board, List and Files share the verified live number and task and reject a
   assert.notEqual(files.devSig(), sig);
   render();
   assert.equal(h.tips.filter(tip => /last: Dev #2/i.test(tip)).length, 2);
-  assert.ok(!h.labels.includes("Dev 07") && !h.tips.some(t => t.includes("Fix login")));
+  assert.ok(!h.labels.includes("Dev #7") && !h.tips.some(t => t.includes("Fix login")));
   await h.tick(2000);
   assert.ok(h.shows("In review"));
 });
@@ -575,7 +575,7 @@ test("the team separates ticket waits, queued requests, startup and stopped work
   await h.tick(2000);
   for (const label of ["Waiting for the lead to pick it up", "Starting", "Stopped", "35%", "Waiting for T-5", "Needs attention", "Waiting to start"])
     assert.ok(h.render().includes(label), label);
-  assert.ok(h.tips.includes("Last: Dev 4 · gone"));
+  assert.ok(h.tips.includes("Last: Dev #4 · gone"));
   assert.equal(h.counts(), "0 devs · 0 working · 0 waiting");
   h.terms = [liveDev("start"), { ...liveDev(ticket.dev), address: "t2", status: "blocked" }];
   await h.tick(2000);
@@ -618,6 +618,6 @@ test("a dev running as a teammate shows their name and picture on its card", asy
   assert.ok(h.images.some(path => path.endsWith("avatars/owl.svg")));
   delete dev.labels["director.member"];
   h.images.length = 0;
-  assert.ok(h.render().some(text => text.startsWith("Dev 2 · T-1")));
+  assert.ok(h.render().some(text => text.startsWith("Dev #2 · T-1")));
   assert.ok(!h.images.some(path => path.includes("avatars/")));
 });

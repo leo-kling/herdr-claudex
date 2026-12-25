@@ -157,7 +157,7 @@ test("the sidebar is full from 1080 px, a rail from 720 px, and one menu button 
   assert.ok(show(1300).controls["director-sidebar"]);
   for (const label of ["Search", "Overview", "Decisions", "Board", "Chat", "Team", "Settings"]) assert.ok(h.labels.includes(label), label);
   assert.ok(h.labels.includes("1"));
-  assert.match(h.tips["director-board"], /^Board · 1 open ticket  G B$/);
+  assert.match(h.tips["director-board"], /^Board · 1 open ticket \(G B\)$/);
   show(1079);
   assert.ok(h.controls["director-sidebar"]);
   for (const label of ["Search", "Overview", "Board", "Settings"]) assert.ok(!h.labels.includes(label), label);
@@ -509,7 +509,7 @@ test("the bar uses the pane width at host zoom: words, then icons, then one butt
   assert.equal(h.tips["director-decisions"], "Decisions · 2 decisions need you");
   assert.equal(h.tips["director-autonomy"], "Autonomy · Ask · How much the lead does alone");
   assert.match(h.tips["director-away"], /I'm away/);
-  assert.match(h.tips["director-new-ticket"], /^New ticket  C$/);
+  assert.match(h.tips["director-new-ticket"], /^New ticket \(C\)$/);
   draw(320);
   assert.ok(!h.controls["director-decisions"]);
   assert.equal(h.tips["director-pages"], "Pages · Something waits for you");

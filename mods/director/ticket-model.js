@@ -8,6 +8,7 @@ import { exec, appHome, props, readTextFile, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
 import { acpName, isAcp, smallButton } from "./components.js";
 import { openEditor } from "./editor.js";
+import { ago } from "./terms.js";
 
 export const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
 export const STATUSES = ["backlog", "todo", "doing", "blocked", "review", "done", "canceled"];
@@ -21,13 +22,6 @@ const FULL_READ_MS = 30000;
 export const message = (e) => String(e?.message ?? e).slice(0, 200);
 const norm = (p) => String(p || "").replace(/\/+$/, "");
 export const termState = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
-
-export function formatMinutes(minutes) {
-  if (!Number.isInteger(minutes) || minutes <= 0) return "";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = `${Math.floor(minutes / 60)}h`;
-  return minutes % 60 ? `${hours} ${String(minutes % 60).padStart(2, "0")}m` : hours;
-}
 
 export const overEstimate = ({ estimate_min, spent_min }) => estimate_min > 0 && spent_min > estimate_min;
 export const commentRequired = (before, after) => before !== after && needsReason(after);
@@ -415,23 +409,10 @@ export async function saveTicket(root, id, changes, expected, deps = {}) {
   if (outcome === "unverified") throw new Error(`${id} paused; its dev's terminal changed, so nothing was interrupted`);
 }
 
-export const day = d => `${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.getMonth()]} ${d.getDate()}`;
-export function age(iso, relative = false) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return "";
-  const minutes = Math.floor((Date.now() - d.getTime()) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
-  if (relative) return `${Math.floor(minutes / 1440)} d ago`;
-  return day(d);
-}
-
 export function watchLabel(watch) {
   if (watch.error) return "Event queue unavailable";
   const pending = `${watch.pending} pending event${watch.pending === 1 ? "" : "s"}`;
-  const last = watch.last_woken ? " · lead woken " + age(watch.last_woken * 1000, true) : "";
+  const last = watch.last_woken ? " · lead woken " + ago(watch.last_woken * 1000) : "";
   return (watch.enabled ? "" : "Wake off · ") + pending + last;
 }
 
@@ -513,7 +494,7 @@ export function ciBadge(t, ticket, location) {
   const checks = Array.isArray(ci.failures) ? ci.failures : [];
   const link = failed ? checks[0]?.link : ci.pr;
   const sha = typeof ci.revision === "string" ? ci.revision.slice(0, 7) : "";
-  const checked = age(ci.checked_at, true), started = age(ci.started_at, true);
+  const checked = ago(ci.checked_at), started = ago(ci.started_at);
   const reason = failed ? "The lead needs to verify the failing checks."
     : passed ? "The lead still needs to confirm the result and close the ticket."
     : ci.state === "pending" ? "Waiting for GitHub checks to finish."

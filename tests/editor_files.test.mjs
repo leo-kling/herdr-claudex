@@ -818,7 +818,7 @@ test("Files + warns only for devs on this worktree and cancels on Escape, blur o
   part.devs = () => [root + "/src", main].map((cwd, i) => ({
     state: "live", cwd, address: "t" + i, labels: { "director.number": String(i + 1) },
   }));
-  const input = begin(), warning = "Dev 1 is working in this worktree";
+  const input = begin(), warning = "Dev #1 is working in this worktree";
   assert.ok(tooltips.includes("New file in topic\n" + warning));
   assert.ok(labels.includes(warning));
   input.type("cancel.txt");
@@ -941,7 +941,7 @@ test("Files tracks live dev numbers in worktree tooltips and the ticket form", (
   part.devs = () => [{ address: "t1", name: "dr-auth", state: "live", cwd: "/repo", status: "working", labels }];
   part.tickets.open = [{ id: "T-1", dev: "auth", title: "Check sessions", dev_number: 2 }];
   const { tip } = part.worktreeItems(part.worktreeTags())[0];
-  for (const text of ["Dev 5 · auth", "Fix login", "T-1 · Check sessions"]) assert.ok(tip.includes(text), text);
+  for (const text of ["Dev #5 · auth", "Fix login", "T-1 · Check sessions"]) assert.ok(tip.includes(text), text);
   part.tab = "tickets";
   part.tickets.form = {};
   let live;
@@ -955,13 +955,13 @@ test("Files tracks live dev numbers in worktree tooltips and the ticket form", (
   assert.notEqual(part.devSig(), sig);
   part.render();
   assert.equal(live.number, null);
-  assert.match(part.devTag(part.devs()[0]).tip, /^Dev 2 · auth/);
+  assert.match(part.devTag(part.devs()[0]).tip, /^Dev #2 · auth/);
   part.tickets.open[0].dev_instance = "first";
   labels["director.instance"] = "replacement";
-  assert.doesNotMatch(part.devTag(part.devs()[0]).tip, /T-1|Dev 2/);
+  assert.doesNotMatch(part.devTag(part.devs()[0]).tip, /T-1|Dev #2/);
   delete part.tickets.open[0].dev_instance;
   delete labels["director.slug"];
-  assert.doesNotMatch(part.devTag(part.devs()[0]).tip, /T-1|Dev 2/);
+  assert.doesNotMatch(part.devTag(part.devs()[0]).tip, /T-1|Dev #2/);
 });
 
 test("Files keeps the ticket's dev number for review cards after exit", async () => {
@@ -1468,7 +1468,7 @@ test("the side panel follows the displayed dev once, switches branch and rows to
   assert.equal(part.sel, path);
   part.render();
   assert.equal(heights.get("director-files-header"), imports.size.paneHeader);
-  assert.ok(labels.includes("Dev 2") && labels.includes("auth"));
+  assert.ok(labels.includes("Dev #2") && labels.includes("auth"));
   assert.equal(lists.length, 0);
   assert.ok(transitions.some(([id, prop, ms]) => id === "director-files-inspection" && prop === "opacity" && ms === imports.motionMs.view));
   transitions.length = 0;

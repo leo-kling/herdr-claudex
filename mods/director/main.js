@@ -39,7 +39,7 @@
 // missing panes are split off their neighbour and swapped into place; nothing is done to a tab that is not on screen.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
-import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus } from "./terms.js";
+import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus, dateTime } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
 import { acpAgents, acpName, badge, button, directorMark, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
 import { buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
@@ -56,7 +56,7 @@ import { DecisionsPart } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
@@ -405,7 +405,7 @@ function ticketMessage(event, status) {
     if (!/^M-[1-9]\d*$/.test(id) || !Number.isSafeInteger(event.until)) return;
     if (kind === "back") return `Director: the user is back (mandate ${id}). No new starts. Check director-dev away show and write the return summary.`;
     if (event.until * 1000 <= Date.now()) return;
-    return `Director: the user is away until ${commitDate(event.until * 1000)} (mandate ${id}). Check director-dev away show before each dispatch. Use --mandate ${id} and Board decisions.`;
+    return `Director: the user is away until ${dateTime(event.until * 1000)} (mandate ${id}). Check director-dev away show before each dispatch. Use --mandate ${id} and Board decisions.`;
   }
   if (kind === "answer" || kind === "drop") {
     const links = event.linked_tickets;
@@ -3821,7 +3821,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       ? { version: current } : installation;
     if (!install?.version) return null;
     const { version, commit, dirty, mode } = install;
-    const date = commitDate(install.commit_date);
+    const date = dateTime(install.commit_date);
     const label = `v${version}${commit ? ` · ${commit.slice(0, 7)}` : ""}${dirty ? "*" : ""}`;
     return { short: `v${version}`, full: [version, commit].filter(Boolean).join(" "), label, tip: [`Director ${label}`, date, mode && `${mode} install`].filter(Boolean).join(" · ") };
   }

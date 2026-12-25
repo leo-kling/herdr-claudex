@@ -6,9 +6,10 @@ import { terminals, window, settings } from "herdr";
 import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, popover, popoverOpen, pressable, showToast, smallButton, statusIcon, text, toastLayer, uiIcon } from "./components.js";
 import { AUTONOMY, appPages, awayState, commands, goPage, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, rolesView, updateResult } from "./commands.js";
 import { radius, size, type } from "./director.js";
-import { INTEGRATIONS, base, changedPlaybookCopy, commitDate, engineIn, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
+import { INTEGRATIONS, base, changedPlaybookCopy, engineIn, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
 import { awayTime } from "./dialogs.js";
 import { autonomyFields } from "./settings.js";
+import { dateTime } from "./terms.js";
 
 export function measureBar(view, { width }, cx) {
   view.measureWindow();
@@ -42,7 +43,7 @@ function sidebarItem(t, view, id, { icon, label, tip = label, keys, active = fal
   const ink = waiting ? t.action : active ? t.text : t.secondary;
   const el = line(8).id(id).flex_none().h(size.sidebarItem).rounded(radius.action).aria_selected(active)
     .when(rail, el => el.w(32).justify_center()).when(!rail, el => el.w_full().px(8))
-    .when(active || open, el => el.bg(t.selected)).tooltip(keys ? `${tip}  ${keyText(keys)}` : tip);
+    .when(active || open, el => el.bg(t.selected)).tooltip(keys ? `${tip} (${keyText(keys)})` : tip);
   if (!active && !open) hover(t, el, view, id);
   return pressable(t, view, el, id, click, tip === label ? label : `${label}, ${tip}`)
     .child(typeof icon === "string" ? uiIcon(t, icon, 16, ink) : icon)
@@ -133,7 +134,7 @@ export function viewHeader(t, part, { title, count, back, left = [], right = [] 
   const owner = part.owner, narrow = owner && sidebarMode(owner) === "none";
   return line(8).id("view-header").flex_none().w_full().h(size.viewHeader).pl(narrow || back ? 8 : 16).pr(narrow ? 8 : 12).bg(t.panel).border_b_1().border_color(t.divider)
     .when(narrow, el => el.child(pagesMenu(t, owner)))
-    .when(back, el => el.child(iconButton(t, part, "view-back", uiIcon(t, "back"), `Back  ${keyText("escape")}`, (_, cx) => back(cx))))
+    .when(back, el => el.child(iconButton(t, part, "view-back", uiIcon(t, "back"), `Back (${keyText("escape")})`, (_, cx) => back(cx))))
     .child(typeof title === "string" ? text(t, title, "control", t.text).font_medium().min_w(0).truncate().role("heading") : title)
     .when(count != null, el => el.child(text(t, count, "small", t.muted).flex_none()))
     .children(left.filter(Boolean)).child(div().flex_1()).children(right.filter(Boolean));
@@ -204,7 +205,7 @@ export function barNotices(view, roles, lead) {
     const reason = old.current ? "No acknowledgement for the installed playbook."
       : changedPlaybookCopy(old) || `Lead ${version(old.version)}, installed ${version(old.current_version)}.`;
     add("outdated", old.current ? "Lead hasn't read the playbook" : "Lead outdated", {
-      detail: `${reason}\nLast reminder: ${old.notified_at ? commitDate(old.notified_at) : "never"}.`, actions: [
+      detail: `${reason}\nLast reminder: ${old.notified_at ? dateTime(old.notified_at) : "never"}.`, actions: [
         ["reread", "Tell it to re-read", () => { view.remindLead = old; view.nextLeadSync = 0; }, "Reminds the lead when it is idle"],
         ["lead-restart", "Restart lead", cx => { if (view.currentLead(old.target)) view.restartLead(cx, "Director updated"); }, "Restarts when the lead is idle"]] });
   }
@@ -278,7 +279,7 @@ export function renderBar(view, t, cx) {
     .when(!narrow, el => el.child(autonomy()))
     .child(state && wide ? smallButton(t, view, "director-away", state === "away" ? "Away" : "Summary", (_, cx) => openAway(view, cx), "ghost", uiIcon(t, "moon", 16, t.secondary), { quiet: true, tip: awayTip })
       : iconButton(t, view, "director-away", uiIcon(t, "moon"), awayTip, () => openAway(view), { quiet: true }))
-    .child(iconButton(t, view, "director-new-ticket", uiIcon(t, "plus"), `New ticket  ${keyText("c")}`, (_, cx) => newTicket(view, cx), { quiet: true }))
+    .child(iconButton(t, view, "director-new-ticket", uiIcon(t, "plus"), `New ticket (${keyText("c")})`, (_, cx) => newTicket(view, cx), { quiet: true }))
     .child(iconButton(t, view, "director-files", uiIcon(t, "panel", 16, panel ? t.text : t.secondary), panel ? "Hide the side panel" : "Show the side panel",
       (_, cx) => view.toggleFiles(cx), { quiet: true, active: panel }))
     .child(commandMenu(t, view, { commands: () => commands(view), popup: true })).when(view.keys, el => el.child(view.keys.hint(t)));

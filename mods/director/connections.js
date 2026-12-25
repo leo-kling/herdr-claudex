@@ -15,7 +15,6 @@ const CHECK_MS = 120000; // an MCP server can download itself at its first start
 const COLUMN = 640, CONTROL = 300; // the same column as the other pages of Settings
 const ICONS = ["n8n", "postgres", "mcp", "linear", "http"], CHANGED = 4; // the exit code of a change made elsewhere
 const message = e => String(e?.message ?? e).slice(0, 300);
-const when = iso => ago(Date.parse(iso))?.replace(/^now$/, "just now");
 const rows = list => (Array.isArray(list) ? list : []).filter(item => item && typeof item === "object");
 const plain = text => String(text || "").replace(/\.$/, "");
 const icon = (t, name, color = t.text, size = 20) => uiIcon(t, ICONS.includes(name) ? name : "http", size, color);
@@ -61,7 +60,7 @@ export function connectionState(entry, checking = false, problem = "", provider 
   const label = name => variable(name) || provider?.fields?.find(field => field.key === name)?.label || name;
   const needs = (entry.missing || []).map(label);
   if (needs.length) return { tone: "attention", text: `Needs ${needs.join(", ")}` };
-  const at = when(entry.checked_at), checked = at && `checked ${at}`;
+  const at = ago(entry.checked_at), checked = at && `checked ${at}`;
   if (entry.state === "ok") return { tone: "working", text: ["Works", entry.detail, checked].filter(Boolean).join(" · ") };
   if (entry.state === "failed") return { tone: "danger", text: [plain(entry.error) || "Does not work", checked].filter(Boolean).join(" · ") };
   return { tone: "muted", text: "Not checked" };

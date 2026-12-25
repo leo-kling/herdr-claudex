@@ -239,7 +239,7 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   Use `emptyState(t, title, hint, action)` to offer a next step and
   `toast(t, message, failed)` for transient feedback. The caller owns placement and dismissal.
 - `agentTile(t, devNumber, size, { engine, caption, history, member })` pairs the number with the engine mark.
-  With a teammate in `member`, it shows their picture and **Mia · Dev 02** instead.
+  With a teammate in `member`, it shows their picture and **Mia · Dev #2** instead.
 - `avatar(t, { id, name, avatar }, size)` draws a teammate's picture, a shipped character or their initials.
   `image()` cannot crop, so the Team page cuts a photo to a square in `data/director/team-drafts/` before saving it.
 - Use `engineIcon(t, engine, size, tint)` in compact rows, with `t.secondary` as the tint in a list or a header. Claude Code uses the coral asterisk, Codex the
@@ -412,7 +412,7 @@ slots in use and the wake status. Filters in use add a second line. Each project
   header. Under 900 px it shows one part at a time, with an arrow to go back. Text is at most 720 px wide.
   - Its entry in the sidebar and the bar has a dot while a conversation waits for the user. `director-chat` writes which ones in `wake.json`, which the
     app already reads for its reminders.
-  - The list has **Waiting for you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. It is a `rowList` with rows of 56 px. The open
+  - The list has **Needs you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. It is a `rowList` with rows of 56 px. The open
     conversation keeps its place although it is read by now. A color always comes with a word: **Paused**, **Asks you**, **3 new**.
   - Messages of one person within 5 minutes share one name and time. The user's own sit on the right on a filled surface. A line marks
     each day and the first new message. Code between fences keeps its lines, scrolls sideways and has **Copy**.

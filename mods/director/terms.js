@@ -127,13 +127,26 @@ export function codexAccess(approval, sandbox) {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n) => String(n).padStart(2, "0");
 
-// "14:05" when the reset is today, else "Dec 8 14:05" (local time, 24 h).
+// "Dec 8", and "Dec 8, 2025" in another year.
+export function shortDate(at, now = Date.now()) {
+  const d = new Date(at), year = d.getFullYear();
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}` + (year === new Date(now).getFullYear() ? "" : `, ${year}`);
+}
+
+// Minutes as "42 min", "2 h" or "1 h 46 min". Nothing for none.
+export function duration(minutes) {
+  if (!Number.isInteger(minutes) || minutes <= 0) return "";
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return [hours && `${hours} h`, rest && `${rest} min`].filter(Boolean).join(" ");
+}
+
+// "14:05" when the reset is today, else "Dec 8, 14:05" (local time, 24 h).
 export function fmtReset(epochSec, now = Date.now()) {
   if (epochSec == null || !Number.isFinite(Number(epochSec))) return null;
   const d = new Date(Number(epochSec) * 1000), n = new Date(now);
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const same = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-  return same ? hm : `${MONTHS[d.getMonth()]} ${d.getDate()} ${hm}`;
+  return same ? hm : `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hm}`;
 }
 
 // Token counts: "950", "92k", "1.2M", "1M" (no trailing ".0").
@@ -145,14 +158,21 @@ export function tok(n) {
   return String(Math.round(v));
 }
 
-// "now", "5 min ago", "2 h ago", "3 d ago" (ms timestamps).
-export function ago(ms, now = Date.now()) {
+// "Dec 8, 14:05", or nothing without a date.
+export function dateTime(at) {
+  const d = new Date(at);
+  return at && Number.isFinite(d.getTime()) ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}` : "";
+}
+
+// How every page writes a moment, given in ms or as an ISO date: "just now", "5 min ago", "2 h ago", then the date.
+export function ago(at, now = Date.now()) {
+  const ms = typeof at === "string" ? Date.parse(at) : at;
   if (ms == null || !Number.isFinite(Number(ms))) return null;
   const s = Math.max(0, Math.round((now - Number(ms)) / 1000));
-  if (s < 60) return "now";
+  if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  return shortDate(Number(ms), now);
 }
 
 // Tooltip name of a usage limit window ("5h", "week", "week opus", "day"…).

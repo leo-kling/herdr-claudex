@@ -10,10 +10,11 @@ import { settings } from "herdr";
 import { radius, size } from "./director.js";
 import { button, checkbox, closeMenu, createInput, createList, emptyState, focusKey, iconButton, initControls, input, keyText, line, menu, openMenu, own, releaseControls, removeInput, rowList, rowText, rowTitle, segmented, showToast, statusIcon, syncControls, text, textarea, toastLayer, uiIcon } from "./components.js";
 import { LEAD_DECISIONS } from "./common.js";
-import { age, day, message, ticketCommand, ticketQueue } from "./ticket-model.js";
+import { message, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { write } from "./ticket-page.js";
 import { TicketsPart } from "./tickets.js";
 import { viewHeader } from "./shell.js";
+import { ago, shortDate } from "./terms.js";
 
 const INBOX = { wide: 900, list: 340, row: 56 }; // under wide, one part at a time
 const LATER = "decision-later", MORE = "decision-more"; // the menus
@@ -37,15 +38,15 @@ export function inbox(decisions, found = () => true) {
 const reason = e => /^usage:/.test(e?.message) ? message(e.message.trim().split("\n").at(-1).replace(/^.*?error: /, "")) : message(e);
 const isoDate = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 const localDay = iso => {
-  const [year, month, date] = iso.split("-").map(Number), at = new Date(year, month - 1, date);
-  return year === new Date(Date.now()).getFullYear() ? day(at) : `${day(at)}, ${year}`;
+  const [year, month, date] = iso.split("-").map(Number);
+  return shortDate(new Date(year, month - 1, date));
 };
 function laterDays() {
   const after = days => { const d = new Date(Date.now()); d.setDate(d.getDate() + days); return d; };
   const monday = (8 - new Date(Date.now()).getDay()) % 7 || 7;
   return [["Tomorrow", 1], ["In 3 days", 3], ["Next Monday", monday], ["In a month", 30]]
     .filter(([, days], i, all) => all.findIndex(other => other[1] === days) === i)
-    .map(([label, days]) => ({ label, date: isoDate(after(days)), hint: day(after(days)) }));
+    .map(([label, days]) => ({ label, date: isoDate(after(days)), hint: shortDate(after(days)) }));
 }
 
 export class DecisionsPart {
@@ -354,7 +355,7 @@ export class DecisionsPart {
     });
     const box = v_flex().id("decision-list").min_h(0).min_w(0).when(wide, el => el.flex_none().w(INBOX.list).border_r_1().border_color(t.divider)).when(!wide, el => el.flex_1())
       .child(viewHeader(t, this, { title: "Decisions", count: open || null, right: [
-        iconButton(t, this, "decision-find", uiIcon(t, "search"), "Search  /", (_, cx) => this.searching ? this.back(cx) : this.search(cx), { active: this.searching }),
+        iconButton(t, this, "decision-find", uiIcon(t, "search"), "Search (/)", (_, cx) => this.searching ? this.back(cx) : this.search(cx), { active: this.searching }),
         iconButton(t, this, "decision-new", uiIcon(t, "plus"), "New question", this.locked ? null : (_, cx) => this.newForm(cx), { active: Boolean(this.form) })] }));
     if (this.searching) box.child(div().flex_none().p(8).border_b_1().border_color(t.divider).child(input(t, this, "decision-search", { label: "Search decisions", icon: "search" })));
     if (board.error) box.child(div().flex_none().p(8).child(this.problem(t, "decision-error", board.error, t.attention)));
@@ -375,12 +376,12 @@ export class DecisionsPart {
   who(ticket) {
     if (ticket?.assignee !== "dev") return { lead: "Lead", user: "You" }[ticket?.assignee];
     const dev = TicketsPart.matchDev(ticket, this.live || [])?.number || TicketsPart.devNumber(ticket.dev_number);
-    return dev && `Dev ${String(dev).padStart(2, "0")}`;
+    return dev && `Dev #${dev}`;
   }
   row(t, d) {
     const waits = d.status === "open", draft = pending(d) && answers.has(this.key(d.id)), at = d.answered_at || d.created_at;
     const meta = [d.linked_tickets.slice(0, 3).join(", "), this.who(this.board.byId?.get(d.linked_tickets[0])),
-      d.status === "deferred" ? localDay(d.defer_until) : d.status === "dropped" ? "Dropped" : d.status === "reverted" ? "Reverted" : d.status === "answered" ? d.answer : age(at)];
+      d.status === "deferred" ? localDay(d.defer_until) : d.status === "dropped" ? "Dropped" : d.status === "reverted" ? "Reverted" : d.status === "answered" ? d.answer : ago(at) || ""];
     return [line(0).flex_none().size(16).justify_center().child(uiIcon(t, "choice", 14, waits ? t.action : t.muted)),
       v_flex().flex_1().min_w(0).gap(2).child(rowTitle(t, d.question, d.status === "open" || toReview(d) || d.id === this.selected ? t.text : t.secondary).flex_none().w_full())
         .child(line(8).child(rowText(t, meta.filter(Boolean).join(" · ")).flex_1().min_w(0)).when(draft, el => el.child(rowText(t, "Draft", t.secondary).flex_none())))];
@@ -394,8 +395,8 @@ export class DecisionsPart {
   }
   // Where the decision comes from and where it stands, in one muted line.
   story(d) {
-    const who = d.created_by === "user" ? "you" : "the lead", ago = age(d.answered_at || d.created_at), at = ago ? " " + ago : "";
-    return [d.id, d.status === "answered" ? `You answered${at}` : d.status === "dropped" ? "Dropped without an answer" : d.status === "reverted" ? `Chosen by the lead, reverted ${age(d.reverted_at)}`
+    const who = d.created_by === "user" ? "you" : "the lead", moment = ago(d.answered_at || d.created_at), at = moment ? " " + moment : "";
+    return [d.id, d.status === "answered" ? `You answered${at}` : d.status === "dropped" ? "Dropped without an answer" : d.status === "reverted" ? `Chosen by the lead, reverted ${ago(d.reverted_at)}`
       : d.status === "decided_by_lead" ? `Chosen by the lead${at}` : `Asked by ${who}${at}`,
     d.status === "deferred" && `Comes back ${localDay(d.defer_until)}`, d.kind === "external_wait" && "Only you can do this",
     pending(d) && d.wait && "Its tickets wait for the answer"].filter(Boolean).join(" · ");
@@ -454,13 +455,13 @@ export class DecisionsPart {
     if (asks) return row.child(hint("Answers this question only. Nothing is merged or pushed."))
       .child(menu(t, this, LATER, { label: "Later", search: false, anchor: "right", width: 240, items: () => [...laterDays().map(({ label, date, hint }) => ({ id: date, label, hint, run: cx => this.later(d, date, cx) })), "-",
         { id: "date", label: "Another date…", run: cx => this.setMode("later", cx) }],
-      trigger: (toggle, open) => button(t, this, LATER, "Later", this.locked ? null : toggle, "ghost", uiIcon(t, "clock"), { tip: "Ask me again another day  H" }).when(open, el => el.bg(t.selected)) }))
-      .child(button(t, this, "decision-send", "Send answer", this.ready ? (_, cx) => this.submit(cx) : null, "primary", null, { loading: busy, tip: this.ready ? `Send answer  ${keyText("mod-enter")}` : "Choose an option or write an answer" }));
+      trigger: (toggle, open) => button(t, this, LATER, "Later", this.locked ? null : toggle, "ghost", uiIcon(t, "clock"), { tip: "Ask me again another day (H)" }).when(open, el => el.bg(t.selected)) }))
+      .child(button(t, this, "decision-send", "Send answer", this.ready ? (_, cx) => this.submit(cx) : null, "primary", null, { loading: busy, tip: this.ready ? `Send answer (${keyText("mod-enter")})` : "Choose an option or write an answer" }));
     if (d.status === "reverted") return row.child(hint("The lead undoes it with a new ticket.")).child(this.ticketLink(t, d.revert_ticket));
     if (d.status !== "decided_by_lead") return row;
     return row.child(hint(d.acknowledged_at ? "You kept this choice." : "The lead already works with this choice."))
       .child(button(t, this, "decision-revert", "Revert…", this.locked ? null : (_, cx) => this.setMode("revert", cx), d.acknowledged_at ? "secondary" : "ghost", null, { tip: "Ask the lead to undo this choice" }))
-      .when(!d.acknowledged_at, el => el.child(button(t, this, "decision-ok", "OK", this.locked ? null : (_, cx) => this.acknowledge(d, cx), "primary", null, { loading: busy, tip: `Keep this choice  ${keyText("enter")}` })));
+      .when(!d.acknowledged_at, el => el.child(button(t, this, "decision-ok", "OK", this.locked ? null : (_, cx) => this.acknowledge(d, cx), "primary", null, { loading: busy, tip: `Keep this choice (${keyText("enter")})` })));
   }
   // The second step of what cannot be taken back, and the two that need a word more.
   confirm(t, d, step) {
@@ -500,6 +501,6 @@ export class DecisionsPart {
           .when(this.failed, el => el.child(this.problem(t, "decision-failed", this.failed)))
           .child(line().w_full().child(div().flex_1())
             .child(button(t, this, "decision-new-cancel", "Cancel", (_, cx) => { this.dropForm(); this.owner.keys?.focus(); cx.notify(); }, "ghost"))
-            .child(button(t, this, "decision-create", "Add question", free ? (_, cx) => this.create(cx) : null, "primary", null, { loading: Boolean(this.board.saving), tip: `Add question  ${keyText("mod-enter")}` })))));
+            .child(button(t, this, "decision-create", "Add question", free ? (_, cx) => this.create(cx) : null, "primary", null, { loading: Boolean(this.board.saving), tip: `Add question (${keyText("mod-enter")})` })))));
   }
 }

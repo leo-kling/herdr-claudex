@@ -15,13 +15,14 @@ import { v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { terminals } from "herdr";
 import { commandMenu, createList, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
 import { readTeam, teammate } from "./team.js";
-import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, day, decisionCount, devNumber, expectsDev, forgetChanges, investigationReview, listTickets, liveDevs, matchDev, message, readBoard, reportActions, savedChanges, sortTickets, termState, ticketCommand, ticketQueue } from "./ticket-model.js";
+import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, decisionCount, devNumber, expectsDev, forgetChanges, investigationReview, listTickets, liveDevs, matchDev, message, readBoard, reportActions, savedChanges, sortTickets, termState, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
 import { closePage, commitEdit, currentTicket, editTicket, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
 import { closeDraft, draftDirty, draftForm, draftKeys, openDraft } from "./new-ticket.js";
+import { dateTime } from "./terms.js";
 const POLL_MS = 2000;
 const REASON_RETRY_MS = 10000;
 const DEV_START_MS = 2 * 60 * 1000;
@@ -288,7 +289,7 @@ export class TicketsPart {
         const team = await readTeam(this.teamRoot);
         if (team !== this.team) { this.team = team; this.readyColumns(); cx.notify(); }
         const at = new Date(Date.now());
-        this.synced = `${day(at)}, ${at.toTimeString().slice(0, 5)}`;
+        this.synced = dateTime(at);
       } catch (e) {
         const error = `Cannot read tickets.json: ${message(e)}` + (this.synced ? " · Last sync " + this.synced : "");
         if (this.error !== error) { this.error = error; cx.notify(); }

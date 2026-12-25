@@ -2,7 +2,7 @@
 // view is the TicketsPart. What is chosen here is saved with view.setView(), see viewOf() in ticket-filters.js.
 import { v_flex } from "gpui-base";
 import { radius, size } from "./director.js";
-import { createInput, hideToast, iconButton, input, labelDot, line, menu, menuOpen, openMenu, openPopover, popover, popoverOpen, priorityIcon, segmented, select, smallButton, statusIcon, text, toggle, uiIcon } from "./components.js";
+import { createInput, hideToast, iconButton, input, keyText, labelDot, line, menu, menuOpen, openMenu, openPopover, popover, popoverOpen, priorityIcon, segmented, select, smallButton, statusIcon, text, toggle, uiIcon } from "./components.js";
 import { viewHeader } from "./shell.js";
 import { draftKeys } from "./new-ticket.js";
 import { closed, watchLabel } from "./ticket-model.js";
@@ -121,12 +121,12 @@ export function boardHeader(view, t) {
     .when(open != null, el => el.tooltip([countWords(open, "open ticket"), view.limit && `${view.used} of ${countWords(view.limit, "dev")} at work`, view.watch && watchLabel(view.watch)].filter(Boolean).join("\n")));
   return viewHeader(t, view, { title, left: [line(0).flex_none().pl(4).child(views)], right: [line(4).flex_none()
       .child(searching ? line(0).w(narrow ? 140 : 200).child(input(t, view, SEARCH, { label: "Search tickets", icon: "search" }))
-        : iconButton(t, view, "tickets-search-open", uiIcon(t, "search"), "Search, /", (_, cx) => openSearch(view, cx)))
+        : iconButton(t, view, "tickets-search-open", uiIcon(t, "search"), "Search (/)", (_, cx) => openSearch(view, cx)))
       .child(menu(t, view, FILTER, { label: "Filter by", search: true, multi: true, anchor: "right", width: 240, items: () => filterItems(view), onPick() {},
-        trigger: (click, on) => iconButton(t, view, FILTER, uiIcon(t, "filter", undefined, filtering ? t.text : t.secondary), "Filter, F", click, { active: on || filtering }) }))
+        trigger: (click, on) => iconButton(t, view, FILTER, uiIcon(t, "filter", undefined, filtering ? t.text : t.secondary), "Filter (F)", click, { active: on || filtering }) }))
       .child(popover(t, view, DISPLAY, { label: "Display options", anchor: "right", width: 300, content: () => displayOptions(t, view),
-        trigger: (click, on) => iconButton(t, view, DISPLAY, uiIcon(t, "display"), "Display, Shift V", click, { active: on }) }))
-      .child(iconButton(t, view, "tickets-new", uiIcon(t, "plus"), "New ticket, C", (_, cx) => view.newTicket(cx)))] });
+        trigger: (click, on) => iconButton(t, view, DISPLAY, uiIcon(t, "display"), `Display (${keyText("shift-v")})`, click, { active: on }) }))
+      .child(iconButton(t, view, "tickets-new", uiIcon(t, "plus"), "New ticket (C)", (_, cx) => view.newTicket(cx)))] });
 }
 
 // One line, only while something is filtered: "Owner │ is │ Sam, Mia │ ×".
@@ -146,7 +146,7 @@ export function filterBar(view, t) {
             .child(text(t, said.values, "small", t.text).max_w(220).truncate()) })).child(divider())
         .child(iconButton(t, view, id + "-drop", uiIcon(t, "close", 12, t.muted), `Remove the ${said.field.toLowerCase()} filter`, (_, cx) => view.setView(dropFilter(view.view, filter.field), cx), { small: true }).rounded(0));
     })))
-    .child(smallButton(t, view, "tickets-filters-clear", "Clear", (_, cx) => clearFilters(view, cx), "ghost", null, { tip: "Clear filters, Shift F" }).flex_none().text_color(t.secondary));
+    .child(smallButton(t, view, "tickets-filters-clear", "Clear", (_, cx) => clearFilters(view, cx), "ghost", null, { tip: `Clear filters (${keyText("shift-f")})` }).flex_none().text_color(t.secondary));
 }
 
 // What is checked, and what can be done with it by mouse.

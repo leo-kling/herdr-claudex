@@ -6,12 +6,13 @@ import { exec, hc, appHome, readTextFile, terminals, run, props, openOverlay, cl
 import { button, checkMark, createInput, data, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
 import { buttonSize, devTerminalName, radius, type, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
-import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, commitDate, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
+import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
+import { dateTime } from "./terms.js";
 
 const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
 export const awayTime = seconds => {
   const ms = seconds * 1000;
-  return new Date(ms).toDateString() === new Date(Date.now()).toDateString() ? clock(ms) : commitDate(ms);
+  return new Date(ms).toDateString() === new Date(Date.now()).toDateString() ? clock(ms) : dateTime(ms);
 };
 
 // ── The frame of a small dialog: a 44 px title, what it says, and a 52 px foot. It is as tall as its content, up to most of the window. ──
@@ -169,7 +170,7 @@ function returnSummary(view, t, m) {
   const color = { failed: t.danger, decisions: t.action }, quiet = view.part !== "away";
   return v_flex().w_full().gap(12)
     .child(line(8).w_full().child(text(t, "Return summary", "control", t.text).font_medium().flex_none())
-      .child(text(t, `${m.id} · ${m.stopped_at ? "Stopped" : "Ended"} ${commitDate((m.stopped_at || m.until) * 1000)}`, "small", t.muted).min_w(0).truncate()))
+      .child(text(t, `${m.id} · ${m.stopped_at ? "Stopped" : "Ended"} ${dateTime((m.stopped_at || m.until) * 1000)}`, "small", t.muted).min_w(0).truncate()))
     .when(!m.summary, el => el.child(text(t, "The lead still has to report what it verified.", "control", t.secondary).whitespace_normal()))
     .children(SUMMARY.filter(([key]) => m.summary?.[key]).map(([key, title]) => v_flex().w_full().gap(2)
       .child(text(t, title, "small", color[key] || t.muted)).child(text(t, m.summary[key], "control", t.text).whitespace_normal())))
@@ -255,7 +256,7 @@ export function renderAway(view, t) {
       act("resume", "Resume", "primary", "Allow new devs again. No ticket is authorized by itself.")],
   });
   const end = awayDeadline(view.preset, view.awayFields.custom.value().trim());
-  const when = end ? `Until ${commitDate(end * 1000)}, local time` : "A future local time, such as 2030-01-31 18:00";
+  const when = end ? `Until ${dateTime(end * 1000)}, local time` : "A future local time, such as 2030-01-31 18:00";
   return frame({
     body: [
       block(text(t, "End time", "control", t.text).font_medium(),
@@ -269,7 +270,7 @@ export function renderAway(view, t) {
       policy, ...(history || []),
     ],
     note: blocked || "Only selected tickets. Keep the Director tab open.",
-    actions: [act("start", "Start", "primary", blocked || `Authorize this mandate  ${keyText("mod-enter")}`)],
+    actions: [act("start", "Start", "primary", blocked || `Authorize this mandate (${keyText("mod-enter")})`)],
   });
 }
 

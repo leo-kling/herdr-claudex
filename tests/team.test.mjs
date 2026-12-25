@@ -136,12 +136,12 @@ test("every live dev of a teammate shows, whatever they are allowed now", async 
   for (const id of ["mia", "sam"]) {
     const now = byId(root, "team-now-" + id);
     assert.deepEqual(texts(now), ["T-12", "+1"]);
-    assert.equal(now.calls.tooltip[0], "Dev 02 · Working on T-12\nDev 04 · Needs the lead · cart");
+    assert.equal(now.calls.tooltip[0], "Dev #2 · Working on T-12\nDev #4 · Needs lead · cart");
   }
   assert.ok(texts(root).includes("Frontend · several tickets at once") && texts(root).includes("Backend"));
   h.part.startForm({ member: h.part.members[1] }, cx);
   const page = h.draw(work);
-  assert.deepEqual([0, 1].map(i => texts(byId(page, "team-now-sam-" + i))), [["T-12"], ["Needs the lead · cart"]]);
+  assert.deepEqual([0, 1].map(i => texts(byId(page, "team-now-sam-" + i))), [["T-12"], ["Needs lead · cart"]]);
 });
 
 test("the keyboard walks the rows, opens one and comes back to it", async () => {
@@ -471,9 +471,9 @@ test("a ticket keeps the name of a removed teammate and shows an unknown id as i
 
 test("a dev shows its teammate's picture and name, and nothing changes without one", () => {
   const h = host();
-  assert.ok(texts(h.agentTile(h.t, 2, 32, { engine: "codex", member: mia })).includes("Mia · Dev 02"));
+  assert.ok(texts(h.agentTile(h.t, 2, 32, { engine: "codex", member: mia })).includes("Mia · Dev #2"));
   const plain = h.agentTile(h.t, 2, 32, { engine: "codex" });
-  assert.ok(texts(plain).includes("Dev 02") && !texts(plain).includes("M"));
+  assert.ok(texts(plain).includes("Dev #2") && !texts(plain).includes("M"));
 });
 
 test("a ticket is saved with its teammate only when that changed", () => {

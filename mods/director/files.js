@@ -628,7 +628,7 @@ export class FilesPart {
     const number = TicketsPart.devNumber(d.labels?.["director.number"])
       ?? tickets.map((ticket) => TicketsPart.devNumber(ticket.dev_number)).find(Boolean);
     const member = teammate(this.tickets?.root || this.mainPath, d.labels?.["director.member"]);
-    const name = member?.name || (number ? `Dev ${number}` : d.name || slug || d.address);
+    const name = member?.name || (number ? `Dev #${number}` : d.name || slug || d.address);
     const identity = slug && name !== devTerminalName(slug) && name !== slug ? `${name} · ${slug}` : name;
     const state = st === "blocked" ? "waiting" : ["working", "idle", "done"].includes(st) ? st === "done" ? "idle" : st : st || "unknown";
     const lines = [`${identity} · ${eng ? this.view.engineName(eng) : "Unknown engine"} · ${statusName(state)}`];

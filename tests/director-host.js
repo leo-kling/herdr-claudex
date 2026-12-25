@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import * as accent from "../mods/director/accent.js";
 import * as tokens from "../mods/director/director.js";
 import * as flow from "../mods/director/flow.js";
-import { ago } from "../mods/director/terms.js";
+import * as terms from "../mods/director/terms.js";
 
 // A screen's code is spread over several files that import each other. The tests run them as one script.
 const PARTS = {
@@ -84,21 +84,21 @@ export function directorHost(element, shared = () => null, viewport = { height: 
     pickFiles: async () => null, exec: async () => ({ code: 1 }), readTextFile: async () => null,
     appHome: () => "/app", ...host });
   const agents = load("agents", "({ AgentsPart, acpCatalog, acpDefaults, addRows, agentsCommand, splitCommand })", {
-    ...tokens, ...components, ago, div: element, h_flex: element, v_flex: element, v_virtual_list: (id, count, sizes, key, render) =>
+    ...tokens, ...components, ...terms, div: element, h_flex: element, v_flex: element, v_virtual_list: (id, count, sizes, key, render) =>
       element().id(id).children(render({ start: 0, end: count })), Scrollbar: { vertical: () => element() }, Input: { new: element },
     VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) }, InputState: { new: () => ({ on() {}, value: () => "", blur() {}, release() {} }) },
     settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
   const connections = load("connections", "({ ConnectionsPart, connectCommand, connectionState })", {
-    ...tokens, ...components, ...agents, ago, div: element, h_flex: element, v_flex: element, Input: { new: element }, ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
+    ...tokens, ...components, ...agents, ...terms, div: element, h_flex: element, v_flex: element, Input: { new: element }, ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
     InputState: {}, writeTextFile: async () => null, settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
   const chat = load("chat", "({ ChatPart, chatPath, blocks, excerpt, plain, pieces, handlesOf, rowsOf, dayName, sections, mentionAt, listed })", {
-    ...tokens, ...components, ...team, ago, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: viewport.zoom }),
+    ...tokens, ...components, ...page, ...team, ...terms, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: viewport.zoom }),
     ScrollHandle: { new: element }, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
   // The header and the frame of a page, without the rest of the shell.
   const shell = read("shell").match(/^export function viewHeader[\s\S]*?^export function pageFrame[\s\S]*?^}/m)[0].replace(/^export /gm, "");
   const frame = Function("tokens", "components", "h_flex", "v_flex", "div", `const { size, type } = tokens, { iconButton, keyText, line, text, toastLayer, uiIcon } = components,
     sidebarMode = () => "wide", pagesMenu = null;\n${shell}\nreturn { viewHeader, pageFrame };`)(tokens, components, element, element, element);
-  return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element,
+  return { ...tokens, ...accent, ...terms, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element,
     v_virtual_list: base.v_virtual_list, Scrollbar: base.Scrollbar, VirtualListScrollHandle: base.VirtualListScrollHandle };
 }
 
@@ -106,7 +106,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
 export function workflowsHost(element, host) {
   const base = directorHost(element, undefined, undefined, { ui: { InputState: host.InputState, TextareaState: host.TextareaState } });
   const path = () => new Proxy({}, { get: (_, key) => key === "build" ? () => "path" : () => path() });
-  const shared = { ...base, ...flow, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: 1 }), appHome: () => "/app", ago };
+  const shared = { ...base, ...flow, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: 1 }), appHome: () => "/app", ...terms };
   const canvas = load("canvas", "({ FlowCanvas, canvasParts, nodeIcon, runIcon, runName })", { ...shared, View: class {}, PathBuilder: { stroke: path },
     window: { paint_path: element } });
   return { ...base, ...canvas, ...load("workflows", "({ WorkflowsPart, cli, workflowCommand, when, took, liveRun, waitingFor, askTicket, readField })", { ...shared, ...canvas,

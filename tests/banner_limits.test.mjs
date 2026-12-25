@@ -156,7 +156,7 @@ test("a dev is known by its number or name, its slug and its model, with its eng
   for (const [number, engine, label, symbol] of [[1, "codex", "claude", "slashes"], [2, "claude", "codex", "asterisk"], [4, null, "codex", "slashes"],
     [5, "agy", null, "sparkle"], [6, "custom", null, "grid"]]) {
     const nodes = devRow(440, { session: engine && { ...dev, engine }, devLabels: { "director.number": String(number), "director.engine": label } });
-    assert.ok(labels(nodes).some(text => text.startsWith(`Dev ${number} · task`)), labels(nodes).join("|"));
+    assert.ok(labels(nodes).some(text => text.startsWith(`Dev #${number} · task`)), labels(nodes).join("|"));
     const icon = nodes.find(node => node.path === `mods/director/brand/${symbol}.svg`);
     assert.equal(icon?.attrs.text_color, theme.secondary);
   }

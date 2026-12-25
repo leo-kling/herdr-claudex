@@ -458,7 +458,7 @@ this team when it hands out work. The team is optional: without one, devs work a
 - Turn off **Gets work** to keep a teammate without handing them tasks. **⋯** on their row also moves, duplicates and removes.
   Tickets keep the name of a teammate you remove.
 
-A row says what someone does now: click it to open the ticket. The lead’s page holds only a name and a picture. A dev running as a teammate shows both, as in **Mia · Dev 02**, on its
+A row says what someone does now: click it to open the ticket. The lead’s page holds only a name and a picture. A dev running as a teammate shows both, as in **Mia · Dev #2**, on its
 card, in its header and on its ticket. In a ticket assigned to a dev, **Teammate** asks for someone in particular.
 Teams stay on your computer, outside the repository. From a terminal, use `director-team`, for example
 `director-team add Mia --role Frontend --focus "Screens and forms" --agents '[{"engine": "claude"}]'` or

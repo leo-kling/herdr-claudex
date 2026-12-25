@@ -163,7 +163,7 @@ export function agentTile(t, number, size = 36, { engine, caption, history, memb
       .bg(color + "22").child(engineIcon(t, engine, size));
   const numbered = /^[1-9]\d*$/.test(String(number)) && Number.isSafeInteger(Number(number));
   if (!numbered && !caption && !member) return tile;
-  const dev = numbered && (history ? "Last " : "") + "Dev " + String(number).padStart(2, "0");
+  const dev = numbered && (history ? "Last " : "") + "Dev #" + number;
   const name = [member?.name, dev].filter(Boolean).join(" · ");
   if (!caption) return line().flex_none().child(tile).child(data(t, name).text_color(t.text));
   return line().child(tile).child(v_flex().min_w(0)

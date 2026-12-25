@@ -112,7 +112,7 @@ const shownMore = (values, name) => name === "kind" ? values.kind === "investiga
 // back: the words of the button that leaves it in the side panel. Without it, it is the dialog.
 export function draftForm(t, view, { back, project } = {}) {
   const { draft } = view, { offer, values, saving } = draft, blocked = draftError(view), pad = back ? 12 : 16, error = draft.error || view.error;
-  const create = button(t, view, "ticket-new-create", "Create", blocked || view.error ? null : (_, cx) => createTicket(view, cx), "primary", null, { loading: saving, tip: blocked || `Create, ${keyText("mod-enter")}` });
+  const create = button(t, view, "ticket-new-create", "Create", blocked || view.error ? null : (_, cx) => createTicket(view, cx), "primary", null, { loading: saving, tip: blocked || `Create (${keyText("mod-enter")})` });
   const field = (id, label, step) => textarea(t, view, id, { label, step, bare: true });
   const head = line(6).flex_none().w_full().h(back ? size.paneHeader : size.viewHeader).pl(back ? 8 : pad).pr(8)
     .when(back, el => el.border_b_1().border_color(t.divider).child(iconButton(t, view, "ticket-new-back", uiIcon(t, "back"), `Back to ${back}, Esc`, (_, cx) => closeDraft(view, cx))))

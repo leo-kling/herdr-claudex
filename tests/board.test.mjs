@@ -242,7 +242,7 @@ test("a List line keeps what fits: labels and age go first in a narrow pane", as
 test("time over the estimate shows both, in the color of a warning", async () => {
   for (const layout of ["board", "list"]) {
     const h = await board([ticket(1, "doing", { estimate_min: 20, spent_min: 65 })], { layout, boardView: layout });
-    assert.equal(h.styles.find(([words]) => words === "1h 05m / 20 min")?.[1], "warning");
+    assert.equal(h.styles.find(([words]) => words === "1 h 5 min / 20 min")?.[1], "warning");
   }
 });
 

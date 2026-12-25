@@ -24,14 +24,8 @@ const DOCKER = "https://www.docker.com/products/docker-desktop/";
 const message = e => String(e?.message ?? e).slice(0, 400);
 const COMMAND = "Run a command"; // the step's label in director-workflow
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export function when(iso, now = Date.now()) {
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) return "";
-  const day = new Date(at);
-  return now - at < 7 * 86400000 ? ago(at, now) === "now" ? "just now" : ago(at, now) : `${MONTHS[day.getMonth()]} ${day.getDate()}`;
-}
+export const when = (iso, now = Date.now()) => ago(iso, now) || "";
 export function took(ms) {
   if (!Number.isFinite(ms)) return "";
   const s = Math.max(0, ms) / 1000;

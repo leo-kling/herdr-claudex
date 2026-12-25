@@ -2,7 +2,7 @@
 // view is the main class's instance. Never import main.js.
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
-import { engineReview, modelPicker } from "./terms.js";
+import { engineReview, modelPicker, dateTime } from "./terms.js";
 import { props, settings, shared, setShared, closeOverlay } from "herdr";
 import { acpAgents, button, createInput, data, engineIcon, focusKey, groupHeader, iconButton, input, keycap, keyRouter, line, popover, row, rowText, rowTitle, segmented, select, settingGroup, settingRow, smallButton, text, toggle, typing, uiIcon, viewport } from "./components.js";
 import { buttonSize, radius } from "./director.js";
@@ -11,7 +11,7 @@ import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } 
 import { accentPicker } from "./picker.js";
 import { layoutAction } from "./layout.js";
 import { acpCatalog } from "./agents.js";
-import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, commitDate, concrete, decisionEnabled, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTag, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
+import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, concrete, decisionEnabled, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTag, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
 
 let nextIssueCheck = 0;
 const SAVED_MS = 1500;        // how long "Saved" stays
@@ -31,7 +31,7 @@ const sectionName = Object.fromEntries(SECTIONS.flatMap(([, items]) => items));
 // Release notes carry a day without a time. Read its parts: Date would take it as UTC and could show the day before.
 const releaseDate = words => {
   const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)$/.exec(words) || [];
-  const label = year && commitDate(new Date(year, month - 1, day)).split(",")[0];
+  const label = year && dateTime(new Date(year, month - 1, day)).split(",")[0];
   return !label ? words : Number(year) === new Date(Date.now()).getFullYear() ? label : `${label}, ${year}`;
 };
 

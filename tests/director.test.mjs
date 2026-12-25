@@ -320,6 +320,6 @@ test("activity and hover use native timing only while enabled, focus stays immed
     releaseControls(view);
     assert.equal(releases, 1);
     agentTile(t, 5);
-    assert.ok(calls.some(([method, text]) => method === "child" && text === "Dev 05"));
+    assert.ok(calls.some(([method, text]) => method === "child" && text === "Dev #5"));
   }
 });

@@ -261,12 +261,5 @@ export const engineIn = (p) => {
 };
 export const BASIC_MODES = { yolo: "Auto-approve", safe: "Ask first" };
 export const settingsDir = () => `${appHome()}/data/director`;
-export const commitDate = (iso) => {
-  const d = new Date(iso);
-  if (!iso || !Number.isFinite(d.getTime())) return "";
-  const month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.getMonth()];
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${month} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
 export const awayActive = m => Boolean(m && m.stopped_at == null && m.until * 1000 > Date.now());
 export const awayLimit = (limit, m) => awayActive(m) ? Math.min(limit || Infinity, m.max_concurrent) : limit;

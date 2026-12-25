@@ -3,14 +3,15 @@
 import test from "node:test";
 import { boardPages, devEngine, devTerminalName, motionMs, validDevSlug } from "../mods/director/director.js";
 import assert from "node:assert/strict";
+import { ago, duration } from "../mods/director/terms.js";
 import { boardFile, descendants, earlier, eventsFile, host, ids, load, privateDir, ticket, tickets, today } from "./ticket-host.js";
 
-const { saveArgs, sortTickets, listTickets, formatMinutes, overEstimate, ticketProgress,
+const { saveArgs, sortTickets, listTickets, overEstimate, ticketProgress,
   commentRequired, commentError } = load("tickets", `({ saveArgs, sortTickets, listTickets,
-    formatMinutes, overEstimate, ticketProgress, commentRequired, commentError })`, { boardPages });
-test("durations hide zero spent, shorten whole hours, pad remaining minutes and flag only time over a known estimate", () => {
-  assert.deepEqual([undefined, null, 0, 1, 59, 60, 65, 125].map(formatMinutes),
-    ["", "", "", "1m", "59m", "1h", "1h 05m", "2h 05m"]);
+    overEstimate, ticketProgress, commentRequired, commentError })`, { boardPages });
+test("durations hide zero spent, shorten whole hours and flag only time over a known estimate", () => {
+  assert.deepEqual([undefined, null, 0, 1, 59, 60, 65, 125].map(minutes => duration(minutes)),
+    ["", "", "", "1 min", "59 min", "1 h", "1 h 5 min", "2 h 5 min"]);
   for (const [estimate_min, spent_min] of [[undefined, 14], [null, 14], [20, null], [20, 19], [20, 20]])
     assert.equal(overEstimate({ estimate_min, spent_min }), false);
   assert.equal(overEstimate({ estimate_min: 20, spent_min: 21 }), true);
@@ -161,7 +162,7 @@ test("a card says what it waits for and its ticket leads to the page of the deci
 });
 
 test("Board names pending wake-ups and shows the age of the last delivery", () => {
-  const watchLabel = load("tickets", "watchLabel");
+  const watchLabel = load("tickets", "watchLabel", { ago });
   assert.equal(watchLabel({ enabled: true, pending: 1 }), "1 pending event");
   assert.equal(watchLabel({ enabled: false, pending: 0 }), "Wake off · 0 pending events");
   assert.equal(watchLabel({ enabled: true, pending: 2, last_woken: Date.now() / 1000 - 125 }),
@@ -311,11 +312,11 @@ test("CI distinguishes a target from a checked SHA and explains review only whil
     ci.state = state;
     h.part.refresh(h.cx);
     await h.render();
-    assert.ok(h.tips.some(t => t.includes("Checked 1234567 · 1 d ago") && t.includes("In review") && t.includes(reason)));
+    assert.ok(h.tips.some(t => t.includes("Checked 1234567 · Dec 18") && t.includes("In review") && t.includes(reason)));
   }
   h.items[0].status = "done";
   await h.open("panel", "T-1");
-  assert.ok(h.tips.some(t => t.includes("Checked 1234567 · 1 d ago") && !t.includes("In review")));
+  assert.ok(h.tips.some(t => t.includes("Checked 1234567 · Dec 18") && !t.includes("In review")));
 });
 
 test("the Board uses the comment from the latest block, even after a later note", async () => {

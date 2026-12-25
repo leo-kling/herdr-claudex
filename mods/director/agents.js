@@ -13,7 +13,6 @@ import { acpAgents, activitySignal, button, createInput, data, emptyState, engin
 const ROW = 44, HEADING = 36, COLUMN = 640, FIRST_START_MS = 600000; // the first start can download the agent
 const message = e => String(e?.message ?? e).slice(0, 300);
 const texts = list => (Array.isArray(list) ? list : []).filter(item => item && typeof item === "object" && typeof item.id === "string");
-const when = iso => ago(Date.parse(iso))?.replace(/^now$/, "just now"); // null without a date
 const host = url => /^https?:\/\/([^/?#]+)/.exec(url || "")?.[1] || "";
 const publisher = row => (row.authors || []).map(name => String(name).replace(/\s*<[^>]*>/, "")).filter(Boolean).join(", ");
 
@@ -238,7 +237,7 @@ export class AgentsPart {
     return root;
   }
   freshness(t) {
-    const { registry } = this.list || {}, busy = Boolean(this.reading), at = when(registry?.fetched_at);
+    const { registry } = this.list || {}, busy = Boolean(this.reading), at = ago(registry?.fetched_at);
     return line(4).flex_none().when(!busy && at, el => el.child(this.note(t, `Updated ${at}`)))
       .child(smallButton(t, this, "agents-refresh", busy ? "Updating the list" : "Refresh", (_e, cx) => this.refresh(cx), "ghost", null, { loading: busy, tip: "Update the list now" }));
   }
@@ -255,7 +254,7 @@ export class AgentsPart {
       .child(input(t, this, "agents-search", { label: "Search agents", icon: "search" }))
       .child(this.note(t, "From the public ACP registry. Nothing is installed until you add an agent."))
       .when(problem && list?.agents.length, el => el.child(this.strip(t, t.attention, "",
-        `Showing the list${list.registry.fetched_at ? ` from ${when(list.registry.fetched_at)}` : " last read"}. ${problem}`, [again()]))));
+        `Showing the list${list.registry.fetched_at ? ` from ${ago(list.registry.fetched_at)}` : " last read"}. ${problem}`, [again()]))));
     if (!list?.agents.length) page.child(v_flex().flex_1().items_center().justify_center().child(problem && !this.reading
       ? emptyState(t, { title: "The list of agents cannot be loaded", text: problem, action: again() })
       : this.working(t, "Loading the list of agents…").w(240)));
@@ -350,7 +349,7 @@ export class AgentsPart {
     const error = this.error?.key === key && this.strip(t, t.danger, "", this.error.text);
     const box = title ? this.strip(t, color, title, words, actions)
       : line().w_full().child(div().size(6).flex_none().rounded_full().bg(t.working))
-        .child(this.note(t, `Ready${options.checked_at ? ` · checked ${when(options.checked_at)}` : ""}`, t.secondary, "control").flex_1()).child(check("Check again", "ghost").mr(-8));
+        .child(this.note(t, `Ready${options.checked_at ? ` · checked ${ago(options.checked_at)}` : ""}`, t.secondary, "control").flex_1()).child(check("Check again", "ghost").mr(-8));
     return v_flex().w_full().gap(8).child(box).when(error, el => el.child(error));
   }
   // What belongs to the agent itself, whatever the project.

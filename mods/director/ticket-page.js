@@ -6,10 +6,11 @@ import { size } from "./director.js";
 import { avatar, button, closePopover, createInput, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
 import { teammate } from "./team.js";
 import { viewHeader } from "./shell.js";
-import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, age, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, day, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue } from "./ticket-model.js";
-import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, minutesWords, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
+import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue } from "./ticket-model.js";
+import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
 import { ownerKey } from "./ticket-filters.js";
 import { boardOrder, boardStrips, ticketNotes } from "./ticket-board.js";
+import { ago, dateTime, duration } from "./terms.js";
 
 const TITLE_ID = "ticket-title", DETAIL_ID = "ticket-detail", COMMENT = "ticket-comment", CI = "ticket-ci", CI_SHA = "ticket-ci-sha", CI_PR = "ticket-ci-pr";
 const FIELD = { title: TITLE_ID, detail: DETAIL_ID };
@@ -167,7 +168,7 @@ export function propertyValue(t, view, name, ticket) {
   }
   if (name === "priority") return { icon: priorityIcon(t, ticket.priority ?? "none"), value: ticket.priority && PRIORITY_LABEL[ticket.priority] };
   if (name === "owner") return { icon: ownerIcon(t, ticket, view), value: ticket.assignee === "dev" && ticket.member ? teammate(view.teamRoot, ticket.member)?.name || ticket.member : OWNERS.find(([key]) => key === ownerKey(ticket))?.[1] };
-  if (name === "estimate") return { icon: "clock", value: minutesWords(ticket.estimate_min) || null };
+  if (name === "estimate") return { icon: "clock", value: duration(ticket.estimate_min) || null };
   if (name === "kind") return { icon: ticket.kind === "investigation" ? "file" : "branch", value: ticket.kind === "investigation" ? "Investigation" : "Code change" };
   if (name === "depends") return { icon: "link", value: ticket.depends_on?.length ? countWords(ticket.depends_on.length) : null };
   const labels = ticket.labels || [];
@@ -179,7 +180,7 @@ function property(t, view, name, ticket, narrow) {
   const options = propertyMenu(view, name, ticket, (patch, cx) => requestChange(view, [ticket.id], patch, cx));
   if (!narrow) return propertyRow(t, view, id, { label: PROPERTY_LABEL[name], icon, value: shown, ...(off ? { onOpen: null } : options), empty: UNSET[name], keys: PROPERTY_KEY[name], width: MENU_WIDTH[name] ?? 240, anchor: "right" }).when(muted, el => el.opacity(0.5));
   return menu(t, view, id, { ...options, label: PROPERTY_LABEL[name], width: MENU_WIDTH[name] ?? 240, trigger: (click, open) => smallButton(t, view, id, "", off ? null : click, "ghost").px(6).max_w("100%")
-    .accessibility_label(`${PROPERTY_LABEL[name]}: ${words || value || UNSET[name]}`).tooltip(PROPERTY_LABEL[name] + (PROPERTY_KEY[name] ? `, ${PROPERTY_KEY[name].toUpperCase()}` : ""))
+    .accessibility_label(`${PROPERTY_LABEL[name]}: ${words || value || UNSET[name]}`).tooltip(PROPERTY_LABEL[name] + (PROPERTY_KEY[name] ? ` (${PROPERTY_KEY[name].toUpperCase()})` : ""))
     .when(open, el => el.bg(t.selected)).when(muted, el => el.opacity(0.5)).when(icon, el => el.child(typeof icon === "string" ? uiIcon(t, icon, 14, t.muted) : icon))
     .child(list ? shown : text(t, value || UNSET[name], "control", value ? t.text : t.muted).font_normal().truncate()) });
 }
@@ -216,7 +217,7 @@ function workRows(t, view, ticket, live) {
     add("Branch", smallButton(t, view, "ticket-branch", "", copy, "ghost").px(6).ml(-6).max_w("100%").tooltip(`Copy ${branch}`).accessibility_label(`Copy ${branch}`)
       .child(text(t, ticket.dev, "small", t.secondary).font_family(t.type.data).min_w(0).truncate()));
   }
-  if (ticket.spent_min) add("Time spent", text(t, minutesWords(ticket.spent_min), "control", overEstimate(ticket) ? t.attention : t.secondary).tooltip(overEstimate(ticket) ? "In doing, without pauses. Over its estimate." : "In doing, without pauses"));
+  if (ticket.spent_min) add("Time spent", text(t, duration(ticket.spent_min), "control", overEstimate(ticket) ? t.attention : t.secondary).tooltip(overEstimate(ticket) ? "In doing, without pauses. Over its estimate." : "In doing, without pauses"));
   if (ticket.ci || (!closed(ticket.status) && ticket.kind !== "investigation" && ticket.dev)) add("CI", ciTarget(t, view, ticket));
   return rows;
 }
@@ -298,7 +299,7 @@ function eventWords(view, { field, to }) {
     case "assignee": return `gave it to ${OWNERS.find(([key]) => key === to)?.[1] || to}`;
     case "member": return to ? `gave it to ${teammate(view.teamRoot, to)?.name || to}` : "left the choice of the teammate to the lead";
     case "dev": return to ? `started a dev on director/${to}` : "released its dev";
-    case "estimate_min": return to ? `estimated ${minutesWords(to)}` : "removed the estimate";
+    case "estimate_min": return to ? `estimated ${duration(to)}` : "removed the estimate";
     case "depends_on": return list.length ? `made it wait for ${list.join(", ")}` : "removed its dependencies";
     case "kind": return to === "investigation" ? "made it an investigation" : "made it a change";
     case "title": return `renamed it “${to}”`;
@@ -322,9 +323,8 @@ export function activityOf(ticket) {
   const kept = events.filter(e => JSON.stringify(e.from ?? null) !== JSON.stringify(e.to ?? null)), comments = (ticket.comments || []).map(comment => ({ ...comment, comment: true }));
   return [...kept, ...comments].map((item, i) => [item, i]).sort(([a, i], [b, j]) => Date.parse(a.at) - Date.parse(b.at) || i - j).map(([item]) => item);
 }
-const when = iso => { const at = new Date(iso); return Number.isFinite(at.getTime()) ? `${day(at)}, ${at.toTimeString().slice(0, 5)}` : ""; };
 const eventLine = (t, icon, words, at) => line(4).w_full().min_h(28).child(line(0).flex_none().w(20).mr(4).justify_center().child(icon))
-  .child(text(t, words, "small", t.muted).min_w(0).max_w("100%").whitespace_normal()).when(at, el => el.child(text(t, "· " + age(at, true), "small", t.muted).flex_none().tooltip(when(at))));
+  .child(text(t, words, "small", t.muted).min_w(0).max_w("100%").whitespace_normal()).when(at, el => el.child(text(t, "· " + ago(at), "small", t.muted).flex_none().tooltip(dateTime(at))));
 function activity(t, view, ticket) {
   const { current } = view, items = activityOf(ticket), hidden = current.earlier ? 0 : Math.max(0, items.length - AT_FIRST);
   return v_flex().w_full().flex_none().gap(4).pt(16).border_t_1().border_color(t.divider)
@@ -336,7 +336,7 @@ function activity(t, view, ticket) {
       ? eventLine(t, item.field === "status" ? statusIcon(t, item.to) : uiIcon(t, EVENT_ICON[item.field] || "note", 14, t.muted), `${actor(view, ticket, item.by)} ${eventWords(view, item)}`, item.at)
       : v_flex().w_full().gap(6).my(4).p(12).rounded(8).border_1().border_color(t.divider)
         .child(line(8).child(line(0).flex_none().size(20).justify_center().child(ownerIcon(t, { assignee: item.by, member: item.by === "dev" ? ticket.member : null }, view, 18)))
-          .child(text(t, actor(view, ticket, item.by), "control", t.text).font_medium()).child(text(t, age(item.at, true), "small", t.muted).tooltip(when(item.at))))
+          .child(text(t, actor(view, ticket, item.by), "control", t.text).font_medium()).child(text(t, ago(item.at) || "", "small", t.muted).tooltip(dateTime(item.at))))
         .child(decisionText().child(text(t, item.text, "body", t.text).whitespace_normal()))));
 }
 function composer(t, view, ticket) {
@@ -382,7 +382,7 @@ const waiting = (t, view) => v_flex().size_full().items_center().justify_center(
 // The actions at the right of its header.
 function headerActions(t, view, ticket) {
   const { current } = view, { order, id, peek } = current, at = order.indexOf(id), step = (by, icon, words) => iconButton(t, view, "ticket-" + icon, uiIcon(t, icon), words, at + by >= 0 && at + by < order.length ? (_, cx) => stepPage(view, by, cx) : null);
-  return [!peek && at >= 0 && order.length > 1 && line(2).flex_none().child(text(t, `${at + 1} / ${order.length}`, "small", t.muted).px(4)).child(step(-1, "chevron-up", "Previous ticket, K")).child(step(1, "chevron-down", "Next ticket, J")),
+  return [!peek && at >= 0 && order.length > 1 && line(2).flex_none().child(text(t, `${at + 1} / ${order.length}`, "small", t.muted).px(4)).child(step(-1, "chevron-up", "Previous ticket (K)")).child(step(1, "chevron-down", "Next ticket (J)")),
     peek && iconButton(t, view, "ticket-expand", uiIcon(t, "panel"), "Open the page, Enter", (_, cx) => openPage(view, id, cx)),
     ticket && menu(t, view, MORE, { label: "Actions", search: false, width: 240, anchor: "right", items: () => ticketActions(view, [id]),
       trigger: (click, open) => iconButton(t, view, MORE, uiIcon(t, "more"), "More actions", click, { active: open }) })].filter(Boolean);

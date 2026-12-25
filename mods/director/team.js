@@ -10,7 +10,7 @@ import { v_flex, ScrollHandle } from "gpui-base";
 import { createHash } from "crypto";
 import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
 import { buttonSize, radius, size } from "./director.js";
-import { activitySignal, avatar, avatarColor, avatarColors, avatarFile, avatarIds, button, cell, checkMark, createInput, createList, emptyState, engineIcon, iconButton, initControls, input, keyText, line, menu, openMenu, popover, pressable, releaseControls, removeInput, row, rowText, rowTitle, showToast, smallButton, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
+import { avatar, avatarColor, avatarColors, avatarFile, avatarIds, button, cell, checkMark, createInput, createList, emptyState, engineIcon, iconButton, initControls, input, keyText, line, menu, openMenu, popover, pressable, releaseControls, removeInput, row, rowText, rowTitle, showToast, statusIcon, smallButton, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
 import { pageFrame, viewHeader } from "./shell.js";
 
 const POLL_MS = 2000;
@@ -165,13 +165,13 @@ export function freeName(name, members) {
 export function doing(member, work) {
   const on = work && (work.ticket || work.slug);
   if (work?.state === "working") return { state: "working", label: on ? `Working on ${on}` : "Working" };
-  if (work?.state === "blocked") return { state: "blocked", label: on ? `Needs the lead · ${on}` : "Needs the lead" };
+  if (work?.state === "blocked") return { state: "blocked", label: on ? `Needs lead · ${on}` : "Needs lead" };
   const [state, label] = member.active === false ? ["off", "Off"] : ["idle", "Idle"];
   return { state, label: on ? `${label} · ${on}` : label }; // a dev at rest still holds its ticket
 }
 
 // With several devs, each line says which one it is.
-const devLine = (member, dev, devs) => (devs.length > 1 && dev.number ? `Dev ${String(dev.number).padStart(2, "0")} · ` : "") + doing(member, dev).label;
+const devLine = (member, dev, devs) => (devs.length > 1 && dev.number ? `Dev #${dev.number} · ` : "") + doing(member, dev).label;
 
 // The system picker and a drop can hand over anything. Say what is wrong before the person saves, and cut a photo to
 // a square: GPUI cannot crop one into a circle. Without a tool for that, the whole picture shows. The copy sits in
@@ -561,12 +561,11 @@ export class TeamPart {
     this.list.set([shown.map(m => m ? m.id : LEAD)]);
     this.list.on = { open: (id, cx) => this.openRow(id, cx), move: id => this.scroll.scroll_to_item(notices.length + this.list.shown().indexOf(id)) };
     const header = viewHeader(t, this, { title: "Team", count: some ? this.members.length : null, left: [some && this.assignMenu(t, narrow)], right: [
-      this.members.length > 3 && iconButton(t, this, "team-find", uiIcon(t, "search"), "Search  /", (_, cx) => this.search(cx)),
+      this.members.length > 3 && iconButton(t, this, "team-find", uiIcon(t, "search"), "Search (/)", (_, cx) => this.search(cx)),
       this.others?.length > 0 && button(t, this, "team-import", "Import", this.saving || full ? null : (_, cx) => this.startImport(cx), "ghost", null, { tip: "Copy teammates from another project" }),
-      button(t, this, "team-add", "New teammate", this.saving || full ? null : (_, cx) => this.startForm({}, cx), "secondary", uiIcon(t, "plus", buttonSize.smallIcon),
-        { tip: full ? `A team has up to ${MAX_MEMBERS} teammates` : "Give a dev a name, a role and a way of working" })] });
+      iconButton(t, this, "team-add", uiIcon(t, "plus"), full ? `A team has up to ${MAX_MEMBERS} teammates` : "New teammate", this.saving || full ? null : (_, cx) => this.startForm({}, cx))] });
     const filters = this.searching && line(8).w_full().child(input(t, this, "team-search", { label: "Search teammates", icon: "search", bare: true }))
-      .child(iconButton(t, this, "team-search-close", uiIcon(t, "close", buttonSize.smallIcon), "Close  Esc", (_, cx) => this.endSearch(cx), { small: true }));
+      .child(iconButton(t, this, "team-search-close", uiIcon(t, "close", buttonSize.smallIcon), "Close (Esc)", (_, cx) => this.endSearch(cx), { small: true }));
     const body = v_flex().id("team-scroll").flex_1().w_full().min_h(0).track_scroll(this.scroll).overflow_y_scrollbar().px(narrow ? 0 : 4).py(8)
       .children(notices.map(el => this.column().child(el)))
       .children(shown.map(m => this.column().child(m ? this.memberRow(t, m, work(m.id), rules, narrow) : this.leadRow(t, rules, narrow))));
@@ -649,7 +648,7 @@ export class TeamPart {
       .children(agents.slice(0, 3).map(a => engineIcon(t, a.engine, 16, t.secondary).flex_none().when(a.allowed === false, el => el.opacity(0.4)))).child(rowText(t, label, t.secondary));
   }
   signal(t, state) {
-    return line(0).flex_none().size(14).justify_center().child(state === "working" ? activitySignal(t, "working") : div().size(6).rounded_full()
+    return line(0).flex_none().size(14).justify_center().child(state === "working" ? statusIcon(t, "working") : div().size(6).rounded_full()
       .when(state === "off", dot => dot.border_1().border_color(t.muted)).when(state !== "off", dot => dot.bg(state === "blocked" ? t.attention : t.muted)));
   }
   // What they do now. A click opens the ticket.
@@ -700,7 +699,7 @@ export class TeamPart {
     const header = viewHeader(t, this, { title: form.lead ? form.base.name || "Tech lead" : form.name || "New teammate", back: cx => this.escape(cx), right: [
       who && this.more(t, "team-form-menu", `More for ${form.name}`, this.copyItems(who)),
       (fresh || dirty) && button(t, this, "team-cancel", "Cancel", this.saving ? null : (_, cx) => this.leave(cx), "ghost"),
-      button(t, this, "team-save", fresh ? "Add" : "Save", fresh || dirty ? (_, cx) => this.submit(cx) : null, "primary", null, { loading: this.saving, tip: keyText("mod-enter") })] });
+      button(t, this, "team-save", fresh ? "Add" : "Save", fresh || dirty ? (_, cx) => this.submit(cx) : null, "primary", null, { loading: this.saving, tip: `${fresh ? "Add" : "Save"} (${keyText("mod-enter")})` })] });
     const side = this.side(t, cx, rules, form.id ? work(form.id) : [], who), pad = narrow ? 16 : 32;
     const body = v_flex().id("team-form").flex_1().w_full().min_h(0).track_scroll(form.scroll).overflow_y_scrollbar()
       .child(this.column(size.readMax + 2 * pad).px(pad).py(narrow ? 16 : 24).gap(24).child(this.identity(t))

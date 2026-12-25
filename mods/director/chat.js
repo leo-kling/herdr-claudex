@@ -9,9 +9,10 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { appHome, exec, readTextFile, settings } from "herdr";
 import { lineHeight, radius, size, type } from "./director.js";
-import { avatar, button, checkMark, closeMenu, createInput, createList, emptyState, iconButton, initControls, input, keycap, keyRouter, line, menu, menuKey, menuOpen, openMenu, own, releaseControls, row, rowList, rowText, rowTitle, smallButton, syncControls, text, textarea, uiIcon } from "./components.js";
+import { avatar, button, checkMark, closeMenu, createInput, createList, emptyState, iconButton, initControls, input, keycap, keyRouter, line, menu, menuKey, menuOpen, openMenu, own, releaseControls, row, rowList, rowText, rowTitle, smallButton, statusName, syncControls, text, textarea, uiIcon } from "./components.js";
 import { readTeam, teamOf, teammate, teamPath } from "./team.js";
-import { ago } from "./terms.js";
+import { viewHeader } from "./shell.js";
+import { ago, shortDate } from "./terms.js";
 
 const POLL_MS = 2000, AGENTS_MS = 10000;
 const WIDE = 900, LIST = 340, ROW = 56; // under WIDE, one part at a time
@@ -19,7 +20,6 @@ const MENTION = "chat-mention", INVITE = "chat-invite"; // the menus
 const PAGE = 150; // messages drawn at first
 const TOGETHER_MS = 5 * 60000; // messages of one speaker under one name
 const LIMITS = { title: 120, text: 8000 };
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const message = e => String(e?.message ?? e).slice(0, 240);
 const length = text => [...text].length;
 // What the user typed and did not send, by project and conversation. It outlives the page.
@@ -111,12 +111,12 @@ export function pieces(line, known) {
 // ── Order ──
 const day = at => { const d = new Date(at); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
 export function dayName(at, now = Date.now()) {
-  const d = new Date(at), today = new Date(now);
+  const today = new Date(now);
   if (day(at) === day(now)) return "Today";
   if (day(at) === day(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return "Yesterday";
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}` + (d.getFullYear() === today.getFullYear() ? "" : `, ${d.getFullYear()}`);
+  return shortDate(at, now);
 }
-const clock = at => { const d = new Date(at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const clock = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 // What the conversation shows from top to bottom. from: how many older messages stay folded. fresh: the first new one.
 export function rowsOf(messages, { from = 0, fresh = 0 } = {}) {
@@ -139,7 +139,7 @@ export function rowsOf(messages, { from = 0, fresh = 0 } = {}) {
 const placeOf = c => c.asks ? "you" : c.unread ? "new" : "open";
 export function sections(chats, kept = null) {
   const place = c => c.state !== "open" ? "closed" : c.held ? "you" : kept?.id === c.id ? kept.place : placeOf(c);
-  return [["you", "Waiting for you"], ["new", "New"], ["open", "Open"], ["closed", "Closed"]]
+  return [["you", "Needs you"], ["new", "New"], ["open", "Open"], ["closed", "Closed"]]
     .map(([key, title]) => ({ key, title, items: chats.filter(c => place(c) === key).sort((a, b) => b.updated_at - a.updated_at) }))
     .filter(section => section.items.length);
 }
@@ -499,12 +499,12 @@ export class ChatPart {
       const lead = teamOf(this.root)?.lead, name = lead?.name;
       return { id, name: name || "Lead", note: name ? "Lead" : "", face: { id, name: name || "Lead", avatar: lead?.avatar } };
     }
-    const p = chat?.people?.find(p => p.id === id) || {}, number = p.number ? "Dev " + String(p.number).padStart(2, "0") : "";
+    const p = chat?.people?.find(p => p.id === id) || {}, number = p.number ? `Dev #${p.number}` : "";
     const name = oneLine(p.name) || number || oneLine(id.slice(4));
     const face = p.member && teammate(this.root, p.member);
     return { id, name, note: name === number ? "" : number, face: face && !face.unknown ? face : { id, name: p.name ? name : String(p.number || name) } };
   }
-  // The user last: "Mia, Dev 02 and you".
+  // The user last: "Mia, Dev #2 and you".
   names(chat, ids = chat.people.filter(p => !p.left).map(p => p.id)) {
     const you = ids.includes("user");
     return listed([...ids.filter(id => id !== "user").map(id => this.who(id, chat).name), ...(you ? ["you"] : [])]);
@@ -521,16 +521,16 @@ export class ChatPart {
   // ── Drawing ──
   render(t, cx) {
     const root = v_flex().id("chat-page").relative().size_full().min_h(0).min_w(0).overflow_hidden()
-      .bg(t.backdrop).text_color(t.text).font_family(t.type.ui).text_size(type.control).line_height(lineHeight.control)
+      .bg(t.panel).text_color(t.text).font_family(t.type.ui).text_size(type.control).line_height(lineHeight.control)
       .on_size_change(({ width }, cx) => {
         const logical = Math.round(width / (settings().zoom || 1));
         if (this.width !== logical) { this.width = logical; cx.notify(); }
       });
-    if (!this.chats || !this.directorFocus) return root.child(this.error
-      ? this.problem(t, "The conversations cannot be read", this.error) : ChatPart.loading(t));
+    if (!this.chats || !this.directorFocus) return root.child(this.framed(t, this.error
+      ? this.problem(t, "The conversations cannot be read", this.error) : ChatPart.loading(t)));
     const { wide, open } = this, body = !this.chats.length && this.mode !== "new"
-      ? this.middle(emptyState(t, { icon: "chat", title: "No conversations yet", text: "Your lead and devs ask each other things here. Read along, step in or start one.",
-        action: button(t, this, "chat-new", "New conversation", (_, cx) => this.setMode("new", cx), "secondary", uiIcon(t, "plus")) }))
+      ? this.framed(t, this.middle(emptyState(t, { icon: "chat", title: "No conversations yet", text: "Your lead and devs ask each other things here. Read along, step in or start one.",
+        action: button(t, this, "chat-new", "New conversation", (_, cx) => this.setMode("new", cx), "secondary", uiIcon(t, "plus")) })))
       : h_flex().size_full().min_h(0).min_w(0).items_stretch()
         .when(wide || !open, el => el.child(this.list(t, wide)))
         .when(wide || open, el => el.child(v_flex().id("chat-main").flex_1().min_w(0).min_h(0)
@@ -551,16 +551,16 @@ export class ChatPart {
       .child(text(t, oneLine(words), "control", color).flex_1().min_w(0).whitespace_normal())
       .child(iconButton(t, this, id + "-close", uiIcon(t, "close", 14), "Dismiss", (_, cx) => { clear(); cx.notify(); }, { small: true }));
   }
-  bar(t, title, before) {
-    return line().flex_none().h(size.viewHeader).pl(before ? 8 : 16).border_b_1().border_color(t.divider).when(before, el => el.child(before))
-      .child(text(t, title, "control", t.text).font_medium().min_w(0).truncate());
+  // On top of the list, or of the page while there is no list.
+  head(t) {
+    return viewHeader(t, this, { title: "Chat", right: [this.chats?.length > 0 && iconButton(t, this, "chat-new", uiIcon(t, "plus"), "New conversation", (_, cx) => this.setMode("new", cx))] });
   }
+  framed(t, body) { return v_flex().size_full().min_h(0).min_w(0).child(this.head(t)).child(div().flex_1().min_h(0).min_w(0).child(body)); }
 
   list(t, wide) {
     const box = v_flex().id("chat-list").min_h(0).min_w(0).bg(t.panel).when(wide, el => el.flex_none().w(LIST).border_r_1().border_color(t.divider))
       .when(!wide, el => el.flex_1())
-      .child(this.bar(t, "Chat").pr(8).child(div().flex_1())
-        .child(iconButton(t, this, "chat-new", uiIcon(t, "plus"), "New conversation", (_, cx) => this.setMode("new", cx))));
+      .child(this.head(t));
     if (this.error) box.child(div().p(8).child(this.strip(t, "chat-error", `Showing what was read last. ${this.error}`, t.attention, () => { this.error = null; })));
     const all = sections(this.chats, this.kept), find = id => this.chats.find(c => c.id === id);
     const items = all.flatMap(({ key, title, items }) => {
@@ -587,21 +587,18 @@ export class ChatPart {
   }
 
   // The bar of the right part. On a narrow page an arrow goes back to the list.
-  topBar(t, title, wide) {
-    return this.bar(t, title, wide ? null : iconButton(t, this, "chat-back", uiIcon(t, "back"), "Back to the conversations",
-      (_, cx) => { this.mode = null; if (!this.back(cx)) cx.notify(); })).pr(12);
+  topBar(t, title, wide, parts) {
+    return viewHeader(t, this, { title, back: wide ? null : cx => { this.mode = null; if (!this.back(cx)) cx.notify(); }, ...parts });
   }
   conversation(t, wide) {
     const { chat, log } = this, open = chat.state === "open", free = !this.saving;
     return v_flex().id("chat-conversation").size_full().min_h(0).min_w(0)
-      .child(this.topBar(t, oneLine(chat.title), wide)
-        .when(chat.ticket, el => el.child(smallButton(t, this, "chat-ticket", oneLine(chat.ticket),
-          (_, cx) => this.owner.openItem?.({ id: chat.ticket, folder: this.owner.boardFolder }, cx), "ghost", null, { tip: "Open the ticket" }).text_color(t.secondary)))
-        .child(div().flex_1())
-        .child(this.faces(t, chat, 20, t.backdrop).id("chat-members").tooltip(this.names(chat)))
-        .when(open, el => el.child(line(2).flex_none().child(this.inviter(t, chat, free))
+      .child(this.topBar(t, oneLine(chat.title), wide, {
+        left: [chat.ticket && smallButton(t, this, "chat-ticket", oneLine(chat.ticket),
+          (_, cx) => this.owner.openItem?.({ id: chat.ticket, folder: this.owner.boardFolder }, cx), "ghost", null, { tip: "Open the ticket" }).text_color(t.secondary)],
+        right: [this.faces(t, chat, 20, t.panel).id("chat-members").tooltip(this.names(chat)), open && line(4).flex_none().child(this.inviter(t, chat, free))
           .child(iconButton(t, this, "chat-close", uiIcon(t, "check"), "Close this conversation",
-            free ? (_, cx) => this.setMode(this.mode === "close" ? null : "close", cx) : null, { active: this.mode === "close" })))))
+            free ? (_, cx) => this.setMode(this.mode === "close" ? null : "close", cx) : null, { active: this.mode === "close" }))] }))
       .child(div().relative().flex_1().min_h(0).min_w(0).child(this.messages(t, chat, log))
         .when(log.below > 0 && menuOpen(this) !== MENTION, el => el.child(line(0).absolute().left(0).right(0).bottom(8).justify_center()
           .child(smallButton(t, this, "chat-below", `${log.below} new ${log.below > 1 ? "messages" : "message"} ↓`,
@@ -719,7 +716,7 @@ export class ChatPart {
   // Someone who can be reached, for the menus and the form.
   person(agent) {
     const { name, note, face } = agent.id === "all" ? { name: agent.label } : this.who(agent.id, { people: [agent] });
-    const state = agent.state ? agent.state[0].toUpperCase() + agent.state.slice(1) : "";
+    const state = agent.state ? statusName(agent.state === "blocked" ? "waiting" : agent.state) : "";
     return { name, face, doing: [note, state, agent.ticket?.id].filter(Boolean) };
   }
   personItem(agent, hint, run) {
@@ -753,7 +750,7 @@ export class ChatPart {
     }) : [text(t, this.agentsError || (this.agents ? "Nobody is running now." : "Looking for who is running…"), "control", this.agentsError ? t.danger : t.muted).py(8).whitespace_normal()];
     const wrong = form.error || this.failed;
     return v_flex().id("chat-new-form").size_full().min_h(0).min_w(0).child(this.topBar(t, "New conversation", wide))
-      .child(v_flex().id("chat-new-scroll").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().items_center().p(16)
+      .child(v_flex().id("chat-new-scroll").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().items_center().px(wide ? 32 : 16).py(24)
         .child(v_flex().flex_none().w_full().max_w(size.readMax).min_w(0).gap(16)
           .child(field("Subject", "", input(t, this, "chat-new-title", { label: "Subject" })))
           .child(field("With", "Everyone you choose is woken", v_flex().w_full().children(people)))
@@ -762,6 +759,6 @@ export class ChatPart {
           .when(wrong, el => el.child(text(t, oneLine(wrong), "control", t.danger).id("chat-new-error").whitespace_normal()))
           .child(line().child(div().flex_1())
             .child(button(t, this, "chat-new-cancel", "Cancel", (_, cx) => this.setMode(null, cx), "ghost"))
-            .child(this.action(t, "chat-start", "Start conversation", free, cx => this.start(cx))))));
+            .child(this.action(t, "chat-start", "Start conversation", free, cx => this.start(cx), "primary")))));
   }
 }

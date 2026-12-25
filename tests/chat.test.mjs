@@ -413,7 +413,7 @@ test("a long conversation starts with its last messages", async () => {
 test("a held conversation says so plainly and one button lets them go on", async () => {
   const h = host(talk(), { "C-1": { held: { reason: "agents", limit: 20, ids: ["dev:auth", "dev:docs"] } } });
   const shown = texts(await h.tick());
-  assert.ok(shown.includes("Paused: Mia and Dev 02 sent 20 messages each without you or the lead."));
+  assert.ok(shown.includes("Paused: Mia and Dev #2 sent 20 messages each without you or the lead."));
   h.agents = AGENTS.slice(0, 2); // Dev 02 has stopped
   await h.click("chat-go-on");
   assert.deepEqual(h.ran("send"), [["send", "C-1", "--", "@dev-1 Go on."]]);
@@ -475,7 +475,7 @@ test("a narrow page shows one part at a time and never opens a conversation by i
   root = h.draw();
   assert.ok(byId(root, "chat-list"));
   await h.pick("rC-1");
-  root = await h.click("chat-back");
+  root = await h.click("view-back");
   assert.ok(byId(root, "chat-list"));
   root = h.size(1200);
   assert.ok(byId(root, "chat-list") && byId(root, "chat-main"));
@@ -510,7 +510,7 @@ test("every control of the page has a focus handle, a tab stop and a name", asyn
   h.size(600);
   await check("narrow");
   for (const id of ["chat-new", "chat-go-on", "chat-copy-1-0", "chat-ticket", "chat-invite", "chat-close", "chat-send", "chat-close-confirm",
-    "chat-pick-lead", "chat-start", "chat-reopen", "chat-back"]) assert.ok(seen.has(id), id + " was drawn");
+    "chat-pick-lead", "chat-start", "chat-reopen", "view-back"]) assert.ok(seen.has(id), id + " was drawn");
   const { part } = h, log = part.log;
   part.close();
   assert.ok(part.form.title.released && log.scroll.released && !part.directorFocus);

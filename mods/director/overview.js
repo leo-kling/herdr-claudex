@@ -2,7 +2,7 @@
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { ago, tok, usageLimits, usageLine, usageTone, usageVerdict } from "./terms.js";
+import { ago, tok, usageLimits, usageLine, usageTone, usageVerdict, dateTime } from "./terms.js";
 import { panes, terminals, props, settings, setShared, openOverlay, closeOverlay } from "herdr";
 import { acpAgents, avatar, cell, emptyState, engineIcon, gaugeIcon, groupHeader, iconButton, line, menu, menuOpen, row, rowTitle, segmented, smallButton, statusIcon, statusName, text, uiIcon } from "./components.js";
 import { buttonSize, devEngine, size, validDevSlug } from "./director.js";
@@ -12,7 +12,7 @@ import { NotesPart, notesDialog } from "./notes.js";
 import { TicketsPart } from "./tickets.js";
 import { readBoard } from "./ticket-model.js";
 import { readTeam, teamOf, teammate } from "./team.js";
-import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, commitDate, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText } from "./common.js";
+import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText } from "./common.js";
 import { returnCard } from "./dialogs.js";
 import { devAccountBlocked } from "./settings.js";
 
@@ -279,7 +279,7 @@ function sessionTip(view, engine, st, place) {
   return lines.filter(Boolean).join("\n");
 }
 const faceOf = (t, member, engine, other = "team") => member ? avatar(t, member, 20) : engine ? engineIcon(t, engine, 16, t.secondary) : uiIcon(t, other, 16, t.secondary);
-const devName = (member, number) => member?.name || (number ? `Dev ${number}` : null);
+const devName = (member, number) => member?.name || (number ? `Dev #${number}` : null);
 
 // opened: the dev whose terminal is under this row. taken: its terminal is already in a pane of its own.
 export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, review } = {}, cx, taken = false) {
@@ -303,7 +303,7 @@ export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, r
     icon: statusIcon(t, state === "paused" ? "doing" : ICONS[state] ?? state, { pct: progress?.pct, paused: state === "paused" }), face: faceOf(t, member, engine),
     state: said(t, state, state === "external" ? ticket.waiting : state === "paused" ? "Paused" : undefined),
     words: [taken && "Terminal open", devName(member, number), ticket?.id, slug, model], wordsTip: tip,
-    figures: [progress && text(t, progress.pct + "%", "small", t.secondary).when(progress.at, el => el.tooltip(`Reported ${ago(progress.at) === "now" ? "less than 1 min ago" : ago(progress.at)}`)),
+    figures: [progress && text(t, progress.pct + "%", "small", t.secondary).when(progress.at, el => el.tooltip(`Reported ${ago(progress.at)}`)),
       age && wide && cell(44, "right").child(text(t, age, "small", t.muted))].filter(Boolean),
     marks: [...icons, context].filter(Boolean), marksWidth: icons.length * 20 + (context ? 74 : 0),
     actions: rowActions(view, t, { root, slug, ticket: ticket?.id, label: devName(member, number) || slug, items: [
@@ -323,7 +323,7 @@ const reviewExtra = (view, t, review) => review.kind === "investigation" ? Ticke
 function ticketRow(view, t, review, task) {
   const { id, title, branch, dev, dev_number } = review, state = task?.pending || "review", root = view.reviewState()?.cards?.root;
   const number = TicketsPart.devNumber(dev_number), member = teammate(root, task?.member), progress = ticketProgress(task);
-  const last = number && `Last: Dev ${number}${dev ? " · " + dev : ""}`, show = branch && (() => pickReview(view, branch));
+  const last = number && `Last: Dev #${number}${dev ? " · " + dev : ""}`, show = branch && (() => pickReview(view, branch));
   return { state, element: devRow(view, t, { key: `director-review-${id}`, title, titleTip: `${id} · ${title}`,
     icon: statusIcon(t, state, { pct: progress?.pct }), face: faceOf(t, member, task?.engine, review.kind === "investigation" ? "note" : "branch"),
     state: said(t, state, (state === "external" ? task.waiting : task?.queueTip) || undefined),
@@ -598,5 +598,5 @@ export function renderHead(view, t, cx) {
       name: engine && paneEngine(view, engine, status?.engine_name), state: ICONS[state] ?? state, pct: progress?.pct, open: () => pickDev(view, dev.address) };
   });
   return v_flex().size_full().bg(t.panel).text_color(t.text).font_family(t.type.ui).child(header)
-    .child(renderBrief(t, view, brief, team, data.message, navigate, commitDate));
+    .child(renderBrief(t, view, brief, team, data.message, navigate, dateTime));
 }
