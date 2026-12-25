@@ -948,7 +948,8 @@ export class TicketsPart {
     };
     initControls(form, cx, ["director-tickets-cancel", "director-tickets-save", "director-tickets-confirm", "director-tickets-keep", "director-tickets-history",
       ...["kind-change", "kind-investigation", "ci-toggle", "post", ...OWNERS.map(([key]) => "form-" + key),
-        `${ticket?.id}-pause`, `${ticket?.id}-force`].map(key => "director-tickets-" + key), ...reportControls(ticket?.id)]);
+        `${ticket?.id}-pause`, `${ticket?.id}-force`,
+        ...["", ...(teamOf(this.teamRoot)?.members || []).map(m => m.id), form.member].map(id => "member-" + id)].map(key => "director-tickets-" + key), ...reportControls(ticket?.id)]);
     form.estimate.set_step(1);
     for (const input of [form.title, form.detail, form.estimate, form.dependsOn, form.comment, form.revision, form.pr])
       input?.on("change", (_e, cx) => { form.confirmClose = false; cx.notify(); });
@@ -1808,7 +1809,7 @@ export class TicketsPart {
     // A teammate removed since, or one that came with a clone, stays visible until another is chosen.
     const shown = current && !members.includes(current) ? [...members, current] : members;
     const option = (id, name, icon, off) => {
-      const key = "director-tickets-member-" + (id || "any"), on = form.member === id;
+      const key = "director-tickets-member-" + id, on = form.member === id;
       return smallButton(t, form, key, name, off && !on ? null : (_, cx) => { form.member = id; cx.notify(); }, "ghost", icon)
         .font_normal().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
         .tooltip(off ? `${name} is off. Turn on “Gets work” on the Team page.` : id ? [name, current?.id === id ? current.role : teammate(this.teamRoot, id).role].filter(Boolean).join(" · ") : "The lead picks who does it");

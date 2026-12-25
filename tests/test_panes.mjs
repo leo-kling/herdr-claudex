@@ -2378,6 +2378,10 @@ test("Settings gives an ACP agent its own model, effort and permissions, and kee
   assert.ok(h.labels.includes("OpenCode") && h.labels.includes("ACP"));
   assert.ok(!h.labels.some(label => label.includes("acp:")));
   assert.equal(h.labels.filter(label => label === "Account").length, 1, "only the lead has an account here");
+  Object.assign(popup, { sw: 1100, sh: 800 });
+  popup.render(h.cx);
+  await h.drain();
+  assert.ok(popup.agentsPart.directorFocus.has("agents-check"), "Tab keeps its place on the agent's own buttons");
   h.clicks["s-dev-model-trigger"]({ }, h.cx);
   render();
   assert.ok(h.labels.includes("261 more. Type to narrow the list."));
@@ -2409,6 +2413,20 @@ test("Settings gives an ACP agent its own model, effort and permissions, and kee
   popup.closed = false;
   await popup.agentsChanged(h.cx);
   assert.ok(!popup.draft.dev.engines.includes("acp:opencode") && popup.selectedAgent === "codex");
+});
+
+test("leaving the Team page releases its menus, also one that was opened", async () => {
+  const h = host();
+  const tab = h.init({ ...space, part: "board" });
+  await h.drain();
+  let released = 0;
+  const handle = () => ({ release() { released++; } });
+  // An opened menu also holds its highlighted value and its confirm action.
+  const menu = { trigger: handle(), list: handle(), scroll: handle(), search: handle(), value: "model-1", confirm() {} };
+  tab.teamRules = { view: { menus: { "team-model": menu } } };
+  tab.closeTeam();
+  assert.equal(released, 4);
+  assert.equal(tab.teamRules, null);
 });
 
 test("Settings migrates legacy permission, selects and saves a basic default and keeps the lead full", async () => {

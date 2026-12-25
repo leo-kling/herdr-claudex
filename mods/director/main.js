@@ -4167,7 +4167,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   closeTeam() {
     this.team?.close();
-    for (const menu of Object.values(this.teamRules?.view?.menus || {})) for (const handle of Object.values(menu)) handle.release();
+    // An opened menu also holds its highlighted value and its confirm action.
+    for (const { trigger, list, scroll, search } of Object.values(this.teamRules?.view?.menus || {}))
+      for (const handle of [trigger, list, scroll, search]) handle.release();
     this.team = this.teamRules = this.teamRulesRev = null;
   }
   pollTeam(cx) {
@@ -4595,6 +4597,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const t = directorTheme(cx, reduced);
     const view = this.renderPart(t, cx).font_family(t.type.ui);
     syncControls(this, cx);
+    // The agent's own buttons in Settings belong to its part, which only syncs the pages it draws itself.
+    if (this.agentsPart && !this.agentsPart.view) syncControls(this.agentsPart, cx);
     this.drawing = false;
     this.cuts = 0;
     return view;

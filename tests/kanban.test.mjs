@@ -3123,6 +3123,7 @@ test("a ticket names its teammate, and only a project with a team offers the cho
   await h.click("card-T-2");
   assert.ok(h.labels.includes("Teammate") && h.labels.includes("Lead decides"));
   assert.ok(!h.clicks.has("director-tickets-member-sam"));
+  for (const id of ["", "mia"]) assert.ok(h.part.form.directorFocus.has("director-tickets-member-" + id), "Tab keeps its place on every teammate");
   await h.click("member-mia");
   await h.click("save");
   assert.ok(h.commands.some(c => c[2] === "set" && c.includes("--member=mia")));

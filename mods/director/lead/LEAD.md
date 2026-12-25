@@ -462,7 +462,7 @@ Reviewing a command gives no permission to integrate the branch (§8).
 | 3 | dev blocked: it asks something | the screen is printed on stderr (else `hc read dr-<slug>`); **answer it yourself** with `director-dev reply` (it waits for the turn) |
 | 4 | dev gone | read `<log>`, restart with `start` (same slug, same worktree) and a brief that says what is already done |
 | 5 | ticket paused by the user | leave the ticket and its dev alone until the user resumes it (section 2) |
-| 75 | `start` or `run` found no free dev slot | keep the ticket in `todo`, comment once and retry when a dev exits (below) |
+| 75 | `start` or `run` found no free dev slot, or the teammate is busy (§2) | keep the ticket in `todo`, comment once and retry when a dev exits (below) |
 
 On exit 3, apply Decisions (§1) before replying. Answer technical questions within the brief.
 In `safe` or `auto` mode, approve only what the brief allows. Batch remaining waits on the Board.
