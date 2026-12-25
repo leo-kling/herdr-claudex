@@ -1,10 +1,12 @@
 /*
+ * The Board, the List and moving a card. The open ticket is in ticket-page.js, Decisions in decisions.js, and reading,
+ * sorting and saving in ticket-model.js.
  * Keep one new TicketsPart(root, { layout: "board" }) per Board tab. Files uses
  * layout: "panel" (default). root is the project's absolute main checkout or local folder.
  * render(t, seg, live) returns the full tab or a flex child for Files. Pass the Director palette,
  * FilesPart.prototype.seg (t, id, text, selected, tooltip, action(cx)) and a Map of
  * live devs keyed by full slug from TicketsPart.liveDevs().
- * Call poll(cx) on mount and every 500 ms while visible (checks the files every 2 s, see readBoard).
+ * Call poll(cx) on mount and every 500 ms while visible (checks the files every 2 s, see readBoard in ticket-model.js).
  * Notify on dev changes, defer project switches during edits and call close() on Board teardown.
  */
 import { div } from "gpui-kit";

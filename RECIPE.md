@@ -582,11 +582,19 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
-  `{…, part: "board"}` the Board tab (`tickets.js`) and its Team page (`team.js`);
+  `{…, part: "board"}` the Board tab (`tickets.js`), its Decisions page (`decisions.js`) and its Team page (`team.js`);
   `agents.js` draws the Add agent pages inside Settings;
   `connections.js` draws Settings' Connections page: the list, the forms (built only from `director-connect providers`)
   and the servers found on this computer. It never stores or shows a secret;
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds each engine's words and the plan usage wording.
+- **One file per screen**: `main.js` keeps the start, the project, the panes and layout, the lead's launch, events, and
+  reading and saving settings. `shell.js` draws the bar and its menus, `overview.js` the headers and the dev cards,
+  `settings.js` Settings and the Changelog, `dialogs.js` the I'm away and Exit dialogs. `common.js` holds what they
+  share. For tickets, `tickets.js` draws the Board and List, `ticket-page.js` the open ticket, and `ticket-model.js`
+  reads, sorts and saves. A screen's functions take the view first (`renderBar(view, t, cx)`) and never import
+  `main.js`. The class keeps a one-line method only when a test or another part calls it. A page of the Board tab needs
+  its name in `boardPages` (`director.js`), a tab in `navigation()` (`shell.js`) and its content in `renderBoard()`
+  (`main.js`). A section of Settings goes in `renderSettings()` (`settings.js`).
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
   `readTextFile`, `writeTextFile` (expected-text guarded), `watchFolder`, `shared` / `setShared`,

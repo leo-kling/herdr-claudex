@@ -21,13 +21,16 @@
 // Copies of this mod, told apart by props:
 //   {}                                   launcher (palette / New tab): opens the real tab of the shown space, closes
 //   {space, folder}                      main: the bar (also shows layout progress), the layout, the status poller
-//   {space, folder, part: "head", slot}  header of the lead ("lead") or of the feed ("feed")
-//   {space, folder, part: "settings"}    settings popup
+//   {space, folder, part: "head", slot}  header of the lead ("lead") or of the feed ("feed") (overview.js)
+//   {space, folder, part: "settings"}    settings popup (settings.js)
 //   {space, folder, part: "files"}       the side panel (pane "Inspector", right): changed files and +/− lines of
 //                                        the main checkout or a dev's worktree, tickets, and a Plan usage card
 //                                        (files.js, git parsers in gitstat.js)
-//   {space, folder, part: "board"}       full-tab ticket board (tickets.js)
+//   {space, folder, part: "board"}       full-tab ticket board (tickets.js), with Decisions and Team
 //   {space, folder, part: "editor", file, root}  the editor window, one for all tabs (editor.js)
+// This file keeps the start, the project, the panes and layout, the lead's launch, events, and reading and saving
+// settings. Each screen draws in its own file, as functions that take the view first: shell.js (the bar), overview.js,
+// settings.js and dialogs.js (I'm away, Exit). They share common.js and never import this file.
 // A tab mod has no props().pane: the space in the props is how a copy finds its tab (one Director tab per space).
 // Header panes are recognised by their NAME (pane.rename right after their split).
 //
@@ -3427,8 +3430,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   openItem(target) { this.openBoard(target.id.startsWith("D-") ? "decisions" : "board", { target }); }
 
   // ── The page on screen, one state: "overview" is the Director tab, boardPages share the Board tab, which keeps its
-  // page in the project's saved view. A new page needs its name in boardPages, a tab in navigation() and its content
-  // in renderBoard(). ──
+  // page in the project's saved view. A new page needs its name in boardPages (director.js), a tab in navigation()
+  // (shell.js) and its content in renderBoard(). ──
   get page() {
     if (this.part !== "board") return "overview";
     // Until the project's tickets are there: the page asked for, or none. Never the page of another project.

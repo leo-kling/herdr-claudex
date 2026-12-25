@@ -1,6 +1,6 @@
 // UI sandbox harness (scripts/ui-sandbox open …), installed only in the sandbox's HERDR_APP_HOME as mods/director-uitest.
-// Herdr has no command that clicks inside a mod, so this opens Director's own views (the real main.js, files.js and
-// tickets.js, unchanged) in states that only a click reaches: a ticket form, an agent's detail, the Changelog, and
+// Herdr has no command that clicks inside a mod, so this opens Director's own views (its real modules, unchanged) in
+// states that only a click reaches: a ticket form, an agent's detail, the Changelog, and
 // the Director Board (its own tab in Director, shown here in a dialog so no tab is opened).
 // scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
 // data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.

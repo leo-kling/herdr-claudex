@@ -1859,7 +1859,7 @@ a decision. Its revision starts at 1 and increases on every change.
   `notify_lead`. The view shows a pending notification that is not queued as **not sent** (it came with the
   project files) and never delivers it.
   The view checks every 2 s but runs this command only when something may have changed. `readBoard`
-  (tickets.js) compares the text of `tickets.json`, the delivery queue, `state.json` and the project's
+  (ticket-model.js) compares the text of `tickets.json`, the delivery queue, `state.json` and the project's
   event queue, and shares one result between views that ask for the same root and options. If the
   view that started the read closes first, the next one to ask or to wait starts it again. It runs the
   command after any write by the app's ticket commands, at each completed minute of a running `doing`
