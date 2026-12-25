@@ -95,10 +95,10 @@ test("a project folder that is gone is named in the bar until it is back", async
     view.barWidth = width;
     const labels = drawn(h, () => view.renderBar(ui, h.cx));
     assert.ok(!labels.some(words => words.startsWith("Cannot") && words.endsWith("…") && !words.endsWith("Retrying…")), width + ": " + labels.join());
-    seen.push(["Not watching", view.notice].find(words => labels.includes(words)) ?? "icon");
+    seen.push(["No sync", view.notice].find(words => labels.includes(words)) ?? "icon");
     assert.equal(h.tips["director-notice"], view.notice);
   }
-  assert.deepEqual([...new Set(seen)], ["icon", "Not watching", view.notice]);
+  assert.deepEqual([...new Set(seen)], ["icon", "No sync", view.notice]);
   h.exec = answer;
   await tick(12);
   assert.equal(view.notice, null);
