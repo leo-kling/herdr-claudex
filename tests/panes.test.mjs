@@ -2247,7 +2247,8 @@ test("a lead pane whose project folder is gone keeps a shell and says why, inste
   const [bash, ...argv] = view.leadArgv();
   // A pane has a terminal, so run it in one. Without a terminal the script just fails.
   const env = { ...process.env, SHELL: "/bin/echo" };
-  const out = execFileSync("python3", ["-c", "import pty, sys; pty.spawn(sys.argv[1:])", bash, ...argv],
+  // Python 3.9 on a Mac would wait forever for a terminal that has ended.
+  const out = execFileSync("python3", ["-c", "import os, pty, sys; pty.spawn(sys.argv[1:], lambda fd: os.read(fd, 1024) or sys.exit())", bash, ...argv],
     { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env });
   assert.throws(() => execFileSync(bash, argv, { cwd: dir, stdio: ["ignore", "ignore", "ignore"], env }));
   rmSync(dir, { recursive: true });

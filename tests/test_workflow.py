@@ -349,9 +349,12 @@ class World:
 
     def bridge(self):
         assert self.run("bridge", "--ensure")["running"]
-        done = subprocess.run(["pgrep", "-f", f"{self.tree}/bin/director-workflow bridge --serve --data {self.data}"], capture_output=True, text=True, check=False)
-        self.pids += [int(p) for p in done.stdout.split()]
+        self.pids += self.bridges()
         return self.pids[-1]
+
+    def bridges(self):
+        done = subprocess.run(["pgrep", "-f", f"{self.tree}/bin/director-workflow bridge --serve --data {self.data}"], capture_output=True, text=True, check=False)
+        return [int(p) for p in done.stdout.split()]
 
     def resume(self, run="7"):
         return f"http://127.0.0.1:1/webhook-waiting/{run}?signature=abc123"
@@ -367,7 +370,7 @@ class World:
         return self.until(lambda: self.n8n.resumed)[-1]
 
     def close(self):
-        for pid in self.pids:
+        for pid in {*self.pids, *self.bridges()}:  # `start` starts one too
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
