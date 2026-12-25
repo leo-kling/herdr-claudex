@@ -29,8 +29,11 @@ export function row(t, view, id, { active = false, ring = active, checked = fals
   return el.cursor_pointer().on_click(onOpen).child(focusKey(t, view, id, onOpen, label, { inset: INSET }));
 }
 
+// In a list, a group can have a word instead of the + at its end. The list knows a click on it by its width.
+const actionWidth = words => Math.ceil(words.length * 6.5) + 16;
+
 // The title of a group: click to fold it. adding shows the + while the pointer or the keyboard is on it.
-export function groupHeader(t, view, id, { icon, label, count, open = true, onToggle, onAdd, adding }) {
+export function groupHeader(t, view, id, { icon, label, count, open = true, onToggle, onAdd, adding, action }) {
   const over = adding ?? (view?.directorHover === id || Boolean(view?.directorFocus?.get(id + "-add")?.is_focused?.()));
   const el = line().id(id).relative().w_full().flex_none().h(size.group).px(EDGE - INSET).rounded(radius.action).bg(t.tile)
     .child(line(0).flex_none().size(16).justify_center().child(uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted)))
@@ -45,7 +48,9 @@ export function groupHeader(t, view, id, { icon, label, count, open = true, onTo
       cx.notify();
     }).child(iconButton(t, view, id + "-add", uiIcon(t, "plus", buttonSize.smallIcon), `Add to ${label}`,
       (e, cx) => { cx.stop_propagation(); onAdd(e, cx); }, { small: true }).opacity(over ? 1 : 0));
-  } else if (onAdd) el.child(line(0).flex_none().size(buttonSize.small).justify_center().rounded(radius.mark).hover(s => s.bg(t.selected))
+  } else if (action) el.child(line(0).flex_none().h(buttonSize.small).w(actionWidth(action)).justify_center().rounded(radius.mark).hover(s => s.bg(t.selected))
+    .child(text(t, action, "small", t.secondary).font_medium()));
+  else if (onAdd) el.child(line(0).flex_none().size(buttonSize.small).justify_center().rounded(radius.mark).hover(s => s.bg(t.selected))
     .opacity(over ? 1 : 0).child(uiIcon(t, "plus", buttonSize.smallIcon)));
   return el;
 }
@@ -177,10 +182,11 @@ export function createList(view, id) {
   return list;
 }
 
-/* items: rows { id, ... } and group headers { group, label, icon, count, open }, in order, with the rows of open groups only.
+/* items: rows { id, ... } and group headers { group, label, icon, count, open, action }, in order, with the rows of open groups only.
  * row(item, { active, checked, hovered }) returns the cells of one row. It runs for the visible rows only.
  * onOpen(id, cx, click): click is null from the keyboard, else { x, right }, how far it was from each edge of the row, so that a
  * switch drawn there can act by itself. onPeek(id, cx), onMenu(id, cx) for the right button, onToggle(group, cx), onAdd(group, cx).
+ * action: the words at the end of a group, in place of the + that shows under the pointer. null for a group without any.
  * selected: the ID of the row shown beside the list. onMove(id, cx): the cursor got there, by a key or a click.
  * checks: a first cell to check rows. menus: menus without a trigger, drawn at the cursor. fit: as tall as its rows, in a page
  * that scrolls. surface: the color behind the list. */
@@ -211,9 +217,9 @@ export function rowList(t, view, id, { items, row: cells, height = size.row, lab
   const key = i => items[i].group != null ? "g" + items[i].group : "r" + items[i].id;
   const headOf = i => heads.filter(at => at <= i).at(-1); // the header above row i
   const header = i => {
-    const { group, label, icon, count, open } = items[i];
+    const { group, label, icon, count, open, action } = items[i];
     return groupHeader(t, null, `${id}-g-${group}`, { label, count, open, icon: typeof icon === "function" ? icon(t) : icon,
-      onAdd, adding: list.over === "g" + group });
+      onAdd: action === null ? null : onAdd, action, adding: list.over === "g" + group });
   };
   const draw = i => {
     const item = items[i];
@@ -231,7 +237,7 @@ export function rowList(t, view, id, { items, row: cells, height = size.row, lab
     if (name[0] === "g") {
       const item = items.find(item => item.group != null && String(item.group) === target);
       if (!item) return;
-      if (onAdd && inner && press.x > inner - ADD_WIDTH) onAdd(item.group, cx);
+      if (onAdd && item.action !== null && inner && press.x > inner - (item.action ? actionWidth(item.action) + EDGE : ADD_WIDTH)) onAdd(item.group, cx);
       else onToggle?.(item.group, cx);
       return;
     }

@@ -176,6 +176,7 @@ close() { releaseControls(this); }
   One menu is open at a time, over one popover at most. The keyboard goes back to the trigger, or to `back`.
   For names offered while the user types, open it with `beside: true` and `search: false`: the field keeps the keyboard and gives `menuKey` its arrows.
 - **Lists.** `items` is flat: rows `{ id, … }`, and group headers `{ group, label, icon, count, open }`, with the rows of open groups only.
+  `action: "OK to all"` puts words at the end of a header in place of the +, and `onAdd` gets the click. Put the same action in Cmd K.
   Only the rows on screen are drawn, and Herdr refuses a handler or a focus handle inside them: `row()` returns plain cells, and the
   list reports `onOpen`, `onPeek`, `onMenu`, `onToggle` and `onAdd`. Draw menus for the row under the cursor with `menus: [menu(…)]`.
   `onOpen(id, cx, click)` also says how far the click was from each edge (`click.right`, null from the keyboard): a row can draw

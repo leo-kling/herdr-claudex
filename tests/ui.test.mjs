@@ -310,7 +310,13 @@ test("a list moves, checks and opens from the keyboard, and keeps its place when
   assert.equal(did.length, 0);
   hit("r1-0", 300); hit("gg1", 300); hit("gg1", 880);
   find(w.tree, "list").attrs.on_item_secondary_click("r1-1", {}, cx);
-  assert.deepEqual(did, [["open", "1-0"], ["fold", "g1"], ["add", "g1"], ["menu", "1-1"]]);
+  assert.deepEqual(did.splice(0), [["open", "1-0"], ["fold", "g1"], ["add", "g1"], ["menu", "1-1"]]);
+  // A group can end with words, or with nothing.
+  Object.assign(items.find(item => item.group === "g0"), { action: "OK to all" });
+  Object.assign(items.find(item => item.group === "g1"), { action: null });
+  await draw();
+  hit("gg0", 840); hit("gg0", 700); hit("gg1", 880);
+  assert.deepEqual(did, [["add", "g0"], ["fold", "g0"], ["fold", "g1"]]);
 });
 
 test("a list beside a part marks the row it shows, follows the cursor, and checks nothing", async () => {
