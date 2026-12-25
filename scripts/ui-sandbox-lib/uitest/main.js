@@ -5,13 +5,14 @@
 // scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
 // data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
 import { div, image } from "gpui-kit";
-import { props, readTextFile, appHome, openOverlay, closeOverlay, exec, setShared, settings } from "herdr";
+import { props, readTextFile, writeTextFile, appHome, openOverlay, closeOverlay, exec, setShared, settings } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { radius, size, type } from "./director.js";
 import { activitySignal, agentTile, avatar, badge, button, card, cell, checkbox, chip, commandMenu, countPill, createInput, createList, data, emptyState, groupHeader, iconButton, initControls, input, keycap, keyRouter, labelChip, labelDot, line, menu, navTab, openCommands, openMenu, openPopover, panelHeader, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, sectionLabel, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, statusPill, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
 import Director from "./director-main.js";
+import { WorkflowsPart, cli, workflowCommand } from "./workflows.js";
 
 const updates = globalThis[Symbol.for("director.updates")] ??= {};
 
@@ -29,6 +30,8 @@ export default class UiTest extends Director {
         } else if (["board", "team", "chat"].includes(next.view)) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
+        } else if (next.view === "workflows") {
+          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "workflows" } });
         } else if (next.view === "files") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
             props: { ...base, part: "files" } });
@@ -43,6 +46,7 @@ export default class UiTest extends Director {
       this.gallery = new Gallery(P.uitest || {}, cx);
       return;
     }
+    if (P.part === "workflows") return this.initWorkflows(P, cx);
     super.init(p, cx);
     this.uitest = P.uitest || {};
     cx.timer.every(300, (cx) => this.drive(cx));
@@ -50,7 +54,73 @@ export default class UiTest extends Director {
 
   async close(cx) {
     if (this.gallery) releaseControls(this.gallery);
+    else if (this.flows) this.flows.close();
     else if (!this.opener) await super.close(cx);
+  }
+
+  // The page alone, over the stand-in for director-workflow. The states come from --n8n, --flow and the others.
+  initWorkflows(P, cx) {
+    const u = P.uitest, said = what => () => { this.flows.failed = "Sandbox: " + what; };
+    cli.path = u.cli;
+    const demo = (...args) => workflowCommand(P.folder, ["demo", ...args]);
+    this.flows = new WorkflowsPart(P.folder, { openTicket: said("opens the ticket on the Board"), openDecision: said("opens Decisions"), openConnections: said("opens Settings → Connections") });
+    cx.spawn(async cx => {
+      const part = this.flows, until = async ready => { for (let i = 0; i < 80 && !ready(); i++) await cx.sleep(100); };
+      await demo(u.n8n || "ready");
+      cx.timer.every(500, cx => part.poll(cx));
+      part.poll(cx);
+      if (u.examples) { await until(() => part.ready); part.showExamples(cx); }
+      if (!u.flow) return;
+      await until(() => part.list);
+      part.openFlow(u.flow);
+      part.redraw(cx);
+      await until(() => part.open?.view && part.list);
+      await cx.sleep(600);
+      if (u.edit) part.edit(u.edit, null, cx);
+      if (u.runs) part.showRuns(cx);
+      if (u.run) { part.run(u.flow, cx); await until(() => part.open.run); }
+      if (u.step) part.select({ node: u.step }, cx);
+      if (u.leave) part.leave(cx);
+      if (u.clash) { await demo("touch", u.flow); part.save(cx); }
+      if (u.drag) this.measureDrag(part);
+    });
+  }
+  // The same events a pointer sends, from a task of the drawing, and how long each redraw took. A mouse reports about
+  // 120 times a second. A timer of one frame would wait after each draw and miss every other one.
+  measureDrag(part) {
+    const view = part.canvasView, node = part.graph.nodes[23] || part.graph.nodes[0], { view: at } = part.open, zoom = settings().zoom || 1;
+    const event = (x, y) => ({ local_position: { x: (at.x + (node.x + 40) * at.z + x) * zoom, y: (at.y + (node.y + 40) * at.z + y) * zoom }, pressed_button: "left", modifiers: {} });
+    const draws = [], gaps = [], draw = view.render.bind(view), whole = part.render.bind(part);
+    let page = 0, last = 0, started = false;
+    const end = () => {
+      delete view.render;
+      delete part.render;
+      const sorted = list => list.slice(1).sort((a, b) => a - b), mean = list => +(list.reduce((a, b) => a + b, 0) / list.length).toFixed(2);
+      const row = list => ({ mean: mean(list), p95: list[Math.floor(list.length * 0.95)], max: list.at(-1) });
+      writeTextFile(`${appHome()}/data/director-uitest/drag-${Date.now()}.json`,
+        JSON.stringify({ steps: part.graph.nodes.length, frames: draws.length, page, draw_ms: row(sorted(draws)), frame_ms: row(sorted(gaps)) }), null);
+    };
+    part.render = (t, cx) => { page++; return whole(t, cx); };
+    view.render = cx => {
+      const from = Date.now(), el = draw(cx);
+      draws.push(Date.now() - from);
+      if (last) gaps.push(from - last);
+      last = from;
+      if (!started) {
+        started = true;
+        let tick = 0;
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          view.down(event(0, 0), cx);
+          cx.timer.every(4, cx => {
+            if (++tick < 400) view.move(event(260 * Math.sin(tick / 25), 130 * (1 - Math.cos(tick / 31))), cx);
+            else if (tick === 400) { view.up(null, cx); end(); }
+          });
+        });
+      }
+      return el;
+    };
+    part.redraw({ notify() {} });
   }
 
   drive(cx) {
@@ -169,6 +239,7 @@ export default class UiTest extends Director {
   }
 
   render(cx) {
+    if (this.flows) return v_flex().size_full().child(this.flows.render(directorTheme(cx), cx));
     return this.gallery ? this.gallery.render(cx) : this.opener ? div() : super.render(cx);
   }
 }

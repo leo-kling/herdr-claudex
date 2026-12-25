@@ -15,6 +15,8 @@ export const edgeKey = e => [e.from, e.out || 0, e.to, e.in || 0, e.kind || "mai
 export function ports(graph) {
   const found = new Map(graph.nodes.map(n => [n.id, { inputs: n.inputs ?? (n.group === "trigger" ? 0 : 1),
     outputs: Array.isArray(n.outputs) ? [...n.outputs] : [""] }]));
+  // A model or a tool only serves the step above it.
+  for (const e of graph.edges) if (!main(e) && found.has(e.from)) found.get(e.from).outputs = [];
   for (const e of graph.edges) {
     if (!main(e)) continue;
     const from = found.get(e.from), to = found.get(e.to);
@@ -34,9 +36,9 @@ export function links(graph, known = ports(graph)) {
   for (const edge of graph.edges) {
     const from = nodes.get(edge.from), to = nodes.get(edge.to);
     if (!from || !to) continue;
-    // A model or a tool sits under the step that uses it.
+    // A model or a tool sits under the step that uses it. Its link stops below the name.
     const [a, b] = main(edge) ? [outPoint(from, edge.out || 0, known.get(from.id).outputs.length), inPoint(to, edge.in || 0, known.get(to.id).inputs)]
-      : [{ x: from.x + NODE / 2, y: from.y }, { x: to.x + NODE / 2, y: to.y + NODE }];
+      : [{ x: from.x + NODE / 2, y: from.y }, { x: to.x + NODE / 2, y: to.y + NODE + 44 }];
     result.push({ edge, a, b, curve: curve(a, b, !main(edge)) });
   }
   return result;

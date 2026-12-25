@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as accent from "../mods/director/accent.js";
 import * as tokens from "../mods/director/director.js";
+import * as flow from "../mods/director/flow.js";
 import { ago } from "../mods/director/terms.js";
 
 // A screen's code is spread over several files that import each other. The tests run them as one script.
@@ -93,4 +94,15 @@ export function directorHost(element, shared = () => null, viewport = { height: 
     ...Object.fromEntries(["Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),
     InputState: text, TextareaState: text, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
   return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, ...chat, directorTheme, svg: element };
+}
+
+// The Workflows page and its drawing. host: exec, the input states and the ticket helpers.
+export function workflowsHost(element, host) {
+  const base = directorHost(element);
+  const path = () => new Proxy({}, { get: (_, key) => key === "build" ? () => "path" : () => path() });
+  const shared = { ...base, ...flow, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: 1 }), appHome: () => "/app", ago };
+  const canvas = load("canvas", "({ FlowCanvas, RUN_COLOR, canvasParts, nodeIcon, nodeTint })", { ...shared, View: class {}, PathBuilder: { stroke: path },
+    window: { paint_path: element } });
+  return { ...base, ...canvas, ...load("workflows", "({ WorkflowsPart, cli, workflowCommand, when, took, waitingFor, askTicket, readField })", { ...shared, ...canvas,
+    ...Object.fromEntries(["Popup", "Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])), pickFiles: async () => null, ...host }) };
 }

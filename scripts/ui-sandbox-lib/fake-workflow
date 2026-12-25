@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Stand-in for director-workflow in the UI sandbox: answers as CONTRACT.md, "Workflows", without n8n or Docker.
+
+Everything lives in <data>/demo-workflows.json. Runs advance with the clock, so the page can watch one live.
+`demo STATE` (none, no-docker, starting, stopped, failed, ready) sets what `status` says. `demo touch ID` changes a
+workflow as if someone had edited it in n8n.
+"""
+import argparse
+import copy
+import datetime
+import json
+import os
+import sys
+import time
+
+
+def node(id, name, type, label, group, x, y, summary="", fields=(), outputs=("",), inputs=None, **extra):
+    return {"id": id, "name": name, "type": type, "label": label, "group": group, "x": x, "y": y, "disabled": False, "summary": summary,
+            "problem": None, "inputs": (0 if group == "trigger" else 1) if inputs is None else inputs, "outputs": list(outputs),
+            "fields": [dict(zip(("path", "label", "kind", "value", "options"), f + (None,) * (5 - len(f)))) for f in fields], **extra}
+
+
+def edge(source, to, out=0, label="", **extra):
+    return {"from": source, "out": out, "to": to, "in": 0, "label": label, **extra}
+
+
+HTTP = "n8n-nodes-base.httpRequest"
+NIGHTLY = {
+    "id": "wNightly", "name": "Nightly tests, then fix", "trigger": "Every day at 02:00", "active": True,
+    "nodes": [
+        node("n1", "Every night", "n8n-nodes-base.scheduleTrigger", "Schedule", "trigger", 0, 160, "Every day at 02:00",
+             [("rule.hour", "Hour", "number", 2), ("rule.minute", "Minute", "number", 0),
+              ("rule.every", "Repeat", "choice", "day", [{"value": "hour", "label": "Every hour"}, {"value": "day", "label": "Every day"}, {"value": "week", "label": "Every week"}])]),
+        node("n2", "Run the tests", HTTP, "Director command", "agent", 224, 160, "npm test",
+             [("run", "Command", "text", "npm test"), ("timeout", "Stop after (minutes)", "number", 20), ("retry", "Try again on failure", "toggle", True)]),
+        node("n3", "All green?", "n8n-nodes-base.if", "If", "flow", 448, 160, "exit code is 0",
+             [("left", "Value", "text", "={{ $json.code }}"), ("right", "Equals", "number", 0)], ("true", "false")),
+        node("n4", "Tell the team", "n8n-nodes-base.slack", "Slack", "app", 704, 32, "#builds",
+             [("channel", "Channel", "text", "#builds"), ("text", "Message", "text", "Tests passed on {{ $json.branch }}")], credentials=["Slack account"]),
+        node("n5", "A dev fixes it", HTTP, "Director dev", "agent", 704, 288, "Sam · a fix for the failing tests",
+             [("member", "Teammate", "choice", "sam", [{"value": "", "label": "Lead decides"}, {"value": "mia", "label": "Mia"}, {"value": "sam", "label": "Sam"}, {"value": "noa", "label": "Noa"}]),
+              ("title", "Ticket title", "text", "Fix the nightly tests"),
+              ("task", "Task", "text", "The nightly tests failed.\nRead the output below, find the cause and fix it.\nAdd a test when one is missing.\n\n{{ $json.output }}")]),
+        node("n6", "Wait for the dev", "n8n-nodes-base.wait", "Wait", "flow", 928, 288, "Until the dev answers", [("limit", "Give up after (hours)", "number", 8)]),
+        node("n7", "Good to merge?", HTTP, "Question for you", "agent", 1152, 288, "Asks in Decisions",
+             [("question", "Question", "text", "The fix is ready. Merge it?")], ("yes", "no")),
+        node("n8", "Record it", "n8n-nodes-base.postgres", "Postgres", "data", 1408, 288, "insert into nightly_runs",
+             [("query", "Query", "text", "insert into nightly_runs (day, ok) values (now(), true)")], credentials=["Shop database"]),
+    ],
+    "edges": [edge("n1", "n2"), edge("n2", "n3"), edge("n3", "n4", 0, "true"), edge("n3", "n5", 1, "false"), edge("n5", "n6"), edge("n6", "n7"),
+              edge("n7", "n8", 0, "yes")],
+    "notes": [{"x": 656, "y": 224, "w": 400, "h": 224, "text": "Runs only when a test fails.\nThe work stays on its branch until you say yes."}],
+}
+TRIAGE = {
+    "id": "wTriage", "name": "Triage new GitHub issues", "trigger": "When an issue is opened", "active": False,
+    "nodes": [
+        node("t1", "New issue", "n8n-nodes-base.githubTrigger", "GitHub", "trigger", 0, 96, "acme/shop · issues", [("repo", "Repository", "text", "acme/shop")], credentials=["GitHub account"]),
+        node("t2", "Sort it", "@n8n/n8n-nodes-langchain.agent", "AI agent", "app", 224, 96, "Bug, question or idea", [("prompt", "Prompt", "text", "Is this a bug, a question or an idea?")]),
+        node("t3", "Model", "@n8n/n8n-nodes-langchain.lmChatOpenAi", "Chat model", "app", 160, 320, "", [("temperature", "Temperature", "number", 0.2)], inputs=0, credentials=["Model account"]),
+        node("t4", "Past issues", "n8n-nodes-base.githubTool", "GitHub tool", "app", 320, 320, "Search issues", inputs=0),
+        node("t5", "By kind", "n8n-nodes-base.switch", "Switch", "flow", 448, 96, "3 rules", [], ("bug", "question", "idea")),
+        node("t6", "Ticket for the lead", HTTP, "Director ticket", "agent", 704, -64, "A ticket for the lead", [("title", "Title", "text", "={{ $json.title }}")]),
+        node("t7", "Ask me", HTTP, "Question for you", "agent", 704, 96, "Asks in Decisions", [("question", "Question", "text", "How should we answer this?")]),
+        node("t8", "Save the idea", "acme.ideaBox", "Unknown step", "app", 704, 256, "", problem="This n8n does not know the step acme.ideaBox."),
+    ],
+    "edges": [edge("t1", "t2"), edge("t3", "t2", kind="ai_languageModel"), edge("t4", "t2", kind="ai_tool"), edge("t2", "t5"),
+              edge("t5", "t6", 0, "bug"), edge("t5", "t7", 1, "question"), edge("t5", "t8", 2, "idea")], "notes": [],
+}
+REPORT = {
+    "id": "wReport", "name": "Weekly orders report", "trigger": "Every Monday at 08:00", "active": True,
+    "nodes": [node("r1", "Monday morning", "n8n-nodes-base.scheduleTrigger", "Schedule", "trigger", 0, 0, "Every Monday at 08:00", [("rule.hour", "Hour", "number", 8)]),
+              node("r2", "Read orders", "n8n-nodes-base.postgres", "Postgres", "data", 224, 0, "select from orders", [("query", "Query", "text", "select day, sum(total) from orders group by day")]),
+              node("r3", "Make the table", "n8n-nodes-base.code", "Code", "code", 448, 0, "JavaScript, 12 lines", [("code", "Code", "text", "return items.map(row => ({ json: row }));")]),
+              node("r4", "Send it", "n8n-nodes-base.emailSend", "Email", "app", 672, 0, "team@acme.test", [("to", "To", "text", "team@acme.test")])],
+    "edges": [edge("r1", "r2"), edge("r2", "r3"), edge("r3", "r4")], "notes": [],
+}
+
+
+def big():
+    groups = [("app", HTTP, "HTTP request"), ("data", "n8n-nodes-base.postgres", "Postgres"), ("code", "n8n-nodes-base.code", "Code"),
+              ("flow", "n8n-nodes-base.merge", "Merge"), ("agent", HTTP, "Director dev")]
+    nodes = [node(f"b{i}", f"Step {i + 1}", "n8n-nodes-base.webhook" if not i else groups[i % 5][1], "Webhook" if not i else groups[i % 5][2],
+                  "trigger" if not i else groups[i % 5][0], i % 10 * 224, i // 10 * 224, f"Part {i // 10 + 1} of the import",
+                  [("url", "Address", "text", f"https://api.acme.test/{i}")]) for i in range(60)]
+    return {"id": "wBig", "name": "Import the old catalog", "trigger": "When its address is called", "active": False, "notes": [], "nodes": nodes,
+            "edges": [edge(f"b{i}", f"b{i + 1}") for i in range(59)] + [edge(f"b{i}", f"b{i + 11}") for i in range(0, 48, 7)]}
+
+
+EXAMPLES = [
+    ("nightly-tests", "Nightly tests, then fix", "Runs the tests every night. A dev fixes what fails and you decide on the merge.", [], NIGHTLY),
+    ("weekly-dependencies", "Weekly dependency check", "Looks for outdated packages every Monday and opens a ticket with the safe updates.", [], REPORT),
+    ("issue-triage", "Triage new GitHub issues", "Sorts each new issue, gives bugs to the lead and asks you about the rest.", ["GitHub"], TRIAGE),
+    ("orders-report", "Orders report from Postgres", "Reads your database once a week and posts a short summary.", ["Postgres", "Slack"], REPORT),
+]
+iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class Stop(Exception):
+    def __init__(self, message, code=1):
+        super().__init__(message)
+        self.code = code
+
+
+class Demo:
+    def __init__(self, data):
+        self.path = os.path.join(data, "demo-workflows.json")
+        try:
+            with open(self.path) as f:
+                self.db = json.load(f)
+        except FileNotFoundError:
+            now = time.time()
+            flows = {w["id"]: dict(copy.deepcopy(w), rev=1, updated=now - 86400 * i) for i, w in enumerate((NIGHTLY, TRIAGE, REPORT, big()))}
+            self.db = {"state": "ready", "since": 0, "flows": flows, "runs": [], "next": 1040}
+            for flow, back, fail in (("wReport", 4 * 86400, None), ("wBig", 9 * 86400, "b7"), ("wNightly", 2 * 86400, "n2"), ("wNightly", 10 * 3600, None)):
+                self.start(flow, now - back, "trigger", fail, decided=True)
+
+    def save(self):
+        with open(self.path + ".new", "w") as f:
+            json.dump(self.db, f)
+        os.replace(self.path + ".new", self.path)
+
+    def flow(self, id):
+        if id not in self.db["flows"]:
+            raise Stop(f"no workflow {id}", 3)
+        return self.db["flows"][id]
+
+    def graph(self, id):
+        w = self.flow(id)
+        return {k: w[k] for k in ("id", "name", "active", "nodes", "edges", "notes")} | {"revision": f"r{w['rev']}"}
+
+    def start(self, id, at, mode="manual", fail=None, decided=False):
+        w, order, seen = self.flow(id), [], set()
+        todo = [n["id"] for n in w["nodes"] if n["group"] == "trigger"][:1]
+        while todo:  # the first output is taken, except at the test check, which fails
+            here = todo.pop(0)
+            if here in seen:
+                continue
+            seen.add(here)
+            order.append(here)
+            for e in w["edges"]:
+                if e["from"] == here and not e.get("kind") and e["out"] == (1 if here == "n3" else 0):
+                    todo.append(e["to"])
+        self.db["next"] += 1
+        steps = [[n, 6 if n == "n6" else 0.4 if len(order) > 20 else 1.6] for n in order]
+        run = {"id": str(self.db["next"]), "workflow": id, "at": at, "mode": mode, "steps": steps, "fail": fail, "decided": decided, "canceled": None}
+        self.db["runs"].insert(0, run)
+        return run
+
+    def run(self, id):
+        for run in self.db["runs"]:
+            if run["id"] == id:
+                return run
+        raise Stop(f"no run {id}", 3)
+
+    def show_run(self, run, full=False):
+        w, now, at = self.db["flows"].get(run["workflow"]), run["canceled"] or time.time(), run["at"]
+        nodes, state, error = [], "success", None
+        names = {n["id"]: n for n in w["nodes"]} if w else {}
+        for id, length in run["steps"]:
+            if at > now:
+                state = "running"
+                break
+            item = {"node": id, "state": "success", "started_at": iso(at), "duration_ms": int(length * 1000), "items": 1, "output": None,
+                    "truncated": False, "error": None, "waiting": None}
+            nodes.append(item)
+            if id == run["fail"]:
+                item.update(state="error", error="The command stopped with code 1.\nFAIL  src/auth/session.test.ts\n  expected 200, received 401")
+                state, error, at = "error", f"{names.get(id, {}).get('name', id)}: the command stopped with code 1.", at + length
+                break
+            if at + length > now or (id == "n7" and not run["decided"]):
+                waiting = {"n6": {"for": "dev", "who": "Sam", "ticket": "T-11", "text": "Fix the nightly tests"},
+                           "n7": {"for": "user", "decision": "D-1", "text": "The fix is ready. Merge it?"}}.get(id)
+                item.update(state="waiting" if waiting else "running", waiting=waiting, duration_ms=int((now - at) * 1000))
+                state = item["state"]
+                break
+            item["output"] = json.dumps([{"ok": True, "step": names.get(id, {}).get("name", id), "branch": "main", "code": 0}], indent=2)
+            at += length
+        if run["canceled"] and state in ("running", "waiting"):
+            state = "canceled"
+            for item in nodes:
+                if item["state"] in ("running", "waiting"):
+                    item.update(state="canceled", waiting=None)
+        done = state not in ("running", "waiting")
+        out = {"id": run["id"], "workflow": run["workflow"], "name": w["name"] if w else "Deleted workflow", "state": state, "mode": run["mode"],
+               "started_at": iso(run["at"]), "stopped_at": iso(run["canceled"] or at) if done else None,
+               "duration_ms": int(((run["canceled"] or at if done else now) - run["at"]) * 1000), "error": error}
+        return dict(out, nodes=nodes) if full else out
+
+    def add(self, graph, name):
+        id = "w" + str(int(time.time() * 1000))
+        self.db["flows"][id] = dict(copy.deepcopy(graph), id=id, name=name, active=False, rev=1, updated=time.time())
+        return {"id": id, "name": name, "revision": "r1", "missing": [], "unknown": []}
+
+
+def edit(w, ops):
+    find = {n["id"]: n for n in w["nodes"]}
+    for op in ops:
+        kind = op["op"]
+        for key in ("node", "from", "to"):
+            if key in op and op[key] not in find:
+                raise Stop(f"no step {op[key]}", 3)
+        n = find.get(op.get("node"))
+        if kind == "move":
+            n.update(x=op["x"], y=op["y"])
+        elif kind == "rename":
+            n["name"] = op["name"]
+        elif kind == "disable":
+            n["disabled"] = op["value"]
+        elif kind == "set":
+            next(f for f in n["fields"] if f["path"] == op["path"])["value"] = op["value"]
+        elif kind == "delete":
+            w["nodes"].remove(find.pop(op["node"]))
+            w["edges"] = [e for e in w["edges"] if op["node"] not in (e["from"], e["to"])]
+        else:
+            same = lambda e: (e["from"], e["out"], e["to"], e["in"]) == (op["from"], op["out"], op["to"], op["in"])
+            w["edges"] = [e for e in w["edges"] if not same(e)]
+            if kind == "connect":
+                w["edges"].append(edge(op["from"], op["to"], op["out"], find[op["from"]]["outputs"][op["out"]], **{"in": op["in"]}))
+    if len({n["name"] for n in w["nodes"]}) < len(w["nodes"]):
+        raise Stop("two steps have the same name", 2)
+    w.update(rev=w["rev"] + 1, updated=time.time())
+
+
+def answer(demo, a):
+    db, verb, id = demo.db, a.verb, a.id
+    if verb == "demo":
+        if id == "touch":
+            w = demo.flow(a.more)
+            w["nodes"][1]["fields"][0]["value"] += " --ci"
+            w.update(rev=w["rev"] + 1, updated=time.time())
+        elif id == "decide":
+            demo.run(a.more)["decided"] = True
+        else:
+            db.update(state=id, since=time.time())
+        return {}
+    if db["state"] == "starting" and time.time() - db["since"] > 9:
+        db["state"] = "ready"
+    if verb == "status":
+        state, gone = db["state"], time.time() - db["since"]
+        real = {"no-docker": "none"}.get(state, state)
+        steps = ["Downloading n8n (212 of 480 MB)", "Starting n8n", "Creating your account and its key"]
+        return {"state": real, "connection": None if real == "none" else "n8n-local", "url": "http://127.0.0.1:5678", "version": "2.1.4", "local": True,
+                "docker": state != "no-docker", "bridge": real == "ready", "step": steps[min(2, int(gone / 3))] if state == "starting" else None,
+                "problem": "Port 5678 is already used by another program. Stop it, then try again." if state == "failed" else None}
+    if verb in ("setup", "start"):
+        if db["state"] == "no-docker":
+            raise Stop("Docker is not running. Start Docker Desktop, then try again.")
+        db.update(state="starting", since=time.time())
+        return {"state": "starting"}
+    if db["state"] != "ready":
+        raise Stop("n8n is not running", 5)
+    if verb == "list":
+        out = []
+        for w in db["flows"].values():
+            runs = [demo.show_run(r) for r in db["runs"] if r["workflow"] == w["id"]]
+            live = next((r["id"] for r in runs if r["state"] in ("running", "waiting")), None)
+            out.append({"id": w["id"], "name": w["name"], "active": w["active"], "project": "acme-shop", "trigger": w["trigger"], "updated_at": iso(w["updated"]),
+                        "last_run": {k: runs[0][k] for k in ("id", "state", "started_at")} if runs else None, "live": live})
+        return out
+    if verb == "show":
+        return demo.graph(id)
+    if verb == "edit":
+        w = demo.flow(id)
+        if a.if_revision != f"r{w['rev']}":
+            raise Stop("this workflow changed in n8n", 4)
+        copied = copy.deepcopy(w)
+        edit(copied, json.loads(a.ops))
+        db["flows"][id] = copied
+        return demo.graph(id)
+    if verb in ("on", "off"):
+        demo.flow(id)["active"] = verb == "on"
+    elif verb == "rm":
+        demo.flow(id)
+        del db["flows"][id]
+    elif verb == "copy":
+        return demo.add(demo.flow(id), demo.flow(id)["name"] + " (copy)")
+    elif verb == "run":
+        return {"run": demo.start(id, time.time())["id"]}
+    elif verb == "runs":
+        return [demo.show_run(r) for r in db["runs"] if not id or r["workflow"] == id][:a.limit]
+    elif verb == "run-show":
+        return demo.show_run(demo.run(id), True)
+    elif verb == "cancel":
+        demo.run(id)["canceled"] = time.time()
+    elif verb == "retry":
+        return {"run": demo.start(demo.run(id)["workflow"], time.time(), "retry")["id"]}
+    elif verb == "examples":
+        return [dict(zip(("name", "title", "description", "needs"), e)) for e in EXAMPLES]
+    elif verb == "example":
+        _, title, _, needs, graph = next(e for e in EXAMPLES if e[0] == id)
+        return dict(demo.add(graph, title), missing=[f"{n} account" for n in needs])
+    elif verb == "save":
+        try:
+            with open(a.file) as f:
+                source = json.load(f)
+            graph = {"nodes": [node(n["id"], n["name"], n["type"], n["type"].split(".")[-1], "app", *n["position"]) for n in source["nodes"]],
+                     "edges": [], "notes": [], "trigger": "Started by hand"}
+        except (ValueError, KeyError, TypeError):
+            raise Stop("This file is not an n8n workflow.", 2)
+        return demo.add(graph, source.get("name") or "Uploaded workflow")
+    elif verb != "open":
+        raise Stop(f"unknown command {verb}", 2)
+    return {}
+
+
+def main():
+    p = argparse.ArgumentParser(prog="director-workflow")
+    p.add_argument("--root")
+    p.add_argument("--data", default=os.path.join(os.environ.get("HERDR_APP_HOME", "."), "data/director"))
+    p.add_argument("verb")
+    p.add_argument("id", nargs="?")
+    p.add_argument("more", nargs="?")
+    for flag in ("--json", "--all", "--save", "--local", "--password"):
+        p.add_argument(flag, action="store_true")
+    for flag in ("--file", "--ops", "--if-revision"):
+        p.add_argument(flag)
+    p.add_argument("--limit", type=int, default=20)
+    a = p.parse_args()
+    demo = Demo(a.data)
+    try:
+        out = answer(demo, a)
+    except Stop as e:
+        print(f"director-workflow: {e}", file=sys.stderr)
+        return e.code
+    demo.save()
+    print(json.dumps(out))
+    return 0
+
+
+sys.exit(main())
