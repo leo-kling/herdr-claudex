@@ -253,6 +253,45 @@ test("a setting is edited, saved once, and undo writes it back", async t => {
   assert.equal(p.part.open.history.base.revision, "r2");
 });
 
+test("what is typed while something is saved is kept", async t => {
+  const p = open(t);
+  await p.view("wNightly");
+  p.part.select({ node: "n2" }, p.cx);
+  const { input } = p.part.step;
+  const during = (what, type) => p.part.write(p.cx, what, async () => { type(); });
+  during("active", () => input["field run"].type("npm run ci"));
+  await p.settle();
+  assert.deepEqual(p.part.open.history.ops, [{ op: "set", node: "n2", path: "run", value: "npm run ci" }]);
+  // Also when the answer writes the saved values back.
+  p.part.save(p.cx);
+  input["field run"].type("npm run all");
+  await p.settle();
+  assert.equal(last(p.calls, "edit")[3], JSON.stringify([{ op: "set", node: "n2", path: "run", value: "npm run ci" }]));
+  assert.equal(input["field run"].value(), "npm run all");
+  assert.deepEqual(p.part.open.history.ops, [{ op: "set", node: "n2", path: "run", value: "npm run all" }]);
+});
+
+test("a run that cannot be read says why, and is not asked for every second", async t => {
+  let broken = true;
+  const p = open(t, { fail: ([verb]) => broken && ["run-show", "runs"].includes(verb) && [verb === "runs" ? "n8n refused the API key" : "Unknown run: 99", 3] });
+  await p.view("wNightly");
+  p.part.showRuns(p.cx);
+  p.part.showRun("99");
+  await p.read();
+  const shown = texts(p.draw());
+  assert.ok(shown.includes("Unknown run: 99") && !shown.includes("Reading the run…"));
+  assert.ok(shown.includes("n8n refused the API key") && !shown.includes("Reading the runs…"));
+  const asked = () => p.calls.filter(c => c[0] === "run-show").length, before = asked();
+  p.part.due.run -= 1500;
+  p.part.poll(p.cx);
+  await p.settle();
+  assert.equal(asked(), before);
+  broken = false;
+  p.part.showRun("99");
+  await p.read("run", "runs");
+  assert.ok(!texts(p.draw()).includes("n8n refused the API key"));
+});
+
 test("a wrong number or a name already used is marked and is not saved", async t => {
   const p = open(t);
   await p.view("wNightly");

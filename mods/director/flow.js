@@ -228,21 +228,42 @@ export function renameError(graph, id, name) {
   return null;
 }
 
-// The fewest operations from one graph to the other, whatever happened in between.
-export function diff(base, next) {
+// n8n takes one new name at a time and never the same name twice: a name is given once its step has left it.
+function renames(base, wanted, gone) {
+  const names = new Map(base.nodes.filter(n => !gone.has(n.id)).map(n => [n.id, n.name])), ops = [], left = [...wanted];
+  const give = (node, name) => { ops.push({ op: "rename", node, name }); names.set(node, name); };
+  while (left.length) {
+    const used = new Set(names.values()), at = left.findIndex(w => !used.has(w.name)), [first] = left;
+    if (at < 0 && left.some(w => names.get(w.node) === first.name)) { // two steps trade names: the first one steps aside
+      let n = 1;
+      while (used.has("Step " + n) || left.some(w => w.name === "Step " + n)) n++;
+      give(first.node, "Step " + n);
+    } else {
+      const [w] = left.splice(Math.max(0, at), 1);
+      give(w.node, w.name);
+    }
+  }
+  return ops;
+}
+
+// The fewest operations from one graph to the other, whatever happened in between. plain: names in any order.
+export function diff(base, next, plain = false) {
   const ops = [], now = new Map(next.nodes.map(n => [n.id, n])), before = new Map(base.edges.map(e => [edgeKey(e), e]));
-  const after = new Set(next.edges.map(edgeKey)), gone = new Set();
+  const after = new Set(next.edges.map(edgeKey)), gone = new Set(), named = [];
   for (const n of base.nodes) if (!now.has(n.id)) { gone.add(n.id); ops.push({ op: "delete", node: n.id }); }
   for (const e of base.edges) if (!after.has(edgeKey(e)) && !gone.has(e.from) && !gone.has(e.to)) ops.push(edgeOp("disconnect", e));
   for (const n of base.nodes) {
     const m = now.get(n.id);
     if (!m || m === n) continue;
     if (m.x !== n.x || m.y !== n.y) ops.push({ op: "move", node: n.id, x: m.x, y: m.y });
-    if (m.name !== n.name) ops.push({ op: "rename", node: n.id, name: m.name });
+    if (m.name !== n.name) named.push({ op: "rename", node: n.id, name: m.name });
     if (Boolean(m.disabled) !== Boolean(n.disabled)) ops.push({ op: "disable", node: n.id, value: Boolean(m.disabled) });
     const old = new Map((n.fields || []).map(f => [f.path, f.value]));
-    for (const f of m.fields || []) if (old.has(f.path) && old.get(f.path) !== f.value) ops.push({ op: "set", node: n.id, path: f.path, value: f.value });
+    const set = (m.fields || []).filter(f => old.has(f.path) && old.get(f.path) !== f.value);
+    // A choice goes last: with another one, such as days for hours, n8n no longer has the settings beside it.
+    for (const last of [false, true]) for (const f of set) if ((f.kind === "select") === last) ops.push({ op: "set", node: n.id, path: f.path, value: f.value });
   }
+  ops.push(...(plain ? named : renames(base, named, gone)));
   for (const e of next.edges) if (!before.has(edgeKey(e))) ops.push(edgeOp("connect", e));
   return ops;
 }
@@ -252,15 +273,19 @@ const edgeOp = (op, e) => ({ op, from: e.from, out: e.out || 0, to: e.to, in: e.
 // changed: the edit made here wins, and the person sees it before saving. `lost` names what has nowhere to go.
 export function rebase(base, mine, theirs) {
   const clash = [], lost = [], kept = [];
+  const all = diff(base, mine, true), moving = new Map(all.filter(op => op.op === "rename").map(op => [op.node, op]));
+  // A name is free when its step gives it up here too.
+  const taken = op => renameError({ nodes: theirs.nodes.filter(n => !moving.has(n.id)) }, op.node, op.name);
+  for (let op; (op = [...moving.values()].find(taken));) moving.delete(op.node);
   const name = id => nodeById(mine, id)?.name ?? nodeById(base, id)?.name ?? nodeById(theirs, id)?.name ?? id;
-  for (const op of diff(base, mine)) {
+  for (const op of all) {
     const ids = op.node ? [op.node] : [op.from, op.to];
     if (ids.some(id => !nodeById(theirs, id))) {
       if (op.op !== "delete" && op.op !== "disconnect") lost.push(op.node ? `${name(op.node)} (deleted in n8n)` : `the link from ${name(op.from)} to ${name(op.to)}`);
       continue;
     }
     const now = op.node && nodeById(theirs, op.node), old = op.node && nodeById(base, op.node);
-    if (op.op === "rename" && renameError(theirs, op.node, op.name)) { lost.push(`the name “${op.name}”`); continue; }
+    if (op.op === "rename" && !moving.has(op.node)) { lost.push(`the name “${op.name}”`); continue; }
     if (op.op === "set") {
       const field = now.fields?.find(f => f.path === op.path);
       if (!field) { lost.push(`${name(op.node)} · ${old.fields.find(f => f.path === op.path).label}`); continue; }

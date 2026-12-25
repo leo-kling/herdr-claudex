@@ -170,12 +170,20 @@ export class WorkflowsPart {
   async read(task, cx) {
     const o = this.open;
     this.due[task] = Date.now();
-    try { if (await this["read_" + task](o, cx) !== false && !this.closed) this.redraw(cx); }
+    try {
+      const news = await this["read_" + task](o, cx) !== false;
+      if (o) delete o.errors[task];
+      if (news && !this.closed) this.redraw(cx);
+    }
     catch (e) {
       if (this.closed) return;
       if (e.code === 5) this.due.status = 0; // n8n went away: list is not due again before status says so
       else if (task === "list" || task === "status") this.error = message(e);
-      else if (this.open === o && o) o.error = message(e);
+      else if (this.open === o && o) {
+        o.errors[task] = message(e);
+        this[task + "Seen"] = null;
+        if (task === "run") this.due.run += 4000; // a run that is gone stays gone
+      }
       this.redraw(cx);
     }
   }
@@ -214,7 +222,6 @@ export class WorkflowsPart {
     const graph = await this.command(["show", o.id]);
     if (this.open !== o) return;
     o.history = new History(graph);
-    o.error = null;
     if (!o.width) Object.assign(o, this.canvasView?.size);
     if (o.width) this.canvasView.fit(true);
     // Opened from the list: the arrows now walk the steps. Never take the keyboard from anything else.
@@ -255,6 +262,9 @@ export class WorkflowsPart {
         if (e.code === 5) this.due.status = 0;
       }
       this.saving = false;
+      const { step } = this, late = step?.late || {};
+      if (step) step.late = null;
+      for (const [key, change] of Object.entries(late)) change(step.input[key].value(), cx);
       this.due.list = 0;
       this.redraw(cx);
     });
@@ -346,7 +356,7 @@ export class WorkflowsPart {
     this.closeFlow();
     this.failed = null;
     this.wantsKeys = false;
-    this.open = { id, history: null, sel: null, panel: null, shown: null, run: null, runs: null, view: null };
+    this.open = { id, history: null, sel: null, panel: null, shown: null, run: null, runs: null, view: null, errors: {} };
     this.due.flow = 0;
     this.runSeen = this.runsSeen = null;
   }
@@ -374,7 +384,12 @@ export class WorkflowsPart {
     if (!node) return;
     const step = this.step = { id, input: {}, wrong: {} };
     const listen = (key, options, change) => {
-      step.input[key] = createInput(this, inputId(key), { ...options, onChange: (value, cx) => { if (this.step === step) change(value, cx); }, onBlur: () => this.open?.history?.seal() });
+      step.input[key] = createInput(this, inputId(key), { ...options, onChange: (value, cx) => {
+        if (this.step !== step) return;
+        // The graph does not move while something is saved: write() brings what was typed meanwhile.
+        if (this.saving) (step.late ||= {})[key] = change;
+        else change(value, cx);
+      }, onBlur: () => this.open?.history?.seal() });
     };
     listen("name", { placeholder: "Name", value: node.name }, (text, cx) => {
       const now = nodeById(this.graph, id);
@@ -404,7 +419,7 @@ export class WorkflowsPart {
     const { step } = this, node = step && nodeById(graph, step.id);
     if (!node) return this.dropStep();
     step.wrong = {};
-    const put = (key, value) => { const state = step.input[key]; if (state && state.value() !== value) state.set_value(value); };
+    const put = (key, value) => { const state = step.input[key]; if (state && !step.late?.[key] && state.value() !== value) state.set_value(value); };
     put("name", node.name);
     for (const f of node.fields || []) put("field " + f.path, shown(f.value));
   }
@@ -461,6 +476,7 @@ export class WorkflowsPart {
   showRun(id) {
     const o = this.open;
     Object.assign(o, { shown: id, run: o.run?.id === id ? o.run : null });
+    delete o.errors.run;
     this.due.run = this.due.runs = 0;
   }
 
@@ -682,8 +698,8 @@ export class WorkflowsPart {
     root.child(this.toolbar(t, width, row));
     const strips = this.viewerStrips(t);
     if (strips.length) root.child(this.strips(t, strips).pb(8).border_b_1().border_color(t.divider));
-    if (!graph) return root.child(o.error ? this.center(emptyState(t, { icon: "workflow", title: "This workflow cannot be read", text: o.error,
-      action: button(t, this, "flow-again", "Try again", (_, cx) => { o.error = null; this.due.flow = 0; cx.notify(); }) })) : this.waits(t, "Reading the workflow…"));
+    if (!graph) return root.child(o.errors.flow ? this.center(emptyState(t, { icon: "workflow", title: "This workflow cannot be read", text: o.errors.flow,
+      action: button(t, this, "flow-again", "Try again", (_, cx) => { delete o.errors.flow; this.due.flow = 0; cx.notify(); }) })) : this.waits(t, "Reading the workflow…"));
     const panel = o.panel && v_flex().id("flow-panel").flex_none().min_h(0).min_w(0).bg(t.panel).when(narrow, el => el.size_full())
       .when(!narrow, el => el.w(PANEL).h_full().border_l_1().border_color(t.divider))
       .child(o.panel === "step" && this.step ? this.stepPanel(t) : this.runsPanel(t));
@@ -764,7 +780,7 @@ export class WorkflowsPart {
   runStrip(t, width) {
     const o = this.open, { run } = o, live = liveRun(run), steps = ranSteps(run), at = steps.find(n => n.state === "waiting") || steps.find(n => n.state === "running"), step = at && nodeById(this.graph, at.id), next = waitingFor(at?.waiting);
     const failed = run?.status === "error" && steps.find(n => n.state === "error"), wrong = failed && nodeById(this.graph, failed.id);
-    const about = !run ? "Reading the run…" : next ? "" : live && step ? step.name : wrong ? `at ${wrong.name}` : run.error || "";
+    const about = o.errors.run || !run ? o.errors.run || "Reading the run…" : next ? "" : live && step ? step.name : wrong ? `at ${wrong.name}` : run.error || "";
     const el = this.plate(t, "flow-run-strip").top(12).left(12).max_w(width < NARROW ? "92%" : "80%").min_h(size.row).pl(12).pr(6).py(5).gap(8).flex_wrap();
     if (run) el.child(this.state(t, run.status, next?.text).max_w(420).min_w(0)).child(text(t, took(elapsed(run)), "small", t.muted).flex_none().min_w(36));
     if (about) el.child(text(t, about, "control", run ? t.secondary : t.muted).id("flow-run-about").min_w(0).max_w(420).truncate().tooltip(about));
@@ -784,7 +800,8 @@ export class WorkflowsPart {
   panelBody(id) { return v_flex().id(id).flex_1().min_h(0).track_scroll(this.panelScroll).overflow_y_scrollbar(); }
   runsPanel(t) {
     const o = this.open, body = this.panelBody("flow-runs").py(6);
-    if (!o.runs) body.child(this.waits(t, "Reading the runs…"));
+    if (o.errors.runs) body.child(text(t, o.errors.runs, "control", t.danger).px(16).py(8).whitespace_normal());
+    else if (!o.runs) body.child(this.waits(t, "Reading the runs…"));
     else if (!o.runs.length) body.child(emptyState(t, { icon: "history", title: "No run yet", text: "Press Run to try it now." }));
     for (const run of o.runs || []) {
       const how = run.retry_of ? "retried" : ["trigger", "webhook"].includes(run.mode) ? "by its trigger" : "by hand";

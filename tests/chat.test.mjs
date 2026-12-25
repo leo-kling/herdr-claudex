@@ -275,6 +275,18 @@ test("each conversation keeps its draft, over a page change too", async () => {
   next.keepDraft();
 });
 
+test("a message being written survives the page closing under it", async () => {
+  const h = host(talk());
+  await h.tick();
+  h.part.composer.type("Half a thou");
+  h.part.close();
+  h.part = new h.ChatPart("/work/acme-shop", {});
+  await h.tick();
+  assert.equal(h.part.composer.value(), "Half a thou");
+  h.part.composer.type("");
+  h.part.keepDraft();
+});
+
 test("Cmd or Ctrl with Enter sends once, Enter alone does not, and a refusal keeps the text", async () => {
   const h = host(talk());
   await h.tick();
@@ -408,6 +420,24 @@ test("a long conversation starts with its last messages", async () => {
   shown = texts(await h.click("chat-earlier"));
   assert.ok(shown.includes("Line 1") && shown.includes("Line 200"));
   assert.equal(h.ran("read").length, 1);
+});
+
+test("a conversation followed for hours does not draw all of itself", async () => {
+  const h = host(talk());
+  await h.tick();
+  for (let i = 0; i < 1000; i++) {
+    h.say("C-1", i % 2 ? "mia" : "two", "Line " + i);
+    if (i % 100 === 99) await h.tick();
+  }
+  const lines = root => texts(root).filter(words => words.startsWith("Line ")).length;
+  assert.ok(lines(h.draw()) <= 300, `${lines(h.draw())} messages drawn`);
+  assert.ok(texts(h.draw()).includes("Line 999"));
+  // Who reads above the end keeps what is on screen.
+  h.part.log.scroll.end = false;
+  const before = lines(h.draw());
+  h.say("C-1", "mia", "Line 1000");
+  await h.tick();
+  assert.equal(lines(h.draw()), before + 1);
 });
 
 test("a held conversation says so plainly and one button lets them go on", async () => {

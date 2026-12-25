@@ -180,6 +180,7 @@ export class ChatPart {
   }
   close() {
     if (!this.directorFocus) return;
+    this.keepDraft();
     drafts.set(this.root + "\nnew", { ...Object.fromEntries(["title", "text", "ticket"].map(key => [key, this.form[key].value()])),
       picked: [...this.form.picked] });
     this.directorInputs.get(this.directorTyping)?.blur();
@@ -254,6 +255,8 @@ export class ChatPart {
       if (!log.last) log.from = Math.max(0, fresh.length - PAGE);
       log.items.push(...fresh);
       log.last = Math.max(log.last, got.chat.messages);
+      // Followed for hours: what is far above folds again.
+      if (!stay && log.items.length - log.from > PAGE * 2) log.from = log.items.length - PAGE;
       log.rows = rowsOf(log.items, log);
       log.error = null;
       if (stay) log.below += fresh.filter(m => m.metadata.from.id !== "user").length;

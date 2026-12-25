@@ -165,6 +165,33 @@ test("save sends the fewest operations, whatever happened before", () => {
   assert.deepEqual(history.ops, [{ op: "delete", node: "ticket" }, { op: "move", node: "mail", x: 480, y: -96 }]);
 });
 
+test("names that move from one step to another are sent in an order n8n takes", () => {
+  // As director-workflow does: one operation after the other, and never the same name twice.
+  const send = (base, ops) => ops.reduce((graph, op) => {
+    if (op.op === "rename") assert.equal(flow.renameError(graph, op.node, op.name), null);
+    return flow.applyOps(graph, [op]);
+  }, base);
+  const names = graph => Object.fromEntries(graph.nodes.map(n => [n.id, n.name]));
+  const rename = (node, name) => ({ op: "rename", node, name });
+  for (const order of [["mail", "check", "ticket"], ["ticket", "check", "mail"], ["check", "ticket", "mail"]]) {
+    const history = new flow.History(shop()), was = names(history.graph), [a, b, c] = order;
+    history.do([rename(a, "Free"), rename(b, was[a]), rename(c, was[b])]); // a chain
+    assert.deepEqual(names(send(history.base, history.ops)), names(history.graph));
+    assert.equal(history.ops.length, 3);
+    history.do([rename(a, was[c])]); // a circle
+    assert.deepEqual(names(send(history.base, history.ops)), names(history.graph));
+  }
+});
+
+test("the setting that decides on others is sent after them", () => {
+  const field = (path, kind, value) => ({ path, label: path, kind, value });
+  const graph = { nodes: [node("start", 0, 0, { fields: [field("rule.field", "select", "days"), field("rule.hour", "number", 2)] })], edges: [], notes: [] };
+  const history = new flow.History(graph);
+  history.do([{ op: "set", node: "start", path: "rule.field", value: "hours" }]);
+  history.do([{ op: "set", node: "start", path: "rule.hour", value: 5 }]);
+  assert.deepEqual(history.ops.map(op => op.path), ["rule.hour", "rule.field"]);
+});
+
 test("a name is needed and is unique", () => {
   assert.match(flow.renameError(shop(), "mail", "  "), /name/);
   assert.match(flow.renameError(shop(), "mail", "ticket"), /Another step/);
@@ -189,6 +216,20 @@ test("edits survive a change made in n8n, and the page can say what met", () => 
   history.undo();
   assert.equal(history.dirty, false);
   assert.equal(flow.nodeById(history.graph, "mail").fields[0].value, "https://theirs.test");
+});
+
+test("two steps that traded names keep them over a change made in n8n", () => {
+  const history = new flow.History(shop()), [mail, check] = ["mail", "check"].map(id => flow.nodeById(history.graph, id).name);
+  history.do([{ op: "rename", node: "mail", name: check }, { op: "rename", node: "check", name: mail }]);
+  const theirs = flow.applyOps(shop(), [{ op: "move", node: "ticket", x: 0, y: 0 }]);
+  assert.deepEqual(history.rebase(theirs).lost, []);
+  assert.deepEqual(["mail", "check"].map(id => flow.nodeById(history.graph, id).name), [check, mail]);
+  // The name was taken there meanwhile: nothing is left half renamed.
+  const again = new flow.History(shop());
+  again.do([{ op: "rename", node: "mail", name: check }, { op: "rename", node: "check", name: "Look" }]);
+  const { graph, lost } = again.rebase(flow.applyOps(shop(), [{ op: "rename", node: "ticket", name: "Look" }]));
+  assert.deepEqual(lost, ["the name “Look”", `the name “${check}”`]);
+  assert.deepEqual(["mail", "check"].map(id => flow.nodeById(graph, id).name), [mail, check]);
 });
 
 test("the same edit made on both sides is not a conflict", () => {
