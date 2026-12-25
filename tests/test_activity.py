@@ -517,6 +517,33 @@ def test_reused_dev_number_recreates_later_helpers_in_order():
     assert done == ["dev1-a", "h101", "h100", "dev2-b", "dev3-c"]
 
 
+def test_a_helper_whose_creation_got_no_answer_is_removed():
+    """hc created it, then answered too late: Herdr would show two rows for one dev until the lead's tab closes."""
+    live, kills, serial = {}, [], iter(range(100, 200))
+    update(live, {"terminals": [lead(), dev("t2", number="1", slug="a")]})
+
+    def fake_hc(args):
+        if args[0] == "kill":
+            kills.append(args[1])
+            live.pop(args[1])
+            return subprocess.CompletedProcess(args, 0, "", "")
+        address = f"h{next(serial)}"
+        name = args[args.index("--name") + 1]
+        update(live, event(address, "created", **helper(address, watcher=mgr.watcher_id, name=name)))
+        return None if address == "h100" else subprocess.CompletedProcess(args, 0, json.dumps({"address": address}), "")
+
+    mgr = MOD["HelperManager"]("tab", hc_call=fake_hc, retry_delay=0.05)
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not (kills and "h101" in live):
+            lead_addr, desired = desired_helpers(dict(live), "tab", "/repo")
+            mgr.sync(desired, dict(live), lead_addr)
+            time.sleep(0.02)
+        assert kills == ["h100"] and [a for a, term in live.items() if term.helper] == ["h101"]
+    finally:
+        mgr.stop()
+
+
 def test_fake_hc_does_not_block_on_slow_hc(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

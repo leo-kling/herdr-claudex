@@ -30,8 +30,6 @@ class Terminal:
     dev: bool = False
     helper: bool = False
     helper_tab: str = ""
-    watcher: str = ""
-    helper_for: str = ""
     project: str = ""
     number: str = ""
     slug: str = ""
@@ -45,8 +43,6 @@ class Terminal:
         self.dev = role == "dev"
         self.helper = role == HELPER_ROLE
         self.helper_tab = labels.get("director.tab", "") if self.helper else ""
-        self.watcher = labels.get("director.watcher", "") if self.helper else ""
-        self.helper_for = labels.get("director.for", "") if self.helper else ""
         self.project = labels.get("director.project", "")
         self.number = labels.get("director.number", "")
         self.slug = labels.get("director.slug", "")
@@ -259,10 +255,10 @@ class HelperManager:
         self._thread.start()
 
     def sync(self, desired, live, lead_addr, is_snapshot=False):
+        # Our own too: hc can create a helper and answer too late. The loop knows the ones it keeps.
         orphans = {
             addr for addr, term in live.items()
             if term.helper
-            and term.watcher != self.watcher_id
             and (term.helper_tab == self.tab or (lead_addr and term.parent == lead_addr))
         }
         taken = {addr: term.name for addr, term in live.items() if term.name}
@@ -306,7 +302,7 @@ class HelperManager:
         owned = {}           # key -> OwnedHelper, oldest first
         killed = set()       # killed helpers still in the inventory: their names are free
         pending_kills = {}   # addr -> next retry monotonic time
-        killed_orphans = {}  # addr -> snapshot seq when kill succeeded
+        kill_seqs = {}       # addr -> snapshot seq when kill succeeded
         failed_spawns = {}   # key -> (spec, attempt, next retry monotonic time)
 
         while True:
@@ -327,9 +323,9 @@ class HelperManager:
                         owned.pop(key)
 
                 killed &= live_addrs
-                for addr in list(killed_orphans):
-                    if addr not in live_addrs or seq > killed_orphans[addr]:
-                        killed_orphans.pop(addr)
+                for addr in list(kill_seqs):
+                    if addr not in live_addrs or seq > kill_seqs[addr]:
+                        kill_seqs.pop(addr)
 
                 # Clear stale failure records when a spec changes or is no longer wanted.
                 for key in list(failed_spawns):
@@ -342,21 +338,21 @@ class HelperManager:
                 if stopping:
                     if owned:
                         _, helper = owned.popitem()
-                        action = ("kill", helper.address, None)
+                        action = ("kill", helper.address, seq)
                     elif pending_kills:
                         addr = next(iter(pending_kills))
                         pending_kills.pop(addr)
-                        action = ("kill", addr, None)
+                        action = ("kill", addr, seq)
                     else:
                         return
                 else:
                     owned_addrs = {h.address for h in owned.values()}
-                    stale = ((orphans - set(killed_orphans)) | set(pending_kills)) - owned_addrs
+                    stale = ((orphans - set(kill_seqs)) | set(pending_kills)) - owned_addrs
                     ready_kills = sorted(a for a in stale if pending_kills.get(a, 0) <= now)
                     if ready_kills:
                         addr = ready_kills[0]
                         pending_kills.pop(addr, None)
-                        action = ("kill", addr, (addr in orphans, seq))
+                        action = ("kill", addr, seq)
                     else:
                         for addr in stale:
                             retry_at = pending_kills.get(addr, 0)
@@ -370,7 +366,7 @@ class HelperManager:
                             spec = desired.get(key)
                             if spec is None or spec.lead != helper.lead or rank[key] > first:
                                 owned.pop(key)
-                                action = ("kill", helper.address, (False, seq))
+                                action = ("kill", helper.address, seq)
                                 break
                             first = rank[key]
                         if action is None:
@@ -400,8 +396,7 @@ class HelperManager:
                 else:
                     pending_kills.pop(target, None)
                     killed.add(target)
-                    if meta and meta[0]:
-                        killed_orphans[target] = meta[1]
+                    kill_seqs[target] = meta
             else:
                 spec = target
                 name, spawn_seq, attempt = meta
