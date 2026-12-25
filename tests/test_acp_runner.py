@@ -119,18 +119,12 @@ def test_permission_by_number_and_by_arrows(tmp):
         ready(acp).turn("permission")
         assert acp.vt.states[-1] == "blocked:kind=permission"
         acp.see("Fake asks › Run rm -rf build\n    rm -rf build\n    ls\n")
-        acp.type("\r")  # Enter alone chooses nothing
-        acp.see("Choose with a number")
         acp.send("please do")
         acp.see("“please do” is not one of the choices.")
         acp.type("3")
         acp.pump(0.1)
         acp.type("\r")
         acp.see('"optionId": "no"')
-        acp.state("idle")
-        acp.turn("permission")
-        acp.type("\x1b[B\x1b[B\x1b[A\r")
-        acp.see('"optionId": "yes"')
         acp.state("idle")
         acp.turn("permission")
         acp.send('<hc from="t7 lead">2</hc>')
@@ -140,6 +134,41 @@ def test_permission_by_number_and_by_arrows(tmp):
         acp.type("\x03")
         acp.see('"outcome": "cancelled"')
         assert acp.received("session/cancel")
+
+
+ORDER = ["allow_once", "allow_always", "reject_once", "reject_always", "future"]
+
+
+def test_choices_have_one_order_and_the_first_is_highlighted(tmp):
+    down, up = "\x1b[B", "\x1b[A"
+    with Acp(tmp) as acp:
+        ready(acp)
+        for keys, chosen in ((down + down, 2), (down + up, 0), (down, 1), (up, 4)):
+            acp.turn("order")
+            acp.see("\n".join(f"{'❯' if not i else ' '} {i + 1}. {kind.replace('_', ' ')}" for i, kind in enumerate(ORDER)))
+            acp.type(keys + "\r")
+            acp.state("idle")
+            assert acp.received()[-1]["result"]["outcome"]["optionId"] == ORDER[chosen]
+
+
+def test_enter_alone(tmp):
+    """Too early it belonged to a message. Later it takes the first choice, unless that allows for good."""
+    with Acp(tmp) as acp:
+        ready(acp).turn("permission")
+        acp.type("\r")
+        acp.see("Press Enter again to confirm.")
+        acp.pump(1)
+        assert acp.vt.states[-1] == "blocked:kind=permission"
+        acp.type("\r")
+        acp.see('"optionId": "yes"')
+        acp.state("idle")
+        acp.turn("only-always")
+        acp.pump(1.1)
+        acp.type("\r")
+        acp.see("Type the number of your choice, then Enter.")
+        assert acp.vt.states[-1] == "blocked:kind=permission"
+        acp.type("\x1b[B\r")
+        acp.see('"optionId": "always"')
 
 
 def test_what_was_being_typed_is_not_an_answer(tmp):
@@ -153,8 +182,39 @@ def test_what_was_being_typed_is_not_an_answer(tmp):
         acp.send("permission")
         acp.type("1")
         acp.state("blocked:kind=permission")
-        acp.pump(0.3)
+        acp.type("\r")  # the Enter of that message comes too late as well
+        acp.see("Press Enter again")
         assert acp.vt.states[-1] == "blocked:kind=permission"
+        acp.type("3\r")
+        acp.see('"optionId": "no"')
+        acp.until(lambda: acp.vt.text().endswith("\n› 1"))
+
+
+def test_a_paste_begun_before_the_question_waits_in_the_message_line(tmp):
+    with Acp(tmp) as acp:
+        ready(acp).turn("hi")
+        acp.send("permission")
+        acp.type("\x1b[200~1")
+        acp.state("blocked:kind=permission")
+        acp.type("2 eggs\x1b[201~")
+        acp.pump(0.2)
+        acp.type("\r")
+        acp.see("Press Enter again")
+        acp.type("3\r")
+        acp.see('"optionId": "no"')
+        acp.until(lambda: acp.vt.text().endswith("\n› 12 eggs"))
+
+
+@pytest.mark.parametrize("turn", ["die-asking 0.5", "withdraw 0.5"])
+def test_an_answer_that_comes_after_its_question_is_not_a_message(tmp, turn):
+    with Acp(tmp, (NEW, "load")) as acp:
+        ready(acp).send(turn)
+        acp.state("blocked:kind=permission")
+        acp.until(lambda: not acp.vt.states[-1].startswith("blocked"))
+        acp.send("1")
+        acp.see("“1” was not sent: the question it answers is gone.")
+        acp.turn("2")  # no such choice: a message like any other
+        assert acp.prompts() == [turn, "2"]
 
 
 def test_yolo_takes_the_one_time_choice_only(tmp):
@@ -174,7 +234,7 @@ def test_a_form_asks_one_field_at_a_time(tmp):
     with Acp(tmp) as acp:
         ready(acp).turn("form")
         assert acp.vt.states[-1] == "blocked:kind=question"
-        for shown, typed in (("Color (1 of 6)", "2\r"), ("Tags (2 of 6)", "1,2,3\r"), ("at most 2 choices", "\x1b[B \x1b[B\x1b[B \r"),
+        for shown, typed in (("Color (1 of 6)", "2\r"), ("Tags (2 of 6)", "1,2,3\r"), ("at most 2 choices", " \x1b[B\x1b[B \r"),
                              ("Count (3 of 6)", "x\r"), ("Type a number", "1\r"), ("at least 2", "7\r"), ("Name (4 of 6)", "\r"),
                              ("Password (5 of 6)", "hunter2"), ("› •••••••", "\r"), ("Sure (6 of 6)", "\r")):
             acp.see(shown)
@@ -192,6 +252,22 @@ def test_a_form_asks_one_field_at_a_time(tmp):
         acp.see("Open this page: https://example.com/x")
         acp.type("1\r")
         acp.see('{"action": "accept"}')
+
+
+def test_optional_fields_and_defaults(tmp):
+    with Acp(tmp) as acp:
+        ready(acp)
+        for sizes, tags, force, answer in (("\x1b[B\x1b[B\r", "\r", "\r", {"tags": ["b", "c"], "force": False}),
+                                           ("1\r", "4\r", "2\r", {"size": "S", "force": True})):
+            acp.turn("options")
+            acp.see("❯ 1. S\n  2. M\n  3. Skip\n  4. Do not answer")
+            acp.type(sizes)
+            acp.see("❯ 1. [ ] a\n  2. [x] b\n  3. [x] c\n  4. Skip")
+            acp.type(tags)
+            acp.see("❯ 1. No (default)\n  2. Yes\n  3. Skip")
+            acp.type(force)
+            acp.state("idle")
+            assert acp.received()[-1]["result"] == {"action": "accept", "content": answer}
 
 
 def test_the_agent_takes_its_question_back(tmp):
@@ -337,6 +413,36 @@ def test_a_flood_on_the_error_output(tmp):
         assert "noise" not in acp.vt.text()
 
 
+def test_a_download_shows_its_progress_and_what_starts_instead(tmp):
+    resolve = """
+def show(text): sys.stderr.write(text); sys.stderr.flush(); time.sleep(1)
+show("director-agents: The agent registry could not be read: no answer.\\n")
+show("Downloading Orca 2.0.0, 12 of 80 MB\\033[K\\r")
+show("Downloading Orca 2.0.0, 13 of 80 MB\\033[K\\r")
+sys.stderr.write("director-agents: Orca 2.0.0 is still downloading. Starting 1.0 now.\\n")
+print(json.dumps({"name": "Orca", **versions[0]}))
+"""
+    acp_folder = tmp / "app/data/director/acp"
+    acp_folder.mkdir(parents=True)
+    (acp_folder / "agents.json").write_text('{"agents": [{"id": "fake", "name": "Orca"}]}')
+    with Acp(tmp, resolve=resolve) as acp:
+        acp.see("Preparing Orca")
+        acp.see("Downloading Orca 2.0.0, 12 of 80 MB · ")
+        acp.see("Downloading Orca 2.0.0, 13 of 80 MB · ")
+        acp.state("idle")
+        acp.see("  Orca 2.0.0 is still downloading. Starting 1.0 now.\n")
+        assert "Downloading" not in acp.vt.text() and "director-agents" not in acp.vt.text()
+
+
+def test_a_first_start_that_fails_names_the_agent_and_ends_its_sentence(tmp):
+    folder = tmp / "app/data/director/acp"
+    folder.mkdir(parents=True)
+    (folder / "agents.json").write_text('{"agents": [{"id": "fake", "name": "Orca"}]}')
+    with Acp(tmp, resolve='sys.exit("director-agents: Orca 2.0.0 could not be downloaded: HTTP 404.")') as acp:
+        acp.state("error")
+        acp.see("Orca is not running: Orca 2.0.0 could not be downloaded: HTTP 404.\n")
+
+
 def test_no_version_works(tmp):
     with Acp(tmp, (NEW, "crash")) as acp:
         acp.state("error")
@@ -426,9 +532,11 @@ def test_system_python(tmp):
 
 
 def probe(tmp, flags, agent_id="fake", **patch):
-    with Acp(tmp, (NEW, flags), patch=patch) as acp:
-        result = subprocess.run([*acp.argv, "probe", agent_id, "--json"], cwd=acp.work, env=acp.env, capture_output=True, text=True,
-                                timeout=20)
+    with Acp(tmp, (NEW, flags), patch=patch) as acp:  # for its folder only
+        pass
+    (acp.bin / "reports.jsonl").unlink(missing_ok=True)
+    result = subprocess.run([*acp.argv, "probe", agent_id, "--json"], cwd=acp.work, env=acp.env, capture_output=True, text=True,
+                            timeout=20)
     return result.returncode, json.loads(result.stdout) if result.stdout else {}, result.stderr
 
 
@@ -443,7 +551,7 @@ def test_probe(tmp):
 def test_probe_failures(tmp):
     assert probe(tmp, "crash")[::2] == (1, "director-acp: Fake: it stopped (exit code 1: cannot find module 'x')\n")
     assert probe(tmp, "deaf", START_S=1)[::2] == (1, "director-acp: Fake: it did not answer in time\n")
-    assert probe(tmp, "", "unknown")[::2] == (3, "director-acp: unknown: director-agents: No agent has this id.\n")
+    assert probe(tmp, "", "unknown")[::2] == (3, "director-acp: unknown: No agent has this id.\n")
     assert probe(tmp, "", "../x")[0] == 2
 
 

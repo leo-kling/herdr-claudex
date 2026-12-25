@@ -8,7 +8,8 @@ director-acp probe ID --json
 
 ID is an agent added with director-agents, which gives the command to run. yolo answers permission requests with the
 agent's one-time allow choice, safe (the default) asks each time. Neither is a sandbox: the agent decides what it asks.
-Enter sends, Ctrl+J adds a line, Esc or Ctrl+C interrupts the turn, Ctrl+C twice when idle leaves.
+Enter sends, Ctrl+J adds a line, Esc or Ctrl+C interrupts the turn, Ctrl+C twice when idle, or while it
+is being interrupted, leaves.
 Exit codes: 0 done, 1 error, 2 usage, else the exit code of director-agents resolve.
 """
 from __future__ import annotations
@@ -42,6 +43,8 @@ CHOOSE_S = 20  # setting the model or the effort
 CANCEL_S = 10  # an interrupted agent that has not ended its turn by then is restarted
 LATE_S = 8  # updates outside a turn count as work until this long without any
 SETTLE_S = 0.3  # some agents send their last words just after the end of the turn
+EARLY_S = 1  # an Enter alone this soon after a question appears was meant for something else
+GONE_S = 5  # a number typed this soon after a question went away was its answer
 LEAVE_S = 2  # between the two Ctrl+C that leave
 END_S = 1.5  # between asking an agent to stop and killing it
 DRAW_S = 0.04
@@ -134,11 +137,19 @@ def elapsed(seconds: float) -> str:
     return f"{s}s" if s < 60 else f"{s // 60}m {s % 60:02}s" if s < 3600 else f"{s // 3600}h {s % 3600 // 60:02}m"
 
 
+def clause(text: str) -> str:
+    """Words to put inside a sentence that has its own full stop."""
+    return text.rstrip(". ")
+
+
 def few(lines: list[str], limit: int) -> list[str]:
     return lines if len(lines) <= limit else lines[:limit] + [f"… {len(lines) - limit} more lines"]
 
 
 # ---------------------------------------------------------------- protocol
+
+
+SKIP = object()  # the value of the choice that leaves an optional field out
 
 
 @dataclass
@@ -163,6 +174,7 @@ class Ask:
     steps: list
     request: object = None
     allow: object = None  # the one-time allow choice of a permission
+    explicit: bool = False  # Enter alone does not take the first choice: it would allow for good, or nobody knows
     tool: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)
     shown: int = -1  # the step already printed
@@ -178,6 +190,7 @@ class Acp:
 
     VERSION = 1
     AUTH_REQUIRED = -32000
+    PERMISSIONS = ("allow_once", "allow_always", "reject_once", "reject_always")  # as listed, whatever the agent's order
     ENDS = {"end_turn": "done", "cancelled": "cancelled", "max_tokens": "limit", "max_turn_requests": "limit",
             "refusal": "refused"}
 
@@ -514,9 +527,12 @@ class Acp:
     def permission(self, params: dict) -> Ask:
         tool = self.tool(params["toolCall"])
         options = [o for o in params.get("options") or [] if isinstance(o, dict) and isinstance(o.get("optionId"), str)]
+        kinds = self.PERMISSIONS
+        options.sort(key=lambda o: kinds.index(o["kind"]) if o.get("kind") in kinds else len(kinds))
         once = next((o["optionId"] for o in options if o.get("kind") == "allow_once"), None)
         choices = [(one_line(o.get("name") or o["optionId"], 200), o["optionId"]) for o in options]
         return Ask("permission", tool.get("title") or "", [Step(choices=choices)], allow=once,
+                   explicit=bool(options) and options[0].get("kind") not in ("allow_once", "reject_once", "reject_always"),
                    tool={**tool, "id": str(params["toolCall"].get("toolCallId"))})
 
     def form(self, params: dict) -> Ask:
@@ -535,7 +551,7 @@ class Acp:
             many = items.get("anyOf") or items.get("oneOf") or items.get("enum")
             kind = ("choice" if one or p.get("type") == "boolean" else "many" if many else
                     p["type"] if p.get("type") in ("integer", "number") else "text")
-            listed = [("Yes", True), ("No", False)] if p.get("type") == "boolean" else [
+            listed = [("Yes", True), ("No", False)][::-1 if p.get("default") is False else 1] if p.get("type") == "boolean" else [
                 (c, c) if isinstance(c, str) else (" · ".join(filter(None, (one_line(c.get("title") or c["const"]),
                                                                           one_line(c.get("description"))))), c["const"])
                 for c in one or many or []]
@@ -621,6 +637,7 @@ class Job:
             return
         if data:
             self.text[name] = (self.text[name] + data)[-4_000_000:]
+            self.runner.dirty = True  # its progress shows
             return
         pipe = self.open.pop(name)
         self.runner.selector.unregister(pipe)
@@ -628,24 +645,27 @@ class Job:
         if not self.open:
             self.runner.jobs.remove(self)
             code = self.process.wait()
-            self.done(code, self.text["out"].decode("utf-8", "replace"), clean(self.text["err"].decode("utf-8", "replace")).strip())
+            said = [line.rpartition("\r")[2] for line in self.text["err"].decode("utf-8", "replace").split("\n")]  # without the progress
+            self.done(code, self.text["out"].decode("utf-8", "replace"), clean("\n".join(said)).strip())
 
     @property
     def progress(self) -> str:
-        return one_line(self.text["err"].decode("utf-8", "replace").strip().rpartition("\n")[2], 200)
+        """The line it keeps replacing, "" when it does not."""
+        line = self.text["err"].decode("utf-8", "replace").rpartition("\n")[2]
+        return one_line(line[:-1].rpartition("\r")[2], 200) if line.endswith("\r") else ""
 
 
 class Runner:
     """Get the agent's command, start it, open its session, and go back to the last working version when a new one fails."""
 
-    probing = False
+    probing = dirty = False
 
     def __init__(self, agent_id: str, live: Path | None = None):
         self.id, self.live = agent_id, live
         self.guard = guard(live)
         self.selector = selectors.DefaultSelector()
         self.jobs: list[Job] = []
-        self.name, self.spec = agent_id, None
+        self.name, self.spec = known_name(agent_id), None
         self.agent: subprocess.Popen | None = None
         self.writing = False
         self.acp: Acp | None = None
@@ -677,10 +697,10 @@ class Runner:
         self.call(["report", self.id, f"--version={self.spec['version']}", *args], done)
 
     def launch(self) -> None:
-        self.call(["resolve", self.id, "--json"], self.resolved)
+        self.call(["resolve", self.id, "--json", "--progress"], self.resolved)
 
     def resolved(self, code: int, out: str, err: str) -> None:
-        last = one_line(err.rpartition("\n")[2])
+        last = one_line(err.rpartition("\n")[2]).replace("director-agents: ", "", 1)
         try:
             spec = json.loads(out) if not code else {}
             argv, env = spec["argv"], spec.get("env") or {}
@@ -697,9 +717,9 @@ class Runner:
             return
         self.spec, self.name = spec, spec["name"]
         if self.fell_back:
-            self.note(f"Version {failed['version']} did not start: {self.failure}. Using {spec['version']}, the last version that worked.", YELLOW)
+            self.note(f"Version {failed['version']} did not start: {clause(self.failure)}. Using {spec['version']}, the last version that worked.", YELLOW)
         elif last:
-            self.note(last.replace("director-agents: ", ""))
+            self.note(last)
         self.start()
 
     # ---- the agent
@@ -1074,7 +1094,10 @@ class Terminal(Runner):
         self.queue: list[tuple] = []  # (sender, text)
         self.hint = ""
         self.leave_until = 0.0
-        self.pick, self.picked = -1, set()
+        self.pick, self.picked = 0, None  # the highlighted choice, and the ticked ones once there are any
+        self.touched, self.changed_at = True, 0.0  # typed since the question on the screen came or went, and when that was
+        self.paste_at = 0.0
+        self.gone_until, self.gone_count = 0.0, 0  # a question that went away unanswered, and its choices
 
     # ---- loop
 
@@ -1387,7 +1410,7 @@ class Terminal(Runner):
 
     def fallback(self, what: str, why: str) -> None:
         current = self.chosen()[:1] if what == "model" else []
-        self.note(f"The {what} “{one_line(self.wanted[what], 100)}” is not used: {why}. "
+        self.note(f"The {what} “{one_line(self.wanted[what], 100)}” is not used: {clause(why)}. "
                   f"Using {current[0] if current else 'the agent’s own choice'}.", YELLOW)
 
     def on_chosen(self, what: str, error: str | None) -> None:
@@ -1497,18 +1520,22 @@ class Terminal(Runner):
         self.set_asks([])
         self.dead, self.is_ready, self.turn, self.signing, self.fell_back = True, False, False, False, False
         self.code = None
-        self.note(f"{self.name} is not running: {hide(reason)}.", RED)
+        self.note(f"{self.name} is not running: {clause(hide(reason))}.", RED)
         self.note("Send a message to start it again, or press Ctrl+C twice to leave.")
 
     # ---- questions
 
-    def set_asks(self, asks: list[Ask]) -> None:
-        if bool(asks) != bool(self.asks):  # what was being typed is not an answer
+    def set_asks(self, asks: list[Ask], answered: bool = False) -> None:
+        before, now = self.asks, time.monotonic()
+        first, last = asks[0] if asks else None, before[0] if before else None
+        if bool(asks) != bool(before):  # what was being typed is not an answer
             self.draft, self.text = (self.text, "") if asks else ("", self.draft)
             self.at = len(self.text)
-        self.asks = asks
-        self.pick, self.picked, self.hint = -1, set(), ""
-        self.dirty = True
+        self.asks, self.dirty = asks, True
+        if first is not last:
+            self.touched, self.changed_at, self.hint = False, now, ""
+            if last and not answered:
+                self.gone_until, self.gone_count = now + GONE_S, len(self.rows(last.steps[len(last.answers)]))
         self.show_ask()
 
     def on_ask(self, ask: Ask) -> None:
@@ -1543,6 +1570,8 @@ class Terminal(Runner):
             return
         ask = self.asks[0]
         step = ask.steps[len(ask.answers)]
+        ticked = {i for i, (_, value) in enumerate(step.choices) if value in step.default} if isinstance(step.default, list) else set()
+        self.pick, self.picked = 0, ticked or None
         if ask.shown < 0:
             self.screen.gap()
             if ask.kind == "permission":
@@ -1563,8 +1592,10 @@ class Terminal(Runner):
         ask.shown = len(ask.answers)
 
     def rows(self, step: Step) -> list[tuple]:
-        """The choices, with a way out of a form."""
-        return step.choices + ([("Do not answer", None)] if step.key and step.kind == "choice" else [])
+        """The choices, with a way around a field and out of a form."""
+        if not step.key or not step.choices:
+            return step.choices
+        return step.choices + ([] if step.required else [("Skip", SKIP)]) + ([("Do not answer", None)] if step.kind == "choice" else [])
 
     def submit_answer(self) -> None:
         ask = self.asks[0]
@@ -1583,8 +1614,8 @@ class Terminal(Runner):
                     self.hint = f"“{one_line(text, 60)}” is not one of the choices."
                     return
             if not text:
-                chosen = self.picked or ({self.pick} if self.pick >= 0 else set())
-            values = [rows[i][1] for i in sorted(chosen)]
+                chosen = {self.pick} if self.picked is None else self.picked
+            values = [rows[i][1] for i in sorted(chosen) if rows[i][1] is not SKIP]
             shown = ", ".join(names[i] for i in sorted(chosen))
         else:
             values, shown = [text] if text else [], text
@@ -1602,20 +1633,18 @@ class Terminal(Runner):
             unit = {"many": " choices", "text": " characters"}.get(step.kind, "")
             self.hint = "Expected " + " and ".join(f"{word} {n}{unit}" for word, n in zip(("at least", "at most"), limits) if n is not None) + "."
             return
-        if not values and step.default is not None and step.key:
-            values = step.default if step.kind == "many" and isinstance(step.default, list) else [step.default]
-            shown = "the default"
+        if not values and step.default is not None and step.key and not rows:
+            values, shown = [step.default], "the default"
         elif not values and (step.required or not step.key):
-            self.hint = "Choose with a number, or ↑ ↓, then Enter." if rows else "This one needs an answer. Esc interrupts."
+            self.hint = "Choose with a number, or ↑ ↓ and Space, then Enter." if rows else "This one needs an answer. Esc interrupts."
             return
-        self.pick, self.picked = -1, set()
         self.screen.add(("•••" if step.secret else one_line(shown)) or "no answer", "  → ", "", GREEN)
         declined = values == [None]
         ask.answers[step.key] = (values if step.kind == "many" else values[0]) if values and not declined else None
         if len(ask.answers) < len(ask.steps) and not declined:
             self.show_ask()
             return
-        self.set_asks(self.asks[1:])
+        self.set_asks(self.asks[1:], answered=True)
         self.heard = time.monotonic()
         if ask.kind == "auth":
             self.sign_in(ask.answers[""])
@@ -1647,7 +1676,7 @@ class Terminal(Runner):
                 del self.keys[:end + len(PASTE_END)]
                 self.paste(text)
             elif self.keys.startswith(PASTE):
-                self.pasting, searched = True, 0
+                self.pasting, self.paste_at, searched = True, time.monotonic(), 0
                 del self.keys[:len(PASTE)]
             elif self.keys[0] < 32 or self.keys[0] == 127:
                 if PARTIAL_KEY.match(self.keys):
@@ -1670,15 +1699,20 @@ class Terminal(Runner):
                 self.insert(clean(text))
 
     def paste(self, data: bytes) -> None:
-        self.insert(clean(data.decode("utf-8", "replace"), "\t"))
+        text = clean(data.decode("utf-8", "replace"), "\t")
+        if self.asks and self.paste_at < self.changed_at:  # it began before the question
+            self.draft = (self.draft + text)[:PROMPT_CHARS]
+        else:
+            self.insert(text)
 
     def insert(self, text: str) -> None:
         if len(self.text) + len(text) > PROMPT_CHARS:
             self.hint = f"Not added: a message takes at most {PROMPT_CHARS:,} characters."
             return
+        self.touched = True
         step = self.asks[0].steps[len(self.asks[0].answers)] if self.asks else None
-        if text == " " and step and step.kind == "many" and self.pick >= 0 and not self.text:
-            self.picked ^= {self.pick}
+        if text == " " and step and step.kind == "many" and not self.text:
+            self.picked = (self.picked or set()) ^ {self.pick}
             return
         self.text = self.text[:self.at] + text + self.text[self.at:]
         self.at += len(text)
@@ -1689,8 +1723,14 @@ class Terminal(Runner):
         if name != "interrupt":
             self.leave_until = 0.0
         if name == "enter":
+            early = time.monotonic() - self.changed_at < EARLY_S
+            if not self.touched and (early and (self.asks or self.text or self.queue) or self.asks and self.asks[0].explicit):
+                self.hint = "Press Enter again to confirm." if early else "Type the number of your choice, then Enter."
+                return
             self.submit_answer() if self.asks else self.submit()
-        elif name in ("interrupt", "escape"):
+            return
+        self.touched = True
+        if name in ("interrupt", "escape"):
             self.interrupt(name)
         elif name in ("up", "down"):
             self.move(-1 if name == "up" else 1)
@@ -1714,7 +1754,7 @@ class Terminal(Runner):
             ask = self.asks[0]
             count = len(self.rows(ask.steps[len(ask.answers)]))
             if count:
-                self.pick = (self.pick + by) % count if self.pick >= 0 else (0 if by > 0 else count - 1)
+                self.pick = (self.pick + by) % count
         elif self.history:
             self.past = min(len(self.history), max(0, self.past + by))
             self.text = self.history[self.past] if self.past < len(self.history) else ""
@@ -1729,6 +1769,10 @@ class Terminal(Runner):
         if not text.strip():
             if self.queue:
                 self.fault = False
+            return
+        number = re.fullmatch(r"\s*(\d{1,4})[.)]?\s*", text)
+        if number and time.monotonic() < self.gone_until and 1 <= int(number[1]) <= self.gone_count:
+            self.note(f"“{number[1]}” was not sent: the question it answers is gone.", YELLOW)
             return
         if not wrapped:
             self.history = [*self.history[-99:], text]
@@ -1747,9 +1791,7 @@ class Terminal(Runner):
         now = time.monotonic()
         if self.signing:
             self.on_sign_in("")
-        elif self.turn or self.is_ready and (self.asks or self.settled < now < self.busy_until):
-            if self.cancelled_at:
-                return
+        elif not self.cancelled_at and (self.turn or self.is_ready and (self.asks or self.settled < now < self.busy_until)):
             for ask in self.asks:
                 self.acp.answer(ask, None)
             self.set_asks([])
@@ -1759,9 +1801,9 @@ class Terminal(Runner):
             else:
                 self.busy_until = 0.0
                 self.note("Interrupted.", YELLOW)
-        elif self.text:
+        elif self.text and not self.cancelled_at:
             self.text, self.at, self.hint = "", 0, ""
-        elif name == "interrupt":
+        elif name == "interrupt":  # also while an agent ignores the interruption
             if now < self.leave_until:
                 self.code = 0
             self.leave_until = now + LEAVE_S
@@ -1812,8 +1854,8 @@ class Terminal(Runner):
         step = ask.steps[len(ask.answers)]
         blocks = []
         for i, (name, value) in enumerate(self.rows(step)):
-            box = ("[x] " if i in self.picked else "[ ] ") if step.kind == "many" else ""
-            default = " (default)" if step.default is not None and value == step.default else ""
+            box = ("[x] " if i in (self.picked or ()) else "[ ] ") if step.kind == "many" and value is not SKIP else ""
+            default = " (default)" if step.default is not None and step.kind == "choice" and value == step.default else ""
             text = f"{'❯' if i == self.pick else ' '} {i + 1}. {box}{name}{default}"
             blocks.append([(f"{BOLD}{r}{RESET}" if i == self.pick else r) for r in wrap(text, self.screen.width, "     ")][:max(1, room - 1)])
         first = 0
@@ -1846,7 +1888,7 @@ class Terminal(Runner):
             step = self.asks[0].steps[len(self.asks[0].answers)]
             how = {"choice": "a number, or ↑ ↓, then Enter", "many": "numbers like 1,3, or ↑ ↓ and Space, then Enter"}.get(
                 step.kind, "type it, then Enter")
-            skip = "" if step.required or not step.key else ", Enter alone skips it"
+            skip = "" if step.required or not step.key or step.choices else ", Enter alone skips it"
             more = f" · {len(self.asks) - 1} more waiting" if len(self.asks) > 1 else ""
             return rows + [(f"Waiting for your answer: {how}{skip}{more}", YELLOW)]
         if state == "error":
@@ -1857,7 +1899,7 @@ class Terminal(Runner):
             return rows + [(" · ".join(["Ready", *facts]), DIM)]
         if self.jobs and not self.agent:
             progress = next((j.progress for j in self.jobs if j.progress), "")
-            return rows + [(f"Preparing {self.name} {clock}" + (f" · {progress}" if progress else ""), DIM)]
+            return rows + [(f"{progress} · {clock}" if progress else f"Preparing {self.name} {clock}", DIM)]
         if not self.is_ready:
             return rows + [(f"Starting {self.name} {clock}", DIM)]
         if self.cancelled_at:
@@ -1874,12 +1916,24 @@ class Terminal(Runner):
 # ---------------------------------------------------------------- commands
 
 
+def acp_folder() -> Path:
+    return Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app") / "data/director/acp"
+
+
+def known_name(agent_id: str) -> str:
+    """The agent's name before director-agents answers, else its id."""
+    try:
+        saved = json.loads((acp_folder() / "agents.json").read_text(encoding="utf-8"))
+        return next(one_line(a["name"], 60) for a in saved["agents"] if a["id"] == agent_id) or agent_id
+    except (OSError, ValueError, LookupError, TypeError, RecursionError, StopIteration):
+        return agent_id
+
+
 def live_file() -> Path | None:
     terminal = os.environ.get("HC_TERMINAL_ID", "")
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,100}", terminal):
         return None
-    home = os.environ.get("HERDR_APP_HOME") or str(Path.home() / ".config/herdr-app")
-    return Path(home) / "data/director/acp/live" / f"{terminal}.json"
+    return acp_folder() / "live" / f"{terminal}.json"
 
 
 def main() -> int:

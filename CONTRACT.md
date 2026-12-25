@@ -470,10 +470,16 @@ Exit codes: 0 done, 1 error, 2 usage or refused value, 3 unknown id, 4 changed s
 - **State** (OSC 7501, `app=director-acp`): `working` while starting and during a turn, `idle` when ready for a message, `blocked` for a permission, a question or
   sign-in, `error` when the agent stopped or refused and a person must look. Updates outside a turn are `working` again until 8 s of silence. `idle`
   is never reported before the end of a turn is drawn.
-- **Input.** One line at the bottom, usable by a person and by `hc send`: bracketed paste, several lines, the `<hc from=…>` wrapper removed, history, `Esc` or
-  `Ctrl+C` interrupts the turn, `Ctrl+C` twice when idle leaves. A message typed during a turn waits for its end.
-- **Requests.** Numbered choices, answered by the number then Enter, or arrows then Enter, so `director-dev reply --keys` works as with other devs. `yolo` picks the agent's
-  one-time allow choice and prints it, `safe` asks each time. Neither is a sandbox: the agent decides what it asks. Forms (`elicitation`) ask one field at a time.
+- **Input.** One line at the bottom, usable by a person and by `hc send`: bracketed paste, several lines, the `<hc from=…>` wrapper removed, history,
+  `Esc` or `Ctrl+C` interrupts the turn, `Ctrl+C` twice leaves when idle, or when the agent ignores the interruption. A message typed during a turn
+  waits for its end.
+- **Requests.** Numbered choices, answered by the number then Enter, or arrows then Enter, so `director-dev reply --keys` works as with other devs.
+  Choice 1 is highlighted from the start, arrows move from there and Enter takes the highlighted one, in permissions, forms and sign-in alike.
+  Permission choices are always listed as allow once, allow always, reject once, reject always, then unknown kinds. When choice 1 is not a one-time
+  allow or a refusal, Enter alone does not take it. An optional field has a Skip choice. Enter alone in the first second of a question is ignored: it
+  belonged to a message. A text being typed or pasted when the question came waits in the message line. A lone choice number sent within 5 s of a
+  question that went away is not sent to the agent, and the transcript says so. `yolo` picks the agent's one-time allow choice and prints it, `safe`
+  asks each time. Neither is a sandbox: the agent decides what it asks. Forms (`elicitation`) ask one field at a time.
 - **Sign-in.** When the agent asks for it, list its methods and stay `blocked`. Run the chosen one in this terminal. Never store or print a secret.
 - **Model and effort** are the agent's session options (`model`, `thought_level`), or its older `models` list. A saved value the agent no longer offers falls back to the
   agent's default with one clear line. It never fails the launch.

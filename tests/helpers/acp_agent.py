@@ -95,6 +95,19 @@ def turn(text):  # returns the stop reason, or None to give no answer
         say(json.dumps(permission(options=[])))
     elif word == "only-always":
         say(json.dumps(permission(options=[("always", "Always", "allow_always")])))
+    elif word == "order":  # one choice of each kind, in the worst order
+        say(json.dumps(permission(options=[(k, k.replace("_", " "), k) for k in (
+            "reject_always", "future", "reject_once", "allow_always", "allow_once")])))
+    elif word == "options":
+        say(json.dumps(ask("elicitation/create", mode="form", message="Options", requestedSchema={"type": "object", "properties": {
+            "size": {"type": "string", "title": "Size", "enum": ["S", "M"]},
+            "tags": {"type": "array", "title": "Tags", "items": {"type": "string", "enum": ["a", "b", "c"]}, "default": ["b", "c"]},
+            "force": {"type": "boolean", "title": "Force", "default": False}}})))
+    elif word == "die-asking":
+        ask("session/request_permission", wait=False, toolCall={"toolCallId": "p", "title": "Go"},
+            options=[{"optionId": "a", "name": "A", "kind": "allow_once"}])
+        time.sleep(float(rest))
+        os._exit(3)
     elif word == "form":
         say(json.dumps(form(
             color={"type": "string", "title": "Color", "enum": ["red", "blue"]},
@@ -176,7 +189,8 @@ def turn(text):  # returns the stop reason, or None to give no answer
         child = subprocess.Popen(["sleep", "600"])
         say(f"child {child.pid}")
     elif word == "withdraw":
-        ask("session/request_permission", wait=False, toolCall={"toolCallId": "p"}, options=[{"optionId": "a", "name": "A", "kind": "x"}])
+        ask("session/request_permission", wait=False, toolCall={"toolCallId": "p"},
+            options=[{"optionId": "a", "name": "A", "kind": "allow_once"}])
         time.sleep(float(rest))
         send(method="$/cancel_request", params={"requestId": last_id})
         say(json.dumps(read()))

@@ -30,6 +30,8 @@ failed = {r[2].split("=", 1)[1] for r in done if r[3].startswith("--failed")}
 if sys.argv[1] == "report":
     with open(log, "a") as f:
         f.write(json.dumps(sys.argv[1:]) + "\\n")
+elif os.path.exists(home + "/resolve.py"):  # the test plays director-agents itself
+    exec(open(home + "/resolve.py").read())
 elif sys.argv[2] == "unknown":
     sys.stderr.write("director-agents: No agent has this id.\\n"); sys.exit(3)
 else:
@@ -114,7 +116,7 @@ class Vt:
 class Acp:
     """One run. versions: [(version, flags of acp_agent.py)], newest first."""
 
-    def __init__(self, tmp, *versions, args=(), rows=30, cols=100, python=sys.executable, agent_id="fake", patch=()):
+    def __init__(self, tmp, *versions, args=(), rows=30, cols=100, python=sys.executable, agent_id="fake", patch=(), resolve=""):
         self.tmp, self.bin, self.work = tmp, tmp / "bin", tmp / "work"
         self.log = tmp / "received.jsonl"
         for folder in (self.bin, self.work):
@@ -128,6 +130,8 @@ class Acp:
         (self.bin / "versions.json").write_text(json.dumps([
             {"version": v, "argv": f if isinstance(f, list) else [sys.executable, str(AGENT), *f.split()], "env": {"ACP_LOG": str(self.log)}}
             for v, f in versions or [("1.0", "")]]))
+        if resolve:
+            (self.bin / "resolve.py").write_text(resolve)
         self.env = {**os.environ, "HERDR_APP_HOME": str(tmp / "app"), "HC_TERMINAL_ID": "t1"}
         self.argv = [python, str(self.bin / "director-acp")]
         self.vt = Vt(rows, cols)
