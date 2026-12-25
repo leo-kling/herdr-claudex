@@ -193,7 +193,7 @@ export default class UiTest extends Director {
       }
       if (u.view === "team" && this.board) {
         this.showPage("team", cx);
-        this.pollTeam(cx);
+        this.team.poll(cx);
         const team = this.team;
         if (!team?.team || this.teamSet || (u.import && !team.others?.length)) return;
         this.teamSet = true;

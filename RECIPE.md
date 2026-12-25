@@ -188,6 +188,23 @@ close() { releaseControls(this); }
   `part: () => object` names the object that draws the page when it holds its own menus, fields and toast.
 - **Fields.** A field drawn by hand goes in `typing(view, element)`, or its letters run the shortcuts of the page.
 
+**A page of the Board tab** (`shell.js`, `commands.js`). The shell draws the sidebar, the keyboard, the command menu and the project menu.
+A page is a line in `appPages` (`commands.js`), its name in `boardPages` (`director.js`) and its content in `renderBoard()` (`main.js`).
+A page that is not in `boardPages` is listed nowhere.
+
+```js
+return pageFrame(t, this, {                       // also draws the toast of this
+  header: viewHeader(t, this, { title: "Team", count: 4, back: null, left: [], right: [iconButton(…)] }),
+  filters: null,                                  // a 36 px line, only when there is something in it
+  body: this.list(t), side: this.editor(t),       // side: a panel at the right
+});
+```
+
+`viewHeader` is 44 px and starts with the pages menu when the window has no room for the sidebar: it finds it through `this.owner`, the Herdr
+view. The tab has one router, `owner.keys`. The object of a page answers it with optional methods: `pageKeys()` a map of chords, `pageList()`
+the list on screen, `pageDialog()` the keys of an open dialog or null, and `pageCommands()` its commands, such as **This ticket**.
+`mod-k`, `?`, `C` and `G` then a letter belong to the shell. Every other action goes in `commands.js` once: menus, shortcuts and tooltips read it there.
+
 The builders below came first. They still work and take the new colors: prefer the table for a new screen.
 `card(t, selected)`, `emptyState(t, title, hint, action)` and `toast(t, message, failed)` keep their older form.
 
@@ -712,7 +729,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   share. For tickets, `tickets.js` draws the Board and List, `ticket-page.js` the open ticket, and `ticket-model.js`
   reads, sorts and saves. A screen's functions take the view first (`renderBar(view, t, cx)`) and never import
   `main.js`. The class keeps a one-line method only when a test or another part calls it. A page of the Board tab needs
-  its name in `boardPages` (`director.js`), a tab in `navigation()` (`shell.js`) and its content in `renderBoard()`
+  its name in `boardPages` (`director.js`), a line in `appPages` (`commands.js`) and its content in `renderBoard()`
   (`main.js`). A section of Settings goes in `renderSettings()` (`settings.js`).
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,

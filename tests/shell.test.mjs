@@ -1,6 +1,6 @@
 // node --test tests/shell.test.mjs — The bar and the pages: navigation, menus, updates and notices.
 import test from "node:test";
-import { palette } from "../mods/director/director.js";
+import { boardPages, palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { host, ui, space, noGit, publishBoard, unreadableBoard, shell, updateHost, assertRelease, state, decisionsBar, decisionLabels, decisionId, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
@@ -149,6 +149,47 @@ test("the first frame after a click on Board, Decisions, Chat, Team or Workflows
     await n.settle();
     assert.deepEqual(n.frame(), { on: next, drawn: next }, "and it stays");
   }
+});
+
+test("the sidebar is full from 1080 px, a rail from 720 px, and one menu button under that", async () => {
+  const n = await navHost({ page: "team" }), h = n;
+  const show = width => { h.controls["director-page"].on_size_change({ width }, h.cx); n.frame(); return h; };
+  assert.ok(show(1300).controls["director-sidebar"]);
+  for (const label of ["Search", "Overview", "Decisions", "Board", "Chat", "Team", "Settings"]) assert.ok(h.labels.includes(label), label);
+  assert.ok(h.labels.includes("1"));
+  assert.match(h.tips["director-board"], /^Board · 1 open ticket  G B$/);
+  show(1079);
+  assert.ok(h.controls["director-sidebar"]);
+  for (const label of ["Search", "Overview", "Board", "Settings"]) assert.ok(!h.labels.includes(label), label);
+  assert.match(h.tips["director-decisions"], /1 decision needs you/);
+  assert.ok(!h.controls["director-fold"], "a rail that has no room to unfold has no button for it");
+  show(719);
+  assert.ok(!h.controls["director-sidebar"]);
+  assert.ok(h.controls["director-pages"], "a page without its own header still gets the button");
+  assert.equal(h.controls["view-header"].h, 44);
+});
+
+test("folding the sidebar is remembered on this computer", async () => {
+  const n = await navHost();
+  n.frame();
+  n.clicks["director-fold"]({}, n.cx);
+  assert.equal(n.storage["director.sidebar"], "rail");
+  n.frame();
+  assert.ok(!n.labels.includes("Settings"));
+  assert.match(n.tips["director-fold"], /Unfold/);
+  const again = await navHost({ mounted: false });
+  again.storage["director.sidebar"] = "rail";
+  publishBoard(again);
+  again.mount();
+  again.frame();
+  assert.ok(!again.labels.includes("Settings"));
+});
+
+test("every page of the Board tab is in the sidebar, and nothing else", async () => {
+  const n = await navHost();
+  n.frame();
+  assert.deepEqual(Object.keys(NAV).sort(), [...boardPages].sort());
+  for (const page of boardPages) assert.ok(n.controls[NAV[page]], page);
 });
 
 test("a Board tab that is still opening shows an empty frame of the page asked for, never another one", async () => {
@@ -355,29 +396,6 @@ test("a waiting Board request ends when the user leaves the Board or changes pro
   }
 });
 
-test("the Board button is disabled while a decision dialog is open", async () => {
-  const h = host();
-  await h.main();
-  h.git = () => noGit;
-  const decision = { id: "D-1", question: "Q?", status: "open", revision: 1, linked_tickets: ["T-1"], options: [] };
-  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [
-    { id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01", decisions: [decision] }] }) } : undefined;
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
-  await h.drain();
-  const render = () => { delete h.clicks["director-board"]; tab.renderBoard(ui); };
-  tab.board.setView({ boardView: "decisions", showDecisions: true }, h.cx);
-  render();
-  assert.ok(h.clicks["director-board"]);
-  tab.board.startDecision("answer", tab.board.decisions[0], h.cx);
-  render();
-  assert.equal(h.clicks["director-board"], undefined);
-  assert.match(h.tips["director-board"], /decision/);
-  tab.board.closeDecision();
-  render();
-  assert.ok(h.clicks["director-board"]);
-});
-
 test("Decisions shows ! like Board when tickets cannot be read, never a calm 0", async () => {
   const h = host(), { view } = await h.main();
   const nav = () => {
@@ -395,7 +413,7 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   assert.equal(view.reviewState().count, "!");
   assert.equal(view.reviewState().decisions, "!");
   assert.equal(nav(), 2);
-  assert.equal(h.tips["director-decisions"], "Cannot read tickets. Open Director Board");
+  assert.equal(h.tips["director-decisions"], "Cannot read tickets");
   // Files and Board publish their own error.
   view.reviewState().files = { tickets: { error: "Invalid tickets.json", items: [] } };
   assert.equal(nav(), 2);
@@ -403,7 +421,7 @@ test("Decisions shows ! like Board when tickets cannot be read, never a calm 0",
   view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "decided_by_lead" }] }] } };
   assert.equal(nav(), 0);
   const plain = h.controls["director-decisions"];
-  assert.equal(h.tips["director-decisions"], "Decisions · Nothing needs you");
+  assert.equal(h.tips["director-decisions"], "Nothing needs you");
   assert.equal(plain.text_color, ui.secondary);
   view.reviewState().files = { tickets: { open: [], items: [{ decisions: [{ id: "D-1", status: "open" }] }] } };
   assert.equal(nav(), 0);
@@ -455,12 +473,12 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
     view.renderBar(ui);
     return h.labels;
   };
-  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "Chat", "Team", "Workflows", "v1.2.3", "Check for updates", "⋯",
+  const bar = ["Director", "project", "Overview", "Decisions", "Board", "12", "Chat", "Team", "Workflows", "v1.2.3", "Check for updates", "⋯",
     "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
   assert.equal(h.clicks["director-swap"], undefined);
-  assert.equal(h.tips["director-board"], "Open Director Board");
+  assert.equal(h.tips["director-board"], "12 open tickets");
   assert.equal(h.tips["director-more"], "Settings, Swap, Layout and Exit");
   for (const id of ["integration", "lead-decisions", "board", "files", "more"]) {
     const button = h.controls["director-" + id];

@@ -1,14 +1,14 @@
-// The bar at the top of both tabs: navigation, status, and the Integration, decisions, playbook and more menus.
+// The shell of both tabs: the sidebar and the frame of the pages on the Board tab, the bar on Overview.
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import { terminals, run, window, settings } from "herdr";
-import { badge, data, directorIcon, directorMark, iconButton, menuList, navTab, popoverTrigger, pressable, sectionLabel, toggle } from "./components.js";
-import { buttonSize, radius } from "./director.js";
-import { TicketsPart } from "./tickets.js";
+import { badge, commandMenu, data, directorIcon, directorMark, hover, iconButton, keyText, line, menu, menuList, navTab, popover, popoverTrigger, pressable, sectionLabel, showToast, text, toastLayer, toggle, uiIcon } from "./components.js";
+import { AUTONOMY, appPages, commands, goPage, leadRoles, openSearch, pageState, pickCommands, rolesView } from "./commands.js";
+import { buttonSize, radius, size, type } from "./director.js";
 import { BOARD_TITLE, DECISION_PRESETS, INTEGRATIONS, LEAD_DECISIONS, TAB_NAME, awayLimit, base, changedPlaybookCopy, commitDate, decisionCount, decisionEnabled, engineIn, freeSlots, integrationName, integrationTip, openCount, outsideGit, presetId, projectTag, projectTags, redraw, slotLabel, toolPath, unverified, updates } from "./common.js";
 import { awayButton, openExit } from "./dialogs.js";
-import { devCheckbox } from "./settings.js";
+import { autonomyFields, devCheckbox } from "./settings.js";
 
 export function measureBar(view, { width }, cx) {
   view.measureWindow();
@@ -19,35 +19,141 @@ export function barSpace(view) {
   return view.barWidth ? view.barWidth / (settings().zoom || 1) : view.viewport?.width || 1440;
 }
 
-export function boardButton(view, t, compact) {
-  const tickets = view.navTickets(), active = view.page === "board", deciding = view.deciding();
-  const count = tickets ? openCount(tickets) : view.reviewState()?.count ?? "…";
-  return navTab(t, view, "director-board", "Board", active, deciding ? null : (_event, cx) => view.goTo("board", cx), count,
-    { icon: directorIcon(t, "board", active ? t.text : t.secondary), compact })
-    .tooltip(deciding ? "Send or cancel the open decision first" : count === "!" ? "Cannot read tickets. Open Director Board" : "Open Director Board");
+// ── The Board tab: a sidebar, and the page beside it ──
+const FOLDED = "director.sidebar"; // "rail" once the user folded it, for every project
+const RAIL_UNDER = 1080, NONE_UNDER = 720;
+const spoken = (t, words, active) => text(t, words, "control").text_color(active ? t.text : t.secondary).when(active, el => el.font_medium());
+
+// "full", "rail" (icons only) or "none": then the page's header starts with a button that holds the same items.
+export function sidebarMode(view) {
+  const width = barSpace(view);
+  view.sidebarFolded ??= localStorage.getItem(FOLDED) === "rail";
+  return width < NONE_UNDER ? "none" : width < RAIL_UNDER || view.sidebarFolded ? "rail" : "full";
+}
+export const canFold = view => barSpace(view) >= RAIL_UNDER;
+export function foldSidebar(view, cx) {
+  view.sidebarFolded = !view.sidebarFolded;
+  localStorage.setItem(FOLDED, view.sidebarFolded ? "rail" : "full");
+  cx.notify();
 }
 
-export function decisionButton(view, t, compact) {
-  const tickets = view.navTickets(), count = tickets ? decisionCount(tickets) : view.reviewState()?.decisions;
-  return TicketsPart.decisionTab(t, view, "director-decisions", count,
-    { active: view.page === "decisions", click: (_event, cx) => view.goTo("decisions", cx), compact });
+// One line of the sidebar. In the rail its words go to the tooltip and its count to a dot, for what waits for the user.
+function sidebarItem(t, view, id, { icon, label, tip = label, keys, active = false, waiting = false, open = false, end, click }, rail) {
+  const ink = waiting ? t.action : active ? t.text : t.secondary;
+  const el = line(8).id(id).flex_none().h(size.sidebarItem).rounded(radius.action).aria_selected(active)
+    .when(rail, el => el.w(32).justify_center()).when(!rail, el => el.w_full().px(8))
+    .when(active || open, el => el.bg(t.selected)).tooltip(keys ? `${tip}  ${keyText(keys)}` : tip);
+  if (!active && !open) hover(t, el, view, id);
+  return pressable(t, view, el, id, click, tip === label ? label : `${label}, ${tip}`)
+    .child(typeof icon === "string" ? uiIcon(t, icon, 16, ink) : icon)
+    .when(!rail, el => el.child(spoken(t, label, active).flex_1().min_w(0).truncate()).when(end, el => el.child(end)))
+    .when(rail && waiting, el => el.child(div().absolute().top(3).right(3).size(8).rounded_full().bg(t.action).border_1().border_color(t.backdrop)));
+}
+const pageItem = (t, view, page, rail) => {
+  const { count, waiting, tip } = pageState(view, page), active = view.page === page.id;
+  return sidebarItem(t, view, "director-" + page.id, { ...page, tip: tip ? `${page.label} · ${tip}` : page.label, keys: "g " + page.key, active, waiting,
+    click: (_, cx) => goPage(view, page.id, cx),
+    end: count != null ? text(t, count, "small", waiting ? t.action : t.muted).flex_none() : waiting ? div().flex_none().size(6).rounded_full().bg(t.action) : null }, rail);
+};
+
+// The project's own menu. The commands come from commands.js, in this order.
+const PROJECT_MENU = ["folder", "tag", "version", "-", "new-ticket", "settings", "changelog", "update", "-", "restart-lead", "swap", "layout", "-", "exit"];
+export function projectMenu(t, view, trigger, ids = PROJECT_MENU) {
+  return menu(t, view, "director-project", { label: "Project", search: false, width: 260, trigger, items: () => pickCommands(view, ids) });
+}
+const projectName = view => base((view.part === "board" && !view.boardNeedsProject() && view.boardFolder) || view.folder());
+
+// How much the lead does alone, and how many devs work now.
+const integrationWord = roles => INTEGRATIONS.find(level => level.value === roles?.lead.integration)?.label;
+export function autonomyPopover(t, view, trigger, anchor) {
+  const roles = leadRoles(view);
+  return popover(t, view, AUTONOMY, { trigger, width: 320, anchor, label: "Autonomy", content: () => roles
+    ? autonomyFields(t, view, { lead: roles.lead, change: (cx, edit) => saveLead(view, cx, roles, edit) })
+    : text(t, view.settingsError || view.teamRules?.error || "Loading settings…", "control", t.muted).whitespace_normal() });
+}
+function devsItem(t, view, rail) {
+  const devs = view.devs(terminals()).length, word = integrationWord(leadRoles(view));
+  const label = [`${devs} dev${devs === 1 ? "" : "s"}`, word].filter(Boolean).join(" · ");
+  const dot = line(0).flex_none().size(16).justify_center().child(div().size(8).rounded_full().bg(devs ? t.working : t.control));
+  return autonomyPopover(t, view, (toggle, open) => sidebarItem(t, view, AUTONOMY, { icon: rail ? "shield" : dot, label, open, click: toggle,
+    tip: `${label} · How much the lead does alone` }, rail));
+}
+function updateItem(t, view, rail) {
+  const { busy, latest, checking, result } = updates;
+  if (!busy && !latest && !checking && !result) return null;
+  const label = busy ? "Updating…" : latest ? `Update to v${latest}` : checking ? "Checking…" : result.ok ? "Up to date" : "Check failed";
+  return sidebarItem(t, view, "director-update", { icon: "push", label, tip: result?.tip ? `${label} · ${result.tip}` : label,
+    click: (_, cx) => { if (latest && !busy) view.installUpdate(cx); } }, rail);
 }
 
-function chatButton(view, t, compact) {
-  const active = view.page === "chat", deciding = view.deciding();
-  return navTab(t, view, "director-chat", "Chat", active, deciding ? null : (_event, cx) => view.goTo("chat", cx), null, { icon: directorIcon(t, "chat", active ? t.text : t.secondary), compact })
-    .tooltip(deciding ? "Send or cancel the open decision first" : "Chat · What your agents say to each other");
+export function sidebar(view, t) {
+  const rail = sidebarMode(view) === "rail", name = projectName(view), fold = view.sidebarFolded ? "Unfold the sidebar" : "Fold the sidebar";
+  const project = projectMenu(t, view, (toggle, open) => pressable(t, view, line(8).id("director-project").h(size.sidebarItem).rounded(radius.action)
+    .when(rail, el => el.w(32).justify_center()).when(!rail, el => el.min_w(0).px(7)).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+    .tooltip(`${name} · Project, version and Exit`), "director-project", toggle, `Project ${name}`)
+    .child(directorMark(t, { size: 18 }))
+    .when(!rail, el => el.child(text(t, name, "control", t.text).font_medium().min_w(0).truncate()).child(uiIcon(t, "chevron-down", 12, t.muted))));
+  const foldButton = () => iconButton(t, view, "director-fold", uiIcon(t, "sidebar", 16, t.muted), fold, (_, cx) => foldSidebar(view, cx));
+  return v_flex().id("director-sidebar").flex_none().w(rail ? size.rail : size.sidebar).h_full().p(rail ? 7 : 8).gap(2).bg(t.backdrop)
+    .border_r_1().border_color(t.divider).role("navigation").accessibility_label("Pages")
+    .child(line(4).flex_none().h(36).pb(8).when(rail, el => el.justify_center()).child(div().min_w(0).when(!rail, el => el.flex_1()).child(project)).when(!rail, el => el.child(foldButton())))
+    .child(sidebarItem(t, view, "director-search", { icon: "search", label: "Search", tip: "Search or run a command", keys: "mod-k", click: (_, cx) => openSearch(view, cx),
+      end: text(t, keyText("mod-k"), "small", t.muted).flex_none() }, rail))
+    .child(div().flex_none().h(8))
+    .children(appPages.map(page => pageItem(t, view, page, rail)))
+    .child(div().flex_1())
+    .when(rail && canFold(view), el => el.child(foldButton().w(32)))
+    .children([updateItem(t, view, rail)].filter(Boolean))
+    .child(devsItem(t, view, rail))
+    .child(sidebarItem(t, view, "director-settings", { icon: "settings", label: "Settings", keys: "g s", click: () => view.openSettings() }, rail));
 }
-function teamButton(view, t, compact) {
-  const active = view.page === "team", deciding = view.deciding();
-  return navTab(t, view, "director-team", "Team", active, deciding ? null : (_event, cx) => view.goTo("team", cx), null, { icon: directorIcon(t, "team", active ? t.text : t.secondary), compact })
-    .tooltip(deciding ? "Send or cancel the open decision first" : "Team · Who your lead can hand work to");
+// A window too narrow for the sidebar: one button with the same items.
+export function pagesMenu(t, view) {
+  view.pagesShown = true;
+  const items = () => [...appPages.map(page => {
+    const { count, tip } = pageState(view, page);
+    return { id: page.id, label: page.label, icon: page.icon, keys: "g " + page.key, checked: view.page === page.id, hint: count == null ? null : String(count), tip, run: cx => goPage(view, page.id, cx) };
+  }), "-", { id: "search", label: "Search", icon: "search", keys: "mod-k", run: cx => openSearch(view, cx) },
+  ...pickCommands(view, ["autonomy", "settings", "update", "version", "-", "exit"])];
+  const waiting = appPages.some(page => pageState(view, page).waiting);
+  return div().relative().flex_none().child(menu(t, view, "director-pages", { label: "Pages", search: false, width: 260, items, trigger: (toggle, open) =>
+    iconButton(t, view, "director-pages", uiIcon(t, "sidebar", 16, waiting ? t.action : t.secondary), waiting ? "Pages · Something waits for you" : "Pages", toggle).when(open, el => el.bg(t.selected)) }))
+    .child(div().absolute().top(0).left(0).child(autonomyPopover(t, view)));
 }
 
-function workflowsButton(view, t, compact) {
-  const active = view.page === "workflows", deciding = view.deciding();
-  return navTab(t, view, "director-workflows", "Workflows", active, deciding ? null : (_event, cx) => view.goTo("workflows", cx), null, { icon: directorIcon(t, "workflow", active ? t.text : t.secondary), compact })
-    .tooltip(deciding ? "Send or cancel the open decision first" : "Workflows · What runs by itself, step by step");
+/* The 44 px header of a page. part draws the page and part.owner is its Herdr view. title: words or an element. count: words
+ * beside it. back(cx) puts a back button first. left and right: elements after the title and at the end. */
+export function viewHeader(t, part, { title, count, back, left = [], right = [] }) {
+  const owner = part.owner, narrow = owner && sidebarMode(owner) === "none";
+  return line(8).id("view-header").flex_none().w_full().h(size.viewHeader).pl(narrow || back ? 8 : 16).pr(narrow ? 8 : 12).bg(t.panel).border_b_1().border_color(t.divider)
+    .when(narrow, el => el.child(pagesMenu(t, owner)))
+    .when(back, el => el.child(iconButton(t, part, "view-back", uiIcon(t, "back"), `Back  ${keyText("escape")}`, (_, cx) => back(cx))))
+    .child(typeof title === "string" ? text(t, title, "control", t.text).font_medium().min_w(0).truncate().role("heading") : title)
+    .when(count != null, el => el.child(text(t, count, "small", t.muted).flex_none()))
+    .children(left.filter(Boolean)).child(div().flex_1()).children(right.filter(Boolean));
+}
+/* The page around it. filters: the 36 px line under the header, only when there is something in it. side: a panel at the
+ * right. It also draws the toast of part: showToast(part, cx, …). */
+export function pageFrame(t, part, { header, filters, body, side }) {
+  return v_flex().relative().size_full().min_h(0).min_w(0).overflow_hidden().bg(t.panel).text_color(t.text).font_family(t.type.ui).text_size(type.control)
+    .child(header)
+    .when(filters, el => el.child(line(8).flex_none().w_full().min_h(size.filterBar).px(16).border_b_1().border_color(t.divider).child(filters)))
+    .child(h_flex().flex_1().w_full().min_h(0).min_w(0).items_stretch().child(v_flex().flex_1().min_w(0).min_h(0).child(body))
+      .when(side, el => el.child(v_flex().flex_none().min_h(0).border_l_1().border_color(t.divider).child(side))))
+    .child(toastLayer(t, part));
+}
+// The whole tab. content is drawn first, so a narrow page that has no viewHeader still gets the button of the pages.
+export function boardFrame(view, t, content) {
+  const mode = sidebarMode(view), bare = mode === "none" && !view.pagesShown;
+  view.pagesShown = false;
+  const page = bare ? v_flex().size_full().min_h(0).child(viewHeader(t, { owner: view }, { title: appPages.find(page => page.id === view.page)?.label || "Director" }))
+    .child(div().flex_1().min_h(0).child(content)) : content;
+  view.pagesShown = false;
+  const root = h_flex().id("director-page").relative().size_full().min_h(0).items_stretch().bg(t.panel).text_color(t.text)
+    .on_size_change((size, cx) => measureBar(view, size, cx))
+    .when(mode !== "none", el => el.child(sidebar(view, t))).child(div().flex_1().h_full().min_w(0).min_h(0).child(page))
+    .child(commandMenu(t, view, { commands: () => commands(view) })).child(toastLayer(t, view)).when(view.keys, el => el.child(view.keys.hint(t)));
+  return view.keys ? view.keys.root(root) : root;
 }
 
 export function navigation(view, t, roles) {
@@ -76,8 +182,11 @@ export function navigation(view, t, roles) {
     .child(navTab(t, view, "director-overview", "Overview", !inBoard,
       overview ? () => run("tab.select", { id: overview.tab }) : null, null,
       { icon: directorIcon(t, "overview", inBoard ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-    .child(view.boardButton(t, compact)).child(view.decisionButton(t, compact)).child(chatButton(view, t, compact)).child(teamButton(view, t, compact))
-    .child(workflowsButton(view, t, compact));
+    .children(appPages.slice(1).map(page => {
+      const { count, waiting, tip } = pageState(view, page);
+      return navTab(t, view, "director-" + page.id, page.label, false, (_, cx) => goPage(view, page.id, cx), count,
+        { icon: directorIcon(t, page.icon, waiting ? t.action : t.secondary), compact, waiting }).tooltip(tip || page.label);
+    }));
   const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
   if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
     .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
@@ -114,20 +223,26 @@ function barPopover(view, t, id, makeTrigger, content) {
   return menu.content(panel.child(content(list, cx => setOpen(false, cx))));
 }
 
-function saveBarEdit(view, cx, folder, roles, lead) {
-  // Serialize quick clicks so each change merges into the previous guarded write.
-  const edits = view.barEdits ??= [];
+// One change of the lead's settings, in the order of the clicks: each one merges into the write before it.
+function saveLead(view, cx, roles, lead) {
+  const edits = view.leadEdits ??= [], folder = rolesView(view)?.folder();
   edits.push({ folder, roles, lead });
   if (edits.length > 1) return;
   cx.spawn(async cx => {
     while (edits.length) {
-      const edit = edits[0];
+      const edit = edits[0], saver = rolesView(view);
       try {
-        if (edit.folder === view.folder()) {
-          await view.saveRoles({ lead: edit.lead }, edit.roles);
-          if (edits[1]?.folder === view.folder()) edits[1].roles = view.roles();
+        if (saver && edit.folder === saver.folder()) {
+          await saver.saveRoles({ lead: edit.lead }, edit.roles);
+          const now = saver.roles();
+          if (view.part === "board") view.teamRules.roles = now; // before its next read of the file
+          if (edits[1]?.folder === edit.folder) edits[1].roles = now;
         }
-      } catch (e) { view.notice = String(e?.message ?? e); }
+      } catch (e) {
+        const text = String(e?.message ?? e);
+        if (view.part === "board") showToast(view, cx, { text, failed: true });
+        else view.notice = text;
+      }
       edits.shift();
       cx.notify();
     }
@@ -151,11 +266,11 @@ export function integrationMenu(view, t, roles, compact) {
       const tip = integrationTip(level, roles.lead);
       panel.child(view.actionButton(t, `director-integration-${value}`, selected ? `✓ ${label}` : label, tip, cx => {
         close(cx);
-        if (!selected) saveBarEdit(view, cx, folder, roles, { integration: value });
+        if (!selected) saveLead(view, cx, roles, { integration: value });
       }, "ghost").justify_start().when(selected, el => el.bg(t.tile).text_color(t.action)));
     }
     panel.child(view.branchChoices(t, "director", roles.lead,
-      (cx, edit) => saveBarEdit(view, cx, folder, roles, edit)).p(8).border_t_1().border_color(t.stroke));
+      (cx, edit) => saveLead(view, cx, roles, edit)).p(8).border_t_1().border_color(t.stroke));
     return panel;
   });
 }
@@ -195,7 +310,7 @@ function decisionsMenu(view, t, roles, compact) {
     .when(checked.some(d => d.sensitive), el => el.text_color(t.attention).border_color(t.attention));
   const folder = view.folder();
   return barPopover(view, t, id + "-menu", trigger, panel => {
-    const save = (cx, decisions) => saveBarEdit(view, cx, folder, roles, { decisions });
+    const save = (cx, decisions) => saveLead(view, cx, roles, { decisions });
     const presets = h_flex().gap(6).flex_none().min_w(0).flex_wrap();
     for (const preset of DECISION_PRESETS) {
       const selected = current === preset;

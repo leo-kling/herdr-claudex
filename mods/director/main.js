@@ -41,7 +41,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, TextareaState } from "gpui-base";
 import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, usageLevel, usageLimits, usagePaceText, usageStatus } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, directorMark, effortSlider, hover, initControls, pressable, programIcons, releaseControls, smallButton, syncControls } from "./components.js";
+import { acpAgents, acpName, badge, button, directorMark, effortSlider, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, smallButton, syncControls, text } from "./components.js";
 import { buttonSize, devTerminalName, lostJob, paneHeader, shareWork, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { directorTheme } from "./theme.js";
@@ -56,10 +56,11 @@ import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, CARD_H, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
-import { exitCurrent, exitDevs, exitProject, initExit, loadAway, renderAway, renderExit } from "./dialogs.js";
+import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
 import { agentList, applyAccent, chooseEngine, refreshIssues, renderSettings, settingsSelect } from "./settings.js";
 import { devBanner, leadAccountDir, pollDevCards, refreshNotes, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { barMenu, barSpace, boardButton, branchChoices, decisionButton, integrationMenu, measureBar, navigation, playbookMenu, renderBar } from "./shell.js";
+import { barMenu, barSpace, boardFrame, branchChoices, canFold, foldSidebar, integrationMenu, pageFrame, playbookMenu, renderBar, viewHeader } from "./shell.js";
+import { appKeys, appPages } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // The Board copy of each space, so that Overview can turn its page before it selects its tab.
@@ -468,7 +469,6 @@ export default class Director extends View {
           "new-ticket", "files", "more", "settings", "swap", "layout", "exit",
           ...INTEGRATIONS.map(i => "integration-" + i.value)].map(key => "director-" + key)],
         head: P.slot === "lead" ? ["lead-brief", "lead-terminal", "lead-open", "lead-send", "lead-restore"] : null,
-        board: tabs,
         settings: [...presets.map(([name]) => "s-accent-" + name), "s-accent-picker", "s-accent-field", "s-accent-hue",
           ...Object.keys(projectTags).map(key => "s-tag-" + key),
           "s-lead-effort", "s-dev-effort", "s-settings", "s-connections", "s-changelog", "s-layout", "s-layout-off", "s-close", "s-cancel", "s-save", "s-apply", "s-retry",
@@ -477,6 +477,7 @@ export default class Director extends View {
         exit: ["exit-cancel", "exit-confirm"],
       };
       initControls(this, cx, ids[this.part] || [], true);
+      if (["main", "board"].includes(this.part)) this.keys = appKeys(this, cx);
     }
     // A busy machine can make Herdr stop a draw midway. Its error banner stays until the next one, so ask for it soon.
     this.cuts = 0;
@@ -562,7 +563,7 @@ export default class Director extends View {
         const ps = panes(), inSpace = new Set((space.tabs ?? []).map((t) => t.id));
         const here = (ps.find((p) => p.focused && inSpace.has(p.tab) && p.cwd) || ps.find((p) => inSpace.has(p.tab) && p.cwd))?.cwd;
         this.spaceFolder = norm(P.folder || here || space.folder || home());
-        this.live = { folder: this.spaceFolder, sending: () => this.deliveringEvents || this.deliveringTickets };
+        this.live = { folder: this.spaceFolder, view: this, sending: () => this.deliveringEvents || this.deliveringTickets };
         live.set(space.id, this.live);
         try { this.owned = JSON.parse(localStorage.getItem("director.panes")) || {}; } catch { this.owned = {}; }
         this.mine();
@@ -3434,9 +3435,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   openItem(target) { this.openBoard(target.id.startsWith("D-") ? "decisions" : "board", { target }); }
 
+  // The Overview copy of this space: it owns the lead, its settings and the update. The Board tab acts through it.
+  get cockpit() { return this.part === "main" ? this : live.get(this.spaceId)?.view ?? null; }
+  installUpdate(cx) { applyUpdate(this.cockpit || this, cx, this.spaceId, updates.latest); }
+  checkForUpdate(cx) { checkNow(this.cockpit || this, cx); }
+  exitDirector() { if (this.cockpit) openExit(this.cockpit); }
+  canFold() { return canFold(this); }
+  foldSidebar(cx) { foldSidebar(this, cx); }
+
   // ── The page on screen, one state: "overview" is the Director tab, boardPages share the Board tab, which keeps its
-  // page in the project's saved view. A new page needs its name in boardPages (director.js), a tab in navigation()
-  // (shell.js) and its content in renderBoard(). ──
+  // page in the project's saved view. A new page needs its name in boardPages (director.js), a line in appPages
+  // (commands.js) and its content in renderBoard(). ──
   get page() {
     if (this.part !== "board") return "overview";
     // Until the project's tickets are there: the page asked for, or none. Never the page of another project.
@@ -3444,7 +3453,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const { boardView } = this.board.view;
     return boardView === "list" ? "board" : boardView;
   }
-  // A click on a tab of the navigation, in either tab.
+  // What draws that page, for its keys, its commands and its toast.
+  get pagePart() {
+    return this.part === "board" && !this.boardNeedsProject() ? { board: this.board, decisions: this.board, chat: this.chat, team: this.team, workflows: this.workflows }[this.page] : null;
+  }
+  // A click on a page in the navigation, in either tab.
   goTo(page, cx) {
     if (this.part !== "board") return this.openBoard(page);
     const data = live.get(this.spaceId);
@@ -3526,8 +3539,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       for (const handle of [trigger, list, scroll, search]) handle.release();
     this.team = this.teamRules = this.teamRulesRev = null;
   }
-  pollTeam(cx) {
-    this.team.poll(cx);
+  // The rules of the Team page, and what the sidebar says and changes about the lead.
+  pollRules(cx) {
     const rev = shared("director.settings.rev") || 0;
     if (this.teamRulesRev === rev || this.loadingRules) return;
     this.teamRulesRev = rev;
@@ -3539,7 +3552,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         const saved = await this.readSettings(root);
         const rows = await this.engineRows(root);
         // The Settings pickers read their own view. Give them one with this project's rules and leave the Board's alone.
-        const view = Object.assign(Object.create(this), saved, { project: root, engines: rows, openSelect: null,
+        const view = Object.assign(Object.create(this), saved, { project: root, projectFolder: this.panelFolder(), engines: rows, openSelect: null,
           catalogs: this.teamRules?.view?.catalogs || new Map(), menus: this.teamRules?.view?.menus
             || { "s-teammate-model": selectMenu(cx) } });
         rules = { view, roles: view.roles(), engines: rows };
@@ -3628,6 +3641,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       cx.notify();
     };
     if (!mount && !pane) {
+      this.keysOn = null;
       if (window()?.visible !== false) this.dropRequest(cx);
       return;
     }
@@ -3661,7 +3675,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           this.workflows.init(cx); // it reads nothing before its page is shown
           this.takePage(cx);
           this.pollBoard(cx);
-          this.pollTeam(cx); // read once ahead, so that Team opens on its cards
+          this.team.poll(cx); // read once ahead, so that Team opens on its cards
         } catch (e) {
           modFault(root, "board", e);
           this.boardError = String(e.message || e);
@@ -3726,8 +3740,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         else board.startForm(null, cx);
       }
     }
+    // The page that just came on screen gets the keyboard, unless the user is already typing in it.
+    if (pane && this.keysOn !== this.page && focused()?.pane === pane.pane) {
+      this.keysOn = this.page;
+      if (!this.pagePart?.directorTyping && !menuOpen(this) && !popoverOpen(this)) (this.pagePart?.keys || this.keys)?.focus();
+    }
     this.pollBoard(cx);
-    if (this.page === "team") this.pollTeam(cx);
+    this.pollRules(cx);
+    if (this.page === "team") this.team.poll(cx);
     if (this.page === "chat") this.chat.poll(cx);
     if (this.page === "workflows") this.workflows.poll(cx);
     const sig = TicketsPart.devSig(this.devs(terminals()));
@@ -3735,11 +3755,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   renderBoard(t, cx) {
     const { page } = this;
-    const frame = content => v_flex().size_full().min_h(0).bg(t.backdrop).on_size_change((size, cx) => measureBar(this, size, cx))
-      .child(navigation(this, t)).child(div().flex_1().min_h(0).child(content));
+    const frame = content => boardFrame(this, t, content);
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
-    if (this.boardNeedsProject()) return frame(["team", "chat"].includes(page) && !this.boardError ? (page === "team" ? TeamPart : ChatPart).loading(t)
-      : div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim).child(this.boardError || (page ? "Loading tickets…" : "Loading…")));
+    if (this.boardNeedsProject()) return frame(pageFrame(t, { owner: this }, { header: viewHeader(t, { owner: this }, { title: appPages.find(item => item.id === page)?.label || "" }),
+      body: div().p(16).child(text(t, this.boardError || "Loading…", "control", this.boardError ? t.danger : t.muted)) }));
     const devs = this.devs(terminals());
     this.board.limit = awayLimit(this.board.projectLimit, live.get(this.spaceId)?.away);
     this.board.used = devs.length;
@@ -3757,8 +3776,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   navTickets() { return (this.part === "board" && !this.boardNeedsProject() && this.board) || this.reviewState()?.files?.tickets; }
   // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
   deciding() { return Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving)); }
-  boardButton(t, compact) { return boardButton(this, t, compact); }
-  decisionButton(t, compact) { return decisionButton(this, t, compact); }
 
   // Keep the existing actions that only take cx while using Director controls.
   actionButton(t, id, label, tip, action, variant = "secondary", icon) {
@@ -3939,8 +3956,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!install?.version) return null;
     const { version, commit, dirty, mode } = install;
     const date = commitDate(install.commit_date);
-    const label = `v${version}${commit ? ` · ${commit}` : ""}${dirty ? "*" : ""}`;
-    return { short: `v${version}`, label, tip: [`Director ${label}`, date, mode && `${mode} install`].filter(Boolean).join(" · ") };
+    const label = `v${version}${commit ? ` · ${commit.slice(0, 7)}` : ""}${dirty ? "*" : ""}`;
+    return { short: `v${version}`, full: [version, commit].filter(Boolean).join(" "), label, tip: [`Director ${label}`, date, mode && `${mode} install`].filter(Boolean).join(" · ") };
   }
 
   swapButton(t, roles) {
