@@ -159,10 +159,21 @@ test("a dev is known by its number or name, its slug and its model, with its eng
 
 test("a row shows its progress and its age in fixed places, before and after the first report", () => {
   for (const opened of [true, false]) for (const [minutes, expected, progress] of [[0, "<1 min"], [12, "12 min"], [65, "1 h", { pct: 42 }], [3000, "2 d"]]) {
-    const row = devRow(270, { opened, created_ms: Date.now() - minutes * 60000, progress });
+    const row = devRow(320, { opened, created_ms: Date.now() - minutes * 60000, progress });
     assert.ok(labels(row).includes(expected), labels(row).join("|"));
     assert.equal(labels(row).includes("42%"), Boolean(progress));
   }
+});
+
+test("a very narrow column keeps the title, the progress and the state, and cuts no word in the second line", () => {
+  const row = devRow(205, { progress: { pct: 42 }, created_ms: Date.now() - 720000 });
+  assert.ok(labels(row).includes("42%") && !labels(row).includes("12 min"));
+  assert.ok(!labels(row).some(label => String(label).startsWith("context ")));
+  const waiting = labels(devRow(205, { state: "blocked", session: { ...dev, state: "blocked" } }));
+  assert.ok(waiting.includes("Needs lead") && !waiting.some(label => /^Dev \d/.test(label)), waiting.join("|"));
+  const head = leadHead(205);
+  assert.ok(labels(head).includes("Brief") && labels(head).includes("Terminal"));
+  assert.ok(!labels(head).some(label => /^\d+%$/.test(label)), "the context stays on hover");
 });
 
 test("every state of a dev has its icon and its name, and only work turns", () => {

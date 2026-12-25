@@ -189,21 +189,23 @@ const said = (t, state, name = statusName(ICONS[state] ?? state)) => ["working",
   : { name, color: ["disconnected", "error", "quota"].includes(state) ? t.danger : ["blocked", "external"].includes(state) ? t.attention : t.secondary };
 
 const ACTION = 24;
+const wideRow = view => (view.headW ?? Infinity) >= 300;
 // Who and where, in one line. In a narrow row the last words go away whole: the hover has them all.
-function whoLine(words, room) {
+function whoLine(words, room, least) {
   const said = words.filter(Boolean);
-  while (said.length > 2 && said.join(" · ").length * 6 > room) said.pop();
+  while (said.length > least && said.join(" · ").length * 6 > room) said.pop();
   return said.join(" · ");
 }
 // Two lines: the title and its figures, then who and where. The actions take the place of the figures under the pointer.
 function devRow(view, t, { key, icon, face, title, titleTip, state, words, wordsTip, figures = [], marks = [], marksWidth = 0, actions = [], back, below, onOpen, label, selected }) {
   const own = actions.map(action => key + action.name), on = view.devOver === key || own.includes(menuOpen(view))
     || [key, ...own].some(id => view.directorFocus?.get(id)?.is_focused?.());
-  const keep = actions.length * (ACTION + 2), sides = [line(8).h(20).children(figures), line(6).h(16).children(marks)]
+  // A narrow row makes room for its actions only under the pointer.
+  const keep = on || wideRow(view) ? actions.length * (ACTION + 2) : 0, sides = [line(8).h(20).children(figures), line(6).h(16).children(marks)]
     .map(el => el.flex_none().justify_end().min_w(keep).opacity(on && keep ? 0 : 1));
-  const room = (view.headW ?? Infinity) - 88 - (state ? state.name.length * 6 + 8 : 0) - Math.max(keep, marksWidth);
+  const room = (view.headW ?? Infinity) - (back ? 120 : 88) - (state ? state.name.length * 6 + 8 : 0) - Math.max(keep, marksWidth);
   const two = line(8).w_full().h(16).when(state, el => el.child(text(t, state.name, "small", state.color).flex_none().max_w("60%").truncate()))
-    .child(text(t, whoLine(words, room), "small", t.muted).flex_1().min_w(0).truncate().when(wordsTip, el => el.tooltip(wordsTip))).child(sides[1]);
+    .child(text(t, whoLine(words, room, state ? 0 : 2), "small", t.muted).flex_1().min_w(0).truncate().when(wordsTip, el => el.tooltip(wordsTip))).child(sides[1]);
   const el = row(t, view, key, { height: size.devRow, onOpen, label, selected })
     .when(back, el => el.child(back)).child(cell(16, "center").child(icon)).child(cell(20, "center").child(face))
     .child(v_flex().flex_1().min_w(0).gap(2).child(line(8).w_full().child(rowTitle(t, title).tooltip(titleTip || title)).child(sides[0])).child(two));
@@ -293,7 +295,7 @@ export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, r
   const key = `director-dev-${dev.address}`, branch = slug && "director/" + slug, age = devAge(dev), share = contextShare(st?.context);
   const show = () => pickDev(view, dev.address), title = ticket?.title || dev.labels?.[TASK] || dev.name || dev.address;
   const model = hasModel(engine) ? modelTag(engine, st?.model_label || st?.model || "Default", st?.effort, true) : engine && paneEngine(view, engine, st?.engine_name);
-  const wide = (view.headW ?? Infinity) >= 300;
+  const wide = wideRow(view);
   const tip = [sessionTip(view, engine, st, st?.place ?? { cwd: dev.cwd }), age && `Started ${age} ago`].filter(Boolean).join("\n");
   const icons = [notesMark(view, t, root, slug), ...warnings(view, t, engine, st, { quiet: true })].filter(Boolean);
   const context = share != null && wide && text(t, `context ${Math.round(share)}%`, "small", t.muted);
@@ -302,7 +304,7 @@ export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, r
     state: said(t, state, state === "external" ? ticket.waiting : state === "paused" ? "Paused" : undefined),
     words: [taken && "Terminal open", devName(member, number), ticket?.id, slug, model], wordsTip: tip,
     figures: [progress && text(t, progress.pct + "%", "small", t.secondary).when(progress.at, el => el.tooltip(`Reported ${ago(progress.at) === "now" ? "less than 1 min ago" : ago(progress.at)}`)),
-      age && cell(44, "right").child(text(t, age, "small", t.muted))].filter(Boolean),
+      age && wide && cell(44, "right").child(text(t, age, "small", t.muted))].filter(Boolean),
     marks: [...icons, context].filter(Boolean), marksWidth: icons.length * 20 + (context ? 74 : 0),
     actions: rowActions(view, t, { root, slug, ticket: ticket?.id, label: devName(member, number) || slug, items: [
       !opened && !taken && { id: "show", label: "Show terminal", icon: "play", run: show },
@@ -533,7 +535,7 @@ const fitting = (choices, room) => choices.find(words => words && words.length *
 
 function leadHead(view, t, pub, roles, brief, cx) {
   let st = pub.status?.[pub.lead];
-  const engine = st?.engine || roles?.lead.engine, width = view.headW ?? Infinity, head = measured(view, paneHead(t, "director-head-lead"));
+  const engine = st?.engine || roles?.lead.engine, width = view.headW ?? Infinity, head = measured(view, paneHead(t, "director-head-lead")).when(width < 230, el => el.gap(4));
   const place = view.project && st?.place?.repo !== view.project && live.get(view.spaceId)?.folder ? { cwd: view.project } : st?.place;
   const face = teamOf(live.get(view.spaceId)?.review?.cards?.root)?.lead, known = Boolean(st);
   let room = width - 20 - 126 - 8 - buttonSize.height; // the padding, the switch and the menu
@@ -546,8 +548,11 @@ function leadHead(view, t, pub, roles, brief, cx) {
     st = { ...st, state };
   }
   if (fullEngine(engine)) st = sessionLabels(view, cx, engine, st, roles?.lead.engine === engine ? { ...roles.lead, account: view.leadAccountDir(roles.lead) } : null);
-  const tip = sessionTip(view, engine, st, place), share = contextShare(st?.context), marks = warnings(view, t, engine, st);
-  room -= marks.length * 22 + (share != null ? 52 : 0);
+  const tip = sessionTip(view, engine, st, place), marks = warnings(view, t, engine, st);
+  room -= marks.length * 22;
+  let share = contextShare(st?.context);
+  if (share != null && room < 76) share = null; // the icon of the state comes first, and its hover has the context
+  else if (share != null) room -= 52;
   if (state) {
     const name = state === "blocked" ? "Needs you" : statusName(ICONS[state] ?? state), words = room >= 24 + name.length * 7;
     head.child(line(6).flex_none().tooltip(words ? tip : name + "\n" + tip).child(statusIcon(t, ICONS[state] ?? state, { label: name }))
