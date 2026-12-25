@@ -185,6 +185,7 @@ close() { releaseControls(this); }
 - **Keys.** A key goes to an open menu, the focused control, the list, the page, then `global`. A chord is `c`, `shift-f`, `mod-k`
   (Cmd on macOS, Ctrl elsewhere), `escape`, `?` or `g b`. Letters do nothing while typing. A dialog in the page passes `dialog: () => map or null`
   and mutes the rest. Call `this.keys.focus()` from an event or a timer when the page appears. `quiet: true` is for a bar beside a terminal.
+  `part: () => object` names the object that draws the page when it holds its own menus, fields and toast.
 - **Fields.** A field drawn by hand goes in `typing(view, element)`, or its letters run the shortcuts of the page.
 
 The builders below came first. They still work and take the new colors: prefer the table for a new screen.

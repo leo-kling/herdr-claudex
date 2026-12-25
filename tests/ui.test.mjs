@@ -384,6 +384,21 @@ test("typing in a field never runs a letter, and only Esc and the Cmd keys go th
   assert.deepEqual(did, ["send", "back"]);
 });
 
+test("the fields, menus and toast of a part count as those of the page that holds it", async () => {
+  const w = world(), part = {};
+  w.initControls(part, w.cx, [], true);
+  const { did, keys } = await page(w, { part: () => part });
+  keys.focus();
+  part.directorTyped = { key: "c", at: Date.now() };
+  press(w, "c"); assert.deepEqual(did, [], "typed in a field of the part");
+  press(w, "c"); assert.deepEqual(did.splice(0), ["new"]);
+  w.openMenu(part, "status", w.cx); keys.focus();
+  press(w, "c"); assert.deepEqual(did, []);
+  w.closeMenu(part, w.cx); keys.focus();
+  w.showToast(part, w.cx, { text: "Moved", action: { label: "Undo", run: () => did.push("undo") } });
+  press(w, "z", { platform: true }); assert.deepEqual(did, ["undo"]);
+});
+
 test("G then a letter goes to a page, any other key cancels, and it waits one second", async () => {
   const w = world(), { did, keys, draw } = await page(w);
   keys.focus();

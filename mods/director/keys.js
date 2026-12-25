@@ -21,19 +21,21 @@ export function chords(e) {
   if (printed) return [printed];
   return mods.alt ? [] : [(mods.shift ? "shift-" : "") + key];
 }
-const typingNow = (view, e) => {
+const typingNow = (views, e) => views.map(view => {
   const typed = view.directorTyped;
   view.directorTyped = null;
   return Boolean(typed && typed.key === e.keystroke && Date.now() - typed.at < 1000);
-};
+}).some(Boolean);
 
 /* Make it in init: this.keys = keyRouter(this, cx, { page, list, dialog, global }), then draw the page in this.keys.root(el).
  * page and global are maps of { chord: cx => ... }, or functions that return one. A chord is "c", "shift-f", "mod-k", "escape" or
  * "g b". An action that returns false did not want the key. list is the list on screen, or a function that returns it.
  * dialog is the map of an open dialog, or null: while there is one, only its keys work.
- * quiet: a click never takes the keyboard. Use it for a bar that shares its tab with a terminal. */
-export function keyRouter(view, cx, { page, list, dialog, global, quiet = false }) {
+ * quiet: a click never takes the keyboard. Use it for a bar that shares its tab with a terminal.
+ * part: a function that returns the object that draws the page, when it holds its own menus, fields and toast. */
+export function keyRouter(view, cx, { page, list, dialog, global, part, quiet = false }) {
   const handle = own(view, cx.focus_handle()), read = part => typeof part === "function" ? part() : part;
+  const views = () => [view, read(part)].filter((item, i, all) => item && all.indexOf(item) === i);
   let lead = null, turn = 0;
   const leave = () => { lead = null; turn++; };
   const act = (map, names, e, cx) => {
@@ -54,8 +56,8 @@ export function keyRouter(view, cx, { page, list, dialog, global, quiet = false 
     // Call it from an event or a timer when the page appears and when a dialog closes, never from a render.
     focus() { handle.focus(); },
     key(e, cx) {
-      const typed = typingNow(view, e);
-      if (menuOpen(view) || popoverOpen(view)) return false;
+      const typed = typingNow(views(), e);
+      if (views().some(item => menuOpen(item) || popoverOpen(item))) return false;
       const names = chords(e), first = lead;
       const maps = read(dialog) ? [read(dialog)] : [read(page), read(global)];
       if (first) {
@@ -72,7 +74,7 @@ export function keyRouter(view, cx, { page, list, dialog, global, quiet = false 
       }
       if (!read(dialog) && read(list)?.key(e, cx)) return true;
       if (maps.some(map => act(map, names, e, cx))) return true;
-      if (names.includes("mod-z") && runToast(view, cx)) { cx.stop_propagation(); return true; }
+      if (names.includes("mod-z") && views().some(item => runToast(item, cx))) { cx.stop_propagation(); return true; }
       const start = names.find(name => maps.some(map => map && Object.keys(map).some(chord => chord.startsWith(name + " "))));
       if (!start || e.is_held) return false;
       cx.stop_propagation();
