@@ -15,7 +15,7 @@ const menus = view => states(view, "directorMenu"), popovers = view => states(vi
 export const menuOpen = view => view.directorMenu?.open || null;
 export const popoverOpen = view => view.directorPopover?.open || null;
 
-function show(view, state, id, cx, back) {
+function show(view, state, id, cx, back, beside) {
   state.list ??= own(view, cx.focus_handle());
   Object.assign(state, { open: id, at: null, path: [], back: back || view.directorFocus?.get(id) });
   if (state === view.directorMenu) {
@@ -28,7 +28,7 @@ function show(view, state, id, cx, back) {
     state.input.set_value("");
     state.scroll.scroll_to_item(0);
   }
-  (state.wants.get(id)?.() ? state.input : state.list).focus();
+  if (!beside) (state.wants.get(id)?.() ? state.input : state.list).focus();
   cx.notify();
   // The first draw puts the cursor on the current choice. Bring it into view.
   if (state.scroll) cx.timer.after(0, () => { if (state.open === id && state.at) state.scroll.scroll_to_item(state.at); });
@@ -41,14 +41,25 @@ function hide(view, state, cx, refocus = true) {
   cx.notify();
 }
 // From an event, such as a shortcut. back: what gets the keyboard once it closes, the trigger by default.
-export const openMenu = (view, id, cx, { back } = {}) => show(view, menus(view), id, cx, back);
+// beside: the keyboard stays in the field being typed in, such as for names after an @. That field passes its keys to menuKey.
+export const openMenu = (view, id, cx, { back, beside } = {}) => show(view, menus(view), id, cx, back, beside);
+// True when the open menu took the key: "up", "down", "enter", "tab" (chooses too) or "escape".
+export function menuKey(view, key, cx) {
+  const state = view.directorMenu, step = { up: -1, down: 1 }[key];
+  if (!state?.open) return false;
+  if (step) state.step?.(step, cx);
+  else if (key === "enter" || key === "tab") state.enter?.(cx);
+  else if (key === "escape") hide(view, state, cx);
+  else return false;
+  return true;
+}
 export const closeMenu = (view, cx, refocus) => hide(view, view.directorMenu, cx, refocus);
 export const openPopover = (view, id, cx, { back } = {}) => show(view, popovers(view), id, cx, back);
 export const closePopover = (view, cx, refocus) => hide(view, view.directorPopover, cx, refocus);
 
 // The trigger, and the surface under it. A press outside closes it, and the click that ends that press on the
 // trigger must not open it again.
-function anchored(t, view, state, id, { trigger, anchor = "left", fill, look }, content) {
+function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, look }, content) {
   const open = state.open === id;
   const toggle = (e, cx) => {
     if (!e?.keystroke && state.skip === id) { state.skip = null; return; }
@@ -58,7 +69,7 @@ function anchored(t, view, state, id, { trigger, anchor = "left", fill, look }, 
   const holder = div().id(id + "-at").when(fill, el => el.w_full())
     .on_mouse_down("left", () => { state.skip = state.closing === id ? id : null; });
   const popup = Popup.new(id + "-popup", trigger ? holder.child(trigger(toggle, open)) : holder.size(0))
-    .when(fill, el => el.w_full()).anchor(anchor === "right" ? "top_right" : "top_left");
+    .when(fill, el => el.w_full()).anchor(`${above ? "bottom" : "top"}_${anchor === "right" ? "right" : "left"}`);
   if (!open) return popup;
   const out = (_, cx) => {
     const menu = view.directorMenu;
@@ -67,7 +78,7 @@ function anchored(t, view, state, id, { trigger, anchor = "left", fill, look }, 
     cx.timer.after(0, () => { state.closing = null; });
     hide(view, state, cx, false);
   };
-  return popup.content(look(v_flex().id(id + "-surface")).mt(4).rounded(radius.card).bg(t.raised).border_1().border_color(t.stroke).shadow_lg()
+  return popup.content(look(v_flex().id(id + "-surface")).mt(above ? -4 : 4).rounded(radius.card).bg(t.raised).border_1().border_color(t.stroke).shadow_lg()
     .font_family(t.type.ui).text_size(type.control).line_height(lineHeight.control).text_color(t.text)
     .on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_scroll_wheel((_, cx) => cx.stop_propagation()).on_mouse_down_out(out)
     .child(content()));
@@ -132,13 +143,14 @@ function driver(view, state, { rows, search, multi, pick, close }) {
     else { close(cx); pick(item, cx); }
   };
   state.enter = cx => choose(rows[state.at], cx);
+  state.step = (by, cx) => go(spots[(Math.max(spots.indexOf(state.at), by < 0 ? 0 : -1) + by + spots.length) % spots.length], cx);
   const keys = (e, cx) => {
-    const now = spots.indexOf(state.at), last = spots.length - 1, empty = !search || !state.input.value();
+    const last = spots.length - 1, empty = !search || !state.input.value();
     const done = act => { cx.stop_propagation(); act?.(); };
     if (e.key === "escape") return done(() => state.path.length ? up(cx) : close(cx));
     if (e.key === "tab") return close(cx, false);
-    if (e.key === "down") return done(() => go(spots[now >= last ? 0 : now + 1], cx));
-    if (e.key === "up") return done(() => go(spots[now <= 0 ? last : now - 1], cx));
+    if (e.key === "down") return done(() => state.step(1, cx));
+    if (e.key === "up") return done(() => state.step(-1, cx));
     if (e.key === "backspace" && empty && state.path.length) return done(() => up(cx));
     if (search) return; // the field takes the other keys and reports Enter itself
     if (e.key === "home") return done(() => go(spots[0], cx));
@@ -188,12 +200,12 @@ const searchField = (t, view, state, label, step = "control") => typing(view, li
 /* One menu for every choice and every list of actions. trigger(toggle, open) draws what opens it, with this same id.
  * Without a trigger it opens where it is drawn, from openMenu. items, or a function that makes them:
  * { id, label, icon, hint, checked, keys, danger, disabled, tip, keywords, run(cx), items } or "-" for a line.
- * An item with run does that. Otherwise onPick(item, cx) gets it. multi stays open. */
-export function menu(t, view, id, { trigger, items, onPick, label = "Menu", search, multi = false, anchor, fill, width, loading, error, onRetry, empty = "No match" }) {
+ * An item with run does that. Otherwise onPick(item, cx) gets it. multi stays open. above: over its place, not under it. */
+export function menu(t, view, id, { trigger, items, onPick, label = "Menu", search, multi = false, anchor, above, fill, width, loading, error, onRetry, empty = "No match" }) {
   const state = menus(view), long = () => search ?? listOf(items).filter(item => item !== "-").length > LONG;
   state.wants.set(id, long);
   const look = el => (width ? el.w(width) : el.min_w(220).max_w(320)).role("menu").accessibility_label(label);
-  return anchored(t, view, state, id, { trigger, anchor, fill, look }, () => {
+  return anchored(t, view, state, id, { trigger, anchor, above, fill, look }, () => {
     const parent = state.path.at(-1), all = listOf(parent ? parent.items : items), field = long();
     const query = field ? state.input?.value() || "" : "", found = query ? all.filter(item => item !== "-" && matches(item, query)) : all;
     const rows = found.slice(0, SHOWN), close = (cx, refocus) => hide(view, state, cx, refocus);

@@ -194,6 +194,28 @@ test("a long menu is searched, a second level goes back, and several can be chec
   assert.equal(w.menuOpen(w.view), null);
 });
 
+test("a menu beside a field leaves it the keyboard and takes its arrows, Enter and Esc", async () => {
+  const w = world(), ran = [], field = { focus() { w.focused = field; } };
+  const items = ["Mia", "Noa", "Sam"].map(label => ({ id: label, label, run: () => ran.push(label) }));
+  const draw = () => w.draw(() => w.menu(w.t, w.view, "names", { label: "Names", items, search: false, above: true }));
+  await draw();
+  assert.equal(w.menuKey(w.view, "down", w.cx), false, "closed, it takes nothing");
+  field.focus();
+  w.openMenu(w.view, "names", w.cx, { beside: true }); await draw();
+  assert.equal(w.focused, field);
+  assert.equal(nodes(w.tree)[0].el.attrs.anchor, "bottom_left");
+  w.menuKey(w.view, "up", w.cx); await draw();
+  assert.equal(w.menuKey(w.view, "m", w.cx), false, "letters stay in the field");
+  assert.ok(w.menuKey(w.view, "enter", w.cx));
+  assert.deepEqual([ran, w.menuOpen(w.view), w.focused], [["Sam"], null, field]);
+  w.openMenu(w.view, "names", w.cx, { beside: true }); await draw();
+  w.menuKey(w.view, "down", w.cx); w.menuKey(w.view, "tab", w.cx);
+  assert.deepEqual(ran, ["Sam", "Noa"]);
+  w.openMenu(w.view, "names", w.cx, { beside: true }); await draw();
+  assert.ok(w.menuKey(w.view, "escape", w.cx));
+  assert.deepEqual([w.menuOpen(w.view), w.focused], [null, field]);
+});
+
 test("a menu inside a popover closes alone, and both close on Esc in turn", async () => {
   const w = world();
   const draw = () => w.draw(() => w.popover(w.t, w.view, "display", { label: "Display", trigger: toggle => w.button(w.t, w.view, "display", "Display", toggle),
@@ -288,6 +310,20 @@ test("a list moves, checks and opens from the keyboard, and keeps its place when
   hit("r1-0", 300); hit("gg1", 300); hit("gg1", 880);
   find(w.tree, "list").attrs.on_item_secondary_click("r1-1", {}, cx);
   assert.deepEqual(did, [["open", "1-0"], ["fold", "g1"], ["add", "g1"], ["menu", "1-1"]]);
+});
+
+test("a list beside a part marks the row it shows, follows the cursor, and checks nothing", async () => {
+  const w = world(), moved = [], list = w.createList(w.view, "l");
+  w.syncControls(w.view, w.cx);
+  const draw = () => w.draw(() => w.rowList(w.t, w.view, "l", { items: ["a", "b", "c"].map(id => ({ id })), selected: "b", row: () => [], onMove: id => moved.push(id), onOpen() {} }));
+  await draw();
+  assert.equal(find(w.tree, "l-r-b-fill").attrs.bg, w.t.selected);
+  assert.deepEqual(["a", "b"].map(id => find(w.tree, "l-r-" + id).attrs.aria_selected), [false, true]);
+  list.key(event("j"), w.cx); list.key(event("down"), w.cx);
+  list.key(event("a", { platform: true }), w.cx); list.key(event("down", { shift: true }), w.cx);
+  assert.deepEqual([moved, [...list.checked]], [["a", "b"], []]);
+  find(w.tree, "l").attrs.on_item_click("rc", w.cx);
+  assert.deepEqual(moved, ["a", "b", "c"]);
 });
 
 test("a board uses the same cursor across its columns and skips the empty ones", () => {

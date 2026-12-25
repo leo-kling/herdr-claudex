@@ -5,13 +5,13 @@ import { h_flex, v_flex } from "gpui-base";
 import { agentIdentity, buttonSize, motionMs, paneHeader, radius, type } from "./director.js";
 import { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
 import { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport } from "./controls.js";
-import { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select } from "./menu.js";
+import { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select } from "./menu.js";
 import { card, cell, createList, groupHeader, row, rowList, rowText, rowTitle } from "./rows.js";
 import { chords, keyRouter } from "./keys.js";
 // One place to import from: each part lives in its own file, and RECIPE.md has an example of each.
 export { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon };
 export { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport };
-export { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select };
+export { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select };
 export { card, cell, createList, groupHeader, row, rowList, rowText, rowTitle };
 export { chords, keyRouter };
 

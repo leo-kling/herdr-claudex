@@ -173,10 +173,12 @@ close() { releaseControls(this); }
   `{ id, label, icon, hint, checked, keys, danger, disabled, tip, keywords, run, items }` or `"-"` for a line, and `items` opens a second level.
   More than seven items get a search field, `multi` keeps the menu open, and `loading`, `error` with `onRetry` and `empty` have their own look.
   One menu is open at a time, over one popover at most. The keyboard goes back to the trigger, or to `back`.
+  For names offered while the user types, open it with `beside: true` and `search: false`: the field keeps the keyboard and gives `menuKey` its arrows.
 - **Lists.** `items` is flat: rows `{ id, … }`, and group headers `{ group, label, icon, count, open }`, with the rows of open groups only.
   Only the rows on screen are drawn, and Herdr refuses a handler or a focus handle inside them: `row()` returns plain cells, and the
   list reports `onOpen`, `onPeek`, `onMenu`, `onToggle` and `onAdd`. Draw menus for the row under the cursor with `menus: [menu(…)]`.
   `list.targets()` gives what a letter acts on: the checked rows, else the one under the cursor. `fit: true` is for a short list in a page that scrolls.
+  With a part beside the list that shows one row, pass `selected`, and `onMove` to follow the cursor.
   A board feeds the same list with `list.set([[ids of a column], …])` and sets `list.on = { open, peek, move }` itself.
 - **Keys.** A key goes to an open menu, the focused control, the list, the page, then `global`. A chord is `c`, `shift-f`, `mod-k`
   (Cmd on macOS, Ctrl elsewhere), `escape`, `?` or `g b`. Letters do nothing while typing. A dialog in the page passes `dialog: () => map or null`

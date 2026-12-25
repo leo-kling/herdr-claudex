@@ -148,7 +148,7 @@ class ListState {
     const run = act => { cx.stop_propagation(); act(); return true; };
     if (!this.shown().length && !on.toggle) return false;
     if (move && plain) return run(() => this.move(0, move, cx));
-    if ((e.key === "down" || e.key === "up") && mods.shift && !mods.control && !mods.alt && !mods.platform) return run(() => {
+    if (this.checks && (e.key === "down" || e.key === "up") && mods.shift && !mods.control && !mods.alt && !mods.platform) return run(() => {
       if (cursor == null) return this.move(0, move, cx);
       const list = this.columns[this.spot[0]] || [];
       if (!this.range || this.from == null) this.from = cursor;
@@ -156,7 +156,7 @@ class ListState {
     });
     if ((e.key === "left" || e.key === "right") && plain && this.columns.length > 1) return run(() => this.move(e.key === "left" ? -1 : 1, 0, cx));
     if ((e.key === "home" || e.key === "end") && plain) return run(() => this.edge(e.key === "end", cx));
-    if (e.key === "a" && (mods.platform || mods.control) && !mods.shift && !mods.alt) return run(() => this.all(cx));
+    if (this.checks && e.key === "a" && (mods.platform || mods.control) && !mods.shift && !mods.alt) return run(() => this.all(cx));
     if (e.key === "escape" && this.checked.size) return run(() => this.clear(cx));
     if (letter === "t" && on.toggle) return run(() => {
       const group = this.folding ?? this.groups?.get(cursor);
@@ -180,10 +180,11 @@ export function createList(view, id) {
 /* items: rows { id, ... } and group headers { group, label, icon, count, open }, in order, with the rows of open groups only.
  * row(item, { active, checked, hovered }) returns the cells of one row. It runs for the visible rows only.
  * onOpen(id, cx), onPeek(id, cx), onMenu(id, cx) for the right button, onToggle(group, cx), onAdd(group, cx).
+ * selected: the ID of the row shown beside the list. onMove(id, cx): the cursor got there, by a key or a click.
  * checks: a first cell to check rows. menus: menus without a trigger, drawn at the cursor. fit: as tall as its rows, in a page
  * that scrolls. surface: the color behind the list. */
-export function rowList(t, view, id, { items, row: cells, height = size.row, label = "List", onOpen, onPeek, onMenu, onToggle, onAdd, checks = false,
-  menus = [], fit = false, surface = t.panel }) {
+export function rowList(t, view, id, { items, row: cells, height = size.row, label = "List", onOpen, onPeek, onMenu, onMove, onToggle, onAdd, checks = false,
+  selected = null, menus = [], fit = false, surface = t.panel }) {
   const list = view.directorLists.get(id), zoom = settings().zoom || 1, tops = [], heads = [];
   let total = 0, group = null;
   list.groups = new Map();
@@ -197,7 +198,8 @@ export function rowList(t, view, id, { items, row: cells, height = size.row, lab
   });
   const ids = items.filter(item => item.group == null).map(item => item.id), indexOf = rowId => items.findIndex(item => item.group == null && item.id === rowId);
   list.set([ids]);
-  Object.assign(list, { checks, on: { open: onOpen, peek: onPeek, toggle: onToggle, move(rowId) {
+  Object.assign(list, { checks, on: { open: onOpen, peek: onPeek, toggle: onToggle, move(rowId, cx) {
+    onMove?.(rowId, cx);
     const at = indexOf(rowId);
     if (at < 0 || fit) return;
     // Going up, the pinned header would cover the row: show the one above it too.
@@ -216,7 +218,8 @@ export function rowList(t, view, id, { items, row: cells, height = size.row, lab
     const item = items[i];
     if (item.group != null) return div().w_full().h(heights[i]).px(INSET).pt(i ? GROUP_GAP : 0).child(header(i));
     const state = { active: list.cursor === item.id, checked: list.checked.has(item.id), hovered: list.over === "r" + item.id };
-    const el = row(t, null, `${id}-r-${item.id}`, { ...state, ring: state.active && ring, height }).role("list_box_option").aria_selected(state.checked);
+    const el = row(t, null, `${id}-r-${item.id}`, { ...state, ring: state.active && ring, selected: item.id === selected, height })
+      .role("list_box_option").aria_selected(state.checked || item.id === selected);
     if (state.active) el.aria_active_descendant();
     if (checks) el.child(cell(16).child(state.checked || state.hovered || list.checked.size ? checkMark(t, state.checked) : div()));
     return el.children(cells(item, state).filter(Boolean));
