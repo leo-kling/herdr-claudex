@@ -2885,7 +2885,7 @@ def test_inbox_reminder_once_without_ack_or_pasting(inbox_dev):
     assert len(hc.sent("send")) == 2
 
 
-@pytest.mark.parametrize("change", ["working", "blocked", "starting", "error", "done", "turn", "pid", "created_ms",
+@pytest.mark.parametrize("change", ["working", "blocked", "starting", "error", "turn", "pid", "created_ms",
                                      "instance", "address", "project", "remote", "shell", "read", "cancelled"])
 def test_inbox_rechecks_identity_and_state(inbox_dev, change, monkeypatch):
     box, target, hc = inbox_dev
@@ -2913,6 +2913,77 @@ def test_inbox_rechecks_identity_and_state(inbox_dev, change, monkeypatch):
     assert not hc.sent("send")
     with box.edit() as data:
         assert not data["notes"][0].get("reminded")
+
+
+def test_inbox_reaches_a_dev_whose_finished_turn_nobody_looked_at(inbox_dev):
+    box, target, hc = inbox_dev
+    hc.states = [("done", 3), ("working", 3)]  # the last look, right before the send, sees a new turn
+    assert not box.deliver(target) and not hc.sent("send")
+    with box.edit() as data:
+        assert (data["notes"][0]["reminded"], data["notes"][0]["attempts"]) == (False, 0) and "last_send" not in data
+    hc.states = [("done", 3), ("idle", 3)]  # someone looks at it meanwhile: hc can guard this send
+    assert box.deliver(target)
+    hc.states = [("done", 4)]
+    assert cd.main(["note", "x", "next"]) == 0
+    assert box.deliver(dict(target, turn=4)) and not box.deliver(dict(target, turn=4))
+    guarded, plain = hc.sent("send")
+    assert guarded[4:6] == ["--if", "idle"] and plain[4].startswith("Director: run director-dev inbox --mine") and "--force" not in plain
+
+
+@pytest.mark.parametrize("st", ["idle", "done"])
+def test_inbox_never_adds_to_a_draft(inbox_dev, monkeypatch, st):
+    box, target, hc = inbox_dev
+    hc.current = (st, 3)
+    hc.states = []
+    paint = "❯ old message\r\n● Done\r\n────\r\n❯\xa0{}\r\n────\r\n  auto mode on\x1b]7501;state=done\x1b\\"
+    hc.screen = "❯ old message\n● Done\n────\n❯\xa0keep this\n────\n  auto mode on"
+    for shown in (paint.format("keep this"), ""):  # a screen that cannot be read may hold one
+        monkeypatch.setattr(cd, "painted", lambda term, shown=shown: shown)
+        assert not box.deliver(target)
+    with box.edit() as data:
+        assert not data["notes"][0].get("reminded") and not data["notes"][0].get("attempts")
+    assert not hc.sent("send")
+    monkeypatch.setattr(cd, "painted", lambda term: paint.format("\x1b[2mkeep this\x1b[0m"))
+    assert box.deliver(target)
+
+
+@pytest.mark.parametrize("row,typed", [
+    ("❯ fix it", True), ("› fix it", True), ("│ ❯ fix it │", True), ("❯ ", False), ("❯\xa0\x1b[7m \x1b[0m", False), ("no prompt", False),
+    ("❯\xa0\x1b[0m\x1b[2mTry \"fix\"\x1b[0m", False), ("\x1b[1m›\x1b[22m \x1b[2mImprove it\x1b[22m", False),
+    ("❯ \x1b[7mT\x1b[27m\x1b[2mry this\x1b[0m", False), ("❯ \x1b[38;2;200;2;2mfix\x1b[0m", True), ("❯ \x1b[38;5;2mfix", True),
+    ("❯ \x1b[2;38;2;9;9;9mTry", False), ("❯ sent\r\n❯ ", False), ("❯ \r\n❯ sent", True), ("\x1b]2;❯ title\x1b\\ok", False),
+])
+def test_a_hint_is_not_a_draft(row, typed):
+    assert cd.typed_text("\x1b[H\x1b[2J" + row + "\r\n  footer") is typed
+
+
+def test_painted_reads_what_a_watcher_sees(tmp_path, monkeypatch):
+    program = tmp_path / "hc"
+    program.write_text(f"#!{sys.executable}\nimport sys, time\nassert sys.argv[1:] == ['attach', '--observe', 't9'] and sys.stdout.isatty()\n"
+                       "print('❯ \\x1b[2mTry', flush=True)\ntime.sleep(0.2)\nprint('\\x1b]7501;state=done\\x07', flush=True)\ntime.sleep(60)\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    assert "❯ \x1b[2mTry" in cd.painted("t9")
+    program.write_text("#!/bin/sh\nexit 3\n")
+    assert cd.painted("t9") == ""
+    program.unlink()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert cd.painted("t9") == ""
+
+
+@pytest.mark.parametrize("status,stopped", [("done", True), ("blocked", False), ("partial", False), (None, True)])
+def test_run_keeps_a_dev_that_has_not_finished(fake, settings, tmp_path, monkeypatch, caplog, status, stopped):
+    report = tmp_path / "report.json"
+    hc = fake([None, ("idle", 0), ("idle", 0), ("done", 1)])
+
+    def write_report(*args, **kwargs):
+        kwargs["check"]()
+        report.write_text(json.dumps({"status": status}) if status else "not JSON")
+
+    monkeypatch.setattr(cd, "send_line", write_report)
+    assert cd.main(["run", "x", "--cwd", str(tmp_path), "--file", _brief(tmp_path), "--expect", str(report)]) == 0
+    assert bool(hc.sent("kill")) is stopped
+    assert (f"reported {status} and stays open: director-dev reply x" in caplog.text) is not stopped
 
 
 def test_inbox_paused_waiting_or_older_launch(inbox_dev, tmp_path):

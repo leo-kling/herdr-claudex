@@ -241,7 +241,7 @@ in the real address and token. Copy them from an example:
 - A ticket that says “Director's bridge follows it” belongs to a running workflow, named in the ticket. Its dev is already sent:
   do not dispatch it. The next steps may use the dev's branch: do not merge it, remove it or close its ticket before `run-show RUN`
   says the run is over. Then review and integrate it as usual, also when you find one left from an earlier run.
-- When such a dev reports `blocked`, the run waits for you. Answer with `reply` if the dev is still there, else send a new dev on the
+- When such a dev reports `blocked`, the run waits for you. It stays open: answer with `reply`. If it is gone, send a new dev on the
   same ticket. The next report goes to the run. Closing the ticket ends the step without that work.
 - Do the ones assigned to you, then close them with a comment: that comment is the answer the workflow gets. A question for the
   user is theirs, never yours. `cancel RUN` withdraws what it asked.
@@ -527,7 +527,7 @@ Reviewing a command gives no permission to integrate the branch (§8).
 
 | Code | Meaning | What you do |
 |---|---|---|
-| 0 | turn ended, report written | review (section 7) |
+| 0 | turn ended, report written | review (section 7). When the report says `blocked` or `partial`, `run` leaves the dev open: `reply`, or stop it |
 | 1 | turn ended without the expected file | read the screen; `ask` again with a short follow-up ("write the report") |
 | 2 | engine, account or teammate refused on `start` / `run` | read the message: retry without `--engine` and `--account`, or follow the team's rule (§2) |
 | 2 | timeout | the dev may still be working: `hc read dr-<slug>`, then `director-dev wait <slug>` again or stop it |

@@ -28,7 +28,8 @@ is the source of truth for settings, commands and labels.
 
 run    uses --task or the first Markdown heading in the brief, then the slug. Separate start needs --task
        for a title. Only a new dev that finishes successfully is stopped. Keep it open with --keep.
-       Paused devs, investigations and devs with outstanding notes stay open.
+       Paused devs, investigations, devs with outstanding notes and devs whose report says blocked or partial
+       stay open and keep their slot: answer with reply, or stop them.
 ask    requires an idle or done dev. Sends one short line pointing at the prompt file, waits for the turn
        to end, and fails if the expected output file is missing. For investigations, ask and run
        expect report.json pointing to a Markdown report. Use --if-clean for the implementation brief.
@@ -150,6 +151,7 @@ import os
 import re
 import runpy
 import secrets
+import select
 import shlex
 import shutil
 import signal
@@ -1468,6 +1470,66 @@ def send_line(term: str, text: str, force: bool = False, seen: dict | None = Non
                             f"read its screen (hc read {term}) before sending anything else")
         raise HcTimeout(f"hc send timed out and {term} cannot be checked: read its screen (hc read {term}) "
                         f"before sending again")
+
+
+PROMPT_ROW = re.compile(r"^[\s│┃|]*[❯›](.*)$")
+PAINT = re.compile(r"\x1b\[([\d;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[^@-~]*[@-~]|\x1b[()].|\x1b.|(\r?\n)|([^\r])")
+
+
+def painted(term: str) -> str:
+    """The screen with its styles, as hc paints it for someone who only watches. Nothing is typed or resized."""
+    ours, theirs = os.openpty()
+    out = b""
+    try:
+        with subprocess.Popen(["hc", "attach", "--observe", term], stdin=theirs, stdout=theirs, stderr=subprocess.DEVNULL,
+                              start_new_session=True) as watch:
+            end = time.monotonic() + 2
+            # The terminal's status comes last.
+            while time.monotonic() < end and watch.poll() is None and b"\x1b]7501;" not in out:
+                if select.select([ours], [], [], 0.1)[0]:
+                    out += os.read(ours, 65536)
+            watch.kill()
+    except OSError:
+        pass
+    finally:
+        os.close(ours)
+        os.close(theirs)
+    return out.decode("utf-8", "replace") if b"\x1b]7501;" in out else ""
+
+
+def typed_text(paint: str) -> bool:
+    """Whether the last prompt line holds text. Agents dim their own hints, and show the cursor in reverse."""
+    dim = reverse = found = False
+    where = "start"
+    for m in PAINT.finditer(paint):
+        style, newline, char = m.groups()
+        if newline:
+            where = "start"
+        elif style is not None:
+            codes = re.sub(r"\b[345]8[;:](?:2(?:[;:]\d*){3}|5[;:]\d*)", "39", style).split(";")
+            for code in codes:
+                dim = code == "2" or (dim and code not in ("", "0", "22"))
+                reverse = code == "7" or (reverse and code not in ("", "0", "27"))
+        elif char and not char.isspace() and not (where == "prompt" and reverse):
+            if where == "start" and char in "❯›":
+                where, found = "prompt", False
+            elif where == "prompt":
+                where, found = "text", not dim
+            elif char not in "│┃|":
+                where = "text"
+    return found
+
+
+def holds_draft(term: str) -> bool:
+    """Whether someone's unsent text is in the dev's prompt. After a minute hc would send it along with ours."""
+    res = hc_call("read", term)
+    if res.returncode:
+        return True  # when in doubt, the reminder waits
+    rows = [m[1] for m in map(PROMPT_ROW.match, res.stdout.splitlines()) if m]
+    if not rows or not rows[-1].strip(" \xa0│┃|"):
+        return False
+    paint = painted(term)
+    return typed_text(paint) if paint else True
 
 
 def stuck(dev: DevTerminal, st: str, log_path: str) -> int:
@@ -3209,19 +3271,26 @@ class Inbox:
                 or type(target.get("created_ms")) is not int or type(target.get("turn")) is not int):
             raise ValueError("invalid delivery target")
         dev = DevTerminal(self.slug, self.root, target["address"], instance=target["instance"])
-        try:
-            info = dev.lookup()
-        except HcTimeout:
-            raise
-        except HcFailure:
-            return False
-        if (state(info) != "idle" or info.get("machine") or (info.get("program") or {}).get("shell")
-                or info.get("turn") != target["turn"] or info.get("created_ms") != target["created_ms"]
-                or (target.get("pid") and (info.get("foreground") or {}).get("pid") != target["pid"])):
-            return False
-        if not self.eligible():
+
+        def ready() -> str:
+            """idle, done (a finished turn nobody has looked at), or nothing when it is not the turn that was observed."""
+            try:
+                info = dev.lookup()
+            except HcTimeout:
+                raise
+            except HcFailure:
+                return ""
+            if (state(info) not in IDLE or info.get("machine") or (info.get("program") or {}).get("shell")
+                    or info.get("turn") != target["turn"] or info.get("created_ms") != target["created_ms"]
+                    or (target.get("pid") and (info.get("foreground") or {}).get("pid") != target["pid"])):
+                return ""
+            return state(info)
+
+        if not ready() or not self.eligible():
             return False
         check_dispatch(dev, mandate, data=self.data)
+        if holds_draft(dev.address):
+            return False
         now = time.time_ns() // 1000000
         stamp = dict(instance=dev.instance, turn=target["turn"], at=now)
         with self.edit() as box:
@@ -3240,16 +3309,23 @@ class Inbox:
                 note.update(reminded=True, attempts=note.get("attempts", 0) + 1)
             box["last_send"] = stamp
 
-        # hc waits for drafts to settle. Its own guard closes the race with a new turn.
         # A timeout may already have delivered the line. Leave that reservation in place.
         line = chat.line(claimed) if claimed else (
             "Director: run director-dev inbox --mine in your worktree. "
             "Handle open notes within your brief and mark each finished note with "
             "director-dev inbox --mine --done N.")
-        result = hc_call("send", "--json", dev.address, "--if", "idle", line, timeout=SEND_TIMEOUT_S)
-        if not result.returncode:
-            return True
-        mismatch = "status_mismatch" in (result.stdout + result.stderr)
+        # hc's own guard closes the race with a new turn, but it has none for "done": look once more right before.
+        try:
+            now_is = ready()
+        except HcTimeout:
+            now_is = ""
+        mismatch = not now_is
+        if now_is:
+            guard = ["--if", "idle"] if now_is == "idle" else []
+            result = hc_call("send", "--json", dev.address, *guard, line, timeout=SEND_TIMEOUT_S)
+            if not result.returncode:
+                return True
+            mismatch = "status_mismatch" in (result.stdout + result.stderr)
         if claimed:
             chat.store.release(claimed, mismatch)
         with self.edit() as box:
@@ -3297,6 +3373,16 @@ def inbox_command(args: argparse.Namespace) -> int:
         if not rows:
             print("No open notes." if args.mine else "No notes.")
     return 0
+
+
+def report_status(expect: str) -> str:
+    """What the report of a finished turn says of the work, nothing when it does not say."""
+    try:
+        with open(expect, encoding="utf-8") as f:
+            found = json.loads(f.read(1_000_000))
+    except (OSError, ValueError, RecursionError):
+        return ""
+    return str(found.get("status") or "") if isinstance(found, dict) else ""
 
 
 def stop(name: str, log_path: str = "", *, finished: DevTerminal | None = None) -> None:
@@ -3493,7 +3579,12 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                 return 0
             code = ask(a.name, a.file, a.expect, a.log, a.timeout, a.cwd, dev, mandate=a.mandate)
             if not a.keep and code == 0 and dev.fresh and not dev.investigation:
-                stop(a.name, finished=dev)
+                unfinished = report_status(a.expect)
+                if unfinished in ("blocked", "partial"):
+                    log.warning("%s reported %s and stays open: director-dev reply %s \"...\", or director-dev stop %s",
+                                dev.display(), unfinished, a.name, a.name)
+                else:
+                    stop(a.name, finished=dev)
             return code
         if a.cmd == "ask":
             return ask(a.name, a.file, a.expect, a.log, a.timeout, if_clean=a.if_clean, mandate=a.mandate)

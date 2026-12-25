@@ -350,7 +350,7 @@ async function chatBox(root) {
 function idleDev(dev, root, previous, now) {
   const labels = dev.labels, instance = labels?.["director.instance"], slug = labels?.["director.slug"];
   if (!localTerminal(dev) || labels?.[ROLE] !== "dev" || labels[PROJECT] !== root || !labels[TASK]
-      || !validDevSlug(slug) || dev.name !== devTerminalName(slug) || !instance || dev.program?.shell || stateOf(dev) !== "idle"
+      || !validDevSlug(slug) || dev.name !== devTerminalName(slug) || !instance || dev.program?.shell || !["idle", "done"].includes(stateOf(dev))
       || !Number.isSafeInteger(dev.created_ms) || !Number.isSafeInteger(dev.turn)) return null;
   const target = { address: dev.address, instance, created_ms: dev.created_ms, turn: dev.turn, pid: dev.foreground?.pid };
   const key = JSON.stringify(target);

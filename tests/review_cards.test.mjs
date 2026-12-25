@@ -487,6 +487,11 @@ test("an unread chat mention wakes an idle dev like a note, once and without its
     return sends();
   };
   assert.ok(await poll([wake]) > 0);
+  dev.status = "done"; // finished, and nobody looked at it
+  assert.ok(await poll([wake]) > 0);
+  dev.status = "blocked";
+  assert.equal(await poll([wake]), 0);
+  dev.status = "idle";
   assert.equal(await poll([{ ...wake, reminded: true }]), 0);
   assert.equal(await poll([{ ...wake, attempts: 3 }]), 0);
   assert.equal(await poll([{ ...wake, at: 5 }]), 0); // before this launch

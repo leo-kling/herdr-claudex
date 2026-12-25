@@ -601,8 +601,7 @@ else use the number. The lead and the user can step in anywhere. Naming someone 
 - **Waking.** A mention or an invitation wakes an idle dev or lead through the same turn guard as notes and events, with a fixed line starting with `Director: chat C-n` and never the text of the message. A busy one sees it at its next milestone.
   For a dev, `director-dev inbox SLUG --deliver` sends its notes first, else the chat line, with the same checks and three attempts at most. For the lead, `director-watch scan` turns an unread mention into a `chat` event, always in its own batch.
   With **Wake on events** off, only the user's mentions wake the lead. Reading or closing the conversation withdraws the reminder. An unread mention keeps a one-shot dev open, like an open note.
-  A dev whose last turn nobody has looked at is `done` in Herdr and not yet `idle`: its reminder waits. The text output of `open`, `send`,
-  `invite` and `wait`, and of `read` and `show` for the lead, says so, gives the lead the `director-dev reply` that reaches it now, and says how the answer arrives.
+  The text output of `open`, `send` and `invite` says how the answer arrives, so nobody sleeps and polls.
 - **No loops.** Only a mention or an invitation wakes. A dev has at most 20 messages in a conversation without the user or the lead, and a conversation at most 200 without the user, then it waits for one of them (`held`). The page says so.
   The lead's messages free a dev from its 20 but count towards the 200, or the two could go on forever. Once there, a message from the lead starts the count again, and the message that reached it wakes nobody. Invitations and reopening count as
   messages. A dev opens at most 10 conversations an hour.
@@ -1397,17 +1396,20 @@ restarts. Writers flock the project inbox directory across read, change and atom
 - Dev cards show pending and read counts. Opening the list leaves the states intact.
   The dialog can append, mark read (`inbox SLUG --read N`), mark done (`--done N`) or cancel.
   The mod supplies `--root ROOT --data DIR` and resolves the private folder with `inbox --path`.
-- With the tab open, independently of lead wakes, observe a live local dev idle for
-  1.5 s on the same turn and launch. `inbox SLUG --deliver JSON` takes the observed
+- With the tab open, independently of lead wakes, observe a live local dev `idle`, or `done` (a finished turn
+  nobody has looked at), for 1.5 s on the same turn and launch. `inbox SLUG --deliver JSON` takes the observed
   `{address,instance,created_ms,turn,pid}`, checks tickets and verifies identity and readiness
   again with hc. Only delivery needs the active `--mandate M-3` and dispatch checks below.
   Leave reminders pending during the dispatch hold. Notes can still be queued and read.
   Skip notes predating this launch, pauses, blocked, parked, waiting or closed work.
-  A successful `run` keeps a dev with outstanding notes open. The feed launcher adds its own
+  A successful `run` keeps a dev open when it has outstanding notes, or when its report says `blocked` or `partial`. The feed launcher adds its own
   bin directory to PATH and forwards a non-default HERDR_APP_HOME so the dev sees the same inbox.
 - Send one fixed, unforced message pointing to `inbox --mine` for the pending batch. Never
   paste note text. Use `hc send --if idle` so a new turn during delivery prevents input.
-  A `done` status waits for `idle` because hc cannot condition a send on `done`.
+  hc has no such condition for `done`: verify the terminal, launch and turn once more right before that send, like for the lead.
+- Leave the reminder pending while the prompt holds a draft. hc waits a minute for one, then submits it with our line.
+  Text in the last prompt line (`❯` or `›`) counts, unless it is dimmed: agents show their own hints that way. `hc attach --observe`
+  shows the styles without typing or resizing. A screen that cannot be read counts as a draft.
   Only reading acknowledges it. Reserve before sending (`reminded` defaults
   false, `attempts` defaults 0), allowing another batch on a new turn or after 30 seconds.
   Retry definite failures up to three attempts. A timeout or crash after reservation can lose
