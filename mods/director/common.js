@@ -1,7 +1,9 @@
 // What the cockpit's files share: names, settings values, small formatters, and calls to the bundled commands.
 // Never import main.js or a screen (shell.js, overview.js, settings.js, dialogs.js) here.
 import { exec, home, appHome, readTextFile, shared, setShared } from "herdr";
+import { lostJob } from "./director.js";
 import { TicketsPart } from "./tickets.js";
+import { acpDefaults } from "./agents.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 
 export const MOD = "director";
@@ -44,6 +46,7 @@ export const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repos
 export const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
 export const validText = (value) => typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");
 export const fullEngine = (key) => FULL_ENGINES.includes(key);
+export const leadEngine = (key) => LEAD_ENGINES.includes(key);
 export const acpEngine = (key) => String(key).startsWith("acp:"); // an agent added with director-agents
 export let programs = new Map();
 export function setPrograms(next) { programs = next; }
@@ -61,7 +64,12 @@ export async function issuePrefs(root) {
   return { enabled, status: enabled ? prefs.status : "Off" };
 }
 
-export const REPO_URL = "https://github.com/leo-kling/herdr-director";
+const REPO_URL = "https://github.com/leo-kling/herdr-director";
+export const CHANGELOG_LINKS = [
+  { id: "s-github", label: "GitHub", url: REPO_URL },
+  { id: "s-report", label: "Report a problem", url: REPO_URL + "/issues/new" },
+  { id: "s-license", label: "MIT license", url: REPO_URL + "/blob/main/LICENSE" },
+];
 
 // One installation for all spaces. Keep the in-flight click across popup closes and mod reloads,
 // but never persist an install request. Only the revision used to redraw the views goes to disk.
@@ -73,6 +81,19 @@ export async function updateTool(command, args = [], timeout = 60000) {
   const result = await tool("director-update", [command, ...args], timeout);
   if (result.code !== 0) throw new Error(result.stderr?.trim() || `director-update ${command} failed`);
   return JSON.parse(result.stdout);
+}
+
+export async function loadChangelog(view) {
+  const request = updates.loading = { owner: MODULE, view };
+  let releases, failed = false;
+  try {
+    releases = (await updateTool("changelog")).releases;
+  } catch { failed = true; } // The update action still works without release notes. Only the Changelog tab says so.
+  if (updates.loading !== request) return;
+  updates.loading = null;
+  updates.releasesFailed = failed;
+  updates.releases = Array.isArray(releases) ? releases.filter(r => r?.version && Array.isArray(r.entries)) : [];
+  redraw();
 }
 export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
@@ -93,9 +114,60 @@ export const devNumber = (t, cards) => {
 };
 
 export const concrete = value => validText(value) && !/^default( model)?$/i.test(value.trim()) ? value : "";
+export const defaultChoice = value => value ? `Default (${value})` : "Default";
 // Account defaults are shared by the dialog, bar and headers. Publish only a redraw, never account data.
-export const defaultsCache = new Map();
+const defaultsCache = new Map();
+export function accountDefaults(view, cx, engine, account, refresh = false) {
+  const dir = tilde(account) || "default", key = JSON.stringify([engine, dir]), now = Date.now();
+  const cached = defaultsCache.get(key);
+  if (!refresh && cached?.expires > now && !(cx && lostJob(cached, view))) return cached;
+  if (acpEngine(engine)) return acpDefaults(engine);
+  if (!cx || !fullEngine(engine)) return {};
+  for (const [k, entry] of defaultsCache) if (entry.expires <= now) defaultsCache.delete(k);
+  const entry = { ...cached, expires: now + 180000, view, settled: false };
+  defaultsCache.set(key, entry);
+  cx.spawn(async () => {
+    try {
+      // Match the launch fallback for a saved folder that has disappeared.
+      const missing = dir !== "default" && (await exec("test", ["-d", dir], { timeout: 1000 })).code !== 0;
+      const args = ["defaults", "--engine", engine, "--account", missing ? "default" : dir, "--json", "--no-identity"];
+      const r = await tool("director-status", args, 5000);
+      if (r.code !== 0) throw new Error();
+      const result = JSON.parse(r.stdout);
+      entry.modelId = concrete(result.model);
+      entry.model = concrete(result.model_label) || entry.modelId;
+      entry.modelSource = result.source?.model;
+      entry.effortSource = result.source?.effort;
+      entry.effort = concrete(result.effort);
+      // Antigravity: one account and how it signed in (director-status shows only verified methods).
+      entry.auth = validText(result.auth) ? result.auth : "";
+      entry.accountLabel = validText(result.account?.label) ? result.account.label : "";
+      entry.accountDir = result.account?.dir;
+    } catch { entry.expires = Date.now() + 30000; }
+    entry.settled = true;
+    redraw();
+  });
+  return entry;
+}
+export const catalogKey = (engine, account) => JSON.stringify([engine, tilde(account) || "default"]);
+export function modelNote(engine, catalog, selected) {
+  const agy = engine === "agy";
+  if (catalog.loading) return agy ? "Loading agy models…" : "Loading models…";
+  if (catalog.source === "cached") return "Could not refresh agy models. Showing the cached list.";
+  if (catalog.source === "fallback" || !catalog.models.length) {
+    if (agy) return catalog.failed ? "Could not load agy models." : "No models returned by agy models.";
+    return engine === "claude" && catalog.models.length
+      ? "Claude catalog unavailable. Showing aliases and saved choices."
+      : "Model catalog unavailable. Showing Default and saved choices.";
+  }
+  if (catalog.effortFallback && !Array.isArray(selected?.efforts))
+    return "Effort levels unavailable. Showing fallback choices.";
+  return agy ? "Models from agy models." : "Models from this account’s local catalog.";
+}
+
+export const projectTags = { none: "None", work: "Work", personal: "Personal" };
 export const validDevLimit = n => Number.isSafeInteger(n) && n > 0;
+export const launcherWarning = name => `⚠ ${name} drops arguments. Forward "$@".`;
 
 // An agent runs in the pane (not its shell): Claude Code or Codex.
 export const engineIn = (p) => {
@@ -105,6 +177,7 @@ export const engineIn = (p) => {
   if (k === "codex" || a === "codex") return "codex";
   return null;
 };
+export const BASIC_MODES = { yolo: "Auto-approve", safe: "Ask first" };
 export const settingsDir = () => `${appHome()}/data/director`;
 export const commitDate = (iso) => {
   const d = new Date(iso);

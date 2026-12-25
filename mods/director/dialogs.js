@@ -7,6 +7,7 @@ import { card, directorIcon, directorMarkPath, panelHeader } from "./components.
 import { buttonSize, devTerminalName, radius, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
 import { DECISIONS_HINT, INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, commitDate, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
+import { devCheckbox } from "./settings.js";
 
 const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
 const awayTime = seconds => {
@@ -220,7 +221,7 @@ export function renderAway(view, t) {
           .child(hint(dev.max_concurrent ? `Project limit · ${dev.max_concurrent}` : "Across the project")))
         .child(field(note));
       const list = v_flex().gap(10).child(div().font_semibold().child(`Ready tickets · ${view.selectedTickets.size} selected`));
-      for (const ticket of view.awayReady) list.child(view.devCheckbox(t, "away-" + ticket.id,
+      for (const ticket of view.awayReady) list.child(devCheckbox(view, t, "away-" + ticket.id,
         `${ticket.id}  ${ticket.title} · ${ticket.assignee === "dev" ? "Dev" : "Lead"}${ticket.kind === "investigation" ? " · Investigation" : ""}`,
         view.selectedTickets.has(ticket.id), checked => {
           if (checked) view.selectedTickets.add(ticket.id); else view.selectedTickets.delete(ticket.id);
