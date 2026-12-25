@@ -22,7 +22,7 @@ GRACE = 120
 CLAIM = 130
 CLOCK_SLACK = 60  # a clock set back by less than this keeps the reservation in use
 CI_BACKOFF = 1800
-KINDS = {"ci-failed", "dev-ended", "dev-asking", "dev-gone", "unblocked", "ready"}
+KINDS = {"chat", "ci-failed", "dev-ended", "dev-asking", "dev-gone", "unblocked", "ready"}
 
 
 def report_stamp(meta, slug):
@@ -149,7 +149,7 @@ def observe_tickets(data, now, meta, tickets):
 
     def useful(event):
         id_, kind, instance = event["id"], event["kind"], event["instance"]
-        if kind not in KINDS:
+        if kind not in KINDS or kind == "chat":  # observe_chat keeps those up to date
             return True
         current = watch["tickets"].get(id_)
         if id_ and not current:
@@ -210,14 +210,41 @@ def observe_away(data, now, ended):
             data["watch"]["away"] = number
 
 
+def lead_mentions(directory, root):
+    """Conversations where the lead still has to read a mention: {id: [message, from the user]}."""
+    path = directory / "chat" / ticket.event_path(directory, root).stem / "wake.json"
+    try:
+        box = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if box["version"] != 1 or box["root"] != root:
+        raise ValueError("invalid chat reminders file")
+    return {w["chat"]: [w["n"], w.get("user") is True] for w in box["wakes"]
+            if w["to"] == "lead" and re.fullmatch(r"C-[1-9]\d*", w["chat"], re.ASCII)}
+
+
+def observe_chat(data, now, mentions):
+    """One event per mention. Reading the conversation, or closing it, withdraws it."""
+    seen = data["watch"].get("chat", {})
+    data["events"] = [e for e in data["events"] if e["kind"] != "chat" or e["id"] in mentions]
+    for id_, (n, user) in mentions.items():
+        if seen.get(id_) != n:
+            enqueue(data, now, "chat", id_, user=user)
+    if mentions or seen:
+        data["watch"]["chat"] = {id_: n for id_, (n, _) in mentions.items()}
+
+
 def reserve(data, now, enabled, follow_ci):
     # A date well beyond the longest reservation was written before the clock moved back.
     if now < data.get("claim", {}).get("until", 0) <= now + CLAIM + CLOCK_SLACK:
         return {}
-    events = [e for e in data["events"] if e["kind"] == "away-ended" or
-              (enabled and e["kind"] in KINDS and (follow_ci or e["kind"] != "ci-failed"))][:64]
+    events = [e for e in data["events"] if e["kind"] == "away-ended" or (e["kind"] == "chat" and e.get("user")) or
+              (enabled and e["kind"] in KINDS and (follow_ci or e["kind"] != "ci-failed"))]
     if not events:
         return {}
+    # A chat reminder is its own line, so a batch holds only one of the two. The oldest goes first.
+    chat = events[0]["kind"] == "chat"
+    events = [e for e in events if (e["kind"] == "chat") == chat][:64]
     token = secrets.token_hex(16)
     data["claim"] = {"token": token, "until": now + CLAIM, "events": events}
     return {"token": token, "events": events}
@@ -397,7 +424,8 @@ def update(args):
         settings = ticket.watch_settings(args.data, root)
         enabled = settings.get("watch", True) is True
         ended = ended_mandates(args.data, root) if args.cmd == "scan" else []
-        if not enabled and not ended:
+        mentions = lead_mentions(args.data, root) if args.cmd == "scan" else {}
+        if not enabled and not ended and not any(user for _, user in mentions.values()):
             return {"enabled": False}
     with project_events(args, root) as (data, _):
         now = int(time.time())
@@ -405,6 +433,8 @@ def update(args):
         if args.cmd in ("scan", "observe"):
             observe_away(data, now, ended)
             full = args.cmd == "scan"
+            if full:
+                observe_chat(data, now, mentions)
             if enabled:
                 items = scan(data, now, json.loads(args.devs), full)
             follow_ci = enabled and full and settings.get("follow_ci") is True

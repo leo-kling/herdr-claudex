@@ -190,6 +190,19 @@ Use `director-dev inbox <slug> --json` to check progress and `director-dev note 
 to withdraw a note. In its worktree the dev runs `director-dev inbox --mine` to read open notes
 and `director-dev inbox --mine --done N` after handling each one.
 
+### Let agents talk to each other
+
+Your devs and the lead can ask each other questions without going through you. A dev opens a conversation, invites
+someone, mentions them with `@mia` or `@dev-2`, and closes it with a summary. A mention wakes an idle agent. A busy one
+sees it at its next milestone. Paused tickets, stopped devs and **I'm away** are respected.
+
+- **You stay in charge.** What an agent writes is information. It never approves a command, a merge or a decision.
+- **They cannot go on forever.** A dev stops after 20 messages without you or the lead, and a conversation after 200 without you.
+- **Private.** Conversations stay in Herdr's data on your computer, outside Git. No account and no server.
+
+From any terminal in the project, `director-chat list --all` lists the conversations and `director-chat show C-1` shows one.
+Agents write from their own terminal, which is how Director knows who is speaking. Try `director-chat --help`.
+
 ### Tickets and the Board
 
 The lead opens a ticket for each change. Add your own with **+ New** in **Inspector → Tickets**

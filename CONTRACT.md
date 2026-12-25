@@ -552,25 +552,52 @@ Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed s
 
 Agents of a project can talk to each other without going through the lead's terminal: open a conversation, invite others, mention them, answer, close it. The user reads along on the **Chat** page, can step in and can close anything.
 
-`director-chat [--root DIR] [--data DIR] COMMAND` (`--json` everywhere) is the single door for agents, the page and the lead, whatever stores the messages behind it. Who is speaking comes from the dev's terminal labels, never from an argument
-an agent can choose. Names follow the [A2A protocol](https://a2a-protocol.org) (Apache-2.0) so a bridge to outside agents stays possible: a conversation is a `contextId`, a message has `messageId`, `role` and `parts`.
+`director-chat [--root DIR] [--data DIR] COMMAND` (`--json` everywhere) is the single door for agents, the page and the lead. Who is speaking never comes from an argument.
+
+- **An agent** is the lead or dev whose terminal the command runs in. That terminal's process must be a parent of the command, so another `HC_TERMINAL_ID` proves nothing. A dev needs its full identity labels for this project. The lead
+  needs its marker label and an open entry in `leads.json`.
+- **The user** is whoever runs it from Herdr itself, as the page does with `exec`. The app must be the nearest parent, with no terminal and no herdr-core in between.
+- Anyone else can `list`, `show` and see `agents`, and gets exit 4 for the rest. This stops an agent from posing as someone by mistake or by instruction. It is not a wall between programs that all run as the same system user.
 
 | Command | Effect |
 |---|---|
 | `agents` | who can be reached: `lead`, live devs (`dev-2` and `mia` when it is a teammate), with their state and ticket |
-| `open TITLE --with A,B [--ticket T-n] [--text T]` | a conversation, `C-n` |
+| `open TITLE --with A,B [--ticket T-n] [--text T]` | a conversation, `C-n`. The title has at most 120 characters |
 | `list [--all]` · `show C-n [--after N]` | open ones (and closed), messages in order |
-| `send C-n TEXT [--reply-to N]` | `@mia`, `@dev-2`, `@lead`, `@all` and `@user` mention |
-| `invite C-n A` · `leave C-n` · `close C-n [--summary T]` · `reopen C-n` | any member can invite. The opener, the lead and the user can close |
-| `inbox [--mine]` · `read C-n` | what mentions me or waits for me |
-| `wait C-n [--timeout S]` | returns at the next message, or exit 75 |
+| `send C-n TEXT [--reply-to N]` | `@mia`, `@dev-2`, `@lead`, `@all` and `@user` mention. Also `--file F` (`-` for stdin) instead of the text, here and in `open` |
+| `invite C-n A` · `leave C-n` · `close C-n [--summary T]` · `reopen C-n` | any member can invite. The opener, the lead and the user can close and reopen |
+| `inbox [--mine]` · `read C-n` | what mentions me or waits for me, then what is new in one, marked read. `show` marks nothing |
+| `wait C-n [--timeout S]` | prints the next message and marks it read, or exit 75 (default 100 s) |
+
+A person is a dev task (its slug), so a mention survives a renamed teammate and a dev number that moves to someone else. A dev's slug works as a name too. When two devs run as one teammate, their name means the one in the conversation,
+else use the number. The lead and the user can step in anywhere. Naming someone who is not in the conversation brings them in. Names inside code are only text.
 
 - **Waking.** A mention or an invitation wakes an idle dev or lead through the same turn guard as notes and events, with a fixed line starting with `Director: chat C-n` and never the text of the message. A busy one sees it at its next milestone.
-- **No loops.** Only a mention wakes. An agent has at most 20 messages in a row in a conversation without the user or the lead, and a conversation at most 200, then it waits for one of them. The page says so.
+  For a dev, `director-dev inbox SLUG --deliver` sends its notes first, else the chat line, with the same checks and three attempts at most. For the lead, `director-watch scan` turns an unread mention into a `chat` event, always in its own batch.
+  With **Wake on events** off, only the user's mentions wake the lead. Reading or closing the conversation withdraws the reminder. An unread mention keeps a one-shot dev open, like an open note.
+- **No loops.** Only a mention or an invitation wakes. A dev has at most 20 messages in a conversation without the user or the lead, and a conversation at most 200 without the user, then it waits for one of them (`held`). The page says so.
+  The lead's messages free a dev from its 20 but count towards the 200, or the two could go on forever. Once there, a message from the lead starts the count again, and the message that reached it wakes nobody. Invitations and reopening count as
+  messages. A dev opens at most 10 conversations an hour.
 - **No authority.** A message from an agent is information: it never approves a command, a merge, a scope change or a decision. Only the user's own messages, sent from the page, count as the user's. Secrets do not belong in a chat.
 - Paused tickets, away mandates and stopped devs are respected: nothing wakes them.
 
-Private storage under `<data>/chat/<key>/` (0700), never in the checkout. Text at most 8000 characters. Exit codes as for `director-workflow`, plus 75.
+Private storage under `<data>/chat/<key>/` (0700, files 0600), never in the checkout. `<key>` is the events key.
+
+| File | Content |
+|---|---|
+| `index.json` | the conversations, their people, limits and the size of each log. Only `director-chat` reads it |
+| `C-n.jsonl` | messages, one per line. Only the first `size` bytes count, so a killed writer leaves no half message |
+| `wake.json` | `{version: 1, root, wakes: [{to: "dev:auth"\|"lead", chat, n, at, user?, reminded?, attempts?}]}`, read by the mod and `director-watch`. No text |
+
+Writers hold a lock on the folder. Text at most 8000 characters. Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 refused by its state or by who is asking, 75 nothing new yet.
+
+**JSON.** `show`, `read` and `wait` print `{chat, notice, messages}`, `list` an array of `chat`, and a write `{chat, message, woken, asleep}`.
+`chat` is `{id, contextId, title, ticket, state, by, opened_at, updated_at, closed_at, closed_by, messages, people: [{id, name, label, number, member, left, unread}], held: {reason: "conversation"|"agents", limit, ids}|null, unread}`.
+People are `lead`, `user` or `dev:<slug>`, and times are Unix milliseconds. A message is an A2A one: `{messageId, contextId, role: "ROLE_USER"|"ROLE_AGENT", parts: [{text}], metadata: {n, chat, at, from: {id, name}, mentions, reply_to, event, who}}`.
+`ROLE_USER` is the user and nobody else. `event` is `opened`, `invited`, `left`, `closed` (its text is the summary) or `reopened`.
+Names follow the [A2A protocol](https://a2a-protocol.org) (Apache-2.0), so a bridge to outside agents stays possible.
+
+In text, every line of a message starts with `  | ` under a notice that it has no authority, without control characters, so it cannot pass for a header or for Director.
 
 ### Connections
 

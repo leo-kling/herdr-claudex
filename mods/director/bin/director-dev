@@ -3169,7 +3169,18 @@ class Inbox:
                         note["state"] = "read"
             return notes
 
+    def chat(self) -> object | None:
+        """The project's conversations, loaded only when there is something to wake for."""
+        path = self.data / "chat" / self.directory.name / "wake.json"
+        if not path.exists():
+            return None
+        api = runpy.run_path(str(Path(__file__).resolve().with_name("director-chat")))
+        return SimpleNamespace(store=api["Store"](self.data, self.root), line=api["wake_line"])
+
     def outstanding(self) -> bool:
+        chat = self.chat()
+        if chat and chat.store.waiting(self.slug):
+            return True
         if not (self.directory / self.file).exists():
             return False
         with self.edit() as box:
@@ -3192,7 +3203,7 @@ class Inbox:
             meta.close()
 
     def deliver(self, target: dict, mandate: str = "") -> bool:
-        """Reserve only unread notes from this launch. Never hold the writer lock across hc."""
+        """Reserve only unread notes from this launch, else its chat mentions. Never hold the writer lock across hc."""
         if (not isinstance(target, dict) or not all(isinstance(target.get(k), str) and target[k]
                 for k in ("instance", "address")) or "/" in target["address"] or target["address"].startswith("-")
                 or type(target.get("created_ms")) is not int or type(target.get("turn")) is not int):
@@ -3220,7 +3231,9 @@ class Inbox:
                 return False
             ids = [n["id"] for n in box["notes"] if n["state"] == "pending" and not n.get("reminded")
                    and n["at"] >= target["created_ms"] and n.get("attempts", 0) < 3]
-            if not ids:
+            chat = None if ids else self.chat()
+            claimed = chat.store.claim(self.slug, target["created_ms"]) if chat else []
+            if not ids and not claimed:
                 return False
             for number in ids:
                 note = box["notes"][number - 1]
@@ -3229,13 +3242,16 @@ class Inbox:
 
         # hc waits for drafts to settle. Its own guard closes the race with a new turn.
         # A timeout may already have delivered the line. Leave that reservation in place.
-        result = hc_call("send", "--json", dev.address, "--if", "idle",
-                         "Director: run director-dev inbox --mine in your worktree. "
-                         "Handle open notes within your brief and mark each finished note with "
-                         "director-dev inbox --mine --done N.", timeout=SEND_TIMEOUT_S)
+        line = chat.line(claimed) if claimed else (
+            "Director: run director-dev inbox --mine in your worktree. "
+            "Handle open notes within your brief and mark each finished note with "
+            "director-dev inbox --mine --done N.")
+        result = hc_call("send", "--json", dev.address, "--if", "idle", line, timeout=SEND_TIMEOUT_S)
         if not result.returncode:
             return True
         mismatch = "status_mismatch" in (result.stdout + result.stderr)
+        if claimed:
+            chat.store.release(claimed, mismatch)
         with self.edit() as box:
             for number in ids:
                 note = box["notes"][number - 1]

@@ -474,6 +474,31 @@ test("inbox poll requires continuous idle on one local launch and turn, independ
   assert.equal(h.commands.filter(cmd => cmd.includes("--path")).length, 1);
 });
 
+test("an unread chat mention wakes an idle dev like a note, once and without its text", async t => {
+  const h = host();
+  let time = 10000;
+  t.mock.method(Date, "now", () => time);
+  Object.assign(h.main, { ready: true, settingsError: false, mine: () => true, roles: () => ({ lead: { watch: false } }) });
+  const dev = { ...liveDev("one"), name: "dr-one", status: "idle", created_ms: 10, turn: 1, foreground: { pid: 80 } };
+  Object.assign(dev.labels, { "director.instance": "launch", "director.task": "One" });
+  h.terms = [dev];
+  const wake = { to: "dev:one", chat: "C-1", n: 2, at: 20 };
+  const sends = () => h.commands.filter(cmd => cmd.includes("--deliver")).length;
+  const path = h.teamPath("/repo").replace("/team/", "/chat/").replace(".json", "/wake.json");
+  const poll = async (wakes, root = "/repo") => {
+    h.commands.length = 0;
+    h.files = { [path]: JSON.stringify({ version: 1, root, wakes }) };
+    for (let i = 0; i < 8; i++) { h.pollInboxes(); await h.drain(); time += 500; }
+    return sends();
+  };
+  assert.ok(await poll([wake]) > 0);
+  assert.equal(await poll([{ ...wake, reminded: true }]), 0);
+  assert.equal(await poll([{ ...wake, attempts: 3 }]), 0);
+  assert.equal(await poll([{ ...wake, at: 5 }]), 0); // before this launch
+  assert.equal(await poll([{ ...wake, to: "dev:two" }, { ...wake, to: "lead" }]), 0);
+  assert.equal(await poll([wake], "/other"), 0);
+});
+
 test("CI stays visible on review cards after worktree cleanup and links directly to the check", async () => {
   const h = host(), link = "https://github.com/acme/shop/actions/runs/7";
   h.git = main;
