@@ -102,6 +102,14 @@ export function devAccountBlocked(view, engine, account, { lead, dev }) {
     || account !== view.stateFile?.projects?.[view.stateKey]?.dev?.account;
 }
 
+// What the last views read, so that Settings opens complete and only corrects what changed since.
+const known = { engines: new Map(), catalogs: new Map(), accounts: null };
+function catalogOf(view, engine, account) {
+  const key = catalogKey(engine, account), now = view.catalogs.get(key);
+  if (now && !now.loading && !now.failed) known.catalogs.set(key, now);
+  return (now?.loading && known.catalogs.get(key)) || now || { loading: true, models: [], efforts: [] };
+}
+
 export function refreshIssues(view, cx, check, periodic = false) {
   const root = view.project;
   if (!root || view.projectFolder !== view.folder()) return;
@@ -235,12 +243,15 @@ function saveCommand(view, cx) {
   const key = view.commandKey, command = view.directorInputs.get("s-dev-command")?.value().trim();
   if (key && command != null && command !== (view.draft.dev.agents[key]?.command || "")) saveAgent(view, cx, "s-dev-command", key, { command });
 }
-// Before the dialog goes: what is typed counts, and a save on its way ends first. Herdr drops the answers of a closed view.
+// Before a page or the dialog goes: what is typed counts, without waiting for the field to say that it lost the keyboard.
+function saveTyped(view, cx) {
+  if (!view.draft || view.settingsError) return;
+  if (view.directorTyping === "s-dev-max") saveLimit(view, cx);
+  if (view.directorTyping === "s-dev-command") saveCommand(view, cx);
+}
+// A save on its way ends first. Herdr drops the answers of a closed view.
 export async function finishSettings(view, cx) {
-  if (view.draft && !view.settingsError) {
-    if (view.directorTyping === "s-dev-max") saveLimit(view, cx);
-    if (view.directorTyping === "s-dev-command") saveCommand(view, cx);
-  }
+  saveTyped(view, cx);
   if (view.settingEdits?.length) await view.settingsSaved;
 }
 
@@ -250,11 +261,14 @@ export function initSettings(view, cx) {
   view.keys = keyRouter(view, cx, { page: { escape: cx => leaveAgent(view, cx) } });
   createInput(view, "s-dev-max", { placeholder: "No limit", onSubmit: (_, cx) => saveLimit(view, cx), onBlur: (_, cx) => { if (!view.closed) saveLimit(view, cx); } });
   view.section = null;
+  view.engines = known.engines.get(view.folder());
+  view.accounts = known.accounts;
   openSection(view, cx, P.section, P.target);
   cx.timer.after(0, () => { if (!view.closed) view.keys.focus(); });
 }
 // target: an agent's key. Called from an event, never from a render: a page can make the fields it needs.
 function openSection(view, cx, section, target) {
+  saveTyped(view, cx);
   const key = sectionKeys.includes(section) ? section : "general";
   if (view.section === "agents" && !target && !view.agentsPart?.busy && view.agentsPart?.view) view.agentsPart.view = null;
   view.section = key;
@@ -286,6 +300,7 @@ export function showAgent(view, cx, key) {
 // Back to the list. False when there is nothing to go back from, so Esc closes the dialog.
 function leaveAgent(view, cx) {
   if (view.section !== "agents" || view.agentsPart?.view || !view.agentPage) return false;
+  saveTyped(view, cx);
   view.agentPage = null;
   cx.notify();
 }
@@ -406,15 +421,16 @@ function engineRows(view, t, cx, role, R, engine, change) {
   const terms = view.termsFor(engine), acp = acpEngine(engine), id = "s-" + role;
   const account = role === "dev" ? view.teamAccount(engine, view.draft) : view.leadAccountDir(R);
   const defaults = accountDefaults(view, cx, engine, account);
-  const catalog = acp ? acpCatalog(engine) : view.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
+  const catalog = acp ? acpCatalog(engine) : catalogOf(view, engine, account);
   const saved = role === "dev" ? view.draftBase.dev.agents[engine] : view.draftBase.lead;
   const { picker, model, effort } = modelControls(t, view, id, { engine, value: R, catalog, defaults, pinned: (view.config.models?.[engine] || []).filter(validText),
-    savedId: saved?.model, name: terms.effort, change: (cx, run) => change(cx, id + (run.model === (R.model || "") ? "-effort" : "-model"), run) });
+    savedId: saved?.model, name: terms.effort, first: value => value || !catalog.loading ? defaultChoice(value) : "Loading…", change: (cx, run) => change(cx, id + (run.model === (R.model || "") ? "-effort" : "-model"), run) });
   const rows = [], row = view.engines?.find(e => e.key === engine), offered = !acp || catalog.models.length > 0 || R.model, levels = !acp || picker.levels.length > 0 || R.effort;
-  const known = !catalog.loading && !["cached", "fallback"].includes(catalog.source) && catalog.models.length && !(catalog.effortFallback && !Array.isArray(picker.selected?.efforts));
+  const listed = !["cached", "fallback"].includes(catalog.source) && catalog.models.length && !(catalog.effortFallback && !Array.isArray(picker.selected?.efforts));
   // An agent offers what it said at its last start. A saved choice it has dropped since stays, so it can be changed.
   const lost = acp ? [R.model && !picker.rows.has(R.model) && R.model, R.effort && !picker.levels.includes(R.effort) && R.effort].filter(Boolean) : [];
-  if (offered) rows.push(field(view, t, id + "-model", "Model", acp || known ? "" : modelNote(engine, catalog, picker.selected), model,
+  // Local lists take a moment: the menu says Loading, without a line that comes and goes. agy asks its server.
+  if (offered) rows.push(field(view, t, id + "-model", "Model", acp || (engine === "agy" ? !catalog.loading && listed : catalog.loading || listed) ? "" : modelNote(engine, catalog, picker.selected), model,
     lost.length && caution(t, `Not offered by this agent now: ${lost.join(", ")}. Devs use its default instead.`)));
   if (levels) rows.push(field(view, t, id + "-effort", terms.effort, "", effort));
   if (acp && !offered && !levels) rows.push(line(0).py(12).child(note(t, acpAgents.get(engine)?.state === "sign_in" ? "Its models and efforts show here once you sign in and check again."
@@ -703,7 +719,9 @@ export function renderSettings(view, t, cx) {
       items: SECTIONS.flatMap(([title, items]) => [{ heading: title }, ...items.map(([id, label]) => ({ id, label }))]), onPick: (item, cx) => openSection(view, cx, item.id) })))
     .child(iconButton(t, view, "s-close", uiIcon(t, "close"), "Close (Esc)", () => closeOverlay((props() || {}).overlay), { small: true }));
   if (view.draft && !view.settingsError) view.syncModelChoices(cx, view.draft);
-  const content = v_flex().flex_1().min_w(0).min_h(0).bg(t.panel);
+  if (view.engines) known.engines.set(view.folder(), view.engines);
+  if (view.accounts) known.accounts = view.accounts;
+  const content = v_flex().flex_1().min_w(0).min_h(0);
   if (view.section === "connections") content.child(view.connections.render(t, cx));
   else if (view.section === "agents" && view.agentsPart?.view) content.child(view.agentsPart.render(t, cx));
   else {

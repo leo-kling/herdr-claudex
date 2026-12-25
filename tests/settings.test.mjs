@@ -1390,3 +1390,53 @@ test("a save refused for one agent is said on its page only, even when it fails 
   s.popup.showAgent("codex", s.h.cx);
   assert.ok(says());
 });
+
+test("a command being typed is saved when its page is left, even if the field never says it lost the keyboard", async () => {
+  for (const leave of [s => s.popup.keys.key({ key: "escape", keystroke: "escape", modifiers: {} }, s.h.cx), s => s.click("s-back"), s => s.click("s-section-general")]) {
+    const s = await settingsHost({ project: { dev: { agents: { custom: { command: "one", mode: "safe" } } } }, section: "agents", target: "custom", engines: [CODEX, own] });
+    s.field("s-dev-command").focus();
+    s.field("s-dev-command").type("two");
+    leave(s);
+    assert.equal(s.popup.agentPage, null);
+    assert.equal((await s.done()).dev.agents.custom.command, "two");
+    const writes = s.h.writes.length;
+    s.field("s-dev-command").blur();
+    await s.done();
+    assert.equal(s.h.writes.length, writes, "and once");
+  }
+});
+
+test("Settings opens a second time with the agents, models and accounts it knows, while it reads them again", async () => {
+  const models = { source: "codex", models: [{ id: "swift", label: "Swift", efforts: ["low", "high"], default_effort: "high" }], efforts: ["low", "high"] };
+  const s = await settingsHost({ project: { lead: { engine: "codex", model: "swift" } }, engines: [CODEX, CLAUDE],
+    exec: (_, args) => args[1] === "models" ? answer(models) : args[0].endsWith("director-accounts") ? answer({ codex: [{ dir: "~/.codex", label: "lead@acme.test", default: true }] }) : { code: 1 } });
+  const { h } = s, shown = {};
+  for (const section of ["lead", "agents", "dev"]) { s.go(section); await h.drain(); shown[section] = s.render(); }
+  assert.ok(shown.lead.includes("lead@acme.test (default)") && shown.lead.includes("Swift"));
+  await s.popup.close(h.cx);
+  for (const section of ["lead", "dev", "agents"]) {
+    if (section === "agents") h.engines = [CODEX, { ...CLAUDE, name: "Claude Next" }];
+    const popup = h.init({ ...space, part: "settings", section }), frames = [];
+    const draw = h.cx.notify = () => { h.labels.length = 0; popup.render(h.cx); if (popup.draft) frames.push([...h.labels]); };
+    await h.drain();
+    draw();
+    h.cx.notify = () => {};
+    if (section === "agents") assert.ok(frames.at(-1).includes("Claude Next"), "what changed since comes in");
+    for (const frame of section === "agents" ? frames.slice(0, 1) : frames) assert.deepEqual(frame, shown[section]);
+    await popup.close(h.cx);
+  }
+});
+
+test("a model list being read moves no row, and says so in its menu", async () => {
+  const replies = [];
+  const s = await settingsHost({ project: { lead: { engine: "codex" } }, engines: [CODEX, CLAUDE],
+    exec: (_, args) => args[1] === "models" ? new Promise(done => { replies.push(() => done(answer({ source: "codex", models: [{ id: "swift", efforts: ["low"] }], efforts: ["low"] }))); }) : { code: 1 },
+    prepare: h => { h.drain = async () => { for (let i = 0; i < 50; i++) await new Promise(setImmediate); }; } });
+  const before = s.go("lead");
+  assert.ok(before.includes("Loading…") && !before.some(words => /^Loading .*models/.test(words)));
+  for (const reply of replies) reply();
+  await s.h.drain();
+  const after = s.render();
+  assert.ok(!after.includes("Loading…"));
+  assert.equal(after.length, before.length);
+});
