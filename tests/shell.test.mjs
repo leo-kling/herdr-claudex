@@ -479,6 +479,17 @@ test("Workflows has one title in a tab too narrow for the sidebar, with the butt
   assert.ok(n.clicks["director-pages"]);
 });
 
+test("the Board and its ticket have one header in a tab too narrow for the sidebar, with the button of the pages", async () => {
+  const n = await navHost({ page: "board" });
+  const headers = () => { n.frame(); return n.labels.filter(label => label === "Board").length; };
+  n.controls["director-page"].on_size_change({ width: 560 }, n.cx);
+  assert.equal(headers(), 1);
+  assert.ok(n.clicks["director-pages"] && n.clicks["tickets-new"]);
+  n.tab.board.openTicket("T-1", n.cx);
+  assert.equal(headers(), 1, "the way back");
+  assert.ok(n.clicks["director-pages"] && n.clicks["view-back"]);
+});
+
 test("the bar uses the pane width at host zoom: words, then icons, then one button", async () => {
   const h = host(), { view } = await h.main();
   h.zoom = 0.5;

@@ -182,7 +182,7 @@ export function host() {
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, age, day, listTickets, message, readBoard, saveArgs, ticketCommand, ticketQueue, write }", { TextareaState: imports.InputState });
+  const tickets = load("tickets", "{ TicketsPart, age, day, listTickets, message, readBoard, saveArgs, ticketCommand, ticketQueue, write }", { TextareaState: imports.InputState, viewHeader: (...args) => h.page.viewHeader(...args) });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
   const FilesPart = load("files", "FilesPart", { ...tickets, ...git, ...load("notes", "{ NotesPart, notesDialog }", { ...tickets, ...git }) });

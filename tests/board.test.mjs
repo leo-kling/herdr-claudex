@@ -195,7 +195,8 @@ test("filters that hide everything offer the way back", async () => {
 
 test("a project without tickets, a first read and a failed one each say what to do", async () => {
   const h = await board([]);
-  assert.ok(h.labels.includes("No tickets yet") && h.clicks.has("tickets-first"));
+  assert.deepEqual(h.labels.filter(label => /ticket|Backlog|Doing|empty/i.test(label)), ["New ticket", "No tickets yet", "Tell your lead what to build, or write a ticket.", "Backlog"],
+    "said once, without columns: Backlog is the view of the header");
   const slow = host();
   slow.part = slow.newPart();
   slow.part.poll(slow.cx);
