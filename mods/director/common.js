@@ -95,7 +95,7 @@ export const modDir = () => `${appHome()}/mods/director`;
 export const toolPath = (name) => `${modDir()}/bin/${name}`;
 export const interpreter = () => "python3"; // every bundled tool is a Python script (bin/*: #!/usr/bin/env python3)
 // Started every few seconds: cached.py keeps their compiled code. While an update has not brought it yet, they start without it.
-const REPEATED = ["director-status", "director-watch"];
+const REPEATED = ["director-status", "director-watch", "director-dev"];
 export const tool = (name, args, timeout) => {
   const start = (...launcher) => exec(interpreter(name), [...launcher, toolPath(name), ...args], { timeout });
   return REPEATED.includes(name) ? start(`${modDir()}/cached.py`).then(r => r.code === 2 && /can't open file .*cached\.py/.test(r.stderr) ? start() : r) : start();

@@ -12,7 +12,7 @@ function installed(t) {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(mod, "bin"), { recursive: true });
   cpSync(new URL("../mods/director/cached.py", import.meta.url), join(mod, "cached.py"));
-  for (const name of ["director-status", "director-watch", "director-ticket"])
+  for (const name of ["director-status", "director-watch", "director-dev", "director-ticket"])
     writeFileSync(join(mod, "bin", name), "import json, sys\nprint(json.dumps(sys.argv))\nsys.exit(2 if 'refuse' in sys.argv else 0)\n");
   const exec = (cmd, args) => new Promise(done => {
     calls.push(args);
@@ -22,9 +22,9 @@ function installed(t) {
   return { mod, calls, tool };
 }
 
-test("commands started every few seconds go through the launcher, the others start directly", async t => {
+test("commands the window starts again and again go through the launcher, the others start directly", async t => {
   const { mod, calls, tool } = installed(t);
-  for (const name of ["director-status", "director-watch", "director-ticket"]) {
+  for (const name of ["director-status", "director-watch", "director-dev", "director-ticket"]) {
     const path = join(mod, "bin", name), r = await tool(name, ["a", "--b"], 5000);
     assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, [path, "a", "--b"]], r.stderr);
     assert.deepEqual(calls.splice(0), [[...(name === "director-ticket" ? [] : [join(mod, "cached.py")]), path, "a", "--b"]]);
