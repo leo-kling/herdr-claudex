@@ -1521,7 +1521,7 @@ def codex_flags_policy(argvs: list, yolo_flag: bool) -> tuple[str | None, str | 
     return approval, sandbox
 
 
-def codex_status(addr: str, info: dict, procs: list[tuple[int, list[str]]], cache: Cache) -> dict:
+def codex_status(info: dict, procs: list[tuple[int, list[str]]], cache: Cache) -> dict:
     """Status of a Codex terminal."""
     st = empty_status()
     st["engine"] = "codex"
@@ -1806,11 +1806,11 @@ def _agy_effort_of(label: str | None) -> str | None:
     return effort if effort in _agy_catalog(cached_only=True)["efforts"] else None
 
 
-def agy_label(model: str | None, models: list[dict] | None = None) -> str | None:
+def agy_label(model: str | None) -> str | None:
     """The label `agy models` gives an id (an id or a label as is otherwise)."""
     if not model:
         return None
-    for item in agy_models(cached_only=True) if models is None else models:
+    for item in agy_models(cached_only=True):
         if model in (item.get("id"), item.get("label")):
             return item.get("label") or model
     return model
@@ -1888,13 +1888,12 @@ def refresh_agy_usage() -> list[dict] | None:
     return limits
 
 
-def agy_limits(background: bool = True) -> list[dict] | None:
+def agy_limits() -> list[dict] | None:
     """Antigravity's limits from the cache; a stale cache starts one background `agy usage` (never waits on it)."""
     path = cache_root() / "agy-usage.json"
     data = _read_json(path)
     now = time.time()
-    if background and (_num(data.get("at")) or 0) < now - AGY_USAGE_TTL \
-            and (_num(data.get("refresh_at")) or 0) < now - AGY_REFRESH_S:
+    if (_num(data.get("at")) or 0) < now - AGY_USAGE_TTL and (_num(data.get("refresh_at")) or 0) < now - AGY_REFRESH_S:
         # Saved first: looking for a missing agy can start mise, so not at every call either.
         _write_cache("agy-usage.json", {**data, "refresh_at": _now()})
         try:
@@ -2196,7 +2195,7 @@ def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
         if engine == "claude":
             st = claude_status(addr, info, procs, cache)
         elif engine == "codex":
-            st = codex_status(addr, info, procs, cache)
+            st = codex_status(info, procs, cache)
         elif engine in ("agy", "antigravity"):
             st = agy_status(info, procs)
         elif engine and engine.startswith("acp:"):

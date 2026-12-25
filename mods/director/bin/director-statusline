@@ -78,7 +78,7 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def user_command(data: dict) -> str | None:
+def user_command() -> str | None:
     """The user's own statusline command (see the module docstring), or None."""
     cmd = os.environ.get("DIRECTOR_USER_STATUSLINE")
     if cmd is not None:
@@ -176,7 +176,7 @@ def main() -> int:
         report_crash(exc)
     out = ""
     try:
-        cmd = user_command(data)
+        cmd = user_command()
         if cmd:
             out = run_user(cmd, raw)
     except Exception as exc:  # noqa: BLE001
