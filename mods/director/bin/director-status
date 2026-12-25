@@ -434,6 +434,25 @@ def process_tree(pid: object) -> list[tuple[int, list[str]]]:
     return out
 
 
+def whole_args(procs: list[tuple[int, list[str]]], info: dict) -> list[tuple[int, list[str]]]:
+    """BSD ps joins arguments with spaces, so the words of a prompt look like flags. Take back the arguments hc gives
+    whole, for each process that runs exactly the same words, itself or below a wrapper such as `mise codex`."""
+    known = [a for a in (_dict(info.get("foreground")).get("argv"), info.get("argv"))
+             if isinstance(a, list) and any(" " in str(x) for x in a)]
+    if HAS_PROC or not known:
+        return procs
+    tails = [[str(x) for x in a[i:]] for a in known for i in range(1, len(a))]
+
+    def whole(argv):
+        for tail in tails:
+            words = " ".join(tail).split()
+            own = len(argv) - len(words)  # the program, after its runtime if any
+            if own in (1, 2) and argv[own:] == words:
+                return argv[:own] + tail
+        return argv
+    return [(pid, whole(argv)) for pid, argv in procs]
+
+
 def _is_cmd(argv: list[str], name: str) -> bool:
     """argv runs the `name` executable, directly or through a JS runtime (`node .../name.js`)."""
     if not argv:
@@ -2171,7 +2190,7 @@ def status_of(addr: str, info: dict | None, cache: Cache) -> dict:
         engine = detect_engine(info, [])
         if engine in (None, "claude", "codex", "agy", "antigravity"):
             inspected = True
-            procs = process_tree(info.get("pid") or _dict(info.get("foreground")).get("pid"))
+            procs = whole_args(process_tree(info.get("pid") or _dict(info.get("foreground")).get("pid")), info)
             engine = engine or detect_engine(info, procs)
         if engine == "claude":
             st = claude_status(addr, info, procs, cache)

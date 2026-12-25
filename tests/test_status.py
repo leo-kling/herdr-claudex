@@ -1416,6 +1416,26 @@ def test_macos_reads_a_process_environment_once_until_the_process_changes(tmp_pa
     assert account() == str(tmp_path / "three")
 
 
+@pytest.mark.parametrize("front, engine", [
+    (["mise", "codex", "-m", "gpt-6.3-astra", "Say what -m and --yolo do"], "codex -m gpt-6.3-astra Say what -m and --yolo do"),
+    (["node", "/x/codex.js", "-m", "gpt-6.3-astra", "Is -a never used?"], "node /x/codex.js -m gpt-6.3-astra Is -a never used?"),
+])
+def test_macos_flags_never_come_from_the_words_of_a_prompt(tmp_path, monkeypatch, front, engine):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(cs, "HAS_PROC", False)
+    monkeypatch.setattr(cs, "hc_get", lambda addr: {
+        "pid": 20, "cwd": "/work", "labels": {"director.engine": "codex"}, "foreground": {"pid": 20, "argv": front}})
+    start = "Thu Dec 17 10:11:12 2026"
+    rows = f" 20 1 {start} {' '.join(front)}\n 21 20 {start} {engine}\n"
+    monkeypatch.setattr(cs, "_ps", lambda *args: "" if args[0] == "eww" else rows)
+    st = _run_status("t")["t"]
+    assert (st["model"], st["mode"], st["approval"]) == ("gpt-6.3-astra", "safe", None)
+    if front[0] == "mise":  # a wrapper that dropped a flag: what runs is what counts
+        rows = f" 20 1 {start} {' '.join(front)}\n 21 20 {start} codex Say what\n"
+        assert _run_status("t")["t"]["model"] != "gpt-6.3-astra"
+
+
 @pytest.mark.parametrize("engine, key", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
 def test_macos_ps(tmp_path, monkeypatch, engine, key):
     monkeypatch.setenv("HOME", str(tmp_path))
