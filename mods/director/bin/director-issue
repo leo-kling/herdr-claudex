@@ -23,7 +23,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 REPO = "leo-kling/herdr-director"
 HOME = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app")
@@ -136,7 +136,11 @@ def discard_revoked(state, active):
 def configure(root, enabled):
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock("issue.lock"):
-        old = config()
+        try:
+            old = config()
+        except ValueError:  # nobody's consent can be read: all start again from off
+            os.replace(CONFIG, CONFIG.with_name(CONFIG.name + ".bad"))
+            old = {}
         active = grants(old)
         if enabled and root in active:
             return
@@ -418,7 +422,12 @@ def private_words(root):
     # Registry agents are public. A custom command can name a private one.
     agents = {word for agent in read(DATA / "acp/agents.json", {}).get("agents", []) if agent["source"] == "custom"
               for word in (agent["id"], agent["name"])}
-    connections = {word for row in read(DATA / "connections.json", {}).get("connections", []) for word in (row["id"], row["name"])}
+    connections = set()
+    for row in read(DATA / "connections.json", {}).get("connections", []):
+        saved = row.get("config", {})
+        host = saved.get("host") or urlsplit(saved.get("url") or "").hostname or ""
+        connections.update((row["id"], row["name"], saved.get("database") or "", saved.get("user") or "", host))
+        connections.update(word for word in host.split(".")[:1] if not word.isdigit())
     chats = {chat["title"] for chat in read(DATA / "chat" / project / "index.json", {}).get("chats", [])}
     # Names stay in n8n, except those of the runs that left work to review.
     workflows = {run["name"] for run in read(DATA / "workflows/lead" / (project + ".json"), {}).get("ended", [])}
@@ -430,7 +439,8 @@ def private_words(root):
         "dev name": slugs,
         "teammate name": specific(people),
         "private agent name": specific(agents),
-        "connection name": {name for name in specific(connections) if name.casefold() not in ("n8n", "postgres", "linear", "mcp")},
+        "connection name": {name for name in specific(connections) if name.casefold() not in
+                            ("n8n", "postgres", "linear", "mcp", "app", "main", "data", "database", "public", "www", "api")},
         "personal, organization or repository name": identities(),
         "branch": {b for b in branches if b.casefold() not in ("main", "master", "trunk", "develop", "dev")},
     }

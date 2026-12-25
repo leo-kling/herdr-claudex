@@ -193,6 +193,8 @@ def test_refusal_explains_only_the_rule(app, text, reason):
     ("Zelda stops", "teammate name"), ("Lead Odette stops", "teammate name"),
     ("Umbrella Coder stops", "private agent name"), ("The umbrella-bot stops", "private agent name"),
     ("Umbrella warehouse stops", "connection name"), ("Linear stops", None),
+    ("The umbrella orders list is empty", "connection name"), ("Umbrella reader sees nothing", "connection name"),
+    ("The umbrella vault never answers", "connection name"), ("The app shows the main page", None),
     ("Odilon stops", "teammate name"), ("Mia stops", "teammate name"),
     ("The umbrella onboarding never closes", "conversation title"), ("Umbrella invoices stops", "workflow name"),
     ("OpenCode as tester stops", None),
@@ -211,9 +213,20 @@ def test_refuse_names_of_teammates_private_agents_and_connections(app, text, rea
     (data / "acp/agents.json").write_text(json.dumps({"agents": [
         {"id": "umbrella-bot", "name": "Umbrella Coder", "source": "custom"},
         {"id": "opencode", "name": "OpenCode", "source": "registry"}]}))
-    (data / "connections.json").write_text(json.dumps({"connections": [{"id": "umbrella-warehouse", "name": "Umbrella warehouse"}, {"id": "linear", "name": "Linear"}]}))
+    (data / "connections.json").write_text(json.dumps({"connections": [{"id": "umbrella-warehouse", "name": "Umbrella warehouse", "config": {
+        "host": "umbrella-vault.example.com", "database": "umbrella_orders", "user": "umbrella-reader"}},
+        {"id": "shop", "name": "Postgres", "config": {"host": "127.0.0.1", "database": "main", "user": "app"}},
+        {"id": "linear", "name": "Linear"}]}))
     result = app.report(text, code=2 if reason else 0)
     assert (reason or "") in result.stderr and text not in result.stderr
+
+
+def test_damaged_consent_means_off_and_can_be_given_again(app):
+    app.config.write_text('{"pro')
+    app.report(code=1)
+    assert not app.queue.exists() and app.config.read_text() == '{"pro'  # nothing sent, nothing touched
+    app.enable()
+    assert (app.data / "auto-issue.json.bad").read_text() == '{"pro'
 
 
 def test_every_command_can_be_reported():
