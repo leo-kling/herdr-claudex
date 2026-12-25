@@ -3706,9 +3706,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // The values the page shows for each empty choice, and Settings' own model and effort pickers.
   teamPageRules(cx) {
     const { view, roles, engines, error } = this.teamRules || {};
-    if (!engines) return error ? { error } : null;
-    const { lead, dev } = roles, name = key => engines.find(e => e.key === key)?.name || view.engineName(key);
-    const own = lead.model && lead.effort ? {} : accountDefaults(view, cx, lead.engine, view.leadAccountDir(lead));
+    const name = key => engines?.find(e => e.key === key)?.name || this.engineName(key);
+    const leadRuns = (view, lead) => {
+      const own = lead.model && lead.effort ? {} : accountDefaults(view, cx, lead.engine, view.leadAccountDir(lead));
+      return { engine: lead.engine, label: [name(lead.engine), concrete(lead.model) || own.model, concrete(lead.effort) || own.effort].filter(Boolean).join(" · ") };
+    };
+    // The list of agents takes a while. The bar already knows the lead of its own project.
+    if (!engines) return { error, lead: this.ready && !this.settingsError && this.board.root === this.project ? leadRuns(this, this.roles().lead) : null };
+    const { lead, dev } = roles;
     const devDefault = engines.find(e => e.default)?.key || dev.engine;
     const agent = key => view.agentSettings(key, dev, engines.find(e => e.key === key)?.settings);
     const approvals = key => ({ yolo: "auto-approve", safe: "asks before acting", auto: "engine review" })[agent(key).mode] ?? agent(key).mode;
@@ -3719,7 +3724,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       return view.catalogs.get(id);
     };
     return { engines, spread: dev.spread_load !== false, any: `${name(devDefault)} by default${dev.spread_load !== false ? ", spread by plan use" : ""}`,
-      lead: { engine: lead.engine, label: [name(lead.engine), concrete(lead.model) || own.model, concrete(lead.effort) || own.effort].filter(Boolean).join(" · ") },
+      lead: leadRuns(view, lead),
       name: key => name(key),
       // The name the lead's card and the headers use. The saved id until the list has loaded.
       model: (key, model) => rows(key).models.find(m => m.id === model)?.label || model,

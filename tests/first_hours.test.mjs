@@ -125,3 +125,18 @@ test("hundreds of tickets that wait for a slot do not make Dev team draw hundred
   assert.equal(view.page, "board");
   assert.ok(draw(20).tickets === 20 && !drawn(h, () => head.renderHead(ui, h.cx)).some(label => /more on the Board/.test(label)));
 });
+
+test("Team names the lead's agent at once, before the list of agents has loaded", async () => {
+  const h = host(), { view } = await h.main();
+  view.engineRows = () => new Promise(() => {}); // a slow Mac: a Python process looks for each agent
+  view.goTo("team", h.cx);
+  view.pollRules(h.cx);
+  for (let i = 0; i < 20; i++) await null;
+  assert.equal(view.teamRules ?? null, null);
+  const { engine } = view.roles().lead, rules = view.teamPageRules(h.cx);
+  assert.equal(rules.lead.engine, engine);
+  assert.match(rules.lead.label, new RegExp("^" + view.engineName(engine)));
+  assert.equal(rules.engines, undefined, "the rest still says it loads");
+  view.board.root = "/other";
+  assert.equal(view.teamPageRules(h.cx).lead, null, "never the lead of another project");
+});
