@@ -47,7 +47,11 @@ const stateOf = (t) => (typeof t?.status === "string" ? t.status : t?.status?.st
 export function openEditor(file, ctx = {}) {
   const reg = globalThis[REG];
   if (reg?.request) { reg.request(file, ctx.root); return; }
-  openOverlay({ kind: "window", key: "director-editor", mod: "director", props: { part: "editor", file, ...ctx }, width: 1100, height: 760 });
+  // An overlay grows with the zoom, the window does not: wider than it, Close would be out of reach. A callback can lack GPUI's window.
+  const zoom = settings().zoom || 1, fit = (size, most, share) => size / zoom * share < most ? share : most;
+  let view;
+  try { view = globalThis.window?.viewport_size?.(); } catch {}
+  openOverlay({ kind: "window", key: "director-editor", mod: "director", props: { part: "editor", file, ...ctx }, width: fit(view?.width, 1100, 0.96), height: fit(view?.height, 760, 0.92) });
 }
 
 // Language: extension, else file name (Dockerfile, Makefile), else shebang (scripts without an extension).
@@ -304,8 +308,7 @@ export class EditorPart {
   request(file, root, cx) {
     if (!file) return;
     if (file === this.file) { if (root) this.root = norm(root); return; }
-    if (this.discarding) return;
-    if (this.dirty && !this.recovery) this.pending = { file, root }; else this.open(file, cx, root);
+    if ((this.dirty && !this.recovery) || this.discarding) this.pending = { file, root }; else this.open(file, cx, root);
   }
 
   // ── File ──
@@ -436,17 +439,20 @@ except FileNotFoundError:
   discard(cx, next) {
     if (this.saving || this.discarding) return;
     this.discarding = true;
-    const draft = this.draft;
+    const { draft, pending } = this;
+    this.pending = null; // what is asked for from now on opens instead of next
     cx.spawn(async (cx) => {
       try {
         if (draft) {
           await draft.writing?.catch(() => {});
           await checkpoint(draft, this.base, this.base);
         }
-        if (next) this.open(next.file, cx, next.root);
+        const to = this.pending ?? next;
+        if (to) this.open(to.file, cx, to.root);
         else if (this.overlay) closeOverlay(this.overlay);
       } catch (e) {
         this.discarding = false;
+        this.pending ??= pending;
         this.draftError = `Cannot discard draft: ${String(e).slice(0, 120)}`;
       }
       cx.notify();

@@ -500,7 +500,7 @@ agent's key.
 - **Connections** (`connections.js`) keeps **Save** and **Cancel** on its form: a half-typed connection is not a setting.
 - **Auto issue** defaults off for each project. A paused status keeps it on and explains the remedy.
 
-The **editor** is a 1100×760 window: the file, a
+The **editor** is a window of 1100×760, or less when Herdr's is smaller: the file, a
 status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and **Save  Ctrl+S** when edited.
 
 ## How it behaves

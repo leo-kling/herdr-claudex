@@ -736,6 +736,22 @@ test("Ctrl+S with a file waiting saves, then opens it", async t => {
   assert.ok(!draw().some(label => label.startsWith("Unsaved changes")));
 });
 
+test("a file asked for while the changes are being discarded opens once they are", async t => {
+  const { dir, cx, until, start, draw } = following(t), wanted = dir + "/wanted.txt", first = dir + "/first.txt";
+  writeFileSync(wanted, "wanted");
+  writeFileSync(first, "first");
+  const editor = await start();
+  editor.code.type("mine");
+  await until(() => editor.draft?.saved && !editor.draft.writing, "a draft is kept");
+  editor.request(first, null, cx);
+  editor.discard(cx, editor.pending);
+  assert.ok(editor.discarding);
+  editor.request(wanted, null, cx);
+  await until(() => editor.code && !editor.discarding, "it opens");
+  assert.equal(editor.file, wanted);
+  assert.ok(!draw().some(label => label.startsWith("Unsaved changes")));
+});
+
 test("a conflict ends when the disk is back to what the edits started from", async t => {
   const { file, cx, read, until, fire, start } = following(t), editor = await start();
   editor.code.type("mine");
@@ -998,6 +1014,20 @@ test("Files keeps the ticket's dev number for review cards after exit", async ()
   part.tickets.open = [{ id: "T-1", status: "review", dev: "auth", dev_number: 3, title: "Check sessions" }];
   const { reviews } = part.constructor.devCards(part);
   assert.equal(reviews[0].dev_number, 3);
+});
+
+test("the editor window fits Herdr's window at any zoom, so Close stays in reach", () => {
+  const opened = [], view = ui();
+  const open = (viewport, zoom) => {
+    const window = { viewport_size: () => { if (!viewport) throw Error("no window here"); return viewport; } };
+    load("editor", "openEditor", { ...view.imports, globalThis: { window }, settings: () => ({ zoom }), openOverlay: options => opened.push(options) })("/repo/a.js", { root: "/repo" });
+    const { width, height } = opened.at(-1);
+    return [width, height];
+  };
+  assert.deepEqual(open({ width: 1280, height: 772 }, 1.25), [0.96, 0.92]);
+  assert.deepEqual(open({ width: 1600, height: 1000 }, 1), [1100, 760]);
+  assert.deepEqual(open(null, 1), [1100, 760]);
+  assert.deepEqual(opened[0].props, { part: "editor", file: "/repo/a.js", root: "/repo" });
 });
 
 test("dev cards read a dev's progress from the open tickets", () => {
