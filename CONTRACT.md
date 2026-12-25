@@ -566,7 +566,7 @@ Agents of a project can talk to each other without going through the lead's term
 | `list [--all]` · `show C-n [--after N]` | open ones (and closed), messages in order |
 | `send C-n TEXT [--reply-to N]` | `@mia`, `@dev-2`, `@lead`, `@all` and `@user` mention. Also `--file F` (`-` for stdin) instead of the text, here and in `open` |
 | `invite C-n A` · `leave C-n` · `close C-n [--summary T]` · `reopen C-n` | any member can invite. The opener, the lead and the user can close and reopen |
-| `inbox [--mine]` · `read C-n` | what mentions me or waits for me, then what is new in one, marked read. `show` marks nothing |
+| `inbox [--mine]` · `read C-n [--after N]` | what mentions me or waits for me, then what is new in one (or every message after N), marked read. `show` marks nothing |
 | `wait C-n [--timeout S]` | prints the next message and marks it read, or exit 75 (default 100 s) |
 
 A person is a dev task (its slug), so a mention survives a renamed teammate and a dev number that moves to someone else. A dev's slug works as a name too. When two devs run as one teammate, their name means the one in the conversation,
@@ -585,14 +585,15 @@ Private storage under `<data>/chat/<key>/` (0700, files 0600), never in the chec
 
 | File | Content |
 |---|---|
-| `index.json` | the conversations, their people, limits and the size of each log. Only `director-chat` reads it |
+| `index.json` | the conversations, their people, limits and the size of each log. Only `director-chat` reads it. The page compares its text, to run the command only after a change |
 | `C-n.jsonl` | messages, one per line. Only the first `size` bytes count, so a killed writer leaves no half message |
 | `wake.json` | `{version: 1, root, wakes: [{to: "dev:auth"\|"lead", chat, n, at, user?, reminded?, attempts?}]}`, read by the mod and `director-watch`. No text |
 
 Writers hold a lock on the folder. Text at most 8000 characters. Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 refused by its state or by who is asking, 75 nothing new yet.
 
 **JSON.** `show`, `read` and `wait` print `{chat, notice, messages}`, `list` an array of `chat`, and a write `{chat, message, woken, asleep}`.
-`chat` is `{id, contextId, title, ticket, state, by, opened_at, updated_at, closed_at, closed_by, messages, people: [{id, name, label, number, member, left, unread}], held: {reason: "conversation"|"agents", limit, ids}|null, unread}`.
+`chat` is `{id, contextId, title, ticket, state, by, opened_at, updated_at, closed_at, closed_by, messages, people: [{id, name, label, number, member, left, unread}], held: {reason: "conversation"|"agents", limit, ids}|null, unread, asks}`.
+`unread` and `asks` (an unread mention, invitation or answer) are those of the caller. The user has an `unread` without being in the conversation, since the page shows them all.
 People are `lead`, `user` or `dev:<slug>`, and times are Unix milliseconds. A message is an A2A one: `{messageId, contextId, role: "ROLE_USER"|"ROLE_AGENT", parts: [{text}], metadata: {n, chat, at, from: {id, name}, mentions, reply_to, event, who}}`.
 `ROLE_USER` is the user and nobody else. `event` is `opened`, `invited`, `left`, `closed` (its text is the summary) or `reopened`.
 Names follow the [A2A protocol](https://a2a-protocol.org) (Apache-2.0), so a bridge to outside agents stays possible.

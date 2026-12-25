@@ -212,6 +212,21 @@ def test_only_members_write_and_only_owners_close(world):
     world.ok("t2", "send", "C-1", "again")
 
 
+def test_the_user_knows_what_is_new_without_joining(world):
+    world.ok("t2", "open", "One", "--with", "mia", "--text", "Hi")
+    mine = lambda: {k: world.ok("user", "list")[0][k] for k in ("unread", "asks")}  # noqa: E731
+    assert mine() == {"unread": 2, "asks": False}
+    world.ok("user", "show", "C-1")
+    assert mine()["unread"] == 2
+    assert texts(world.ok("user", "read", "C-1", "--after", 0)) == ["", "Hi"]
+    assert mine()["unread"] == 0 and "user" not in {p["id"] for p in world.ok("user", "list")[0]["people"]}
+    world.ok("t3", "send", "C-1", "@user which one?")
+    assert mine() == {"unread": 1, "asks": True}
+    assert texts(world.ok("user", "read", "C-1", "--after", 2)) == ["@user which one?"]
+    assert mine() == {"unread": 0, "asks": False}
+    assert not world.ok("t2", "list")[0]["asks"]
+
+
 def test_values_and_unknown_ids(world):
     assert world.run("t2", "send", "C-9", "x")[0] == 3
     assert world.run("t2", "open", "One", "--with", "nobody")[0] == 3

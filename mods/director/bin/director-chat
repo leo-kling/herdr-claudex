@@ -451,9 +451,10 @@ class Turn:
             return False
         person = self.people.live.get(id_) or (self.me if id_ == self.me["id"] else {})
         old = self.chat["people"].get(id_, {})
+        read = self.chat["messages"] if old else self.chat.pop("seen", 0) if id_ == USER else 0
         self.chat["people"][id_] = {"name": person.get("name"), "member": person.get("member"),
                                     "number": person.get("number"), "known": old.get("known", []), "asked": [],
-                                    "read": self.chat["messages"] if old else 0}
+                                    "read": read}
         self.people.refresh(self.chat)
         return True
 
@@ -579,8 +580,11 @@ def view(chat: dict, names: dict, me: str | None = None) -> dict:
     result = {k: chat[k] for k in ("id", "contextId", "title", "ticket", "state", "by", "opened_at", "updated_at",
                                    "closed_at", "closed_by", "messages")}
     mine = chat["people"].get(me) if me else None
+    if me == USER and not mine:  # reads along: everything is new until it was on screen
+        mine = {"read": chat.get("seen", 0), "asked": []}
+    inside = mine and not mine.get("left")
     return {**result, "people": people, "held": held(chat) if chat["state"] == "open" else None,
-            "unread": chat["messages"] - mine["read"] if mine and not mine.get("left") else 0}
+            "unread": chat["messages"] - mine["read"] if inside else 0, "asks": bool(inside and mine["asked"])}
 
 
 def labels_of(shape: dict) -> dict:
@@ -747,9 +751,12 @@ class App:
         with self.store.edit() as box:
             turn = Turn(self.store, box, find_chat(box.index, self.args.chat), me, People([], self.names))
             turn.check(is_open=False, limits=False)
-            messages = self.unread(turn.chat)
+            messages = self.unread(turn.chat) if (after := getattr(self.args, "after", None)) is None else [
+                m for m in self.store.messages(turn.chat) if m["metadata"]["n"] > after]
             if me["id"] in turn.chat["people"]:  # the user and the lead can look without joining
                 turn.seen()
+            elif me["id"] == USER:
+                turn.chat["seen"] = turn.chat["messages"]
         return self.report(turn.chat, messages, me["id"])
 
     def wait(self) -> int:
@@ -927,7 +934,8 @@ def parser() -> argparse.ArgumentParser:
     command("reopen", "open a closed conversation again")
     p = command("inbox", "list what mentions you or waits for you", chat=False)
     p.add_argument("--mine", action="store_true", help="the default, as in director-dev inbox")
-    command("read", "print what is new for you and mark it read")
+    p = command("read", "print what is new for you and mark it read")
+    p.add_argument("--after", type=int, metavar="N", help="print every message after #N instead")
     p = command("wait", "wait for the next message, then print it")
     p.add_argument("--timeout", type=float, default=100, metavar="S", help="seconds (default 100)")
     return ap
