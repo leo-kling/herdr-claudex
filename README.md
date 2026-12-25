@@ -367,7 +367,7 @@ At Stop or expiry, current turns can finish and new dispatches go on hold. The l
 return reminder even if **Wake on events** is off. Check **Summary** in the bar or the
 card in **Dev team** for verified results, merges and pushes, failures, open decisions and
 changes flagged during the mandate.
-Click an ID to open the ticket or the decision. If the lead is busy or offline, the card waits for its report.
+Click a ticket's ID to open it on the Board, or a decision's to open it in Decisions. If the lead is busy or offline, the card waits for its report.
 Choose **Resume** to lift the hold or **New mandate** to select another set of tickets.
 
 #### The Decisions page
