@@ -36,8 +36,9 @@ COMMANDS = {
     "ticket": "add list show set done comment progress stats learned board next enqueue ack report implement ci decide",
     "github": "list show reply skip",
     "team": "list show add set rm lead assign move teams import role",
-    "agents": "list add rm set accept retry check resolve report",
+    "agents": "list add rm set accept retry check resolve report fetch",
     "acp": "run probe",
+    "chat": "agents open list show send invite leave close reopen inbox read wait",
     "connect": "providers list show add set rm on off check found call",
     "workflow": "status setup start stop remove use list show save edit on off rm copy export run runs run-show cancel retry open examples example "
                 "commands bridge",
@@ -112,6 +113,7 @@ def queue():
         if state is None:
             return {"pending": {}, "seen": [], "posts": []}
         if (isinstance(state, dict) and isinstance(state.get("pending"), dict)
+                and all(isinstance(item, dict) for item in state["pending"].values())
                 and all(isinstance(state.get(key), list) for key in ("seen", "posts"))
                 and all(type(t) in (int, float) for t in state["posts"])):
             return state
@@ -224,7 +226,7 @@ def crash_folder(component):
     command = args[0] if args else ""
     if component == "dev" and command == "_lead":
         return args[3] if len(args) > 3 else None
-    if component in ("ticket", "watch", "team") or (component == "dev" and command in ("note", "inbox", "away")):
+    if component in ("ticket", "watch", "team", "chat", "connect", "workflow") or (component == "dev" and command in ("note", "inbox", "away")):
         option = "--root"
     elif component == "dev" and command in ("start", "run"):
         option = "--cwd"
@@ -356,7 +358,7 @@ def identities():
         names.add(pwd.getpwuid(os.getuid()).pw_name)
     except KeyError:
         pass  # a container user without an entry
-    for entry in config("--get-regexp", r"^remote\..*\.url$"):
+    for entry in config("--get-regexp", r"^remote\..*\.(push)?url$"):
         url = entry.partition("\n")[2].rstrip("/")
         remote = re.match(r"[\w+.-]+://[^/]+/(.+)|(?!/|\.)[^/:]+:(?!//)(.+)", url)
         # A local path has no owner, only the repository's folder.
@@ -410,14 +412,21 @@ def private_words(root):
     devs = events.get("watch", {}).get("devs", {})
     slugs.update(dev["slug"] for dev in devs.values())
     team = read(DATA / "team" / (project + ".json"), {})
-    people = {who["name"] for who in (team.get("lead", {}), *team.get("members", [])) if who.get("name")}
+    # An id keeps the first name of a renamed teammate.
+    people = {who.get(key) or "" for who in (team.get("lead", {}), *team.get("members", []), *team.get("retired", []))
+              for key in ("id", "name")}
     # Registry agents are public. A custom command can name a private one.
     agents = {word for agent in read(DATA / "acp/agents.json", {}).get("agents", []) if agent["source"] == "custom"
               for word in (agent["id"], agent["name"])}
     connections = {word for row in read(DATA / "connections.json", {}).get("connections", []) for word in (row["id"], row["name"])}
+    chats = {chat["title"] for chat in read(DATA / "chat" / project / "index.json", {}).get("chats", [])}
+    # Names stay in n8n, except those of the runs that left work to review.
+    workflows = {run["name"] for run in read(DATA / "workflows/lead" / (project + ".json"), {}).get("ended", [])}
     return {
         "project name": {p for p in projects if p.casefold() not in ("director", "herdr-director")},
         "ticket title": titles,
+        "conversation title": specific(chats),
+        "workflow name": specific(workflows),
         "dev name": slugs,
         "teammate name": specific(people),
         "private agent name": specific(agents),

@@ -193,22 +193,46 @@ def test_refusal_explains_only_the_rule(app, text, reason):
     ("Zelda stops", "teammate name"), ("Lead Odette stops", "teammate name"),
     ("Umbrella Coder stops", "private agent name"), ("The umbrella-bot stops", "private agent name"),
     ("Umbrella warehouse stops", "connection name"), ("Linear stops", None),
+    ("Odilon stops", "teammate name"), ("Mia stops", "teammate name"),
+    ("The umbrella onboarding never closes", "conversation title"), ("Umbrella invoices stops", "workflow name"),
     ("OpenCode as tester stops", None),
 ])
 def test_refuse_names_of_teammates_private_agents_and_connections(app, text, reason):
     app.opt_in()
     data = app.config.parent
-    for folder in ("team", "acp"):
-        (data / folder).mkdir()
     project = hashlib.sha256(str(app.project.resolve()).encode()).hexdigest()
+    for folder in ("team", "acp", "chat/" + project, "workflows/lead"):
+        (data / folder).mkdir(parents=True)
     (data / "team" / (project + ".json")).write_text(json.dumps(
-        {"lead": {"name": "Odette"}, "members": [{"name": "Zelda"}, {"name": "Tester"}]}))
+        {"lead": {"name": "Odette"}, "members": [{"id": "mia", "name": "Zelda"}, {"id": "tester", "name": "Tester"}],
+         "retired": [{"id": "odilon", "name": "Odilon"}]}))
+    (data / "chat" / project / "index.json").write_text('{"chats": [{"id": "C-1", "title": "Umbrella onboarding"}]}')
+    (data / "workflows/lead" / (project + ".json")).write_text('{"ended": [{"id": "1", "name": "Umbrella invoices"}]}')
     (data / "acp/agents.json").write_text(json.dumps({"agents": [
         {"id": "umbrella-bot", "name": "Umbrella Coder", "source": "custom"},
         {"id": "opencode", "name": "OpenCode", "source": "registry"}]}))
     (data / "connections.json").write_text(json.dumps({"connections": [{"id": "umbrella-warehouse", "name": "Umbrella warehouse"}, {"id": "linear", "name": "Linear"}]}))
     result = app.report(text, code=2 if reason else 0)
     assert (reason or "") in result.stderr and text not in result.stderr
+
+
+def test_every_command_can_be_reported():
+    import runpy
+    known = runpy.run_path(str(BIN / "director-issue"))["COMMANDS"]
+    assert set(known) == {p.name.removeprefix("director-") for p in BIN.glob("director-*")} - {"issue"}
+
+
+@pytest.mark.parametrize("file", ["team/{}.json", "acp/agents.json", "connections.json", "chat/{}/index.json",
+                                  "workflows/lead/{}.json"])
+@pytest.mark.parametrize("damage", ['{"na', "[]"])
+def test_a_damaged_private_file_refuses_the_report(app, file, damage):
+    """Its names are unknown, so nothing can be checked against them."""
+    app.opt_in()
+    path = app.data / file.format(hashlib.sha256(str(app.project.resolve()).encode()).hexdigest())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(damage)
+    assert "check project metadata" in app.report(code=2).stderr
+    assert not app.queue.exists()
 
 
 @pytest.mark.parametrize(("mode", "status"), [
@@ -382,8 +406,12 @@ def test_linked_worktree_shares_consent_and_private_context(app):
     ("ticket", "list", "--root", "sys.exit(main(sys.argv[1:]))"),
     ("watch", "scan", "--root", "main()"),
     ("dev", "start", "--cwd", "cli()"),
+    ("chat", "list", "--root", "sys.exit(main())"),
+    ("connect", "found", "--root", "sys.exit(main(sys.argv[1:]))"),
+    ("workflow", "list", "--root", "sys.exit(main(sys.argv[1:]))"),
 ])
 def test_only_the_target_projects_crashes_are_reported(app, tool, command, option, entry):
+    shutil.copytree(BIN.parent / "workflow", app.bin.parent / "workflow")
     other = app.home / "other"
     other.mkdir()
     app.opt_in()
@@ -460,12 +488,13 @@ def identify(app, **config):
 @pytest.mark.parametrize("text", [
     "Jane Roe cannot open the board", "JaneRoe sees an empty board", "The board of j-roe-work is empty",
     "The Example Corp board is empty", "example-corp sees no card", "web_store never loads", "The tools group is empty",
-    "mirror-store never loads", "Case 12345678 stays open",
+    "mirror-store never loads", "The Umbrella board is empty", "Case 12345678 stays open",
 ])
 def test_refuse_names_of_the_user_and_their_organization(app, text):
     identify(app, user__name="Jane Roe", user__email="mail+j-roe-work@example.invalid",
              remote__origin__url="git@example.invalid:example-corp/tools/web-store.git",
-             remote__mirror__url="/srv/shared/mirror-store.git")
+             remote__mirror__url="/srv/shared/mirror-store.git",
+             remote__origin__pushurl="git@example.invalid:umbrella/web-store.git")
     app.opt_in()
     result = app.report(text, code=2)
     assert "report refused" in result.stderr.lower() and text not in result.stderr
@@ -506,7 +535,8 @@ def test_an_untracked_file_in_a_linked_clone_does_not_pause_reports(app):
     app.status("Modified Director installation")
 
 
-@pytest.mark.parametrize("damage", ['{"pend', "[]", '{"pending":[],"seen":[],"posts":[]}', '{"pending":{}}'])
+@pytest.mark.parametrize("damage", ['{"pend', "[]", '{"pending":[],"seen":[],"posts":[]}', '{"pending":{}}',
+                                    '{"pending":{"key":1},"seen":[],"posts":[]}'])
 def test_a_damaged_queue_is_set_aside_without_lifting_the_daily_limit(app, damage):
     app.enable()
     app.queue.write_text(damage)
