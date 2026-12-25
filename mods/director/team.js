@@ -648,7 +648,7 @@ export class TeamPart {
   runsText(t, m, rules) {
     const el = line(6).id(`team-runs-${m.id}`), agents = m.agents || [];
     if (!agents.length) return el.tooltip("Any agent that Settings allows").child(rowText(t, "Any agent"));
-    const name = a => rules?.name?.(a.engine) || a.engine, model = a => a.model && (rules?.model?.(a.engine, a.model) || a.model);
+    const name = a => rules?.name?.(a.engine) || this.owner.engineName(a.engine), model = a => a.model && (rules?.model?.(a.engine, a.model) || a.model);
     const [first] = agents, label = agents.length > 1 ? `${name(first)} +${agents.length - 1}` : [model(first) || name(first), first.effort].filter(Boolean).join(" · ");
     return el.tooltip(agents.map((a, i) => `${agents.length > 1 ? `${i + 1}. ` : ""}${name(a)} · ${model(a) || "Model from Settings"} · ${a.effort || "Effort from Settings"}${a.problem ? `\n${a.problem}` : ""}`).join("\n"))
       .children(agents.slice(0, 3).map(a => engineIcon(t, a.engine, 16, t.secondary).flex_none().when(a.allowed === false, el => el.opacity(0.4)))).child(rowText(t, label, t.secondary));

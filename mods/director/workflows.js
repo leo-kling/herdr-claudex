@@ -631,7 +631,7 @@ export class WorkflowsPart {
     const here = half(box("flows-local")).child(title("Start n8n on this computer"))
       .child(say("Director downloads the official n8n, starts it for you only and connects to it. Your workflows and accounts stay on this computer."))
       .when(problem, el => el.child(say(problem, t.danger)))
-      .child(noDocker ? say(status.docker === "missing" ? "It needs Docker, which is not installed here." : "It needs Docker, which is not running. Start it, then check again.", t.attention) : say("It runs in Docker.", t.muted))
+      .child(noDocker ? say(status.docker === "missing" ? "It needs Docker, which is not installed here." : "It needs Docker, which is not running. Start it, then check again.", t.attention) : say("It runs in Docker. The first start downloads about 310 MB.", t.muted))
       .child(div().flex_1())
       .child(line(8).flex_wrap().pt(8).child(button(t, this, "flows-setup", problem ? "Try again" : "Start n8n", noDocker ? null : (_, cx) => this.setup("setup", cx), "primary"))
         .when(status.docker === "missing", el => el.child(button(t, this, "flows-docker", "Get Docker", (_, cx) => cx.open_url(DOCKER)))).when(noDocker, el => el.child(button(t, this, "flows-docker-again", "Check again", (_, cx) => this.again(cx), "ghost"))));
@@ -639,8 +639,9 @@ export class WorkflowsPart {
       .child(say("On n8n Cloud, on your server or on this computer. You need its address and an API key from its settings."))
       .child(div().flex_1()).child(line(8).pt(8).child(connections()));
     return v_flex().gap(12).max_w(width)
+      .child(say("A workflow repeats a job on a schedule, when something happens or when you ask, such as running the tests every night and giving a dev what fails."))
       .child((wide ? h_flex().items_stretch() : v_flex()).gap(12).child(here).child(mine))
-      .child(line(4).flex_wrap().child(text(t, "n8n is made by n8n GmbH. It is free for your own and your company's internal use.", "small", t.muted).whitespace_normal())
+      .child(line(4).flex_wrap().child(text(t, "n8n is made by n8n GmbH. It is free for your own and your company's internal use.", "small", t.muted).max_w("100%").whitespace_normal())
         .child(smallButton(t, this, "flows-license", "Read its license", (_, cx) => cx.open_url(LICENSE), "ghost")));
   }
 

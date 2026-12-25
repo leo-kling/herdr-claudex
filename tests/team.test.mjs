@@ -77,7 +77,7 @@ function host(members = [], extra = {}) {
   };
   Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { ui: { InputState: State, TextareaState: State },
     exec: (...args) => h.exec(...args), readTextFile: async path => h.files[path] ?? null }));
-  h.owner = { openSettings(section) { h.settings = section; }, keys: { focus() { h.page = true; } } };
+  h.owner = { engineName: key => ({ claude: "Claude Code", agy: "Antigravity" })[key] || key, openSettings(section) { h.settings = section; }, keys: { focus() { h.page = true; } } };
   h.part = new h.TeamPart(h.file.root, h.owner, { openTicket: id => { h.opened = id; } });
   h.t = { ...palette("dark"), ...h.directorTheme?.(palette("dark")) };
   h.rules = { any: "Codex by default", name: key => ({ codex: "Codex", claude: "Claude Code", "acp:opencode": "OpenCode" })[key] || key, lead: { engine: "claude", label: "Claude Code · opus" }, facts: () => "From Settings: asks before acting.", model: (engine, id) => ({ opus: "Opus 5.6" })[id] || id,
@@ -126,6 +126,16 @@ test("a row says who, what they do, their agent and what they are doing now", as
   assert.deepEqual([h.opened, stopped, h.part.form], ["T-12", 1, null], "the ticket opens, not the teammate");
   assert.deepEqual(h.doing(mia, null), { state: "idle", label: "Idle" });
   assert.equal(h.doing(mia, { state: "idle", ticket: "T-12" }).label, "Idle · T-12");
+});
+
+test("agents have their names before the rules of Settings are read", async () => {
+  const agents = engine => [{ engine, model: "", effort: "" }];
+  const h = host([member("mia", { agents: agents("agy") }), member("sam", { agents: [...agents("claude"), ...agents("codex")] })]);
+  await h.open();
+  for (const rules of [null, { error: "Settings cannot be read" }]) {
+    const shown = texts(h.draw({ rules }));
+    assert.ok(shown.includes("Antigravity") && shown.includes("Claude Code +1"), String(shown));
+  }
 });
 
 test("every live dev of a teammate shows, whatever they are allowed now", async () => {

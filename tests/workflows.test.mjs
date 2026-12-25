@@ -133,11 +133,13 @@ test("without n8n the page offers both ways in, and names what is missing", asyn
   assert.ok(texts(drawn).some(text => /needs Docker, which is not running/.test(text)));
   assert.equal(byId(drawn, "flows-setup").calls.on_click, undefined);
   assert.ok(!byId(drawn, "flows-header"), "no empty line under the bar");
+  assert.ok(texts(drawn).some(text => /^A workflow repeats a job/.test(text)), "what it is for comes first");
   await p.click("flows-connections");
   await p.click("flows-license");
   assert.deepEqual(p.went, ["connections", "https://docs.n8n.io/sustainable-use-license/"]);
   await p.demo("none");
   await p.read("status");
+  assert.ok(texts(p.draw()).some(text => /downloads about 310 MB/.test(text)), "the size is said before the click");
   await p.click("flows-setup");
   assert.deepEqual(last(p.calls, "setup"), ["setup", "--local", "--background"]);
   await p.read("status");
