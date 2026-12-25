@@ -1113,11 +1113,11 @@ if [ "$tools" = yes ]; then
   case ":$PATH:" in *":$bin:"*) ;; *) echo "Optional: add $bin to your PATH to run director-dev and the other tools from your shell." ;; esac
 fi
 if ! command -v codex >/dev/null && ! command -v claude >/dev/null; then
-  echo "Warning: neither Claude Code nor the Codex CLI was found. Install and sign in to one, then choose it for both roles in Settings." >&2
+  echo "Warning: neither Claude Code nor the Codex CLI was found. Install one and sign in to it. If it is Claude Code alone, open it in Settings -> Agents and click Use by default. If it is Codex alone, choose it in Settings -> Tech lead." >&2
 elif ! command -v codex >/dev/null; then
-  echo "Codex CLI not found. Claude Code is enough. In Settings, choose Claude for both roles and click Save."
+  echo "Codex CLI not found. Claude Code is enough: in Settings -> Agents, open Claude Code and click Use by default."
 elif ! command -v claude >/dev/null; then
-  echo "Claude Code not found. Codex is enough. In Settings, choose Codex for both roles and click Save."
+  echo "Claude Code not found. Codex is enough: in Settings -> Tech lead, choose Codex beside Agent, then click Start lead."
 fi
 echo "Open it in Herdr: New tab -> Director (or search Director in the palette)."
 if [ "$mode" = --link ]; then touch -h "$herdr/mods/director"; fi

@@ -598,7 +598,7 @@ start() {
   seed_team > "$sb/team.log" 2>&1 || { cat "$sb/team.log" >&2; die "team setup failed"; }
   sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" "${DIRECTOR_UI_TICKETS:-0}" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
-  sx python3 "$lib/seed-chats" "$home/mods/director/bin/director-chat" "$project" > "$sb/chats.log" \
+  sx python3 "$lib/seed-chats" "$home/mods/director/bin/director-chat" "$project" ${size:+--$size} > "$sb/chats.log" \
     || die "chat seeding failed (see $sb/chats.log)"
   fi
   # Antigravity's model labels, cached as Settings would ask for them (from the stand-in agy).

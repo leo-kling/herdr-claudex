@@ -10,20 +10,20 @@ fi
 case "$(head -n 1 "$1")" in 'release: v'*) exit 0 ;; esac
 
 check_docs() {
-  local path first= readme=no
+  local path first= docs=no
   while IFS= read -r -d '' path; do
     case "$path" in
-      README.md) readme=yes ;;
+      README.md|CONTRIBUTING.md|docs/*) docs=yes ;;
       install.sh|migration/*|hooks/*|mods/director/*|skill/*) [ -n "$first" ] || first="$path" ;;
     esac
   done
-  if [ "$readme" = yes ] || [ -z "$first" ]; then return 0; fi
+  if [ "$docs" = yes ] || [ -z "$first" ]; then return 0; fi
   if git interpret-trailers --parse < "$1" | grep -E '^Docs:[[:space:]]*[^[:space:]]' >/dev/null; then
     return 0
   fi
-  printf 'Director: %q changed. Update and stage README.md or add a "Docs: <reason>" trailer.\n' "$first" >&2
+  printf 'Director: %q changed. Update and stage README.md, CONTRIBUTING.md or docs/, or add a "Docs: <reason>" trailer.\n' "$first" >&2
   return 1
 }
 
 # Include both sides of renames, even when a file moves out of a guarded directory.
-git diff --cached --no-renames --name-only -z -- README.md install.sh migration/ hooks/ mods/director/ skill/ | check_docs "$1"
+git diff --cached --no-renames --name-only -z -- README.md CONTRIBUTING.md docs/ install.sh migration/ hooks/ mods/director/ skill/ | check_docs "$1"

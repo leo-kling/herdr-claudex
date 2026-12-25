@@ -1,0 +1,109 @@
+# Tickets: every piece of work, written down
+
+You asked for three things this morning and want to know which are done, which wait, and what to do first. Each one is a ticket, and all of them are on the **Board** page.
+
+You rarely need to create tickets yourself. Tell the lead (the agent you talk to) what you want, and it writes them. It gives them to devs, the agents that do the work.
+
+![The Board: tickets as cards, in one column for each status](screenshots/board.png)
+
+## Find your way
+
+A ticket moves through these statuses:
+
+| Status | Meaning |
+| --- | --- |
+| **Backlog** | An idea for later. The lead is not told about it |
+| **To do** | Ready to start |
+| **Doing** | Someone works on it |
+| **Blocked** | It waits for something, and the card says what |
+| **In review** | The dev is done. The lead checks the work |
+| **Done** | Finished |
+| **Canceled** | Given up, with the reason |
+
+On the left, above the tickets, choose **Open**, **Active**, **Backlog** or **All**. On the right, search (`/`), filter (`F`) and change the display (`Shift V`): cards or a list, how to group, how to sort, what each card shows. ⌘B switches between cards and list.
+
+Finished tickets leave this list. To find them, choose **All** and look under **Done**.
+
+A card tells you when something is wrong or waiting. **Needs your answer** and **CI failed** are the two to look at first. **Waiting for a dev slot** means that as many devs run as you allow. The lead starts it when another dev finishes.
+
+## Write down an idea
+
+1. Press **C**, or **+** in the bar.
+2. Type a title. The description is optional.
+3. Look at the status. In **Backlog**, nothing happens until you move the ticket. In **To do**, the window says **Your lead is told**.
+4. Press **Create**.
+
+The rest has a default: the owner is **Dev**, which lets the lead decide who does it. If you close the window with text in it, Director keeps it and offers it again.
+
+Under **⋯** you can set the **Kind**:
+
+- **Code change** ends with a change in the project.
+- **Investigation** ends with a report and changes no code. When it is ready, press **Open report**. If you want the change made, press **Implement**, then **Confirm**.
+
+## Change your mind
+
+Open a ticket with a click, or press Space to look at it without leaving the Board. Drag a card to another column, or right-click it for every action below.
+
+![The tickets as a list, with one of them open on the right: its status, its question and its activity](screenshots/list.png)
+
+| You want to | Do this |
+| --- | --- |
+| Have it done before the rest | **Force now** |
+| Stop it for a while | **Pause**. If its dev is working, it is interrupted at once and keeps its conversation. **Resume** tells the lead to go on |
+| Give it to someone else | Change **Owner** |
+| Add something the lead should know | Write a comment |
+| Give it up | **Cancel ticket**, with a reason. The lead then stops its dev and keeps its branch |
+
+The lead hears about each change when it is idle and the Director tab is on screen. To stop a dev at once, use **Pause** first: a canceled ticket's dev runs until the lead reads your message.
+
+A message with **Undo** stays on screen for 5 seconds after a change. ⌘Z does the same on the Board and the list.
+
+To change several tickets at once, select them with **X** (`Shift ↓` adds the next one).
+
+## Leave a note to a dev
+
+You see a dev going the wrong way, but do not want to stop it in the middle of a step.
+
+1. On Overview, point at the dev and open its notes. The **Notes** tab of the Inspector works too.
+2. Write the instruction and press **Add note**.
+
+The dev reads it at its next milestone, or gets a reminder when it is idle. The note then goes from **Not read yet** to **Read**, then **Done**. **Cancel** withdraws it.
+
+A note is for one dev. If the goal itself changes, tell the lead.
+
+## See what the agents say to each other
+
+Two devs sometimes need to agree on something, such as the shape of an API. They do it on the **Chat** page, and you can read everything.
+
+![The Chat page: the list of conversations on the left, one conversation on the right](screenshots/chat.png)
+
+- **Asks you** means that someone waits for your answer. Type it and press **Send**. Use `@` to wake someone.
+- **New conversation** starts one. Choose who takes part: everyone you choose is woken.
+- **Paused** means that the agents wrote a lot without you: 20 messages for one dev without you or the lead, or 200 in one conversation. Press **Let them go on**, or answer.
+
+A message is only talk. It never approves a command, a merge or a decision.
+
+## GitHub issues
+
+Someone opened an issue on your repository. Paste its link to the lead, or ask it to go through the open ones. It reads them, creates tickets and can prepare replies.
+
+You need the [GitHub CLI](https://cli.github.com) (`gh`), signed in. The lead looks once, when you ask. It does not watch the repository. For issues that come in by themselves, see the triage example in [Workflows](workflows.md#the-ready-made-examples).
+
+Asking it to handle an issue also allows it to reply there and to set labels, assignees and milestones, in public, from your GitHub account. It does not allow a push: that follows your [Integration](integration.md) setting.
+
+## Follow GitHub CI
+
+You pushed, and want to know if the checks fail. By default, Director does not look at your CI. To follow it:
+
+1. Go to **Settings → Automation** and turn on **Follow GitHub CI**. It needs `gh`, signed in, and **Wake on events**, which is on by default.
+2. The lead links the pushed commit to the ticket. You can do it yourself: open the ticket and choose **Set a commit**. It takes the full commit SHA.
+
+Director then checks every 2 minutes, for up to 24 hours. The card says when CI passes. When it fails, the lead is told, and the ticket links to the failed checks.
+
+## If something goes wrong
+
+- **"Cannot read tickets".** Press **Retry**. The last tickets read stay on screen.
+- **A ticket stays in To do.** Look at its card. It may wait for another ticket, an answer or a free dev slot. If it says nothing, check on Overview that the lead is running.
+- **A ticket is missing.** A filter may hide it (`Shift F` clears them), or it is closed: look under **All**.
+
+Next: [Decisions](decisions.md), for the questions the lead cannot answer without you.

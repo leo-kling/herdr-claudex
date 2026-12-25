@@ -1,0 +1,108 @@
+# Safety
+
+Director starts agents that change files and run commands on your computer. This guide says what they may do, how far you can rely on their rules,
+what Director reads, and what leaves your computer.
+
+## What agents may do
+
+By default, the lead and the devs run **without asking and without a sandbox**. They can read and change any file you can, use the network and
+run any command. Use this on projects you trust, on a computer where that is acceptable.
+
+To change it, open **Settings**. **Tech lead** has the lead's permissions, and **Agents** has those of each agent. A new dev can run on Codex or Claude Code, so
+set both. **Then restart the lead:** until it
+restarts, it still runs with the old choice. [Step by step](getting-started.md#to-be-asked-first).
+
+| Choice | What happens |
+| --- | --- |
+| **Auto-approve** (the default) | The agent acts without asking. |
+| **Ask first** | The agent uses its own rules for asking. You answer the lead's questions, and the lead answers the devs'. |
+| **Engine review** (devs on Claude Code or Codex) | Claude Code or Codex reviews the requests itself. The lead answers those that remain. |
+
+The lead takes a new choice only when it restarts: click the project's name in the bar and choose **Restart lead**. A red shield at the top of **Tech lead**
+means that the lead runs without asking. For devs, it applies to those that start next: a dev
+that is already running keeps the old one.
+
+**With Ask first, the lead approves the devs' commands, not you.** It is told to stay within the task. If you want to approve each command
+yourself, do that work with one agent, outside Director.
+
+On Codex, a dev asks more often when its project uses links to folders kept elsewhere.
+
+## What is protected, and how
+
+**Each dev starts in its own copy** of the project, in `.director/worktrees/`, on its own `director/…` branch. So its work stays apart from
+your files until a merge. The merge adds the dev's commits to your branch. Ask the lead if you want them undone.
+
+**That copy is not a wall.** Without a sandbox, a dev could still write anywhere on your computer. The rules below are instructions. Agents
+are told to follow them, but nothing blocks one that does not:
+
+- A dev changes files and commits only in its own copy, and never pushes.
+- The lead reads all the changes and runs the checks again before a merge.
+- The lead asks before the actions below, unless you allow them in [Decisions](decisions.md).
+- With **Ask** or **Local**, the lead does not push by itself. See [Integration](integration.md).
+
+For a protection that cannot be forgotten, use the tool that owns the thing: protect your main branch on GitHub or GitLab, and keep production
+keys off the computer where agents run.
+
+## What the lead asks first
+
+All of these are off at the start, so the lead asks you. Click the shield in the bar, then **Customize**, to allow one.
+
+- Delete files of the project or your data, change migrations, CI or dependencies.
+- Use or create passwords, keys and accounts.
+- Spend money, for example with a paid API.
+- Change data outside the project, such as a shared database.
+- Rewrite Git history that was already pushed.
+- Publish, deploy to production, or post outside your project.
+
+When you allow one, the lead goes on without asking and leaves a note on the ticket, which starts with **Flagged**.
+
+## Stop the work
+
+- **One ticket, for now:** right-click it and choose **Pause**. Director interrupts its dev, which keeps its conversation. **Resume** starts it again.
+- **One ticket, for good:** right-click it and choose **Cancel ticket**, with a reason. The lead then stops its dev.
+- **The lead and all the devs of this project:** click the project's name in the bar and choose **Exit Director**. Do it in each open project.
+- **Workflows:** one that runs by itself goes on after **Exit Director**, and it can start a dev. Turn it off on the **Workflows** page first. To stop those of
+  all your projects, run `director-workflow stop`, which stops the n8n that Director started.
+
+None of these deletes files. What a dev already changed stays in its copy.
+
+## Privacy
+
+Director has no account and no server, and it sends no usage statistics.
+
+**What stays on your computer:**
+
+- Tickets and decisions, in `.director/` in your project. The lead keeps this folder out of your commits.
+- Conversations between agents, notes and settings, in Herdr's data folder: `~/.config/herdr-app/data/director/`.
+
+**What Director reads.** To show your account and how much of your plan is used, it reads the local files of Claude Code, Codex and Antigravity, including the email of the
+account. It does not keep or show your sign-in tokens. For **Brief**, it reads the lead's conversation from the files that Claude Code or Codex keep.
+
+**What uses the network:**
+
+| What | When |
+| --- | --- |
+| Your agents, with their own providers | All the time. They send what they read, as they do without Director. |
+| The Git remote of your Director clone | About once an hour, to look for a new version |
+| Google, through `agy` | If you use Antigravity, to read its models and usage |
+| GitHub, through `gh` | If you turn on **Follow GitHub CI** or **Auto issue**, or ask the lead to work with GitHub |
+| The public registry of agents | When you open **Add agent**. If you add one, Director downloads the agent and its updates |
+| Docker's registry | If you start n8n from Director, to download it |
+| Your own tools | If you add them in [Connections](connections.md), when they are checked or used |
+
+## Auto issue
+
+Director can report its own faults as public issues. **This is off until you turn it on**, in **Settings → General**, for each project.
+
+When it is on, Director posts in [its issue tracker](https://github.com/leo-kling/herdr-director/issues) **from your GitHub account**. Anyone can see your name and the report.
+
+- **After a crash,** a report has the versions of Director, Herdr and your system, the agent, the command, the type of error and the places in Director's code. It has no error message, no path and nothing from your project.
+- **The lead can describe a fault** in three short lines. Director refuses a text with a path, an email address, a link, a likely secret or a name from your project. This filter cannot recognize every private detail.
+
+Director looks for the same fault first, and opens three issues a day at most. It uses the account `gh` is signed in to, and never asks you for a key.
+
+To stop, turn it off. The reports not sent yet for this project are deleted. The issues already published stay public.
+
+If **Settings** shows a problem beside it, run `gh auth login` in a terminal. Reports wait until GitHub can be reached, 20 at most.
+
+Next: [Updating](updating.md)

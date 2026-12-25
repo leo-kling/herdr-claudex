@@ -13,7 +13,7 @@ Keep a product answer, permission to run a command and approval to merge distinc
 
 - **Ask a concrete question.** “What should an empty invoice export contain?”
 - **Explain the trade-off.** “Keep the headers so spreadsheets recognize the columns. The file will have no invoice rows.”
-- **Say what happens next.** “Send your answer to the lead. The merge still needs your approval.”
+- **Say what happens next.** “Send your answer to the lead. The push still needs your approval.”
 
 ## Mark and artwork
 
@@ -50,12 +50,11 @@ They belong to their owners and only name a connection. Draw them in the text co
 
 ## Product screenshots
 
-Capture the [Director demo](../README.md#ui-sandbox) with the stand-in accounts. Keep the
+Capture the [Director demo](../CONTRIBUTING.md#pictures) with the stand-in accounts. Keep the
 product bar and the open D visible in Overview and Board. Use the actual engine icons on dev
 cards. Herdr controls the terminal, tab and palette artwork, so these may differ from the
 launcher icon. Preserve the native appearance in screenshots.
 
-Show the invoice decision at its original size. Use dark Overview, Board and List views and
-light Settings in the README. Keep the full window in `preview.png` and the payment-provider
-ticket and dark Settings in the standalone images under `docs/`. Check that only demo paths,
+Use the dark appearance, and the light one for Settings. The README shows Overview only. The guides use the
+other pictures of `docs/screenshots/`. Keep the full window in `preview.png`. Check that only demo paths,
 accounts and ticket data appear.

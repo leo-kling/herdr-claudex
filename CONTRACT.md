@@ -11,7 +11,7 @@ authority. See [the runtime contract](docs/MIGRATION.md#runtime-contract) for la
 and launch identity. The installer publishes schema 3 and the project gate under
 `data/director/migration`. The gate runs before project use, including headless requests.
 The home transition requires a verified preparation, an explicitly selected local core and
-a closed window. See [the upgrade instructions](README.md#update).
+a closed window. See [the upgrade instructions](docs/UPGRADING.md).
 Only the migration package interprets previous names.
 
 Use `DIRECTOR_` with `CLAUDE`, `CODEX`, `AGY`, `BIN`, `DEBUG`, `USER_STATUSLINE`,
@@ -871,7 +871,7 @@ Then delete the attempt and its `.stage-…` folders, only if everything in them
 **README check**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` for the clone and all its
 worktrees. It skips installation when `core.hooksPath` is set. An existing hook moves to
 `commit-msg.pre-director` and runs first with its arguments and stdin. A failure stops the commit.
-Staged changes to `install.sh` or under `mods/director/`, `migration/`, `hooks/` or `skill/` require a staged change to `README.md`
+Staged changes to `install.sh` or under `mods/director/`, `migration/`, `hooks/` or `skill/` require a staged change to `README.md`, `CONTRIBUTING.md` or `docs/`,
 or a non-empty `Docs:` trailer, except for merges (`MERGE_HEAD`) and subjects starting with `release: v`.
 `--no-hooks` controls auto-update only. `--uninstall` removes the unchanged wrapper and restores the original.
 

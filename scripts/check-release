@@ -38,10 +38,10 @@ def main():
             [entry["args"]["mod"] for entry in manifest["palette"]] == ["director"], "unexpected launcher")
     require(Path("mods/director/brand/Director-icon.svg").read_bytes() ==
             Path("assets/brand/Director-icon.svg").read_bytes(), "launcher artwork differs from brand artwork")
-    for name in ("preview", "docs/board", "docs/list", "docs/settings", "docs/screenshots/board",
+    for name in ("preview", "docs/screenshots/board",
                  "docs/screenshots/overview", "docs/screenshots/list", "docs/screenshots/decision",
                  "docs/screenshots/settings", "docs/screenshots/chat", "docs/screenshots/team",
-                 "docs/screenshots/workflows"):
+                 "docs/screenshots/workflows", "docs/screenshots/away", "docs/screenshots/autonomy"):
         path = name + ".png"
         require(index.get(path) == "100644" and Path(path).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"),
                 f"missing preview {path}")

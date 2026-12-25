@@ -118,7 +118,7 @@ lead_demo() { # a lead dispatching tickets to devs, in Claude Code's layout (lin
   printf '  %sDev #2%s  search index      85%%  working\n' "$M" "$R"
   printf '  %sDev #3%s  docs sweep        30%%  asks to run a link check: ok\n' "$M" "$R"
   printf '  %sDev #4%s  billing export   100%%  %sin review%s\n\n' "$M" "$R" "$Y" "$R"
-  printf '  Nothing is merged. Say %smerge billing%s to merge T-11.\n\n' "$B" "$R"
+  printf '  T-11 waits for your answer in %sDecisions%s before I merge it.\n\n' "$B" "$R"
 }
 
 if [[ -z $state ]]; then # the lead: a demo conversation, then answer each line Director or the user types

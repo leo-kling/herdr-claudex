@@ -185,6 +185,20 @@ def test_docs_hook_requires_staged_readme_or_reason(clone, path):
     c.git("commit", "-qm", "Change behavior")
 
 
+@pytest.mark.parametrize("path", ["CONTRIBUTING.md", "docs/settings.md"])
+def test_docs_hook_accepts_a_guide(clone, path):
+    c = clone
+    c.install("--link")
+    (c.repo / "mods/director/main.js").write_text("changed")
+    (c.repo / path).parent.mkdir(exist_ok=True)
+    (c.repo / path).write_text("updated")
+    c.git("add", "mods")
+    result = c.git("commit", "-qm", "Change behavior", check=False)
+    assert result.returncode and "CONTRIBUTING.md or docs/" in result.stderr
+    c.git("add", path)
+    c.git("commit", "-qm", "Change behavior")
+
+
 def test_docs_hook_checks_git_trailers_and_renames(clone):
     c = clone
     c.install("--link")
@@ -555,9 +569,9 @@ def test_help(clone):
 
 
 @pytest.mark.parametrize("engines, advice", [
-    ((), "Install and sign in to one"),
-    (("claude",), "Codex CLI not found. Claude Code is enough. In Settings, choose Claude for both roles"),
-    (("codex",), "Claude Code not found. Codex is enough. In Settings, choose Codex for both roles"),
+    ((), "Install one and sign in to it"),
+    (("claude",), "Codex CLI not found. Claude Code is enough: in Settings -> Agents, open Claude Code and click Use by default."),
+    (("codex",), "Claude Code not found. Codex is enough: in Settings -> Tech lead, choose Codex beside Agent, then click Start lead."),
     (("claude", "codex"), None),
 ])
 def test_engine_advice_and_opening_instructions(clone, engines, advice):

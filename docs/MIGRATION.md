@@ -1,6 +1,6 @@
 # Director migration interfaces · T-109
 
-See [Update](../README.md#update) for user instructions. The guide runs from a fetched
+See [the upgrade guide](UPGRADING.md) for user instructions. The guide runs from a fetched
 revision or the installer. It stages the helper outside the installation clone. The helper
 coordinates preparation, the home transaction and first use through the following Python
 3.9+ standard-library APIs.

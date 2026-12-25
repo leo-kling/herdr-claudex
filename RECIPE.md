@@ -2,8 +2,8 @@
 
 A Herdr tab where one coding agent leads and others work for it. The lead (Claude Code or Codex) runs in the left
 half and is the only one you talk to: it splits your request, hands each task to a dev (Claude Code, Codex,
-Antigravity or another agent Herdr knows, each in its own Git worktree), answers their questions, reviews and
-asks before merging by default. The right half lists the project's devs live, with their state and usage, and shows a dev's
+Antigravity or another agent Herdr knows, each in its own Git worktree), answers their questions, reviews,
+merges on your computer and, by default, asks before pushing. The right half lists the project's devs live, with their state and usage, and shows a dev's
 own terminal when you click it. A side panel on the far right shows what changed in each worktree, the project's tickets and each
 account's plan usage. A thin
 bar on top shows the project, notices and controls.
@@ -610,7 +610,7 @@ status bar with `Find  ⌘F`, `Line  ⌘G`, `Wrap`, the language name, and **Sav
 
 ## Built from
 
-For the guided upgrade and manual recovery steps, see [Update](README.md#update).
+For the guided upgrade and manual recovery steps, see [the upgrade guide](docs/UPGRADING.md).
 Director checks project availability before building the layout, opening Files or delivering events.
 Only `Director: ` messages are sent. Preserved historical instructions can contain outdated commands.
 
@@ -721,7 +721,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
 
 - `herdr-app check mods/director` passes and `./install.sh` finishes with `data/director/install.json` written.
 - In a temporary clone with default Git hooks, `./install.sh --link` adds a `commit-msg` check across worktrees.
-  Changes under `mods/director/` or `skill/`, or to `install.sh`, require a staged `README.md` change or a
+  Changes under `mods/director/` or `skill/`, or to `install.sh`, require a staged `README.md`, `CONTRIBUTING.md` or `docs/` change or a
   `Docs: <reason>` trailer. Check that `--uninstall` restores any previous hook and a copy install adds none.
 - Palette → **Director** opens one tab per space; opening it again selects the same tab.
 - The bar, both headers, the lead terminal, the Devs list and the side panel appear; the lead pane starts the

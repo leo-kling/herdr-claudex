@@ -1,0 +1,107 @@
+# Updating
+
+How to get a new version, go back to the one before, or remove Director.
+
+> [!IMPORTANT]
+> Is your version older than 0.1.52? The project had another name then. Follow [the upgrade guide](UPGRADING.md) **before you pull**.
+
+## Update from the bar
+
+Director looks for a new version when it starts, then about once an hour.
+
+1. When **Update to v…** appears in the bar, click it. You see what changed.
+2. Click **Update**.
+3. When the bar says **Updated to v…**, click it, then **Restart lead**. The lead restarts once it is idle, and keeps its conversation when it can.
+
+Your agents keep running during the update. If you typed a text and did not save it, Director lists it and asks before it is lost.
+
+To look for a version yourself, click the project's name in the bar and choose **Check for updates**. **Changelog**, in the same menu, says what each version changed.
+
+## If the update does not go through
+
+The bar says why. The clone below is the `herdr-director` folder you installed from.
+
+| Message | What to do |
+| --- | --- |
+| `Uncommitted changes to tracked files` | You changed files in the clone. Commit them or set them aside with `git stash`, then update. |
+| `The untracked file … is in the way` | Move that file out of the clone, then update. |
+| `Cannot fast-forward from upstream` | The clone has commits of its own. Run `git pull --rebase` there, then update. |
+| `This clone is on …, which does not contain v…` | Run `git switch main` in the clone, then update. |
+| `Update deferred` | A message is being sent, or an agent is busy. Wait a moment and click **Update** again. |
+| `Could not fetch updates` | Check your connection, and that `git fetch` works in the clone. |
+
+## Update by hand
+
+In the clone:
+
+```bash
+git pull --ff-only && ./install.sh
+```
+
+Add the options you installed with, such as `--link` or `--no-bin`. Without them, the installer goes back to a normal copy with the commands, and says so.
+
+To install again after each `git pull`, run `./install.sh --hooks` once. If the installer itself has changed, nothing runs: you are told what to read first.
+`./install.sh --no-hooks` turns this off.
+
+## "Lead outdated"
+
+After an update, the bar can say **Lead outdated** or **Lead hasn't read the playbook**. The playbook is the lead's instructions, and it is still working from the old one.
+
+Director reminds the lead by itself once it is idle. You can also click the message and choose **Tell it to re-read** or **Restart lead**.
+
+## Go back to the previous version
+
+In the clone:
+
+```bash
+./install.sh --rollback
+```
+
+This puts back the version that was installed before the last update. Your settings, tickets and projects do not change. It stops if the installed files were edited since.
+It works for a normal install, not with `--link`.
+
+## What is installed
+
+| Where | What |
+| --- | --- |
+| `~/.config/herdr-app/mods/director/` | Director itself |
+| `~/.config/herdr-app/data/director/` | Your settings, conversations, backups and the list of installed files |
+| `~/.config/herdr-app/programs.json` and `keys.json` | The **New tab** entry and the editor's shortcuts |
+| `~/.local/bin/director-…` | The commands, for your own terminal. `--no-bin` leaves them out |
+| `~/.claude/skills/director/` and `director-issues/` | Two skills for Claude Code. They are linked into your other Claude accounts too |
+
+If you edited one of these files, the installer copies it to `data/director/backup/` before it replaces it.
+If an install is interrupted, run it again: it first puts back what it had moved.
+
+## Uninstall
+
+Do this in order: after step 3, the commands of step 2 are gone.
+
+1. In each open project, click its name in the bar and choose **Exit Director**. This stops its lead and devs, not its workflows.
+2. If you used workflows or connections, remove them:
+
+   ```bash
+   ~/.local/bin/director-workflow remove   # the n8n that Director started
+   ~/.local/bin/director-connect list      # your connections, with their ID
+   ~/.local/bin/director-connect rm ID     # one connection and its secret
+   ```
+
+   `remove` keeps the data of your workflows in Docker. Add `--data-too` to delete it for good. If you use an n8n of your own, turn the workflows off there.
+   If you installed with `--no-bin`, these commands are in `~/.config/herdr-app/mods/director/bin/`.
+3. In the clone, run:
+
+   ```bash
+   ./install.sh --uninstall
+   ```
+
+It removes the files it installed, the **New tab** entry and the shortcuts. **These stay:**
+
+- Your settings and backups, in `~/.config/herdr-app/data/director/`. Agents you added are there too, in `acp/bin/`, and can be large.
+- n8n and the secrets of your connections, if you skipped step 2. n8n keeps running, with its workflows.
+- Installed files that you edited.
+- A small cache, in `~/.cache/director/`.
+- In each project: the `.director/` folder, with its tickets and the devs' copies, and the `director/…` branches.
+
+Before you delete a `.director/` folder, look for work that was never merged: `git worktree list` shows each dev's copy.
+
+Next: [Troubleshooting](troubleshooting.md)

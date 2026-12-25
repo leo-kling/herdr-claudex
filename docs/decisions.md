@@ -1,0 +1,90 @@
+# Decisions: what is yours to choose
+
+The work stops on a question only you can answer, or the lead has chosen something and you want to check it. Both are on the **Decisions** page. The lead is the agent you talk to, and it runs the work.
+
+It asks because the default level is **Cautious**. To be asked less, [choose what the lead decides alone](#choose-what-the-lead-decides-alone).
+
+| Group | What it holds | What you do |
+| --- | --- | --- |
+| **Needs you** | Questions the lead asks you | Answer |
+| **Lead chose** | Choices it made alone. The work already follows them | Keep or revert, when you like |
+| **Later** | Questions you put off | Nothing until the day you chose |
+| **Done** | Everything settled | Nothing |
+
+Only **Needs you** counts in the orange number of the bar.
+
+## Answer a question
+
+1. Open **Decisions** and read the question. Under it, the lead says what it recommends and why.
+2. Compare the options. Each one says what it costs or changes.
+3. Click one, or press its number. You can add a note, or write your own answer and choose no option.
+4. Press **Send answer** (⌘Enter).
+
+![A question on the Decisions page, with its options and the recommended one](screenshots/decision.png)
+
+The lead gets your answer and the work goes on. The page reminds you of the limit: "Answers this question only. Nothing is merged or pushed."
+
+Not ready to answer?
+
+- **Later** brings the question back on the day you choose. Tickets that wait for the answer keep waiting.
+- **⋯ → Ask the lead…** sends it a question. The decision stays open.
+- **⋯ → Drop the question…** removes it. Its tickets stop waiting, and nothing is approved.
+
+## Check what the lead chose
+
+You allowed the lead to decide some things without you. Each choice it makes that way is listed under **Lead chose**, with the options it had and its reason. **The work does not wait for you.**
+
+- **OK** keeps the choice. It moves to **Done**. **OK to all** keeps every one.
+- **Revert…** takes it back.
+
+If you do nothing, the choice stands.
+
+Some things the lead did are not a choice between options, such as canceling a ticket. Those appear on the ticket as **Flagged**, followed by what it did.
+
+## Take a choice back
+
+1. Open the choice, under **Lead chose** or **Done**.
+2. Press **Revert…**, then **Revert choice**.
+
+This creates a new ticket in **To do** and tells the lead. **No code changes at that moment**: the lead has the work undone like any other ticket. An action already done outside the project, such as a message sent, may not be possible to undo.
+
+You can revert a choice of the lead even after **OK**. You cannot revert your own answer this way. If you change your mind, tell the lead.
+
+## Choose what the lead decides alone
+
+Click the shield in the bar, or go to **Settings → Autonomy**. Under **The lead decides**, choose a level:
+
+| Level | What happens |
+| --- | --- |
+| **Cautious** (default) | The lead asks you about everything in the list below |
+| **Product** | It settles ordinary product choices alone and asks about the rest |
+| **Free** | It decides everything, sensitive actions included |
+
+![Settings, Autonomy: the level Cautious, and under it the switches of the list](screenshots/autonomy.png)
+
+Each line of the list has its own switch. Settings shows them all. Under the shield, press **Customize** to see them.
+
+- **Everyday work:** product choices that are not sensitive, merge conflicts, checks that cannot run, turning an investigation into a change, canceled or closed work, canceled dependencies, unclear scope, changes to files, CI, migrations and dependencies, and its own follow-up work.
+- **Sensitive:** secrets and credentials, spending, data outside the repository, Git history, and public actions.
+
+Read the sensitive ones twice before you turn them on. Some of these actions cannot be undone.
+
+At every level:
+
+- The lead decides ordinary technical matters itself: how to split the work, names, tests, the design inside what you asked for. These do not appear on the page.
+- It merges reviewed work on your computer when the checks pass, unless you turned on **Branches**. A failed check stops the merge.
+- Pushing is a separate setting, **Integration**, in the same window. By default it is **Ask**: the lead asks you before it pushes. See [Integration](integration.md).
+
+These settings are instructions that the lead follows. They are not a lock: what an agent is able to run depends on its [permissions](choosing-agents.md#permissions).
+
+## Add a question yourself
+
+You have a choice to make and want it kept with its ticket. Press **+** on the Decisions page. Fill in the question, its ticket, the options and why you recommend one. **Its tickets wait for the answer** is on by default: turn it off if the work can go on meanwhile.
+
+## If something goes wrong
+
+- **"This question changed while you were answering. Read it again."** The lead updated it. Read it, then press **Keep my answer** or choose again.
+- **You closed the page before sending.** Your answer is kept. The question shows **Draft** in the list.
+- **You answered but nothing moves.** Check on [Overview](overview.md) that the lead is running.
+
+Next: [Away](away.md), to let the work go on while you are out.

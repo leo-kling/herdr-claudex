@@ -1,0 +1,92 @@
+# Agents: who leads, who codes, and with what rights
+
+You have one or two coding agents installed and wonder which can do what. One of them leads: it is the agent you talk to. The others are devs: they do the tickets, each in its own copy of the project. The same agent can do both.
+
+## Which agent can do what
+
+| Agent | Can lead | Can be a dev |
+| --- | --- | --- |
+| **Claude Code** | Yes | Yes |
+| **Codex** | Yes | Yes |
+| **Antigravity** | No | Yes |
+| Agents you add | No | Yes |
+| Other agents that Herdr knows | No | Yes, with limits |
+
+You choose the model and effort of Claude Code, Codex and Antigravity, and Director shows how much of their plan is used. An agent you add offers its own models, or none, and its usage is not shown. Only Claude Code and Codex can use several accounts.
+
+By default, Claude Code leads. Codex is the first choice for devs, and Claude Code is allowed too: each new dev goes to the one with the most plan left. To use only one, turn off **Allowed** for the other in **Settings → Agents**.
+
+One agent is enough: use the same one for the lead and the devs.
+
+The last line of the table is **Basic support**. Director starts these agents and follows their activity, no more. Some versions never tell Herdr what they are doing. Those cannot take a ticket. If the same agent exists in the list of agents to add, prefer that one.
+
+Gemini CLI is not listed, because Antigravity replaces it.
+
+## Choose the agents
+
+- **The lead:** **Settings → Tech lead**. Choose the agent, the model, the effort and the permissions. A running lead keeps its old settings until you choose **Restart lead** in the project menu.
+- **The devs:** **Settings → Agents**. Open an agent, turn on **Allowed**, and set its model and effort. **Use by default** makes it the first choice.
+- **To exchange them:** **Swap lead and devs**, in the project menu. It works when the dev's agent can lead, and not while the devs use **Engine review**.
+
+Changes for devs apply to the next dev. Running devs keep their settings.
+
+Effort is how long the model thinks before it acts. Codex calls it **Reasoning**. More effort is slower and uses more of your plan.
+
+## Permissions
+
+This setting decides whether an agent stops to ask before it runs a command.
+
+| Setting | What happens |
+| --- | --- |
+| **Auto-approve** (default) | The agent runs commands without asking |
+| **Ask first** | The agent asks. The lead answers its devs, and you answer the lead |
+| **Engine review** | For devs on Claude Code or Codex. The agent's own automatic review decides what may run |
+
+**Auto-approve is the default for the lead and the devs.** Work goes on without you, and an agent can run anything that you can run. A dev works in its own copy of the project, but that copy is not a wall: a command can still reach the rest of your computer. If that worries you, choose **Ask first** for the lead and for each agent you allow, choose **Restart lead** in the project menu, and read [Safety](safety.md).
+
+**Ask first** depends on each agent:
+
+- On Antigravity, it uses Antigravity's own mode, which runs edits and safe commands without asking.
+- An agent you added decides itself what it asks about. This is not a sandbox.
+
+The settings of [Decisions](decisions.md#choose-what-the-lead-decides-alone) are something else. They say what the lead should bring to you. Permissions say what an agent can run.
+
+## Add another agent
+
+Many agents speak the Agent Client Protocol (ACP), a common language between agents and tools.
+
+1. Go to **Settings → Agents** and press **Add agent**.
+2. Search for it. The list comes from the public ACP registry, and nothing is installed yet. Some agents need Node.js or uv: the page says when one cannot run here.
+3. Read the page. It names the publisher and shows the command that will run.
+4. Press **Add**, followed by its name. **This runs code from that publisher, with your rights, now and at each update.** Director starts it once, without a task, to see what it offers.
+5. If it says **Sign-in needed**, press **Sign in**. It uses your own account or API key.
+6. Turn on **Allowed** to use it in this project.
+
+A private agent works too: **Use a custom command**. The command is shown on its page, so do not put a key in it.
+
+Agents from the registry update by themselves. Turn off **Update automatically** to stay on a version. If the publisher or the download changes, the update waits for your review.
+
+We tested this mostly with stand-in agents. Many agents of the registry have never been tried with Director. Give a new one a small ticket first.
+
+## Usage limits
+
+Every agent uses your own plan, and several devs use it faster than one. The last line of the [Inspector](overview.md#the-inspector) shows how much is used.
+
+- **Settings → Dev team → Max concurrent devs** limits how many run at once. Empty means no limit. An idle dev counts until it is closed. The lead closes the devs it no longer needs. To free a place now, tell it: "Stop the idle devs."
+- **Spread load across providers**, on by default, sends the next dev to the allowed agent with the most plan left.
+
+If a dev stops because its agent reached its limit, its work stays in its copy of the project. Tell the lead whether to wait or to use another agent.
+
+### Accounts
+
+If you have two accounts for Claude Code or Codex, choose the lead's in **Settings → Tech lead**. Devs on the same agent use the same account: their page shows **Same as lead**.
+
+**Allow multiple account devs**, in **Settings → Dev team**, lets devs use another account than the lead. It is off by default and not recommended: it can break the terms of your provider, so read them. The switch stays locked until you turn on **I have read and understood**.
+
+## If something goes wrong
+
+- **An agent is not in the list.** Install it, start it once by itself, and sign in.
+- **"It did not start"** or **"Cannot run on this machine"** comes with the reason. Fix it, then press **Check again**.
+- **The lead still uses the old model.** Choose **Restart lead** in the project menu.
+
+Next: [Workflows](workflows.md), for work that starts by itself.
