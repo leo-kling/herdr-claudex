@@ -36,7 +36,8 @@ export default class UiTest extends Director {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
             props: { ...base, part: "files" } });
         } else {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.9, height: next.height || 0.86, props: { ...base, part: "settings" } });
+          const section = next.section || (next.agent || next.agents ? "agents" : next.connections ? "connections" : next.changelog ? "changelog" : next.models === "lead" ? "lead" : undefined);
+          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 960, height: next.height || 680, props: { ...base, part: "settings", section, target: next.agent } });
         }
         if (P.overlay) closeOverlay(P.overlay);
       });
@@ -137,30 +138,15 @@ export default class UiTest extends Director {
         this.accentInput.set_value(u.accent);
         this.applyAccent(u.accent, cx);
       }
-      if (u.changelog && !this.showChangelog) {
-        this.showChangelog = true;
-        if (!updates.releases && !this.loadingNotes) {
-          this.loadingNotes = true;
-          cx.spawn(async (cx) => {
-            const r = await exec("python3", [`${appHome()}/mods/director/bin/director-update`, "changelog"], { timeout: 60000 });
-            try { updates.releases = JSON.parse(r.stdout).releases; } catch { updates.releases = []; }
-            cx.notify();
-          });
-        }
-        cx.notify();
-      }
-      if (u.models && this.ready && !this.modelSet && (!u.agent || this.agentSet)) {
+      if (u.models && this.ready && this.engines && !this.modelSet) {
         this.modelSet = true;
-        this.openSelect = `s-${u.models}-model`;
-        cx.notify();
+        cx.timer.after(600, cx => openMenu(this, `s-${u.models}-model`, cx));
       }
-      if (u.agent && this.engines && !this.agentSet) {
-        this.agentSet = true;
-        this.selectedAgent = u.agent;
-        cx.notify();
+      if (u.scroll && this.engines && !u.connections && !this.bottomSet) {
+        this.bottomSet = true;
+        cx.timer.after(600, cx => { this.pageScroll.scroll_to_bottom?.(); cx.notify(); });
       }
       const page = this.connections;
-      if (u.connections && !page.shown) page.open(cx);
       if (u.connections && !this.connectionSet && page.list && page.providers.length) {
         this.connectionSet = true;
         const entry = page.list.find(row => [row.id, row.name].includes(u.connections)), provider = page.provider(entry?.provider || u.connections);

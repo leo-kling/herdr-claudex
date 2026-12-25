@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fill the UI sandbox with a connection of each kind, in every state (scripts/ui-sandbox).
 
-    seed-connections TOOL FAKE_TOOLS PORT CODEX_CONFIG
+    seed-connections TOOL PORT CODEX_CONFIG
 
-TOOL is the installed director-connect, FAKE_TOOLS the stand-in that already serves on PORT. CODEX_CONFIG gets MCP servers to copy.
+TOOL is the installed director-connect, PORT where the stand-in fake-tools already serves. CODEX_CONFIG gets MCP servers to copy.
+shop-catalog is the same stand-in over stdio, under a name fit for a picture: ui-sandbox puts it on PATH.
 Every key is invented, and kept in the sandbox's files: the sandbox sets DIRECTOR_SECRETS=file.
 """
 import json
@@ -12,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-tool, fake, port, codex = sys.argv[1:]
+tool, port, codex = sys.argv[1:]
 web = f"http://127.0.0.1:{port}"
 if os.environ.get("DIRECTOR_SECRETS") != "file":
     sys.exit("seed-connections: refusing to run without DIRECTOR_SECRETS=file")
@@ -33,12 +34,12 @@ def add(provider, name, config, secrets=None, check=True):
 add("n8n", "Shop automations", {"url": web}, {"api_key": "demo-key"})
 add("postgres", "Shop database", {"host": "127.0.0.1", "port": 1, "database": "shop", "user": "reader"}, {"password": "demo-password"})  # nothing answers
 add("mcp", "Shop tools", {"transport": "http", "url": f"{web}/mcp"}, {"token": "demo-token"})
-add("mcp", "Local catalog", {"transport": "stdio", "command": [sys.executable, fake, "stdio"]}, {"env": {"CATALOG_KEY": "demo-key", "REGION": "eu"}}, check=False)
+add("mcp", "Local catalog", {"transport": "stdio", "command": ["shop-catalog", "stdio"]}, {"env": {"CATALOG_KEY": "demo-key", "REGION": "eu"}}, check=False)
 add("linear", "Linear", {}, check=False)  # its key is still to enter
 run("off", add("http", "Status page", {"url": f"{web}/status"}, {"value": "Bearer demo-key"})["id"])
 Path(codex).write_text(f"""[mcp_servers.catalog]
-command = {json.dumps(sys.executable)}
-args = [{json.dumps(fake)}, "stdio"]
+command = "shop-catalog"
+args = ["stdio"]
 [mcp_servers.catalog.env]
 CATALOG_KEY = "demo-key"
 

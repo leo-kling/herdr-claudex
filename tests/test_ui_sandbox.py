@@ -110,7 +110,8 @@ def test_sandbox_offers_the_newer_release(tmp_path):
         assert [(r["provider"], r["state"], r["enabled"]) for r in rows] == [
             ("n8n", "ok", True), ("postgres", "failed", True), ("mcp", "ok", True), ("mcp", "unchecked", True), ("linear", "unchecked", True), ("http", "ok", False)]
         assert (folder / "home/data/director/secrets/shop-automations.json").exists()
-        env.update(DIRECTOR_SECRETS="file", CODEX_HOME="", CLAUDE_CONFIG_DIR="")
+        env.update(DIRECTOR_SECRETS="file", CODEX_HOME="", CLAUDE_CONFIG_DIR="", PATH=f"{folder / 'fakebin'}:{os.environ['PATH']}")
+        assert "/" not in next(r for r in rows if r["id"] == "local-catalog")["address"], "pictures show no path of this machine"
         assert json.loads(subprocess.check_output([*connect, "check", "local-catalog"], env=env, text=True))["detail"].startswith("Shop tools 2.4.0 · 3 tools")
         found = json.loads(subprocess.check_output([*connect, "found"], env=env, text=True, cwd=folder / "acme-shop"))["servers"]
         assert [(r["name"], bool(r["problem"])) for r in found] == [("catalog", False), ("orders", False), ("reports", True)]

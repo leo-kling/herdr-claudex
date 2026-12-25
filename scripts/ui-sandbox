@@ -9,7 +9,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-d
        scripts/ui-sandbox view files [--worktree SLUG] [--uncommitted] [--all-files]
        scripts/ui-sandbox view list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused]
                                 [--hide-waiting]
-       scripts/ui-sandbox open gallery | open settings [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
+       scripts/ui-sandbox open gallery | open settings [--section NAME] [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
        scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT] [--add]   the Add agent page
        scripts/ui-sandbox open settings --connections [list|add|PROVIDER|NAME] [--bottom]   the Connections page
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
@@ -42,7 +42,7 @@ view    what the Files column shows: Files, or Tickets as List or Board with the
         stored view at start only, so the sandbox window is quit and reopened. After that reopen the bar may
         show "Unverified panes" for a while: for Tickets shots, `open tickets` avoids the restart.
 open    a view only a click reaches, through mods/director-uitest (sandbox only): Director's own code in a dialog.
-        Settings (an agent's detail, the Changelog tab), the side panel's Tickets view with a ticket form open,
+        Settings (any section, an agent's page), the side panel's Tickets view with a ticket form open,
         the Director Board (Board or List, in a dialog: no tab is opened) or its Team or Chat page. The Workflows page runs
         against a stand-in for director-workflow (scripts/ui-sandbox-lib/fake-workflow): no n8n, no Docker. Its
         workflows are wNightly, wTriage, wReport and wBig (60 steps). --drag moves a step for a few seconds and
@@ -219,6 +219,8 @@ make_fakes() {
   # Nothing is ever installed here: the package runners are a fake ACP agent, and OpenCode's dev a stand-in like the others.
   ln -s "$lib/fake-acp" "$sb/fakebin/npx"
   ln -s "$lib/fake-acp" "$sb/fakebin/uvx"
+  printf '#!/bin/bash\nexec python3 %q "$@"\n' "$lib/fake-tools" > "$sb/fakebin/shop-catalog"
+  chmod +x "$sb/fakebin/shop-catalog"
   printf '#!/bin/bash\nDIRECTOR_SANDBOX_ROOT=%q exec /bin/bash %q --engine acp:opencode "$@"\n' "$sb" "$lib/fake-agent" > "$sb/fakebin/acp:opencode"
   chmod +x "$sb/fakebin/acp:opencode"
   printf '{"oauthAccount": {"emailAddress": "lead@acme.test"}}\n' > "$userhome/.claude/.claude.json"
@@ -307,7 +309,7 @@ seed_connections() { # stand-in outside tools on loopback, and a connection in e
   wait_for 20 grep -q 'port [0-9]' "$sb/tools.log" || return 1
   local port; port="$(sed -n 's/^port //p' "$sb/tools.log" | head -1)"
   sxenv+=(DIRECTOR_LINEAR_URL="http://127.0.0.1:$port")
-  sx python3 "$lib/seed-connections" "$tool" "$lib/fake-tools" "$port" "$userhome/.codex/config.toml"
+  sx python3 "$lib/seed-connections" "$tool" "$port" "$userhome/.codex/config.toml"
 }
 
 seed_team() { # four teammates: two working, one free, one without work for now
@@ -466,6 +468,7 @@ while rest:
     elif flag == "--accent": spec["accent"] = rest.pop(0)
     elif flag == "--models": spec["models"] = rest.pop(0)
     elif flag == "--changelog": spec["changelog"] = True
+    elif flag == "--section": spec["section"] = rest.pop(0)
     elif flag == "--width": spec["width"] = int(rest.pop(0))
     elif flag == "--height": spec["height"] = float(rest.pop(0))
     elif flag == "--board": spec["board"] = True
