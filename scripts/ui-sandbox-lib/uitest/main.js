@@ -254,8 +254,21 @@ export default class UiTest extends Director {
       }
       const boardView = u.board == null ? null : u.board ? "board" : "list"; // the Board tab's own Board | List
       if (boardView && tickets.view.boardView !== boardView) tickets.setView({ boardView }, cx);
-      if (u.showDone != null && tickets.view.showDone !== u.showDone) tickets.setView({ showDone: u.showDone }, cx);
-      if (u.set && !this.viewSet) { this.viewSet = true; tickets.setView(u.set, cx); }
+      if (u.showDone && !this.doneSet) { this.doneSet = true; tickets.setView({ view: "all" }, cx); }
+      // Besides the saved view, --set takes what only the keyboard or a click reaches: { keys: ["down", "x"], search, menu, popover }.
+      if (u.set && !this.viewSet) {
+        this.viewSet = true;
+        const { keys = [], search, menu, popover, ...view } = u.set;
+        tickets.setView(view, cx);
+        cx.timer.after(400, cx => {
+          for (const key of keys) (this.keys ?? tickets.keys).key({ key: key.replace(/^shift-/, ""), keystroke: key, key_char: key.length === 1 ? key : null,
+            modifiers: { shift: key.startsWith("shift-") } }, { ...menuContext(cx), stop_propagation() {} });
+          if (search != null) { tickets.pageKeys()["/"](cx); tickets.directorInputs.get("tickets-search").set_value(search); tickets.search = search; }
+          if (menu) openMenu(tickets, menu, cx);
+          if (popover) openPopover(tickets, popover, cx);
+          cx.notify();
+        });
+      }
       if (u.form !== undefined && !this.formSet) {
         this.formSet = true;
         tickets.startForm(u.form ? tickets.items.find((item) => item.id === u.form) : null, cx);
@@ -282,6 +295,7 @@ export default class UiTest extends Director {
   }
 }
 
+const menuContext = cx => ({ notify: () => cx.notify(), timer: cx.timer, spawn: fn => cx.spawn(fn), focus_handle: () => cx.focus_handle(), write_to_clipboard() {} });
 const PAGES = [["icons", "Icons"], ["controls", "Controls"], ["rows", "Rows"], ["cards", "Cards"], ["property", "Properties"], ["older", "Older"]];
 const STATUSES = ["review", "doing", "blocked", "todo", "backlog", "done", "canceled"];
 const LABELS = [{ name: "backend", color: "#5B8DEF" }, { name: "checkout", color: "#2FA084" }, { name: "design", color: "#D4568C" }];

@@ -8,7 +8,7 @@ import * as git from "../mods/director/gitstat.js";
 import { strict } from "./helpers/strict.mjs";
 
 function load(name, result, imports) {
-  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + result)(...Object.values(imports));
+  return Function(...Object.keys(imports), `{ ${moduleSource(name)}\nreturn ${result} }`)(...Object.values(imports));
 }
 
 const ticket = { id: "T-1", title: "Add overview", dev: "readme-overview", assignee: "dev",
@@ -34,7 +34,7 @@ function host() {
     return el;
   }
   const cx = {
-    focus_handle: () => ({ release() {} }), spawn(fn) { tasks.push(fn(cx)); }, sleep: async () => {}, notify() {}, stop_propagation() {},
+    focus_handle: () => ({ release() {}, focus() {} }), spawn(fn) { tasks.push(fn(cx)); }, sleep: async () => {}, notify() {}, stop_propagation() {},
     timer: { every(ms, fn) { timers.push({ ms, fn }); } },
   };
   const h = {
@@ -553,13 +553,12 @@ test("Board, List and Files share the verified live number and task and reject a
     assert.ok(h.labels.includes(ticket.title));
   };
   render();
-  assert.equal(h.labels.filter(s => s === "Dev 07").length, 2);
   assert.equal(h.tips.filter(tip => tip.includes("Dev #7 · readme-overview · working\nFix login")).length, 2);
   const sig = files.devSig();
   dev.labels["director.instance"] = "replacement";
   assert.notEqual(files.devSig(), sig);
   render();
-  assert.equal(h.labels.filter(s => s === "Last Dev #2").length, 2);
+  assert.equal(h.tips.filter(tip => /last: Dev #2/i.test(tip)).length, 2);
   assert.ok(!h.labels.includes("Dev 07") && !h.tips.some(t => t.includes("Fix login")));
   await h.tick(2000);
   assert.ok(h.shows("In review"));

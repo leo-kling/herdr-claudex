@@ -1,28 +1,32 @@
 /*
- * The Board, the List and moving a card. The open ticket is in ticket-page.js, Decisions in decisions.js, and reading,
- * sorting and saving in ticket-model.js.
+ * The tickets of a project: reading them, and the state of every view that shows them. The Board and the List are drawn in
+ * ticket-board.js, the top of their page in ticket-toolbar.js, what one can do to a ticket in ticket-actions.js, the open ticket
+ * in ticket-page.js. Reading, sorting and saving are in ticket-model.js.
  * Keep one new TicketsPart(root, { layout: "board" }) per Board tab. Files uses
- * layout: "panel" (default). root is the project's absolute main checkout or local folder.
- * render(t, seg, live) returns the full tab or a flex child for Files. Pass the Director palette,
+ * layout: "panel" (default), whose list is drawn here. root is the project's absolute main checkout or local folder.
+ * render(t, seg, live, cx) returns the full tab or a flex child for Files. Pass the Director palette,
  * FilesPart.prototype.seg (t, id, text, selected, tooltip, action(cx)) and a Map of
  * live devs keyed by full slug from TicketsPart.liveDevs().
  * Call poll(cx) on mount and every 500 ms while visible (checks the files every 2 s, see readBoard in ticket-model.js).
  * Notify on dev changes, defer project switches during edits and call close() on Board teardown.
+ * The tab's key router asks pageKeys(), pageList() and pageDialog(), and its command menu pageCommands().
  */
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
-import { settings, terminals } from "herdr";
-import { buttonSize, motionMs, radius, type } from "./director.js";
-import { activitySignal, badge, button, card, countPill, data, directorIcon, directorMark, iconButton, initControls, menuList, navTab, pressable, releaseControls, titleLines, toast, transition } from "./components.js";
+import { h_flex, v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { terminals } from "herdr";
+import { buttonSize } from "./director.js";
+import { badge, commandMenu, createList, data, directorIcon, iconButton, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
 import { readTeam } from "./team.js";
-import { OWNERS, STATUSES, STATUS_LABEL, age, alreadyLeft, ciBadge, closed, commentBadge, commentError, commentPreview, commentRequired, conflictAuthors, day, decisionCount, decisionTab, devNumber, disabledButton, discardHint, estimateLabel, expectsDev, filterCount, flaggedBadge, formatMinutes, investigationReview, keepsRunning, listTickets, liveDevs, loadView, matchDev, mergeForm, message, needsReason, notSent, nowBadge, overEstimate, ownerLabel, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, reportControls, segment, sortTickets, statusColor, termState, ticketColumns, ticketCommand, ticketDev, ticketFooter, ticketOwner, ticketProgress, ticketQueue, ticketView, watchLabel, workWarnings } from "./ticket-model.js";
-import { blurForm, closeForm, editor, postComment, save, startForm, submit } from "./ticket-page.js";
-const columnWidth = (width, count) => (width - 32 - 8 * (count - 1)) / count;
+import { OWNERS, STATUSES, age, blockedReason, canUndo, ciBadge, closed, day, decisionCount, decisionTab, devNumber, disabledButton, expectsDev, forgetChanges, formatMinutes, investigationReview, listTickets, liveDevs, matchDev, message, needsReason, notSent, nowBadge, overEstimate, pill, progressTip, queuedRequest, readBoard, reasonText, reportActions, savedChanges, sortTickets, statusColor, termState, ticketCommand, ticketDev, ticketOwner, ticketProgress, ticketQueue, workWarnings } from "./ticket-model.js";
+import { readView, viewOf } from "./ticket-filters.js";
+import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
+import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
+import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
+import { closePage, commitEdit, currentTicket, editTicket, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
+import { closeDraft, draftDirty, draftForm, draftKeys, openDraft } from "./new-ticket.js";
 const POLL_MS = 2000;
 const REASON_RETRY_MS = 10000;
 const DEV_START_MS = 2 * 60 * 1000;
-// Dragging a card: how far a press moves first, the time between two redraws and between two steps of an edge scroll.
-const DRAG_PX = 5, DRAG_FRAME_MS = 34, DRAG_STEP_MS = 200, DRAG_EDGE = 48;
 
 export class TicketsPart {
   static decisionCount(decisions) { return decisionCount(decisions); }
@@ -53,11 +57,9 @@ export class TicketsPart {
     this.layout = layout;
     this.path = `${root}/.director/tickets.json`;
     this.viewKey = `director.tickets.view.${root}`;
-    this.view = loadView(this.viewKey);
-    this.collapsed = new Set();
-    this.openChoices = new Set(); // lead choices whose details are shown
+    this.view = readView(this.viewKey);
     this.bindings = new Map();
-    this.heights = new Map();
+    this.columnScrolls = new Map();
     this.reasons = new Map();
     this.reasonRetryAt = 0;
   }
@@ -108,75 +110,124 @@ export class TicketsPart {
     return this.error ? "Wait until tickets can be read again"
       : this.form || this.prompt || this.saving ? "Finish editing the current ticket first" : null;
   }
+  // What keeps the project from changing under the user: typed text on the Board, any open ticket in the side panel.
+  get form() {
+    const open = this.layout !== "board" || pageDirty(this) || draftDirty(this);
+    return !open ? null : this.draft ? { ticket: null } : this.current ? { ticket: currentTicket(this) ?? { id: this.current.id } } : null;
+  }
 
   setView(changes, cx) {
-    this.menuId = this.move = this.drag = this.landing = null;
-    // A page without tickets hides a move and its typed comment. It does not end them.
-    if (![this.view.boardView, changes.boardView].some(page => page && !["board", "list", "decisions"].includes(page))) this.closePrompt();
-    this.collapsed.clear();
+    this.move = this.drag = null;
     // Files and Board can be open at once. Preserve the other view's latest preferences, but only a click changes a Board's page.
-    this.view = ticketView({ ...loadView(this.viewKey), ...(this.layout === "board" ? { boardView: this.view.boardView } : {}),
-      ticketsView: this.view.ticketsView, ...changes });
+    this.view = viewOf({ ...readView(this.viewKey), ...(this.layout === "board" && { boardView: this.view.boardView, layout: this.view.layout }), ...changes });
     localStorage.setItem(this.viewKey, JSON.stringify(this.view));
+    this.readyColumns();
     cx.notify();
+  }
+  fold(key, cx) {
+    const { folded } = this.view;
+    this.setView({ folded: folded.includes(key) ? folded.filter(k => k !== key) : [...folded, key] }, cx);
+  }
+  hideColumn(key, hide, cx) {
+    const { hiddenColumns } = this.view;
+    this.setView({ hiddenColumns: hide ? [...hiddenColumns, key] : hiddenColumns.filter(k => k !== key) }, cx);
   }
 
   // From another page back to the Board or the List, whichever was used last.
   showTickets(cx) {
-    this.setView({ boardView: this.view.ticketsView }, cx);
+    this.setView({ boardView: this.view.layout }, cx);
   }
 
-  // Reuse keyboard focus across polls. Only the cards in the
-  // bounded board snapshot can own dynamic controls.
-  syncControls(cx) {
-    if (!this.scroll) return;
-    const ids = new Set(this.items.flatMap(item => [...["more", "edit"].map(name => `director-tickets-${item.id}-${name}`),
-      ...(item.status === "backlog" ? [`director-tickets-${item.id}-todo`] : []),
-      ...(investigationReview(item) ? reportControls(item.id) : [])]));
-    for (const key of this.dynamicIds || []) {
-      if (ids.has(key)) continue;
-      this.directorFocus.get(key).release();
-      this.directorFocus.delete(key);
-    }
-    for (const key of ids) if (!this.directorFocus.has(key)) this.directorFocus.set(key, cx.focus_handle());
-    this.dynamicIds = ids;
+  // ── The Board tab: its keys, and what an action is for ──
+  get onTickets() { return this.layout === "board" && ["board", "list"].includes(this.view.boardView); }
+  // A question about a change, open on a ticket. See requestChange in ticket-actions.js.
+  get prompt() { return askingNow(this); }
+  pageKeys() {
+    if (!this.current) return this.onTickets ? boardKeys(this) : {};
+    return this.current.peek ? { ...boardKeys(this), ...pageKeys(this) } : pageKeys(this);
+  }
+  pageList() { return this.onTickets && this.file?.length && (!this.current || this.current.peek) ? this.list : null; }
+  pageDialog() { return boardDialog(this); }
+  pageCommands() { return this.onTickets && this.items ? boardCommands(this) : []; }
+  targetIds() { return this.current ? [this.current.id] : this.list?.targets() ?? []; }
+  readyColumns() { if (this.list) readyColumns(this, () => VirtualListScrollHandle.new()); }
+  cancelDrag(cx) { cancelDrag(this, cx); }
+
+  openTicket(id, cx, options) {
+    if (this.layout === "board" && !this.onTickets) this.showTickets(cx);
+    if (this.draft) closeDraft(this, cx);
+    openPage(this, id, cx, options);
+  }
+  // Space opens the sheet and closes it. The cursor then moves under it.
+  peekTicket(id, cx) { this.current?.peek && this.current.id === id ? closePage(this, cx) : openPage(this, id, cx, { peek: true }); }
+  followPeek(id, cx) { if (this.current?.peek && this.current.id !== id) openPage(this, id, cx, { peek: true }); }
+  editTicket(key, cx) { editTicket(this, key, cx); }
+  // A letter opens the menu of the property on the page.
+  openPageMenu(id, cx) { if (currentTicket(this) && !this.error) openMenu(this, id, cx, { back: (this.owner?.keys ?? this.keys)?.handle }); }
+  // preset: the values it starts with, over those of the filters.
+  newTicket(cx, preset = {}) {
+    if (this.layout === "board" && !this.onTickets) this.showTickets(cx);
+    openDraft(this, cx, { ...(this.layout === "board" && presets(this)), ...preset });
+  }
+  // For the views that open one from outside.
+  startForm(ticket, cx) { ticket ? this.openTicket(ticket.id, cx) : this.newTicket(cx); }
+  // The panel shows its files instead: what is typed in the title or the description is saved, the rest stays.
+  blurForm(cx) { if (this.current?.editing) commitEdit(this, cx); }
+  showDecision(decision, cx) {
+    if (this.owner?.showDecision) return this.owner.showDecision(decision.id, cx);
+    this.owner?.openItem?.({ id: decision.id, folder: this.owner.folder() }); // from the side panel
+  }
+
+  // What changeTickets asks of the view, see ticket-model.js.
+  tell(said, cx) { tellUser(this, said, cx); }
+  confirmChange(ids, patch, cx) { confirmChange(this, ids, patch, cx); }
+  // Leaves them checked, so that the same key tries again.
+  showFailed(failed, cx) {
+    this.failures = failed;
+    this.list.checked = new Set(failed.map(({ id }) => id));
+    this.list.focus(failed[0].id, cx);
   }
 
   close() {
-    this.drag = this.landing = null;
-    this.closeForm();
-    this.closePrompt();
+    this.drag = this.move = null;
+    this.current = this.draft = this.pageScroll = null;
     if (this.directorFocus) releaseControls(this);
-    for (const handle of this.scroll?.values() || []) handle.release();
-    this.scroll = this.dynamicIds = null;
+    for (const handle of [...this.columnScrolls.values(), this.boardScroll]) handle?.release();
+    this.columnScrolls.clear();
+    this.boardScroll = this.list = null;
   }
 
   poll(cx) {
-    if (this.layout === "board" && !this.scroll) {
-      this.scroll = new Map([...STATUSES, "horizontal", "stack", "list"].map(key => [key, ScrollHandle.new()]));
-      initControls(this, cx, ["view-board", "view-list", "new", "done", "filters",
-        "menu-edit", "menu-comment", "menu-move", "menu-decision", "drag", "move-cancel", "move-save", "add-backlog", "add-todo", "width-auto", "width-default",
-        "dismiss-notice", "dismiss-error", "now", "paused", "waiting",
-        ...STATUSES.flatMap(s => ["columns-" + s, "section-" + s, "menu-to-" + s]), ...OWNERS.map(([key]) => "owners-" + key)].map(key => "director-tickets-" + key));
+    if (this.layout === "board" && !this.list) {
+      initControls(this, cx, [], true);
+      this.list = createList(this, "tickets");
+      this.boardScroll = ScrollHandle.new();
+      setupSearch(this);
+      this.readyColumns();
+      // The tab's own router asks this part. Without one, such as in the sandbox's dialog, the part answers by itself.
+      if (!this.owner?.keys) {
+        this.keys = keyRouter(this, cx, { page: () => this.pageKeys(), list: () => this.pageList(), dialog: () => this.pageDialog(),
+          global: () => this.onTickets ? { c: cx => this.newTicket(cx), "mod-k": cx => openCommands(this, cx, { back: this.keys.handle }) } : {} });
+        this.keys.focus();
+      }
+    }
+    if (this.layout !== "board") {
+      if (!this.directorFocus) {
+        initControls(this, cx, [], true);
+        this.keys = keyRouter(this, cx, { page: () => this.current ? this.pageKeys() : {}, dialog: () => this.draft ? draftKeys(this) : null });
+      } else if (this.directorDrawn?.size) syncControls(this, cx); // Files draws without cx
     }
     const now = Date.now();
-    if (this.layout === "board" && this.watch && this.watchText !== watchLabel(this.watch)) {
-      this.watchText = watchLabel(this.watch);
-      cx.notify();
-    }
     // Files polls every 500 ms, but an unchanged board and dev list don't trigger a render.
     if (now >= this.nextDevDeadline) {
       this.nextDevDeadline = Infinity;
       cx.notify();
     }
     if (!this.reading && !this.saving && (this.lastAt == null || now - this.lastAt >= POLL_MS)) this.refresh(cx);
-    else if (!this.saving && !this.reading && !this.loadingReason && now >= this.reasonRetryAt && this.layout === "board"
-      && this.view.boardView === "board" && this.view.columns.includes("blocked")
-      && (this.wide || !this.collapsed.has("blocked"))) {
+    else if (!this.saving && !this.reading && !this.loadingReason && now >= this.reasonRetryAt && this.onTickets) {
       // Resolve at most one ambiguous reason per tick, independent of layout callbacks.
       const ticket = this.open?.find(item => item.status === "blocked" && item.comments?.length > 1
-        && !this.reasons.has(item.id) && this.view.owners.includes(item.assignee)
-        && (!this.view.onlyNow || item.priority === "now") && !(this.view.hideWaiting && item.waiting_on?.length));
+        && !this.reasons.has(item.id) && this.shows(item));
       if (ticket) this.readReason(ticket, cx);
     }
   }
@@ -184,12 +235,13 @@ export class TicketsPart {
   refresh(cx) {
     if (this.reading || this.saving) { this.lastAt = null; return; }
     this.reading = true; this.lastAt = Date.now();
+    const saved = savedChanges(this); // this read holds them
     cx.spawn(async (cx) => {
       try {
         // Through the CLI: the whole store is read there, the view gets a bounded board.
         const text = await readBoard(this.root, { queue: ticketQueue() }, this.owner, cx);
         if (this.lastAt == null || this.saving) return; // a save started while this read was in flight
-        if (text !== this.text || this.error || this.savedMove) {
+        if (text !== this.text || this.error || saved.length) {
           const board = JSON.parse(text), items = board?.tickets;
           if (!Array.isArray(items) || items.some((t) => !/^T-\d+$/.test(t?.id) || typeof t.title !== "string"
             || typeof t.created_at !== "string" || !STATUSES.includes(t.status) || !OWNERS.some(([k]) => k === t.assignee)))
@@ -200,12 +252,9 @@ export class TicketsPart {
           if (board.root) this.teamRoot = board.root;
           this.watch = board.watch;
           this.omitted = board.omitted_done || 0;
-          const sorted = sortTickets(items);
-          const before = this.savedMove && this.wide && this.items && (this.landing || this.cardPosition(this.savedMove.id));
-          this.items = sorted;
-          if (this.savedMove) this.animateMove(before, cx);
+          this.file = items; // the order of the file settles every tie
+          this.items = sortTickets(items);
           this.decisions = items.flatMap(t => t.decisions || []);
-          this.syncControls(cx);
           this.pendingByTicket = new Map();
           for (const d of this.decisions) {
             if (d.status !== "open" && d.status !== "deferred") continue;
@@ -219,39 +268,30 @@ export class TicketsPart {
             const ticket = this.byId.get(id);
             if (ticket?.status !== "blocked" || reason.updated !== ticket.updated_at) this.reasons.delete(id);
           }
-          for (const id of this.heights.keys()) if (!this.byId.has(id)) this.heights.delete(id);
           this.open = this.items.filter((item) => !closed(item.status));
           this.text = text; this.error = null;
-          this.followDrag(cx);
+          forgetChanges(this, saved);
+          // Once the lead picked up a change, it can no longer be taken back.
+          if (this.directorToast?.action?.label === "Undo" && !canUndo(this)) this.directorToast.action = null;
+          this.readyColumns();
+          if (this.drawn) followDrag(this, cx);
           const created = this.byId.get(this.created);
           if (created) {
             this.created = null;
-            if (!this.shows(created)) this.closeNotice = `${created.id} created. The current filters hide it.`;
+            this.tell({ text: this.shows(created) ? `${created.id} created` : `${created.id} created. The current filters hide it.`,
+              action: { label: "Open", run: cx => this.openTicket(created.id, cx) } }, cx);
           }
-          const form = this.form;
-          if (form?.ticket) {
-            const current = this.byId.get(form.ticket.id);
-            if (current?.id) mergeForm(form, current);
-            // Board omits history and older closed tickets. Read only the open edit when needed.
-            if (!current?.id || [...form.conflicts.values()].includes(null)) {
-              const full = await this.readTicket(form.ticket.id);
-              if (this.form !== form || this.saving || this.lastAt == null) return;
-              mergeForm(form, full);
-              conflictAuthors(form, full);
-            }
-          }
+          if (this.current) readCurrent(this, cx);
           cx.notify();
         }
-        this.land(cx);
         // Names and pictures on cards. One small file, no process.
         const team = await readTeam(this.teamRoot);
-        if (team !== this.team) { this.team = team; cx.notify(); }
+        if (team !== this.team) { this.team = team; this.readyColumns(); cx.notify(); }
         const at = new Date(Date.now());
         this.synced = `${day(at)}, ${at.toTimeString().slice(0, 5)}`;
       } catch (e) {
         const error = `Cannot read tickets.json: ${message(e)}` + (this.synced ? " · Last sync " + this.synced : "");
         if (this.error !== error) { this.error = error; cx.notify(); }
-        this.land(cx);
       } finally {
         this.reading = false;
       }
@@ -259,8 +299,7 @@ export class TicketsPart {
   }
 
   shows(ticket) {
-    return this.layout === "board" ? Boolean(ticketColumns([ticket], this.view).get(ticket.status)?.length)
-      : listTickets([ticket], this.view.showDone).length > 0;
+    return this.layout === "board" ? boardShows(this, ticket) : listTickets([ticket], this.view.showDone).length > 0;
   }
 
   async readTicket(id) {
@@ -270,11 +309,6 @@ export class TicketsPart {
       throw new Error(`Cannot verify ${id}. Try again.`);
     return ticket;
   }
-  startForm(ticket, cx, status) { return startForm(this, ticket, cx, status); }
-  blurForm() { return blurForm(this); }
-  closeForm() { return closeForm(this); }
-  submit(cx, confirmed) { return submit(this, cx, confirmed); }
-  postComment(cx) { return postComment(this, cx); }
 
   activityBadge(t, ticket, live, compact = false) {
     const queued = queuedRequest(ticket);
@@ -309,19 +343,11 @@ export class TicketsPart {
     return pill(`waits ${waiting[0]}${more}`, t.dim).tooltip(tip);
   }
 
-  moveToTodoButton(t, id) {
-    const disabled = this.locked;
-    return iconButton(t, this, `director-tickets-${id}-todo`, "▶", disabled || "Move to todo", disabled ? null : (_, cx) => {
-      cx.stop_propagation();
-      if (!this.locked && this.byId.get(id)?.status === "backlog") save(this, id, { status: "todo", ifStatus: "backlog" }, cx);
-    }).size(buttonSize.small).rounded(5).border_color(t.border).text_size(11).text_color(disabled ? t.dim : t.accent);
-  }
-
+  // A row of the side panel's list.
   row(t, ticket, live) {
     const { id, status, title, detail, updated_at, paused_at } = ticket;
     const dev = ticketDev(t, ticket, live, this);
-    const grouped = this.layout === "board";
-    const narrow = (grouped && (!this.wide || (this.width < 920 && (ticket.ci || this.pendingDecision(ticket) || ticket.waiting_on?.length)))) || dev.held || dev.mismatch || (dev.lead && !grouped)
+    const narrow = dev.held || dev.mismatch || dev.lead
       || (expectsDev(ticket) && !dev.terminal && (ticket.waiting_on?.length || queuedRequest(ticket)));
     const badge = this.activityBadge(t, ticket, live, Boolean(ticket.waiting_on?.length));
     const progress = ticketProgress(ticket);
@@ -330,81 +356,32 @@ export class TicketsPart {
     const info = [estimate && `est ${estimate}`, spent && `Time in doing ${spent} (excluding pauses)`,
       count && `${count} comment${count > 1 ? "s" : ""}`, age(updated_at)].filter(Boolean).join(" · ");
     const tip = [title, detail, info, needsReason(status) && reasonText(ticket, this)].filter(Boolean).join("\n");
-    const open = (_, cx) => this.startForm(ticket, cx);
-    const row = (narrow ? v_flex().py(8).gap(4) : h_flex().items_center().h(grouped ? 48 : 32).gap(grouped ? 12 : 5))
-      .id(`director-tickets-${id}-edit`).flex_none().px(grouped ? 16 : 8).border_b_1().border_color(t.divider)
-      .when(grouped, el => el.text_size(type.control).bg(t.panel))
-      .when(this.form?.ticket?.id === id, (el) => el.bg(t.selected))
-      .when(!this.locked, (el) => {
-        el.hover((s) => s.bg(t.hover));
-        // The Inspector owns no focus handles: there a tab stop would do nothing.
-        if (!this.directorFocus) return el.cursor_pointer().on_click(open);
-        return pressable(t, this, el, `director-tickets-${id}-edit`, open, `Edit ${id} · ${title}`, 0);
-      });
+    // The panel owns no focus handles: there a tab stop would do nothing.
+    const row = (narrow ? v_flex().py(8).gap(4) : h_flex().items_center().h(32).gap(5))
+      .id(`director-tickets-${id}-edit`).flex_none().px(8).border_b_1().border_color(t.divider)
+      .when(!this.locked, el => el.hover(s => s.bg(t.hover)).cursor_pointer().on_click((_, cx) => this.startForm(ticket, cx)));
     const heading = narrow ? h_flex().items_center().gap(5) : row;
     heading
       .when(ticket.priority === "now", (el) => el.child(nowBadge(t)))
-      .child(data(t, id, grouped ? 13 : 11).flex_none().text_color(t.muted))
-      .when(grouped && status === "backlog", el => el.child(this.moveToTodoButton(t, id)))
-      .when(ticket.kind === "investigation", el => el.child(pill(grouped ? "Investigation" : "INV", t.ansi5)
-        .tooltip("Investigation · Markdown report")))
+      .child(data(t, id, 11).flex_none().text_color(t.muted))
+      .when(ticket.kind === "investigation", el => el.child(pill("INV", t.ansi5).tooltip("Investigation · Markdown report")))
       .child(div().flex_1().min_w(0).truncate().tooltip(tip)
         .when(Boolean(paused_at) || closed(status), (el) => el.text_color(t.dim))
         .when(closed(status), (el) => el.line_through()).child(title))
       .when(Boolean(paused_at), (el) => el.child(div().text_color(t.ansi3).tooltip("Paused").child("Ⅱ")));
     const details = narrow ? h_flex().items_center().flex_wrap().gap(5) : row;
-    const flagged = grouped && flaggedBadge(t, ticket);
     details.children(workWarnings(t, dev))
       .when(Boolean(this.pendingDecision(ticket)), el => el.child(this.decisionTag(t, ticket)))
-      .when(Boolean(flagged), el => el.child(flagged))
       .when(Boolean(ticket.ci), el => el.child(ciBadge(t, ticket, "row")))
       .when(Boolean(ticket.waiting_on?.length), (el) => el.child(this.waitingBadge(t, ticket)))
-      .when(Boolean(badge), (el) => el.child(badge));
-    const percent = () => div().flex_none().font_family(t.type?.data).text_size(11).text_color(t.doing)
-      .tooltip(progressTip(ticket, dev)).child(`${progress}%`);
-    if (grouped) {
-      // Align metadata across rows. Below 700 px let it wrap under the title, including beside the drawer.
-      const cell = (width, content) => {
-        if (narrow && !content) return;
-        details.child(h_flex().flex_none().items_center().text_size(11).text_color(t.dim)
-          .when(!narrow, (el) => el.w(width)).when(Boolean(content), (el) => el.child(content)));
-      };
-      cell(dev.lead ? 208 : 108, ticketOwner(t, ticket.assignee, dev, true));
-      cell(180, (estimate || spent) && h_flex().items_center().gap(5).tooltip(info)
-        .when(Boolean(estimate), (line) => line.child(estimateLabel(t, estimate)))
-        .when(Boolean(spent), (line) => line.child(div().text_color(overEstimate(ticket) ? t.ansi3 : t.dim)
-          .child(`in doing ${spent}`))));
-      cell(36, progress != null && percent());
-      cell(52, count > 0 && commentBadge(t, count));
-      return narrow ? row.child(heading).child(details) : row;
-    }
-    details
+      .when(Boolean(badge), (el) => el.child(badge))
       .child(pill(status, statusColor(t, status)))
       .child(ticketOwner(t, ticket.assignee, dev))
-      .when(progress != null, (el) => el.child(percent()))
+      .when(progress != null, (el) => el.child(div().flex_none().font_family(t.type?.data).text_size(11).text_color(t.doing)
+        .tooltip(progressTip(ticket, dev)).child(`${progress}%`)))
       .when(progress == null && Boolean(estimate || spent), (el) => el.child(div().flex_none().text_size(11)
         .text_color(overEstimate(ticket) ? t.ansi3 : t.dim).tooltip(info).child(estimate ? `est ${estimate}` : spent)));
     return narrow ? row.child(heading).child(details) : row;
-  }
-
-  filters(t, seg, doneTip) {
-    const view = this.view;
-    const choice = (field, key, label, tip) => {
-      const selected = view[field], on = selected.includes(key);
-      return seg(t, `director-tickets-${field}-${key}`, label, on, tip, (cx) => this.setView({
-        [field]: on ? selected.filter((item) => item !== key) : [...selected, key],
-      }, cx));
-    };
-    const line = () => h_flex().flex_wrap().gap(8).items_center();
-    return v_flex().flex_none().px(16).py(8).gap(8).bg(t.panel).border_b_1().border_color(t.divider)
-      .child(line().children(STATUSES.map((s) => choice("columns", s, STATUS_LABEL[s], s === "done" ? doneTip : `Show or hide ${s} tickets`))))
-      .child(line().children(OWNERS.map(([key, label]) => choice("owners", key, label, `Include tickets assigned to ${label}`)))
-        .child(seg(t, "director-tickets-now", "Only NOW", view.onlyNow, "Show only priority tickets",
-          (cx) => this.setView({ onlyNow: !view.onlyNow }, cx)))
-        .child(seg(t, "director-tickets-paused", "Hide paused", view.hidePaused, "Exclude paused tickets",
-          (cx) => this.setView({ hidePaused: !view.hidePaused }, cx)))
-        .child(seg(t, "director-tickets-waiting", "Hide waiting", view.hideWaiting, "Exclude tickets waiting on dependencies",
-          (cx) => this.setView({ hideWaiting: !view.hideWaiting }, cx))));
   }
 
   pendingDecision(ticket) {
@@ -414,56 +391,6 @@ export class TicketsPart {
   decisionTag(t, ticket) {
     const d = this.pendingDecision(ticket);
     return badge(t, "Decision", t.action).bg(t.action + "20").tooltip(d.question);
-  }
-
-  cardMenu(t, ticket) {
-    const id = ticket.id, key = `director-tickets-${id}-more`;
-    const trigger = iconButton(t, this, key, "⋯", "Ticket actions", this.locked ? null : (_, cx) => {
-      cx.stop_propagation();
-      this.menuId = this.menuId === id ? null : id;
-      this.menuMove = false;
-      if (this.menuId) this.directorFocus.get("director-tickets-menu-edit").focus();
-      cx.notify();
-    }).size(buttonSize.small).text_color(t.muted).text_size(buttonSize.icon);
-    const popup = Popup.new(key + "-popup", trigger).anchor("bottom_right");
-    if (this.menuId !== id) return popup;
-    const dismiss = cx => { this.menuId = null; cx.notify(); };
-    const action = (name, label, run, icon) => button(t, this, "director-tickets-menu-" + name, label, (_, cx) => {
-      cx.stop_propagation();
-      dismiss(cx);
-      run(cx);
-    }, "ghost", icon).justify_start().on_key_down((e, cx) => {
-      if (e.key !== "escape") return;
-      cx.stop_propagation();
-      dismiss(cx);
-      this.directorFocus.get(key)?.focus();
-    });
-    const content = list => popup.content(v_flex().p(6).rounded(radius.card).shadow_md().bg(t.panel).border_1().border_color(t.stroke)
-      .on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_mouse_down_out((_, cx) => dismiss(cx)).child(list));
-    const targets = STATUSES.filter(status => status !== ticket.status);
-    if (this.menuMove) return content(menuList(key + "-statuses")
-      .child(div().px(buttonSize.padding).py(4).text_size(12).text_color(t.muted).child(`Move ${id} to`))
-      .children(targets.map(status => action("to-" + status, STATUS_LABEL[status], cx => {
-        this.directorFocus.get(key)?.focus();
-        this.requestMove(id, status, cx, key);
-      }, div().size(8).flex_none().rounded_full().bg(statusColor(t, status))))));
-    const d = this.pendingDecision(ticket);
-    const list = menuList(key + "-options")
-      .child(action("edit", "Edit ticket", cx => this.startForm(ticket, cx)))
-      .child(action("comment", "Add comment", cx => {
-        this.startForm(ticket, cx);
-        this.form?.comment.focus();
-      }))
-      .child(action("move", "Move to…", cx => {
-        this.menuId = id;
-        this.menuMove = true;
-        this.directorFocus.get("director-tickets-menu-to-" + targets[0]).focus();
-        cx.notify();
-      }))
-      .when(Boolean(d), el => el.child(action("decision", "View decision", cx => {
-        this.owner?.showDecision?.(d.id, cx);
-      })));
-    return content(list);
   }
 
   // Board omits history. Only fetch it when multiple comments could obscure
@@ -481,582 +408,66 @@ export class TicketsPart {
         this.reasonRetryAt = Date.now() + REASON_RETRY_MS;
       }
       if (current?.status !== "blocked") return;
-      const change = current.history?.slice().reverse().find(e => e?.field === "status" && e.to === "blocked");
-      state.text = current.comments?.find(c => c.at === (change?.at || current.created_at))?.text;
+      state.text = blockedReason(current);
       if (state.text) cx.notify();
     });
   }
 
-  card(t, ticket, live, width) {
-    const { id, title, detail, status } = ticket;
-    const dev = ticketDev(t, ticket, live, this);
-    const activity = this.activityBadge(t, ticket, live), flagged = flaggedBadge(t, ticket);
-    const compact = width < 200, pad = compact ? 8 : 16, size = compact ? type.control : type.body;
-    const dragging = this.drag?.active;
-    // A press on a control of the card is the control's own, never the start of a drag.
-    const own = control => div().flex_none().on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(control);
-    const el = card(t, this.form?.ticket?.id === id).id(`director-tickets-card-${id}`).relative().overflow_hidden().flex_none()
-      .px(pad).py(12).gap(8).min_h(compact ? 132 : 152)
-      .on_size_change(({ height }) => this.heights.set(id, height))
-      .on_mouse_down("left", (e, cx) => this.pressCard(ticket, e, cx))
-      .when(!dragging, row => row.tooltip(detail ? `${title}\n${detail}` : title))
-      .when(!this.locked && !dragging, row => row.cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_, cx) => {
-          // The release that ends a drag over the card it started on is not a click.
-          if (this.dragged) this.dragged = false;
-          else this.startForm(ticket, cx);
-        }))
-      .child(h_flex().gap(4).items_center().flex_wrap()
-        .child(data(t, id).text_color(t.muted))
-        .when(status === "backlog", row => row.child(own(this.moveToTodoButton(t, id))))
-        .child(div().flex_1())
-        .when(ticket.priority === "now", row => row.child(nowBadge(t)))
-        .when(Boolean(this.pendingDecision(ticket)), row => row.child(this.decisionTag(t, ticket)))
-        .child(own(this.cardMenu(t, ticket))))
-      .child(v_flex().min_w(0).gap(0).text_size(size).font_semibold()
-        .when(Boolean(ticket.paused_at) || closed(status), row => row.text_color(t.muted))
-        .children(titleLines(title, width - pad * 2 - 2, size).map(line => div().min_w(0).truncate()
-          .line_height("130%").when(closed(status), row => row.line_through()).child(line))))
-      .child(div().flex_1());
-    const badges = [...workWarnings(t, dev)];
-    if (ticket.paused_at) badges.push(pill("PAUSED", t.attention));
-    if (ticket.waiting_on?.length) badges.push(this.waitingBadge(t, ticket));
-    if (activity) badges.push(activity);
-    if (ticket.ci) badges.push(own(ciBadge(t, ticket, "card")));
-    if (flagged) badges.push(flagged);
-    if (ticket.kind === "investigation") badges.push(pill("Investigation", t.review));
-    if (badges.length) el.child(h_flex().gap(4).items_center().flex_wrap().children(badges));
-    if (investigationReview(ticket) && !this.locked)
-      el.child(own(reportActions(t, this, this.root, ticket, cx => this.refresh(cx))).max_w("100%"));
-    commentPreview(t, ticket, el, this);
-    return ticketFooter(t, ticket, el, dev);
-  }
-
   emptyMessage() {
-    if (!this.items.length) return "No tickets yet.";
-    if (!this.open.length && (this.layout === "panel" || !this.view.columns.some(closed)))
-      return "No open tickets. Show done or canceled tickets to see them here.";
-    if (!this.view.columns.length) return "Select a status to show tickets.";
-    if (!this.view.owners.length) return "Select an assignee to show tickets.";
-    return "No tickets match these filters.";
+    return this.items.length ? "No open tickets. Show done or canceled tickets to see them here." : "No tickets yet.";
   }
 
-  // The columns side by side, in logical pixels from the left of the viewport.
-  columns() {
-    const groups = ticketColumns(this.items, this.view), auto = this.view.boardWidth === "auto";
-    const width = auto ? columnWidth(this.width, groups.size) : 300;
-    let left = 16 - (auto ? 0 : this.scroll.get("horizontal").offset().x);
-    return [...groups].map(([status, tickets]) => {
-      const column = { status, tickets, left, width };
-      left += width + 8;
-      return column;
-    });
-  }
-
-  cardHeight(id) {
-    return this.heights.get(id) / (settings().zoom || 1) || 152;
-  }
-
-  // Column scroll handles stay mounted during writes. Positions use logical
-  // pixels, including the actual heights of wrapped cards above the moved one.
-  cardPosition(id) {
-    for (const { status, tickets, left, width } of this.columns()) {
-      let top = 52 - this.scroll.get(status).offset().y;
-      for (const ticket of tickets) {
-        if (ticket.id === id) return { left: left + 8, top, width: width - 16 };
-        top += this.cardHeight(ticket.id) + 8;
-      }
-    }
-  }
-
-  // Called with the new tickets in place. before: where the card was drawn until now.
-  animateMove(before, cx) {
-    const { id, status } = this.savedMove;
-    this.savedMove = null;
-    const ticket = this.items.find(item => item.id === id);
-    if (ticket?.status === status && this.byId.get(id)?.status !== status) this.glide(ticket, before, cx);
-  }
-
-  // Slide a card from where it was drawn to its place in the columns.
-  glide(ticket, before, cx) {
-    if (!before || !this.wide || !this.scroll || this.view.boardView !== "board" || this.reducedMotion) return;
-    const after = this.cardPosition(ticket.id);
-    if (!after) return;
-    const move = this.move = { ticket, before, after, height: before.height || this.cardHeight(ticket.id) };
-    cx.timer.after(32, cx => {
-      if (this.move !== move) return;
-      move.started = true;
-      cx.notify();
-      cx.timer.after(motionMs.move, cx => {
-        if (this.move === move) { this.move = null; cx.notify(); }
-      });
-    });
-  }
-
-  /* Dragging a card to another column. Herdr has no drag between elements, so the viewport follows the pointer
-   * from the press to the release, and only then. this.drag is the press, this.landing the card left where it was
-   * dropped until its move is saved, refused or canceled. */
-  pressCard(ticket, e, cx) {
-    this.dragged = false;
-    const at = e.local_position, box = e.bounds, zoom = settings().zoom || 1;
-    if (!this.wide || !this.scroll || this.view.boardView !== "board" || !at || !(box?.width > 0)) return;
-    this.drag = { id: ticket.id, ticket, from: ticket.status, start: e.position,
-      grab: { x: at.x / zoom, y: at.y / zoom }, width: box.width / zoom, height: box.height / zoom };
-    cx.notify();
-  }
-
-  pointDrag(e) {
-    const zoom = settings().zoom || 1, at = e.local_position;
-    if (!at || !e.bounds) return;
-    Object.assign(this.drag, { x: at.x / zoom, y: at.y / zoom, bottom: e.bounds.height / zoom });
-  }
-
-  moveDrag(e, cx) {
-    const drag = this.drag;
-    if (!drag) return;
-    // A release outside the window can leave only an unpressed move on return.
-    if (e.pressed_button !== "left") return this.cancelDrag(cx);
-    this.pointDrag(e);
-    if (!drag.active) {
-      if (Math.hypot(e.position.x - drag.start.x, e.position.y - drag.start.y) < DRAG_PX) return;
-      drag.active = this.dragged = true;
-      drag.refused = this.locked;
-      this.menuId = this.move = null;
-      // For Esc. A refused drag leaves the keyboard to the open form.
-      if (!drag.refused) this.directorFocus.get("director-tickets-drag").focus();
-      this.stepDrag(drag, cx);
-    }
-    // A redraw repaints the whole window. Draw the latest position, at most about 30 times a second.
-    const wait = drag.drawnAt + DRAG_FRAME_MS - Date.now();
-    if (drag.waiting) return;
-    if (!(wait > 0)) { drag.drawnAt = Date.now(); cx.notify(); return; }
-    drag.waiting = true;
-    cx.timer.after(wait, cx => {
-      if (this.drag !== drag) return;
-      drag.waiting = false;
-      drag.drawnAt = Date.now();
-      cx.notify();
-    });
-  }
-
-  // A pointer at rest sends no moves: scroll near the edges and notice a lost window from here.
-  stepDrag(drag, cx) {
-    cx.timer.after(DRAG_STEP_MS, cx => {
-      if (this.drag !== drag) return;
-      if (window.is_window_active()) drag.inWindow = true;
-      else if (drag.inWindow) return this.cancelDrag(cx);
-      const scrolled = !drag.refused && this.scrollDrag(drag);
-      // The new offset is known after the next layout: draw once more to light up the column now under the pointer.
-      if (scrolled || drag.scrolled) cx.notify();
-      drag.scrolled = scrolled;
-      this.stepDrag(drag, cx);
-    });
-  }
-
-  // Scroll handles only reveal a whole child, so go one column or one card at a time.
-  scrollDrag(drag) {
-    const target = this.dropColumn(drag), columns = this.columns();
-    if (!target) return false;
-    const reveal = (handle, boxes, size, toEnd, toStart) => {
-      let index = -1;
-      if (toEnd) index = boxes.findIndex(([, end]) => end > size + 1);
-      else if (toStart) boxes.forEach(([start], i) => { if (start < -1) index = i; });
-      if (index >= 0) handle.scroll_to_item(index);
-      return index >= 0;
-    };
-    const across = this.view.boardWidth !== "auto" && reveal(this.scroll.get("horizontal"),
-      columns.map(c => [c.left, c.left + c.width]), this.width, drag.x > this.width - DRAG_EDGE, drag.x < DRAG_EDGE);
-    const handle = this.scroll.get(target.status), size = handle.viewport_size().height;
-    let top = -handle.offset().y;
-    const cards = target.tickets.map(({ id }) => {
-      const box = [top, top + this.cardHeight(id)];
-      top = box[1] + 8;
-      return box;
-    });
-    return reveal(handle, cards, size, drag.y > 52 + size - DRAG_EDGE, drag.y < 52 + DRAG_EDGE) || across;
-  }
-
-  // The column under the pointer. Each one owns half of the gap on either side.
-  dropColumn({ x, y, bottom }) {
-    if (!(x >= 0 && x <= this.width && y >= 0 && y <= bottom)) return null;
-    return this.columns().find(c => x >= c.left - 4 && x < c.left + c.width + 4) || null;
-  }
-
-  dragPlace({ x, y, grab, width, height }) {
-    return { left: x - grab.x, top: y - grab.y, width, height };
-  }
-
-  releaseDrag(e, cx) {
-    const drag = this.drag;
-    if (!drag) return;
-    if (!drag.active) { this.drag = null; cx.notify(); return; } // a click
-    this.pointDrag(e);
-    const target = this.dropColumn(drag);
-    if (drag.refused || this.locked || !target || target.status === drag.from) return this.cancelDrag(cx);
-    this.drag = null;
-    this.landing = { ticket: drag.ticket, ...this.dragPlace(drag) };
-    this.requestMove(drag.id, target.status, cx);
-  }
-
-  cancelDrag(cx) {
-    const drag = this.drag;
-    this.drag = null;
-    if (drag?.active && !drag.refused) this.putBack({ ticket: drag.ticket, ...this.dragPlace(drag) }, cx);
-    cx.notify();
-  }
-
-  putBack(card, cx) {
-    this.landing = null;
-    this.glide(card.ticket, card, cx);
-  }
-
-  // The move is over once the tickets were read again, whatever the answer.
-  land(cx) {
-    if (!this.landing || this.prompt) return;
-    this.landing = null;
-    cx.notify();
-  }
-
-  // The tickets changed under a drag: keep the card up to date, or let go of a ticket that moved or left.
-  followDrag(cx) {
-    const drag = this.drag, current = drag && this.byId.get(drag.id);
-    if (!drag) return;
-    if (current?.id && current.status === drag.from) { drag.ticket = current; return; }
-    if (drag.active && !drag.refused) {
-      if (current?.id) {
-        this.saveError = message(alreadyLeft(drag.id, drag.from));
-        drag.ticket = current;
-      } else this.closeNotice = `${drag.id} is no longer on this Board.`;
-    }
-    this.cancelDrag(cx);
-  }
-
-  // Both a drop and the card menu end here, then in the same save as the editor.
-  requestMove(id, status, cx, back) {
-    const ticket = this.byId.get(id);
-    if (this.locked || !ticket?.id || ticket.status === status) return this.land(cx);
-    if (commentRequired(ticket.status, status) || keepsRunning(this, ticket, status)) {
-      this.startPrompt(ticket, status, back);
-      cx.notify();
-    } else save(this, id, { status, from: ticket.status }, cx);
-  }
-
-  // What the editor would ask before saving this status: a comment, a confirmation or both.
-  startPrompt(ticket, status, back) {
-    this.saveError = null;
-    const prompt = this.prompt = { ticket, status, back, confirm: keepsRunning(this, ticket, status) };
-    if (commentRequired(ticket.status, status)) {
-      prompt.comment = InputState.new({ placeholder: "Comment", value: "" });
-      prompt.comment.on("change", (_, cx) => cx.notify());
-      prompt.comment.on("submit", (_, cx) => this.submitPrompt(cx));
-      prompt.comment.focus();
-    } else this.directorFocus.get("director-tickets-move-cancel").focus();
-  }
-
-  submitPrompt(cx) {
-    const { ticket, status, comment, confirm } = this.prompt, text = comment?.value().trim();
-    if (this.saving || this.error || (comment && commentError(text, ticket.status, status))) return;
-    save(this, ticket.id, { status, from: ticket.status, ...(text && { comment: text }) }, cx, null, confirm);
-  }
-
-  closePrompt() {
-    this.prompt?.comment?.blur();
-    this.prompt?.comment?.release();
-    this.prompt = null;
-  }
-
-  cancelPrompt(cx) {
-    if (this.saving) return;
-    const { back } = this.prompt;
-    this.closePrompt();
-    this.saveError = null;
-    if (this.landing) this.putBack(this.landing, cx);
-    if (back) this.directorFocus.get(back)?.focus();
-    cx.notify();
-  }
-
-  movePrompt(t, live) {
-    const prompt = this.prompt, { ticket, status, comment, confirm } = prompt, text = comment?.value() ?? "";
-    const error = comment ? commentError(text, ticket.status, status) : null;
-    const line = () => div().flex_none().min_w(0).max_w("100%").whitespace_normal();
-    const failed = this.saveError || this.error;
-    const dialog = v_flex().id("director-tickets-move-prompt").role("dialog").w(440).max_w("100%").max_h("100%").min_h(0)
-      .overflow_y_scroll().rounded(radius.dialog).shadow_md().p(16).gap(12)
-      .border_1().border_color(t.stroke).bg(t.panel).text_size(type.control)
-      .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        cx.stop_propagation();
-        const typed = comment?.value() ?? "";
-        if (!typed.trim() || prompt.discard === typed) return this.cancelPrompt(cx);
-        prompt.discard = typed;
-        cx.notify();
-      })
-      .child(line().text_size(type.section).font_semibold().child(`Move ${ticket.id} to ${STATUS_LABEL[status]}`))
-      .child(div().flex_none().min_w(0).truncate().text_color(t.secondary).tooltip(ticket.title).child(ticket.title))
-      .when(confirm, el => el.child(line().text_color(t.attention).child(this.closeQuestion(ticket, ticketDev(t, ticket, live, this)))))
-      .when(Boolean(comment), el => el.child(div().id("director-tickets-move-comment").h(36).flex_none().px(8).flex().items_center()
-        .rounded(radius.action).border_1().border_color(t.input).bg(t.tile).cursor_text()
-        .child(Input.new(comment).h_full().w_full().text_size(type.control).text_color(text ? t.foreground : t.dim))))
-      .when(Boolean(error), el => el.child(line().text_color(t.attention).child(error)))
-      .when(Boolean(text && prompt.discard === text), el => el.child(line().text_color(t.attention).child(discardHint)))
-      .when(Boolean(failed), el => el.child(line().text_color(t.danger).child(failed)))
-      .child(h_flex().flex_none().flex_wrap().justify_end().gap(8)
-        .child(button(t, this, "director-tickets-move-cancel", "Cancel", this.saving ? null : (_, cx) => this.cancelPrompt(cx)))
-        .child(button(t, this, "director-tickets-move-save", this.saving ? "Saving…" : this.saveError ? "Retry" : confirm ? "Confirm" : "Move",
-          this.saving || this.error || error ? null : (_, cx) => this.submitPrompt(cx), "primary")));
-    return v_flex().absolute().inset_0().p(16).items_center().justify_center().bg(t.scrim)
-      .on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => cx.stop_propagation())
-      .on_scroll_wheel((_, cx) => cx.stop_propagation()).child(dialog);
-  }
-
-  closeQuestion(ticket, dev) {
-    return `Close ${ticket.id}? ${dev.label || "Its dev"} keeps running`;
-  }
-
-  // Nothing in Herdr can cover the pointer, so the lifted card has no tooltip or control of its own.
-  liftedCard(t, { ticket, left, top, width, height }) {
-    const compact = width < 200, pad = compact ? 8 : 16, size = compact ? type.control : type.body;
-    const estimate = formatMinutes(ticket.estimate_min);
-    return card(t, true).id("director-tickets-lifted").absolute().left(left).top(top).w(width).h(height)
-      .overflow_hidden().px(pad).py(12).gap(8).shadow_lg().cursor_grabbing()
-      .child(h_flex().h(buttonSize.small).flex_none().gap(4).items_center().child(data(t, ticket.id).text_color(t.muted))
-        .child(div().flex_1()).when(ticket.priority === "now", row => row.child(nowBadge(t))))
-      .child(v_flex().min_w(0).gap(0).text_size(size).font_semibold()
-        .children(titleLines(ticket.title, width - pad * 2 - 2, size).map(line => div().min_w(0).truncate().line_height("130%").child(line))))
-      .child(div().flex_1())
-      .child(h_flex().flex_none().gap(8).items_center().text_size(12).text_color(t.secondary)
-        .child(ownerLabel(t, ticket.assignee, OWNERS.find(([key]) => key === ticket.assignee)[1]))
-        .when(Boolean(estimate) && !compact, row => row.child(estimateLabel(t, estimate))));
-  }
-
-  // Its place in the column, kept so that nothing moves under the pointer.
-  ghostCard(t, ticket) {
-    return div().id("director-tickets-ghost").flex_none().h(this.cardHeight(ticket.id)).px(16).py(12).rounded(radius.card)
-      .border_1().border_dashed().border_color(t.stroke).opacity(0.6).child(data(t, ticket.id).text_color(t.muted));
-  }
-
-  // Why nothing can be dropped, beside the pointer.
-  dragHint(t, text) {
-    const { x, y } = this.drag;
-    return div().id("director-tickets-drag-hint").absolute().left(Math.max(8, Math.min(x + 14, this.width - 268))).top(y + 18)
-      .max_w(260).whitespace_normal().px(8).py(4).rounded(radius.action).shadow_md().bg(t.panel)
-      .border_1().border_color(t.attention).text_size(12).text_color(t.attention).child(text);
-  }
-
-  movingCard(t, live) {
-    const { before, after, started, ticket } = this.move;
-    const pos = started ? after : before;
-    const layer = v_flex().id("director-tickets-move-" + ticket.id).absolute().left(pos.left).top(pos.top).w(pos.width)
-      .child(this.card(t, ticket, live, pos.width));
-    transition(t, layer, "top", "move");
-    transition(t, layer, "width", "move");
-    return transition(t, layer, "left", "move");
-  }
-
-  board(t, live) {
-    const groups = ticketColumns(this.items, this.view);
-    const list = this.view.boardView === "list", stacked = list || !this.wide;
-    // Auto splits the width left by the drawer between the columns, with no minimum and no
-    // horizontal scroll: a scroller would size the row by its content and stop flex from shrinking.
-    const auto = this.view.boardWidth === "auto";
-    const board = (stacked ? v_flex().id(list ? "director-tickets-board-list" : "director-tickets-stack").overflow_y_scrollbar()
-      : auto ? h_flex().id("director-tickets-board").w_full().overflow_hidden()
-      : h_flex().id("director-tickets-board").overflow_x_scrollbar()).flex_1().min_h(0).min_w(0).items_stretch();
-    if (stacked) board.track_scroll(this.scroll.get(list ? "list" : "stack"));
-    else if (!auto) board.track_scroll(this.scroll.get("horizontal"));
-    if (list) board.w_full().when(!auto, el => el.max_w(1060));
-    board.px(16).pb(16).gap(8);
-    const drag = !stacked && this.drag?.active && !this.drag.refused ? this.drag : null;
-    const over = drag && !this.locked && this.dropColumn(drag)?.status;
-    const away = drag?.id ?? (stacked ? null : this.landing?.ticket.id);
-    const width = stacked ? (this.width || 400) - 32 : auto ? columnWidth(this.width, groups.size) : 300;
-    const compact = width < 200;
-    for (const [status, tickets] of groups) {
-      const folded = stacked && (!tickets.length || this.collapsed.has(status));
-      const working = status === "doing" && tickets.some(item => matchDev(item, live)?.state === "working");
-      const header = h_flex().id(`director-tickets-section-${status}`).h(list ? 40 : 52).px(compact ? 4 : 12)
-        .gap(compact ? 4 : 8).flex_none().items_center().text_size(compact ? 13 : type.body)
-        .when(stacked && tickets.length > 0, el => pressable(t, this, el.hover(s => s.bg(t.hover)), `director-tickets-section-${status}`,
-          (_, cx) => {
-            if (folded) this.collapsed.delete(status);
-            else this.collapsed.add(status);
-            cx.notify();
-          }, `${STATUS_LABEL[status]}, ${folded ? "closed" : "open"}`, 0))
-        .when(stacked, el => el.child(div().text_color(t.muted).child(folded ? "▸" : "▾")))
-        .child(div().size(compact ? 7 : 10).flex_none().rounded_full().bg(statusColor(t, status)))
-        .child(div().min_w(0).truncate().font_semibold().tooltip(STATUS_LABEL[status]).child(STATUS_LABEL[status]))
-        .child(countPill(t, tickets.length).px(compact ? 4 : 8).py(2))
-        .child(div().flex_1())
-        .when(status === "backlog" || status === "todo", el => el.child(iconButton(t, this, "director-tickets-add-" + status,
-          directorIcon(t, "plus"), "New ticket in " + STATUS_LABEL[status], this.locked ? null : (_, cx) => {
-            cx.stop_propagation();
-            this.startForm(null, cx, status);
-          }).size(compact ? buttonSize.small : buttonSize.height)))
-        .when(working, el => el.child(activitySignal(t, status).tooltip("Dev working")));
-      const group = v_flex().id("director-tickets-group-" + status).bg(t.panel).rounded(radius.panel).overflow_hidden().child(header);
-      if (stacked) group.flex_none().items_stretch();
-      else if (auto) group.flex_1().flex_basis(0).min_w(0).min_h(0);
-      else group.flex_none().w(300).min_h(0);
-      if (!folded && list) group.children(tickets.map(ticket => this.row(t, ticket, live)));
-      else if (!folded) group.child(v_flex().id(`director-tickets-column-${status}`).px(8).pb(8).gap(8).items_stretch()
-        .when(stacked, el => el.flex_none())
-        .when(!stacked, el => el.flex_1().min_h(0).min_w(0).track_scroll(this.scroll.get(status)).overflow_y_scrollbar())
-        .children(tickets.map(ticket => ticket.id === away ? this.ghostCard(t, ticket) : !t.reducedMotion && this.move?.ticket.id === ticket.id
-          ? div().flex_none().h(this.move.height)
-          : this.card(t, ticket, live, width - 16)))
-        .when(!tickets.length, el => el.child(div().p(12).text_color(t.muted).child("No tickets"))));
-      // Only the status changes and the column keeps its order: light up all of it, never a position.
-      if (drag && status !== drag.from) {
-        group.relative().when(Boolean(this.locked), el => el.opacity(0.45))
-          .child(transition(t, div().id("director-tickets-drop-" + status).absolute().inset_0().rounded(radius.panel)
-            .border_2().border_color(t.action).bg(t.action + "18").opacity(over === status ? 1 : 0), "opacity", "hover"));
-      }
-      board.child(group);
-    }
-    if ([...groups.values()].some((items) => items.length)) return board;
-    return v_flex().flex_1().min_h(0).min_w(0)
-      .child(div().flex_none().px(8).py(5).text_size(11.5).text_color(t.dim).child(this.emptyMessage())).child(board);
-  }
-
-  header(t, seg, doneTip, { showTitle = true } = {}) {
-    const board = this.layout === "board";
-    const count = board ? filterCount(this.view) : 0;
-    const showDone = board ? this.view.columns.some(closed) : this.view.showDone;
-    const toggleDone = (cx) => {
-      if (!board) return this.setView({ showDone: !showDone }, cx);
-      // The shortcut and the individual status filters share the same selection.
-      const columns = STATUSES.filter((s) => closed(s) ? !showDone : this.view.columns.includes(s));
-      this.setView({ columns }, cx);
-    };
-    const header = h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8);
-    const inBoard = board && this.view.boardView === "board";
-    const wake = board && this.watch && watchLabel(this.watch);
-    const wakeTip = wake + "\nSettings → Tech lead → Wake on events";
-    const wakeColor = wake && (this.watch.error ? t.danger : this.watch.pending && this.watch.enabled ? t.attention : null);
-    // The other controls take about this much, a character 6 px and the dev slots 150. Without room for the wake
-    // status, New ticket would wrap alone: the open count then carries its color and tooltip.
-    const wakeFits = (this.panelWidth ?? Infinity) - 32 >= (inBoard ? 810 : 615) + (wake || "").length * 6 + (this.limit ? 150 : 0);
-    const inCount = wake && !wakeFits;
-    const countLabel = () => div().id("director-tickets-open").text_color((inCount && wakeColor) || t.secondary)
-      .tooltip([this.path, inCount && wakeTip].filter(Boolean).join("\n")).child(`${this.open.length} open`);
-    const busy = this.locked, add = cx => this.startForm(null, cx);
-    if (!board) return header.px(8).py(8).border_b_1().border_color(t.divider)
-      .child(countLabel().flex_1().min_w(0).truncate().text_size(12))
+  // The header of the side panel's list.
+  header(t, seg, doneTip) {
+    const { showDone } = this.view, busy = this.locked;
+    return h_flex().id("director-tickets-header").flex_none().items_center().flex_wrap().gap(8).px(8).py(8).border_b_1().border_color(t.divider)
+      .child(div().id("director-tickets-open").text_color(t.secondary).tooltip(this.path).child(`${this.open.length} open`).flex_1().min_w(0).truncate().text_size(12))
       .child(busy ? disabledButton(t, "director-tickets-new", "+ New", busy)
-        : seg(t, "director-tickets-new", "+ New", true, "Add a ticket", add))
-      .child(seg(t, "director-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, toggleDone))
+        : seg(t, "director-tickets-new", "+ New", true, "Add a ticket", cx => this.startForm(null, cx)))
+      .child(seg(t, "director-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, cx => this.setView({ showDone: !showDone }, cx)))
       .when(this.owner?.openBoard, el => el.child(decisionTab(t, this, "director-tickets-decisions-open",
         this.error ? "!" : this.items ? decisionCount(this.decisions) : null,
         { click: () => this.owner.openBoard("decisions"), compact: true }).h(buttonSize.small)));
-
-    header.p(16).gap(12)
-      .when(showTitle, el => el.child(h_flex().items_center().gap(8).flex_none().child(directorMark(t))
-        .child(div().text_size(type.title).font_bold().child("Director Board"))))
-      .child(countLabel().text_size(type.control))
-      .child(h_flex().flex_wrap().max_w("100%").bg(t.panel).rounded(radius.card).p(4)
-        .children(["board", "list"].map(boardView => {
-          const label = boardView === "board" ? "Board" : "List";
-          const selected = this.view.boardView === boardView;
-          return navTab(t, this, "director-tickets-view-" + boardView, label, selected, (_, cx) => {
-            if (!selected) this.setView({ boardView }, cx);
-          }).when(selected, el => el.bg(t.tile));
-        })))
-      .child(div().flex_1());
-    return header
-      .when(Boolean(wake && wakeFits), el => el.child(div().id("director-tickets-watch").min_w(0).truncate().text_size(12)
-        .text_color(wakeColor || t.muted).tooltip(wakeTip).child(wake)))
-      .when(inBoard, el => el.child(h_flex().id("director-tickets-width").items_center().gap(4)
-        .child(div().text_size(12).text_color(t.muted).child("Board layout"))
-        .children([["default", "Default", "Fixed-width columns"], ["auto", "Auto", "Fit columns to the window"]]
-          .map(([boardWidth, label, tip]) => {
-            const selected = this.view.boardWidth === boardWidth;
-            return button(t, this, "director-tickets-width-" + boardWidth, label, (_, cx) => {
-              if (!selected) this.setView({ boardWidth }, cx);
-            }, "ghost").tooltip(tip).px(8).text_size(12).text_color(selected ? t.text : t.muted)
-              .when(selected, el => el.bg(t.selected));
-          }))))
-      .child(button(t, this, "director-tickets-filters", `Filters · ${count}`, (_, cx) => {
-        this.filtersOpen = !this.filtersOpen;
-        cx.notify();
-      }).tooltip("Show or hide board filters").when(this.filtersOpen || count > 0, el => el.border_color(t.action)))
-      .child(button(t, this, "director-tickets-done", showDone ? "✓ Show done" : "Show done", (_, cx) => toggleDone(cx), "ghost")
-        .tooltip(doneTip).text_color(showDone ? t.action : t.secondary))
-      .child(button(t, this, "director-tickets-new", "New ticket", busy ? null : (_, cx) => add(cx), "primary", directorIcon(t, "plus", t.ink))
-        .tooltip(busy || "Add a ticket"));
   }
 
-  render(t, seg, live) {
+  render(t, seg, live, cx) {
     this.reducedMotion = t.reducedMotion;
     this.nextDevDeadline = Infinity;
     if (this.items?.some(ticket => ticket.ci)) this.nextDevDeadline = Date.now() + 60000;
     for (const ticket of this.open || []) {
       if (matchDev(ticket, live)) this.binding(ticket).seen = true;
     }
-    const board = this.layout === "board";
-    const root = v_flex().id("director-tickets-panel").min_h(0).min_w(0);
-    if (board) root.on_size_change(({ width, height }, cx) => {
-      const zoom = settings().zoom || 1;
-      const w = Math.round(width / zoom), h = Math.round(height / zoom);
-      if (this.panelWidth === w && this.panelHeight === h) return;
-      this.panelWidth = w;
-      this.panelHeight = h;
-      cx.notify();
-    }).relative().size_full().overflow_hidden().font_family(t.type.ui).bg(t.backdrop).text_color(t.foreground).text_size(12.5);
-    else root.flex_1();
+    if (this.layout !== "board") return this.panel(t, seg, live);
+    if (!this.list) return div().size_full().bg(t.panel);
+    const page = boardPage(t, this, live);
+    if (this.keys) this.keys.root(page).when(this.onTickets, el => el.child(commandMenu(t, this, { commands: () => this.pageCommands() })));
+    if (cx) syncControls(this, cx);
+    return page;
+  }
+
+  // The list of the side panel, or the ticket opened in it.
+  panel(t, seg, live) {
+    const root = v_flex().id("director-tickets-panel").min_h(0).min_w(0).flex_1();
     const note = (text, color) => div().p(10).text_size(12).text_color(color || t.dim).child(text);
-    const editing = this.saving || this.form;
-    const formView = () => this.saving ? note("Saving…") : editor(this, t, segment(this.form), live);
-    if (!board && editing) return root.child(formView());
+    if (this.draft || this.current) return this.keys.root(root.relative().text_color(t.text).font_family(t.type.ui)
+      .child(this.draft ? draftForm(t, this, { back: "the tickets" }) : ticketSheet(t, this, live, { back: "the tickets" })).child(toastLayer(t, this)));
+    this.notices(t, root, note);
+    if (!this.items) return this.error ? root : root.child(note("Loading tickets…"));
+    const omitted = this.omitted ? ` (${this.omitted} older tickets omitted: director-ticket list --all)` : "";
+    const shown = listTickets(this.items, this.view.showDone);
+    return root.child(this.header(t, seg, "Include done and canceled tickets" + omitted))
+      .child(v_flex().id("director-tickets-list").flex_1().min_h(0).overflow_y_scrollbar()
+        .children(shown.map((item) => this.row(t, item, live)))
+        .when(!shown.length, (el) => el.child(note(this.emptyMessage())))).relative().child(toastLayer(t, this));
+  }
+
+  // What went wrong, above the list.
+  notices(t, root, note) {
     const notice = (key, text, color, clear) => h_flex().flex_none().items_center().pr(8)
       .child(note(text, color).flex_1().min_w(0))
       .child(iconButton(t, this, "director-tickets-dismiss-" + key, directorIcon(t, "close"), "Dismiss", (_, cx) => { clear(); cx.notify(); }));
     if (this.closeNotice) root.child(notice("notice", this.closeNotice, t.ansi3, () => { this.closeNotice = null; }));
-    if (!editing && !this.prompt && this.saveError)
-      root.child(notice("error", this.saveError, t.ansi1, () => { this.saveError = null; }));
-    if (this.error && (!this.items || !editing)) root.child(note(this.error, t.ansi1));
-    if (!this.items) return this.error ? root : root.child(note("Loading tickets…"));
-
-    const omitted = this.omitted ? ` (${this.omitted} older tickets omitted: director-ticket list --all)` : "";
-    const header = this.header(t, seg, "Include done and canceled tickets" + omitted);
-    root.child(header);
-    if (!board) {
-      const shown = listTickets(this.items, this.view.showDone);
-      return root.child(v_flex().id("director-tickets-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .children(shown.map((item) => this.row(t, item, live)))
-        .when(!shown.length, (el) => el.child(note(this.emptyMessage()))));
-    }
-
-    if (this.filtersOpen) root.child(this.filters(t, segment(this), "Show or hide done tickets" + omitted));
-    // Measure the space left for tickets after the drawer has taken its share.
-    const viewport = v_flex().id("director-tickets-viewport").flex_1().min_w(0).min_h(0).overflow_hidden()
-      .on_size_change(({ width }, cx) => {
-        const logical = Math.round(width / (settings().zoom || 1));
-        if (this.width === logical) return;
-        this.move = this.drag = this.landing = null;
-        this.width = logical;
-        this.wide = logical >= 700;
-        cx.notify();
-      }).child(this.board(t, live));
-    if (this.move && !t.reducedMotion) viewport.relative().child(this.movingCard(t, live));
-    const drag = this.drag;
-    if (drag) viewport.on_window_mouse_move((e, cx) => this.moveDrag(e, cx)).on_window_mouse_up("left", (e, cx) => this.releaseDrag(e, cx));
-    if (drag?.active) {
-      viewport.relative().track_focus(this.directorFocus.get("director-tickets-drag")).on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        cx.stop_propagation();
-        this.cancelDrag(cx);
-      });
-      const refused = drag.refused || this.locked;
-      if (!drag.refused) viewport.cursor_grabbing().child(this.liftedCard(t, { ticket: drag.ticket, ...this.dragPlace(drag) }));
-      if (refused) viewport.child(this.dragHint(t, refused));
-    } else if (this.landing) viewport.relative().child(this.liftedCard(t, this.landing));
-    const form = this.form;
-    root.child(h_flex().flex_1().min_w(0).min_h(0).items_stretch().child(viewport)
-      .when(Boolean(this.form), (el) => el.child(v_flex().id("director-tickets-drawer").flex_none().w(420).max_w("65%").min_w(280)
-        .min_h(0).overflow_hidden().border_l_1().border_color(t.stroke).bg(t.panel)
-        .when(!t.reducedMotion, drawer => transition(t, drawer.relative().left(form.entered ? 0 : 420), "left", "drawer"))
-        .child(formView()))));
-    if (this.prompt) root.child(this.movePrompt(t, live));
-    return root;
+    if (this.saveError) root.child(notice("error", this.saveError, t.ansi1, () => { this.saveError = null; }));
+    if (this.error) root.child(note(this.error, t.ansi1));
   }
 }

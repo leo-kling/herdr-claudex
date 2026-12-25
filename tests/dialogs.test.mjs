@@ -311,7 +311,7 @@ test("away bar expires locally, Stop names the revision and the summary links in
   assert.equal(tab.decisions.selected, "D-4");
   h.clicks["away-M-1-T-1"]({}, h.cx);
   tab.syncBoard(h.cx);
-  assert.equal(tab.board.form.ticket.id, "T-1");
+  assert.equal(tab.board.current.id, "T-1");
 });
 
 test("a hidden tab delivers an away start to the idle project lead, then leaves normal requests queued", async () => {

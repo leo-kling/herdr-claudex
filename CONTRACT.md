@@ -1470,7 +1470,7 @@ automatic review updates and dry runs do not select a project. A failed label ne
 Both CLIs require a `director.marker` starting with `director-lead-` and always skip terminals with `director.role=dev`.
 Only the verified local lead's latest label selects the project for the bar, headers, devs, Files,
 Tickets, notifications and newly opened Settings. An open Settings dialog stays bound to its
-original project. Files waits for an open ticket edit to finish before changing boards.
+original project. Files waits for an open ticket to be closed before changing boards.
 A queued restart cannot transfer to another project.
 
 Each lead and feed split gets a unique marker as Bash's `$0`. The main copy saves the marker and the
@@ -1924,9 +1924,9 @@ a decision. Its revision starts at 1 and increases on every change.
   the detail in `status`, Herdr's `terminals()` in `report`.
   The mod remembers in memory each request it typed (root, ID, kind, revision and time): a failed `ack` is retried
   every 10 s without typing the request again, and two spaces on one project never both deliver it.
-- The New ticket form defaults to **Dev** and `backlog`. The CLI's `add` defaults remain `lead` and `todo`.
-  The Board and List shortcut runs the same user status change as saving `todo` in the editor.
-- A card dropped in another column and **Move to…** use the editor's save: `show --with-revision`, then
+- A new ticket defaults to **Dev** and `backlog`. The CLI's `add` defaults remain `lead` and `todo`.
+  The Board and List shortcut runs the same user status change as choosing `todo` on the ticket.
+- A card dropped in another column and every property of an open ticket use the same save: `show --with-revision`, then
   `set --if-revision … --status`. If the ticket left its status meanwhile, nothing is written and the Board says so.
   `blocked` and `canceled` ask for the comment, and closing a ticket with a live dev for the confirmation, before the write.
   A drag only follows the pointer from the press to the release and redraws at most about 30 times a second.
@@ -2065,8 +2065,8 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
 **Wake on events**. Neither setting grants permission to push, merge or run external instructions.
 
 - `director-ticket ci ID --revision SHA [--pr URL]` records the full 40-hex pushed commit and
-  optional `https://github.com/OWNER/REPO/pull/N` on an open ticket. The ticket editor can do the
-  same with `set ID --ci-revision SHA [--ci-pr URL]` in the same save as other edits.
+  optional `https://github.com/OWNER/REPO/pull/N` on an open ticket. The open ticket can do the
+  same with `set ID --ci-revision SHA [--ci-pr URL]`.
   The `ci` command prints the CI object with a computed `enabled` flag from this Herdr's settings.
   Repeating the target is idempotent. A replacement discards old evidence. CI alone preserves
   ticket order, history, status and user notifications.

@@ -1,0 +1,379 @@
+// The open ticket (page, sheet over the Board, side panel) and the new ticket, with a fake Herdr host.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { earlier, host, ticket, today } from "./ticket-host.js";
+
+const QUEUE = "/app/data/director/ticket-queue.json";
+const worker = { name: "dr-fix", state: "live", status: "working", address: "t2", labels: { "director.role": "dev", "director.project": "/repo",
+  "director.task": "Fix login", "director.slug": "fix", "director.instance": "first" } };
+const start = async (items, { layout = "board", open, peek, ...options } = {}) => {
+  const h = host(options);
+  h.items = items;
+  await h.open(layout);
+  if (open) { peek ? h.part.peekTicket(open, h.cx) : h.part.openTicket(open, h.cx); await h.render(); }
+  return h;
+};
+const reread = async (h, items) => { h.items = items; h.part.refresh(h.cx); await h.render(); };
+// What the CLI got for the change number n, without the arguments every change has.
+const sent = (h, name) => h.commands.filter(args => args[2] === name).map(args => args.slice(3));
+const some = [ticket(1, "todo", { detail: "Details" }), ticket(2, "todo"), ticket(3, "doing", { priority: "high" })];
+
+test("a ticket opens in place of the Board with its place in the list, and J and K go to its neighbours", async () => {
+  const h = await start(some, { open: "T-1" });
+  assert.ok(h.has("Board", "T-1", "Task 1", "Details", "1 / 3", "Activity"));
+  assert.deepEqual(h.cards(), []);
+  await h.key("j");
+  assert.equal(h.part.current.id, "T-2");
+  assert.ok(h.has("2 / 3", "Add a description…"));
+  await h.key("k", "k");
+  assert.equal(h.part.current.id, "T-1", "the first one has none before it");
+  await h.key("escape");
+  assert.equal(h.part.current, null);
+  assert.equal(h.cards().length, 3);
+});
+
+test("the properties are a column in a wide window and buttons under the title in a narrow one", async () => {
+  const wide = await start(some, { open: "T-1" });
+  assert.ok(wide.elements.has("ticket-properties") && wide.has("Set priority", "Add label", "Set estimate", "Add a ticket", "Code change"));
+  const narrow = await start(some, { open: "T-1", width: 700 });
+  assert.ok(!narrow.elements.has("ticket-properties") && narrow.clicks.has("tickets-set-status"));
+});
+
+test("Space shows a sheet over the Board that follows the cursor, Enter opens the page", async () => {
+  const h = await start([ticket(1, "todo"), ticket(2, "todo")]);
+  await h.key("down", "space");
+  assert.deepEqual([h.part.current.id, h.part.current.peek], ["T-1", true]);
+  assert.ok(h.elements.has("ticket-sheet") && h.cards().length === 2);
+  await h.key("down");
+  assert.equal(h.part.current.id, "T-2");
+  await h.key("space");
+  assert.equal(h.part.current, null);
+  await h.key("space", "enter");
+  assert.deepEqual([h.part.current.id, h.part.current.peek], ["T-2", false]);
+});
+
+test("a letter opens the menu of a property and the choice is saved alone, at once", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.key("s");
+  await h.pick("tickets-set-status", "In review");
+  await h.menu("tickets-set-priority", "High");
+  await h.menu("tickets-set-estimate", "45 min");
+  await h.menu("tickets-set-kind", "Investigation");
+  await h.menu("tickets-set-owner", "You");
+  assert.deepEqual(h.writes(), [["T-1", "--status=review"], ["T-1", "--priority", "high"], ["T-1", "--estimate", "45"],
+    ["T-1", "--kind=investigation"], ["T-1", "--member=none", "--assignee=user"]]);
+});
+
+test("Depends on is a list of the other tickets, and its links open them", async () => {
+  const h = await start([ticket(1, "todo"), ticket(2, "todo", { depends_on: ["T-1"], waiting_on: ["T-1"] }), ticket(3, "todo", { depends_on: ["T-2"] })], { open: "T-2" });
+  assert.ok(h.has("Waits for", "Task 1", "Blocks", "Task 3"));
+  h.part.openPageMenu("tickets-set-depends", h.cx);
+  await h.render();
+  assert.ok(!h.choices("tickets-set-depends").some(label => label.startsWith("T-2")), "never itself");
+  await h.key("escape");
+  await h.menu("tickets-set-depends", h.choices("tickets-set-depends")[0] ?? "T-1 Task 1");
+  assert.deepEqual(h.writes(), [["T-2", "--depends-on=none"]]);
+  await h.tap("ticket-blocks-T-3");
+  assert.equal(h.part.current.id, "T-3");
+});
+
+test("a dependency that the Board leaves out still has its title and status", async () => {
+  const h = host();
+  h.items = [ticket(2, "todo", { depends_on: ["T-5"] })];
+  h.omitted = { "T-5": { title: "Discarded", status: "canceled" } };
+  await h.open("board");
+  h.part.openTicket("T-2", h.cx);
+  await h.render();
+  assert.ok(h.has("T-5", "Discarded"));
+  await h.tap("ticket-waits-T-5");
+  assert.equal(h.part.current.id, "T-5");
+});
+
+test("the title and the description are edited in place and saved when the field is left", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.key("e");
+  assert.equal(h.field("ticket-title").value(), "Task 1");
+  h.field("ticket-title").set_value(" New\n title ");
+  h.field("ticket-title").submit();
+  await h.render();
+  await h.tap("ticket-edit-detail");
+  h.field("ticket-detail").set_value("One\nTwo\n");
+  h.field("ticket-detail").blur();
+  await h.render();
+  assert.deepEqual(h.writes(), [["T-1", "--title=New title"], ["T-1", "--detail=One\nTwo"]]);
+  assert.equal(h.part.current.editing, null);
+});
+
+test("Esc leaves an edit without saving it, an empty title is refused and the same text saves nothing", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.key("e");
+  await h.type("ticket-title", "Other");
+  await h.key("escape");
+  assert.ok(h.has("Task 1") && h.part.current);
+  await h.key("e");
+  await h.type("ticket-title", "  ");
+  await h.key("mod-enter");
+  assert.equal(h.toast(), "A ticket needs a title");
+  await h.key("e", "mod-enter");
+  assert.deepEqual(h.writes(), []);
+});
+
+test("a text that could not be saved stays on the page until it is edited again or discarded", async () => {
+  const h = await start(some, { open: "T-1" });
+  h.saveError = "Disk full";
+  await h.tap("ticket-edit-detail");
+  h.field("ticket-detail").set_value("Mine");
+  h.field("ticket-detail").blur();
+  await h.render();
+  assert.ok(h.has("Details", "Your description was not saved"));
+  await h.key("e");
+  h.field("ticket-title").set_value("My title");
+  await h.key("mod-enter");
+  assert.ok(h.has("Your title was not saved", "Your description was not saved"));
+  await h.tap("ticket-unsaved-title-drop");
+  h.saveError = null;
+  await h.key("j", "k");
+  assert.ok(!h.has("Your title was not saved"));
+  await h.tap("ticket-unsaved-detail-edit");
+  assert.equal(h.field("ticket-detail").value(), "Mine");
+  h.field("ticket-detail").blur();
+  await h.render();
+  await reread(h, [{ ...some[0], detail: "Mine" }, some[1], some[2]]);
+  assert.ok(h.has("Mine") && !h.has("Your description was not saved"));
+});
+
+test("a text changed by someone else meanwhile is not overwritten without a yes", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.tap("ticket-edit-detail");
+  h.field("ticket-detail").set_value("Mine");
+  await reread(h, [{ ...some[0], detail: "Theirs", history: [{ at: today, by: "lead", field: "detail", from: "Details", to: "Theirs" }] }, some[1], some[2]]);
+  assert.equal(h.field("ticket-detail").value(), "Mine", "a new read does not touch the field");
+  h.field("ticket-detail").blur();
+  await h.render();
+  assert.deepEqual(h.writes(), []);
+  assert.match(h.toast(), /Lead/);
+  assert.ok(h.has("Theirs", "Your description was not saved"));
+});
+
+test("a comment is sent with the queue, and what is typed stays with its ticket until then", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.key("m");
+  await h.type("ticket-comment", "  --hello\nworld ");
+  await h.key("escape");
+  await h.key("j");
+  assert.equal(h.field("ticket-comment").value(), "");
+  await h.key("k");
+  assert.equal(h.field("ticket-comment").value(), "  --hello\nworld ");
+  h.saveError = "Try again";
+  await h.tap("ticket-send");
+  assert.match(h.toast(), /Not sent: Try again/);
+  assert.equal(h.field("ticket-comment").value(), "  --hello\nworld ");
+  h.saveError = null;
+  h.field("ticket-comment").submit({ secondary: true });
+  await h.render();
+  assert.deepEqual(sent(h, "comment").at(-1), ["T-1", "--root", "/repo", "--by", "user", "--json", "--queue", QUEUE, "--", "--hello\nworld"]);
+  assert.equal(h.field("ticket-comment").value(), "");
+  assert.ok(!h.clicks.has("ticket-send"), "nothing to send");
+});
+
+test("Blocked and Canceled ask why on the page, and closing a ticket at work asks first", async () => {
+  const h = await start([ticket(1, "doing", { dev: "fix", assignee: "dev" })], { open: "T-1" });
+  await h.menu("tickets-set-status", "Blocked");
+  assert.deepEqual(h.writes(), []);
+  h.field("tickets-reason").set_value("Waiting for the key");
+  h.field("tickets-reason").submit();
+  await h.render();
+  assert.deepEqual(h.writes(), [["T-1", "--comment=Waiting for the key", "--status=blocked"]]);
+  const live = await start([ticket(1, "doing", { dev: "fix", assignee: "dev" })], { open: "T-1" });
+  live.terminals.push(worker);
+  await live.menu("tickets-set-status", "Done");
+  assert.deepEqual(live.writes(), []);
+  assert.ok(live.has(/keeps running|still (running|working)/));
+});
+
+test("the activity is one list of changes and comments, the oldest first and the older ones on demand", async () => {
+  const at = minutes => new Date(Date.parse(today) - minutes * 60000).toISOString();
+  const history = [{ at: at(60), by: "lead", field: "assignee", from: "lead", to: "dev" }, { at: at(59), by: "lead", field: "member", from: null, to: "mia" },
+    { at: at(40), by: "user", field: "priority", from: null, to: "low" }, { at: at(39), by: "user", field: "priority", from: "low", to: "high" },
+    { at: at(20), by: "user", field: "estimate_min", from: 5, to: 30 }, { at: at(19), by: "user", field: "estimate_min", from: 30, to: 5 },
+    { at: at(10), by: "dev", field: "depends_on", from: [], to: ["T-2"] }];
+  const comments = [{ at: at(50), by: "bot", text: "Imported note" }, { at: at(5), by: "dev", text: "Missing key" }];
+  const h = await start([ticket(1, "todo", { created_at: earlier, history, comments })], { open: "T-1" });
+  const lines = h.labels.slice(h.labels.indexOf("Activity") + 1).filter(label => !/ago$|^·/.test(label));
+  assert.deepEqual(lines.slice(0, 7), ["Lead created it", "Lead gave it to mia", "bot", "Imported note", "You set its priority to High", "Dev made it wait for T-2", "Dev"]);
+  assert.ok(!h.has(/estimated/), "a change taken back is not worth a line");
+  const long = await start([ticket(1, "todo", { comments: Array.from({ length: 30 }, (_, i) => ({ at: at(30 - i), by: "user", text: "Note " + i })) })], { open: "T-1" });
+  assert.ok(long.has("Show 10 earlier", "Note 29") && !long.has("Note 9"));
+  await long.tap("ticket-earlier");
+  assert.ok(long.has("Note 0"));
+});
+
+test("the side panel too says why a ticket is blocked, not the last thing said about it", async () => {
+  const h = await start([ticket(1, "blocked", { history: [{ at: earlier, by: "lead", field: "status", from: "doing", to: "blocked" }],
+    comments: [{ at: earlier, by: "lead", text: "Waiting for a quote" }, { at: today, by: "lead", text: "Reminder" }] })], { layout: "panel", open: "T-1" });
+  assert.equal(h.labels.filter(label => label === "Waiting for a quote").length, 2, "the notice and the comment");
+  assert.equal(h.labels.filter(label => label === "Reminder").length, 1);
+});
+
+test("Pause, Resume and Force now are in the menu of the ticket", async () => {
+  const h = await start([ticket(1, "doing", { dev: "fix", assignee: "dev" }), ticket(3, "todo", { paused_at: today, priority: "now" })], { open: "T-1" });
+  h.terminals.push(worker);
+  h.part.openPageMenu("tickets-more", h.cx);
+  await h.render();
+  assert.ok(!h.choices("tickets-more").includes("Open"), "it is open");
+  await h.key("escape");
+  await h.menu("tickets-more", "Pause");
+  assert.ok(h.commands.some(args => args[0] === "hc" && args[1] === "interrupt"));
+  h.part.openTicket("T-3", h.cx);
+  await h.render();
+  h.part.openPageMenu("tickets-more", h.cx);
+  await h.render();
+  assert.ok(h.choices("tickets-more").includes("Resume") && !h.choices("tickets-more").includes("Force now"));
+});
+
+test("a report is read on the page and its go is a second click", async () => {
+  const h = await start([ticket(1, "review", { kind: "investigation", dev: "fix" })], { layout: "panel" });
+  await h.click("T-1-edit");
+  await h.click("T-1-report");
+  assert.deepEqual(h.editor, { path: "/repo/.director/runs/fix/audit.md", ctx: { root: "/repo", folder: "/repo", space: "s" } });
+  await h.click("T-1-implement");
+  assert.deepEqual(sent(h, "implement"), []);
+  await h.click("T-1-confirm-implement");
+  assert.deepEqual(sent(h, "implement"), [["T-1", "--root", "/repo", "--confirm", "snapshot", "--queue", QUEUE]]);
+  h.items = [{ ...h.items[0], paused_at: today }];
+  await h.open("panel");
+  await h.click("T-1-edit");
+  assert.ok(!h.clicks.has("director-tickets-T-1-implement"));
+});
+
+test("a CI target can be set and replaced, and only GitHub's https checks open", async () => {
+  const revision = "a".repeat(40), link = "https://github.com/acme/shop/actions/runs/312";
+  const ci = { revision, pr: "https://github.com/acme/shop/pull/42", state: "failed", checked_at: today, failures: [{ id: 8, name: "Unit tests", link }, { id: 9, name: "Other", link: "file:///tmp/evil" }] };
+  const h = await start([ticket(1, "review", { ci, dev: "fix" })], { open: "T-1" });
+  assert.ok(h.has("CI failed", "Unit tests"));
+  await h.tap("ticket-check-8");
+  assert.equal(h.commands.at(-1).at(-1), link);
+  assert.ok(!h.clicks.has("ticket-check-9"));
+  await h.tap("ticket-ci");
+  await h.type("ticket-ci-sha", " ");
+  assert.ok(!h.clicks.has("ticket-ci-save"), "a target is replaced, not removed");
+  await h.type("ticket-ci-sha", "b".repeat(40));
+  await h.tap("ticket-ci-save");
+  assert.ok(h.writes()[0].includes("--ci-revision=" + "b".repeat(40)));
+});
+
+test("a link to another tracker opens on a click, and only https", async () => {
+  const link = url => [ticket(1, "todo", { external: { provider: "linear", id: "x", key: "ENG-12", url, synced_at: today } })];
+  const h = await start(link("https://linear.app/acme/issue/ENG-12"), { open: "T-1" });
+  await h.tap("ticket-external");
+  assert.deepEqual(h.opened, ["https://linear.app/acme/issue/ENG-12"]);
+  assert.ok(!(await start(link("file:///etc/passwd"), { open: "T-1" })).elements.has("ticket-external"));
+  assert.ok(!(await start(some, { open: "T-1" })).elements.has("ticket-external"));
+});
+
+test("a ticket that cannot be read says so, and one that leaves the Board stays open", async () => {
+  const h = await start(some, { open: "T-99" });
+  assert.ok(h.has("T-99 cannot be read"));
+  await h.key("escape");
+  h.part.openTicket("T-1", h.cx);
+  await h.render();
+  await reread(h, null);
+  assert.ok(h.has("Task 1", /^Cannot read tickets/) && !h.clicks.has("ticket-edit-title") && !h.clicks.has("ticket-send"));
+});
+
+test("the teammate is chosen with the owner, once the project has a team", async () => {
+  const h = host();
+  h.items = [ticket(2, "todo", { assignee: "dev" })];
+  h.teams = { [h.teamPath("/repo")]: JSON.stringify({ revision: 1, members: [{ id: "mia", name: "Mia", role: "Frontend" }, { id: "sam", name: "Sam", active: false }], retired: [] }) };
+  await h.open("panel");
+  h.now += 40000;
+  h.part.poll(h.cx);
+  await h.render();
+  await h.click("T-2-edit");
+  h.part.openPageMenu("tickets-set-owner", h.cx);
+  await h.render();
+  assert.ok(!h.choices("tickets-set-owner").some(label => label.startsWith("Sam")), "an inactive teammate is not offered");
+  await h.key("escape");
+  await h.menu("tickets-set-owner", h.choices("tickets-set-owner").find(label => label.startsWith("Mia")) ?? "Mia");
+  assert.ok(h.writes()[0].includes("--member=mia"));
+});
+
+// ── New ticket ──
+const compose = async (items = [], options) => { const h = await start(items, options); h.part.newTicket(h.cx); await h.render(); return h; };
+
+test("a new ticket needs a title, goes to a dev in the backlog and says where it went", async () => {
+  const h = await compose();
+  h.added = "T-27";
+  assert.ok(h.elements.has("ticket-new") && h.has("New ticket", "Backlog", "Dev", "Your lead is not told about the backlog"));
+  assert.ok(!h.clicks.has("ticket-new-create"));
+  h.field("ticket-new-title").submit();
+  await h.render();
+  assert.ok(h.has("Write a title first"));
+  await h.type("ticket-new-title", "Ship it");
+  h.items = [ticket(27, "backlog", { title: "Ship it" })];
+  await h.key("mod-enter");
+  assert.deepEqual(sent(h, "add").map(args => [args.includes("--status=backlog"), args[args.indexOf("--assignee") + 1], args.slice(-2)]), [[true, "dev", ["--", "Ship it"]]]);
+  assert.ok(!sent(h, "add")[0].some(arg => /^--(priority|estimate|depends-on|kind|label|comment)/.test(arg)));
+  assert.equal(h.part.draft, null);
+  assert.match(h.toast(), /T-27/);
+});
+
+test("its properties use the menus of the page, and Now moves it out of the backlog", async () => {
+  const h = await compose([ticket(1, "todo")]);
+  await h.type("ticket-new-title", "Diagnose");
+  await h.menu("ticket-new-priority", "Now");
+  assert.equal(h.part.draft.values.status, "todo");
+  await h.menu("ticket-new-owner", "You");
+  await h.menu("ticket-new-estimate", "1h");
+  await h.tap("ticket-new-create");
+  const [args] = sent(h, "add");
+  for (const arg of ["--status=todo", "--priority", "now", "user", "60"]) assert.ok(args.includes(arg), arg);
+});
+
+test("Blocked takes its reason from the description", async () => {
+  const h = await compose();
+  await h.type("ticket-new-title", "Pick a provider");
+  await h.menu("ticket-new-status", "Blocked");
+  assert.ok(!h.clicks.has("ticket-new-create"));
+  await h.key("mod-enter");
+  assert.ok(h.has("Say why it is blocked in the description"));
+  await h.type("ticket-new-detail", "Waiting for signoff");
+  await h.tap("ticket-new-create");
+  const [args] = sent(h, "add");
+  assert.ok(args.includes("--detail=Waiting for signoff") && args.includes("--comment=Waiting for signoff"));
+});
+
+test("Esc keeps what was typed for the next time, and Discard drops it", async () => {
+  const h = await compose();
+  await h.type("ticket-new-title", "Idea");
+  assert.ok(h.part.form, "the project cannot change under it");
+  await h.key("escape");
+  assert.equal(h.part.draft, null);
+  h.part.newTicket(h.cx);
+  await h.render();
+  assert.ok(h.has("Not created yet: Idea"));
+  await h.tap("ticket-new-continue");
+  assert.equal(h.field("ticket-new-title").value(), "Idea");
+  await h.key("escape");
+  h.part.newTicket(h.cx);
+  await h.render();
+  await h.tap("ticket-new-discard");
+  await h.key("escape");
+  h.part.newTicket(h.cx);
+  await h.render();
+  assert.ok(!h.has(/^Not created yet/));
+});
+
+test("a refused creation keeps the text, and Create more starts the next one with the same properties", async () => {
+  const h = await compose();
+  await h.type("ticket-new-title", "One");
+  await h.menu("ticket-new-priority", "High");
+  h.saveError = "Disk full";
+  await h.tap("ticket-new-create");
+  assert.ok(h.has("Disk full") && h.field("ticket-new-title").value() === "One");
+  h.saveError = null;
+  h.part.draft.more = true;
+  await h.tap("ticket-new-create");
+  assert.equal(h.field("ticket-new-title").value(), "");
+  assert.equal(h.part.draft.values.priority, "high");
+});

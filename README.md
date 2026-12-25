@@ -208,15 +208,13 @@ Agents write from their own terminal, which is how Director knows who is speakin
 
 ### Tickets and the Board
 
-The lead opens a ticket for each change. Add your own with **+** in **Inspector → Tickets**
-or **+ New ticket** on the Board. Both default to **Dev** and `backlog`. The **+** in **To do** starts a
-ticket in `todo`. Creating a backlog ticket sends no notification to the lead.
-You can choose a different status or assign the ticket to the **Lead** or to **You** before saving.
+The lead opens a ticket for each change. Add your own with **+** in **Inspector → Tickets**,
+with **+** on the Board or with **C**. It starts for **Dev** in `backlog`, which sends no notification to the lead.
+The **+** of a column or of a group starts a ticket with that status, priority or owner, and so do the filters in use.
 
-**Board** opens **Director Board** in its own Herdr tab. Switch between **Board** (Kanban, one column per status)
-and **List** (compact rows under collapsible status headings). Each project remembers your choice, and both views
-share the filters, **Show done** and the editor. The **Default | Auto** switch in the header
-starts on **Auto**, which fits the columns and the list to the window. Choose **Default** for 300 px columns.
+**Board** opens **Director Board** in its own Herdr tab: one column per status, or the same tickets as a **List**.
+**Open**, **Active**, **Backlog** and **All** at the top choose which tickets show. The display button groups them by status,
+priority or owner, orders them and picks the properties to see. Each project remembers its view.
 
 ![Director Board with tickets grouped by status, including work in progress, dependencies and tickets in review](docs/screenshots/board.png)
 
@@ -229,28 +227,63 @@ Follow each ticket from the backlog through review.
 | `doing` | A dev or the lead is working on it. |
 | `blocked` | Waiting for you or an external dependency. Needs a comment that says why. |
 | `review` | Ready for review, or waiting for something before it can be closed. |
-| `done` / `canceled` | Closed. Shown with **Show done**. |
+| `done` / `canceled` | Closed. Shown under **All**. |
 
-In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo` and notify the lead without opening the editor.
-If the ticket has already left the backlog, nothing changes and the Board says so.
-In **Board**, drag a card to another column to change its status. Columns keep their own order, so the whole column lights up.
-Moving to **Blocked** or **Canceled** asks for the comment first, and closing a ticket whose dev is running asks you to confirm.
-Press **Esc** or release outside the columns to cancel. Without a mouse, or when the column is hidden, use **⋯ → Move to…** on the card.
-Click a ticket to edit its title, detail, estimate, dependencies, owner and status, or to post a comment.
-Expand **History** to read earlier changes. In List, Filters and the editor, use **Tab** to reach a control and **Enter** or **Space** to press it.
-Press **Esc** to close the editor without saving. If you changed something, it asks first and a second **Esc** discards it.
-If the tickets cannot be read, the last ones stay on screen under the error. Editing resumes at the next good read.
+Change a ticket without opening it: point at it, or move to it with the arrows, then press a letter. The change shows at
+once, and **Undo** takes it back for five seconds. A right click, or **⋯** on a card, opens the same choices as a menu.
+
+| Key | What it does |
+| --- | --- |
+| **↑ ↓ ← →**, **J K** | Move between the tickets |
+| **Enter** | Open the ticket |
+| **S P A L** | Change its status, priority, owner or labels |
+| **M** | Write a comment |
+| **X**, **Shift ↑ ↓**, **⌘ A** | Select one ticket, several or all. The next change is for all of them |
+| **C** | New ticket |
+| **/** | Search by title, ID or link |
+| **F**, **Shift F** | Add a filter, clear them |
+| **Shift V**, **⌘ B** | Display options, switch between Board and List |
+| **⌘ K** | Every action, and any ticket by its name |
+| **⌘ Z** | Undo the last change |
+| **Esc** | Close, then clear the selection, then the search |
+
+On Windows and Linux, **⌘** is **Ctrl**.
+
+Drag a card to another column to change its status, or the priority or owner the columns stand for. A line shows where the order
+will put it. **Esc** or a release outside the columns puts it back. The menu of a column collapses or hides it.
+Moving to **Blocked** or **Canceled** asks why first, and closing a ticket whose dev is running asks you to confirm.
+If someone changed the same property meanwhile, nothing is overwritten: the message says who did and offers **Overwrite**.
+
+Filters show as a line you can read, such as **Owner is Sam, Mia**. Click **is** to turn it into **is not**. They combine, and
+reach the status, priority, owner, teammate, label, kind, waits, questions, pauses and links.
+
+A card shows one line in color when something needs attention, the most urgent first: a question for you, failed checks, why it is blocked,
+a dependency that was canceled, a report to read. Hover over it for the rest. The status icon fills with the progress the dev reports, and
+the estimate turns amber with the time spent when it runs over. The picture at the right is who has the ticket: the starred person
+is the **Lead**, the group is **Dev**, a teammate has their own and a green dot means their dev is working now.
+
+Click a ticket to open its page, or press **Space** to look at it beside the Board: the arrows then go from one to the next.
+There is no Save button. Click the title or the description to edit it, and leave the field to save. **Esc** takes the edit back.
+Every property is a menu, and what it waits for or blocks is a link. **Activity** is one list of the changes and comments.
+A text that could not be saved stays there with **Edit again**, and a comment you did not send waits for you on its ticket.
+
+| Key on an open ticket | What it does |
+| --- | --- |
+| **J K** | Next and previous ticket |
+| **S P A L** | Change its status, priority, owner or labels |
+| **E**, **M** | Edit the title, write a comment |
+| **⌘ Enter** | Save the text, or send the comment |
+| **Esc** | Leave the field, then the ticket |
+
+**C** writes a new ticket over the page. It goes to a dev, in the backlog, unless the filters or the column you started from say
+otherwise. **Create more** keeps the window open for the next one. **Esc** closes it and keeps your text for the next time.
+
+If the tickets cannot be read, the last ones stay on screen under the error. You can change them again at the next good read.
 A ticket, decision or new ticket you ask for in the meantime opens then, if you are still on the Board.
-Cards show the estimate, the time spent in `doing`, the progress the dev reports and the comment count.
-On the Board, in List, in the Inspector and under **Assign to**, the starred person means **Lead**,
-the group means **Dev** and a green dot means **You**. Devs with a number or a known engine
-keep their engine badge.
-**Filters** narrows the Board by status or owner, or to `NOW`, paused or waiting tickets. If they hide a ticket you just created, the Board says so.
 
-![List view with tickets grouped by status and the invoice export open in the ticket editor](docs/screenshots/list.png)
+![List view with tickets grouped by status and the invoice export open beside it](docs/screenshots/list.png)
 
-Use the editor to put a ticket first or stop work. A ticket can also have a high, medium or low priority and up to 10 labels:
-ask your lead, or run `director-ticket set T-12 --priority high --label Bug --label UI`. Only **Force now** jumps the queue.
+A ticket can have a high, medium or low priority and up to 10 labels. They help you sort and find tickets. Only **Force now** jumps the queue.
 
 | Action | What happens |
 | --- | --- |
@@ -259,18 +292,18 @@ ask your lead, or run `director-ticket set T-12 --priority high --label Bug --la
 | Status `done` or `canceled` | Stops the work. The lead asks what to do with unmerged work or keeps it if you delegated that decision. |
 
 Director types your ticket actions into the lead terminal once the lead is idle, so keep the tab open.
-**queued** means the lead has not picked up your action yet. **dev starting** means a dev is being launched for the ticket.
+**Queued** means the lead has not picked up your action yet. **Dev starting** means a dev is being launched for the ticket.
 
-With a dev limit set, Dev team and Board show how many slots are in use, for example **3/4 devs**.
+With a dev limit set, Dev team shows how many slots are in use, for example **3/4 devs**, and so does the title of the Board on hover.
 When all slots are taken, ready Dev tickets stay in
-`todo` with **waiting for a dev slot** in both Board and List. The lead rechecks the queue when
+`todo` with **Waiting for a dev slot** in both Board and List. The lead rechecks the queue when
 a dev exits. **Force now** gives a ready ticket priority within the limit.
 
 With **Wake on events** on, the lead also checks back when a dev finishes, writes a report, needs an
 answer or disappears, when the last dependency or decision clears, when a ready ticket sits
-untouched for two minutes (at once when a workflow waits for it), or when a workflow run ends with work to review. Keep the Director tab open. You can switch tabs or hide the window. The Board header shows
-the number of pending events and when Director last woke the lead. In a narrow window, hover over the open count instead.
-It changes color while events wait or if the event queue cannot be read.
+untouched for two minutes (at once when a workflow waits for it), or when a workflow run ends with work to review.
+Keep the Director tab open. You can switch tabs or hide the window. Hover over the title of the
+Board for the number of pending events and when Director last woke the lead.
 
 Director waits for the lead to be idle and groups updates into one `Director: event` message.
 A Claude Code lead whose turn is over counts as idle even while its own commands still run in the background.
@@ -293,7 +326,7 @@ A saved SHA can be replaced, not removed.
 
 **CI pending** includes commits with no checks yet. **CI not followed** means tracking is off,
 has stopped or cannot reach the checks. Click **CI failed** to open the failing check on GitHub.
-The editor links each failure. The lead also gets a reminder to verify the failure and resume
+The ticket links each failure. The lead also gets a reminder to verify the failure and resume
 the authorized work. **Show done** keeps the last result visible after closure.
 
 #### Handle GitHub issues
@@ -373,7 +406,7 @@ Run `director-dev decisions` from any project folder to see each setting.
 - **The lead decides alone** covers product choices, merge conflicts, checks that can't run locally,
   implementing investigation recommendations, canceled or closed work, canceled dependencies,
   ambiguous scope and the lead's own follow-ups. **Files, CI, migrations and dependencies**
-  delegates [repository changes](#safety-and-control). Look for **Flagged** on the ticket and hover for details.
+  delegates [repository changes](#safety-and-control). Look for a line that starts with **Flagged** on the ticket and hover for details.
 - **Sensitive** covers secrets and credentials, spending, data outside the repo, Git history and
   public actions such as publishing or deploying to production, all off by default.
 
@@ -433,11 +466,11 @@ Teams stay on your computer, outside the repository. From a terminal, use `direc
 
 #### Investigations
 
-Choose **Kind → Investigation** in **+ New ticket** on the Board or **+ New** in **Tickets** for a diagnosis, audit or plan.
+Choose **Kind → Investigation** in a new ticket for a diagnosis, audit or plan.
 **Change** is the default. The lead asks for a Markdown report with evidence and recommendations.
 An investigation can finish without any commits.
 
-In review, click **Open report** on the Board card, in the ticket editor or in **Dev team**.
+In review, its card says **Report ready**. Click **Open report** in the ticket or in **Dev team**.
 The report opens in the built-in editor even after the dev has stopped. Close the ticket if the
 report answers your question. To request code, click **Implement** and **Confirm** or answer the
 lead's question in **Decisions** if the ticket is waiting. Approval returns the
@@ -716,7 +749,7 @@ If your provider resets a window early, the lower percent shows after the next r
   and dependencies** to let it proceed and flag the changes. Sensitive permissions still apply.
 - **Escalation.** The lead groups blocking questions on the Board. Production deployments require
   explicit approval or the **Public actions** permission within your request.
-- **Stopping work.** Pause, resume, force or close any ticket from the editor. Closing a ticket stops its dev.
+- **Stopping work.** Pause, resume, force or close any ticket from its menu. Closing a ticket stops its dev.
 - **Permissions.** Agents start with auto-approval by default. Switch a role to **Ask first** in Settings to keep
   the tool's own prompts. With **Ask first**, each prompt a dev raises goes to the lead, which answers it.
   Codex's sandbox checks a symlink's real target and may ask again when a command retries outside the sandbox,

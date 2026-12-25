@@ -12,7 +12,7 @@ import { strict } from "./helpers/strict.mjs";
 
 // Inject Herdr's bare imports without installing packages or touching the live mod.
 function load(name, part, imports) {
-  return Function(...Object.keys(imports), moduleSource(name) + "\nreturn " + part)(...Object.values(imports));
+  return Function(...Object.keys(imports), `{ ${moduleSource(name)}\nreturn ${part} }`)(...Object.values(imports));
 }
 
 function ui() {
@@ -740,7 +740,7 @@ test("dev startup expires two minutes from binding even with edits and no furthe
   assert.ok(tooltips.some(tip => tip.includes("fix · starting")));
   assert.deepEqual(loops, ["opacity"]);
   let redraws = 0;
-  const cx = { notify() { redraws++; } };
+  const cx = { notify() { redraws++; }, focus_handle: () => ({ focus() {}, release() {}, on() {} }) };
   part.poll(cx);
   assert.equal(redraws, 0);
   now += 500;

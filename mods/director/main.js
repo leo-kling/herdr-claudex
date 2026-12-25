@@ -56,7 +56,7 @@ import { DecisionsPart } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
@@ -3432,28 +3432,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.saving
       && !this.team?.busy && !this.chat?.busy && !this.workflows?.busy);
   }
-  // Only the full Board shows project capacity. A dev exit changes the hint without a ticket write.
-  createBoard(root) {
-    class ProjectBoard extends TicketsPart {
-      header(t, seg, doneTip) {
-        const row = super.header(t, seg, doneTip, { showTitle: false }); // navigation owns the title
-        if (!this.limit) return row;
-        return row.child(div().flex_none().text_size(11.5).text_color(t.dim)
-          .tooltip("Each live dev uses one slot until it exits.")
-          .child(`${slotLabel(this.used, this.limit)} · ${freeSlots(this.used, this.limit)}`));
-      }
-      activityBadge(t, ticket, live, compact) {
-        if (this.limit && this.used >= this.limit && ticket.status === "todo" && ticket.assignee === "dev"
-            && !ticket.paused_at && !ticket.waiting_on?.length && !TicketsPart.matchDev(ticket, live)
-            && !(ticket.notify_lead && ticket.notify_queued === false)) {
-          return div().text_size(11).text_color(t.ansi3).child("waiting for a dev slot")
-            .tooltip("The lead rechecks ready tickets when a dev exits.");
-        }
-        return super.activityBadge(t, ticket, live, compact);
-      }
-    }
-    return new ProjectBoard(root, { layout: "board", owner: this });
-  }
+  // The Board shows the project's capacity: see limit and used in renderBoard.
+  createBoard(root) { return new TicketsPart(root, { layout: "board", owner: this }); }
   pollBoard(cx) {
     const board = this.board;
     board.poll(cx);
@@ -3699,7 +3679,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (page === "decisions") return frame(this.decisions.render(t, cx, liveDevs));
     if (page === "chat") return frame(this.chat.render(t, cx));
     if (page === "workflows") return frame(this.workflows.render(t, cx));
-    return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs));
+    return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs, cx)); // Board and Decisions
   }
 
   // The tickets the navigation counts: this Board's own, or those the side panel has read.

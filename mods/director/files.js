@@ -10,7 +10,7 @@
 // While files keep changing, scans leave a pause (REST_MS, or as long as the last scan took). A change during a
 // scan or a pause stays in dirtyAt, so one more scan always follows the last one.
 // Must not import main.js: the view it gets is the main class's instance (devs(), folder(), space(), onScreen()).
-import { avatar, button, cell, createList, emptyState, engineIcon, hover, iconButton, initControls, line, menu, priorityIcon, progressBar, releaseControls, row, rowList, rowText, rowTitle, segmented, smallButton, statusIcon, statusName, syncControls, text, transition, uiIcon } from "./components.js";
+import { avatar, button, cell, createList, emptyState, engineIcon, hover, iconButton, initControls, line, menu, priorityIcon, progressBar, releaseControls, row, rowList, rowText, rowTitle, segmented, smallButton, statusIcon, statusName, syncControls, text, toastLayer, transition, uiIcon } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, radius, size } from "./director.js";
 import { directorTheme } from "./theme.js";
 import { div } from "gpui-kit";
@@ -212,7 +212,7 @@ export class FilesPart {
     this.tab = tab;
     localStorage.setItem(this.tabKey, tab);
     this.cancelWatch();
-    if (tab !== "tickets") this.tickets?.blurForm();
+    if (tab !== "tickets") this.tickets?.blurForm(cx);
     this.syncNotes(cx);
     // The checkout is already known while a potentially slow diff is still running.
     if (tab === "tickets" && this.tickets) this.tickets.poll(cx);
@@ -840,7 +840,7 @@ export class FilesPart {
         rowTitle(t, ticket.title, ticket.paused_at || place === "done" || place === "canceled" ? t.muted : t.text).font_normal()
           .tooltip([`${ticket.id} · ${ticket.title}`, ticket.paused_at && "Paused", ticket.waiting_on?.length && "Waiting for " + ticket.waiting_on.join(", ")].filter(Boolean).join("\n")),
         ["now", "high"].includes(ticket.priority) && cell(16, "center").child(priorityIcon(t, ticket.priority, 14)),
-        cell(20, "center").children([this.owner(t, ticket, live)].filter(Boolean))] }));
+        cell(20, "center").children([this.owner(t, ticket, live)].filter(Boolean))] })).relative().child(toastLayer(t, tickets)); // what the last ticket said, once it is closed
   }
 
   // ── Notes ──

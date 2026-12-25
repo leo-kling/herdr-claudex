@@ -1,12 +1,12 @@
-// Tickets without a view: read the board, sort and filter it, build and send changes, merge an open form, and the small
+// Tickets without a view: read the board, sort and filter it, build and send changes, and the small
 // pieces every ticket screen draws. The board and list are in tickets.js, the open ticket in ticket-page.js and the
 // decisions in decisions.js. This file imports none of them.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, terminals } from "herdr";
-import { agentIdentity, boardPages, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
-import { acpName, isAcp, agentTile, avatar, data, directorIcon, engineIcon, paneIcon, navTab, progressBar, smallButton, statusPillColor } from "./components.js";
+import { agentIdentity, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
+import { acpName, isAcp, agentTile, avatar, data, directorIcon, engineIcon, navTab, paneIcon, smallButton, statusPillColor } from "./components.js";
 import { teammate } from "./team.js";
 import { openEditor } from "./editor.js";
 
@@ -22,34 +22,6 @@ const FULL_READ_MS = 30000;
 export const message = (e) => String(e?.message ?? e).slice(0, 200);
 const norm = (p) => String(p || "").replace(/\/+$/, "");
 export const termState = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
-
-export function ticketView(view) {
-  const owners = OWNERS.map(([key]) => key);
-  // Old views stored only visible columns. Remember the migration even if both new columns are hidden.
-  const selected = Array.isArray(view?.columns) ? view.columns : null;
-  return {
-    // The page of the Board tab. The Board itself has two layouts, board and list.
-    boardView: view?.boardView === "list" || boardPages.includes(view?.boardView) ? view.boardView : "board",
-    // The layout the Board tab returns to from another page.
-    ticketsView: (["board", "list"].includes(view?.boardView) ? view.boardView : view?.ticketsView) === "list" ? "list" : "board",
-    // Older views saved "default" even when the user never chose a layout.
-    widthVersion: 1,
-    boardWidth: view?.widthVersion === 1 && view.boardWidth === "default" ? "default" : "auto",
-    showDone: view?.showDone === true,
-    columnsVersion: 2,
-    columns: STATUSES.filter((s) => selected
-      ? selected.includes(s) || (s === "blocked" && !view.columnsVersion && !selected.includes("canceled"))
-      : !closed(s)),
-    owners: owners.filter((key) => !Array.isArray(view?.owners) || view.owners.includes(key)),
-    onlyNow: view?.onlyNow === true, hidePaused: view?.hidePaused === true, hideWaiting: view?.hideWaiting === true,
-  };
-}
-
-export function loadView(key) {
-  let view;
-  try { view = JSON.parse(localStorage.getItem(key)); } catch {}
-  return ticketView(view);
-}
 
 export function formatMinutes(minutes) {
   if (!Number.isInteger(minutes) || minutes <= 0) return "";
@@ -67,43 +39,16 @@ export function commentError(text, before, after) {
   return null;
 }
 
-// New has one description field. For blocked/canceled the CLI also needs it as the reason.
-export function formComment(form) {
-  const text = form.comment ? form.comment.value() : needsReason(form.status) ? form.detail.value() : "";
-  const error = commentError(text, form.ticket?.status, form.status);
-  return { comment: text.trim(), error: form.ticket || !error ? error
-    : `Enter a reason in Detail (1–4000 characters) to create a ${form.status} ticket` };
-}
-
 export const ticketProgress = ({ status, assignee, dev, dev_round = 1, progress, progress_by, progress_dev, progress_round }) =>
   (status === "doing" || status === "blocked") && assignee === "dev" && dev && dev === progress_dev
     && (progress_by === "dev" || progress_by === "lead") && progress_round === dev_round
     && Number.isFinite(progress) ? progress : null;
 
+// Now, then by status and priority, then the order of the file, which is the lead's. Closed ones: the newest first.
 export function sortTickets(items) {
-  return [...items].sort((a, b) => Number(b.priority === "now") - Number(a.priority === "now")
-    || LIST_ORDER[a.status] - LIST_ORDER[b.status]
-    || b.created_at.localeCompare(a.created_at) || Number(b.id.slice(2)) - Number(a.id.slice(2)));
-}
-
-// Count chip changes from the default board, where only closed columns are hidden.
-export function filterCount({ columns, owners, onlyNow, hidePaused, hideWaiting }) {
-  return STATUSES.filter((s) => closed(s) ? columns.includes(s) : !columns.includes(s)).length
-    + OWNERS.length - owners.length + [onlyNow, hidePaused, hideWaiting].filter(Boolean).length;
-}
-
-export function ticketColumns(sorted, view) {
-  const { columns, owners, onlyNow, hidePaused, hideWaiting } = view;
-  const groups = new Map(STATUSES.filter((s) => columns.includes(s)).map((s) => [s, []]));
-  for (const ticket of sorted) {
-    if (!owners.includes(ticket.assignee) || (onlyNow && ticket.priority !== "now")
-      || (hidePaused && ticket.paused_at) || (hideWaiting && ticket.waiting_on?.length)) continue;
-    groups.get(ticket.status)?.push(ticket);
-  }
-  if (filterCount(view)) {
-    for (const [status, tickets] of groups) if (!tickets.length) groups.delete(status);
-  }
-  return groups;
+  const rank = ticket => ["now", "high", "medium", "low"].indexOf(ticket.priority ?? "low") + (ticket.priority ? 0 : 1);
+  return [...items].sort((a, b) => Number(b.priority === "now") - Number(a.priority === "now") || LIST_ORDER[a.status] - LIST_ORDER[b.status]
+    || (closed(a.status) ? b.created_at.localeCompare(a.created_at) || Number(b.id.slice(2)) - Number(a.id.slice(2)) : rank(a) - rank(b)));
 }
 
 // Every change goes through director-ticket, which holds the project's ticket lock for the lead and the view
@@ -300,14 +245,16 @@ function movedWords(view, ticket, key) {
   return value ? `${who ?? "Someone"} changed ${ticket.id} to ${value}` : `${who ?? "Someone"} changed the ${propertyName(key)} of ${ticket.id}`;
 }
 
-// before: the values the user saw when choosing. seen: the whole ticket, for one that is not on the board.
-export function changeTickets(view, ids, patch, cx, { seen } = {}) {
+// before: the values the user saw when choosing. seen: the whole ticket, for one that is not on the board. asked is the patch, or
+// a function that makes it from the ticket, such as to add a label to the ones each ticket has.
+export function changeTickets(view, ids, asked, cx, { seen } = {}) {
   if (view.error) return;
-  const batch = { patch, changes: [], results: [] };
+  const batch = { asked, patch: asked, changes: [], results: [] };
   for (const id of ids) {
     const read = seen ?? view.byId?.get(id);
     if (!read?.id) continue;
-    const before = shownTicket(view, read), refused = changeRefused(before, patch);
+    const before = shownTicket(view, read), patch = typeof asked === "function" ? asked(before) : asked, refused = changeRefused(before, patch);
+    batch.patch = patch;
     if (refused) batch.results.push({ id, error: new Error(refused) });
     else if (patch.comment || !properties(patch).every(key => sameValue(key, before, changed(before, patch))))
       batch.changes.push({ id, patch, before, batch,
@@ -364,7 +311,7 @@ function finish(view, batch, cx) {
     const [{ id, error }] = failed;
     if (error.confirm) return view.confirmChange([id], patch, cx);
     return view.tell({ text: error.current ? message(error) : saved.length ? message(error) : `${id} was not changed: ${message(error)}`, failed: true,
-      ...(error.current && { action: { label: "Overwrite", run: cx => changeTickets(view, [id], patch, cx, { seen: error.current }) } }) }, cx);
+      ...(error.current && { action: { label: "Overwrite", run: cx => changeTickets(view, [id], batch.asked, cx, { seen: error.current }) } }) }, cx);
   }
   const left = saved.flatMap(r => r.change.out.unresolved_decisions ?? []);
   const words = (saved.length ? changeWords(view, saved.length, saved[0].id, patch) : "Nothing changed")
@@ -499,17 +446,12 @@ export const disabledButton = (t, id, label, tip) => h_flex().id(id).h(buttonSiz
   .border_1().border_color(t.border).text_size(11).text_color(t.dim).opacity(0.6).tooltip(tip).child(label);
 
 // A later comment can follow the reason. Fall back to it until the full ticket is read.
-export const reasonText = (ticket, view) => view.reasons.get(ticket.id)?.text || ticket.comments?.at(-1)?.text;
-
-export function commentPreview(t, ticket, el, view) {
-  const comments = ticket.comments;
-  if (!needsReason(ticket.status) || !comments?.length) return el;
-  const text = reasonText(ticket, view);
-  const line = text.split(/[\r\n]/, 1)[0];
-  const color = ticket.status === "blocked" ? t.attention : t.muted;
-  return el.child(h_flex().min_w(0).gap(4).items_center().text_color(color)
-    .tooltip(text).child("◇").child(div().min_w(0).truncate().text_size(13).text_color(color).child(line)));
+// Why it is blocked: the comment sent with that change, not the last one. ticket: a whole one, with its history.
+export function blockedReason(ticket) {
+  const change = ticket.history?.findLast(e => e?.field === "status" && e.to === "blocked");
+  return ticket.comments?.find(c => c.at === (change?.at || ticket.created_at))?.text;
 }
+export const reasonText = (ticket, view) => view.reasons.get(ticket.id)?.text || ticket.comments?.at(-1)?.text;
 
 export function ticketDev(t, ticket, live, view) {
   const slug = ticket?.dev;
@@ -560,39 +502,6 @@ export function progressTip(ticket, dev) {
   return `Reported by ${reporter}` + (when ? ` ${when}` : "");
 }
 
-export const commentBadge = (t, count) => pill(`💬 ${count}`, t.dim).tooltip(count === 1 ? "1 comment" : `${count} comments`);
-
-export function flaggedBadge(t, ticket) {
-  const flags = ticket.comments?.filter(c => c?.by === "lead" && typeof c.text === "string" && c.text.startsWith("Flagged:"));
-  return flags?.length ? pill("Flagged", t.ansi3).tooltip(flags.map(c => c.text).join("\n")) : null;
-}
-
-export function estimateLabel(t, estimate) {
-  return h_flex().flex_none().items_center().gap(4).text_color(t.secondary)
-    .child(directorIcon(t, "clock", t.secondary, 16))
-    .child(div().text_size(13).child(`Est. ${estimate}`));
-}
-
-export function ticketFooter(t, ticket, el, dev) {
-  const estimate = formatMinutes(ticket.estimate_min), spent = formatMinutes(ticket.spent_min);
-  const progress = ticketProgress(ticket), count = ticket.comments?.length || 0;
-  const line = h_flex().items_center().gap(8).text_size(12).flex_wrap()
-    .when(progress == null, row => row.child(ticketOwner(t, ticket.assignee, dev, true)))
-    .when(Boolean(estimate), row => row.child(estimateLabel(t, estimate)))
-    .when(Boolean(spent), row => row.child(data(t, spent, 12).text_color(overEstimate(ticket) ? t.attention : t.muted)
-      .tooltip("Time in doing (excluding pauses)")))
-    .child(div().flex_1())
-    .when(count > 0, row => row.child(commentBadge(t, count)));
-  if (progress != null) {
-    const tip = progressTip(ticket, dev);
-    if (estimate || spent || count) el.child(line);
-    return el.child(h_flex().items_center().gap(4).flex_wrap()
-      .child(ticketOwner(t, ticket.assignee, dev, true)).child(div().flex_1())
-      .child(data(t, progress + "%").flex_none().text_color(t.doing).tooltip(tip)))
-      .child(progressBar(t, progress, t.doing).tooltip(tip));
-  }
-  return el.child(line);
-}
 
 export function ownerLabel(t, assignee, label) {
   const icon = assignee === "user" ? div().size(8).rounded_full().flex_none().bg(t.working)
@@ -611,19 +520,19 @@ export function ticketIdentity(t, dev) {
     .child(div().text_color(dev.dim ? t.dim : t.text).child(dev.displayLabel || "Dev"));
 }
 
-export function ticketOwner(t, assignee, dev, showName = false, editor = false) {
+export function ticketOwner(t, assignee, dev) {
   const { terminal, label, tip, owner, working, lead, stale } = dev;
   const row = h_flex().min_w(0).items_center().flex_wrap().gap(4).text_size(12).text_color(t.secondary).tooltip(tip);
-  if (!editor && !(working && assignee === "dev")) {
+  if (!(working && assignee === "dev")) {
     if (assignee === "dev" && (label || terminal || dev.member)) row.child(ticketIdentity(t, dev));
-    else row.child(ownerLabel(t, assignee, showName || dev.mismatch ? owner : null));
+    else row.child(ownerLabel(t, assignee, dev.mismatch ? owner : null));
   }
   if (working) row.child(div().size(8).rounded_full().flex_none().bg(t.working)
     .when(!t.reducedMotion, el => el.loop("opacity", { from: 0.4, to: 1, period: 1200 })))
     .child(ticketIdentity(t, dev));
   else if (lead) {
     const color = stale ? t.dim : t.ansi5;
-    const icon = editor || assignee !== "lead" ? directorIcon(t, "lead", color, 12) : null;
+    const icon = assignee !== "lead" ? directorIcon(t, "lead", color, 12) : null;
     row.child(pill(lead, color, icon));
   }
   return row;
@@ -650,90 +559,14 @@ export function queuedRequest(ticket) {
 
 export const investigationReview = ticket => ticket?.kind === "investigation" && ticket.status === "review";
 
-// Compare the values as displayed, so optional defaults do not count as edits.
-export function editorFields(ticket) {
-  return {
-    title: ticket.title, detail: ticket.detail ?? "", estimate: String(ticket.estimate_min ?? ""),
-    dependsOn: ticket.depends_on?.join(", ") ?? "", kind: ticket.kind ?? "change",
-    status: ticket.status, assignee: ticket.assignee, member: ticket.member ?? "",
-    revision: ticket.ci?.revision ?? "", pr: ticket.ci?.pr ?? "",
-  };
-}
-
-export const fieldName = { estimate: "estimate_min", dependsOn: "depends_on", revision: "ci.revision", pr: "ci.pr" };
 export const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
   "ci.revision": "CI revision", "ci.pr": "CI pull request", member: "teammate" })[field] || field;
-const draftValue = (form, key) => typeof form[key] === "string" ? form[key] : form[key].value();
-// A new ticket has no CI fields or comment.
-export const formDirty = form => Boolean(form.action || form.comment?.value())
-  || Object.entries(form.ticket ? editorFields(form.ticket) : form.blank)
-    .some(([key, value]) => form[key] != null && draftValue(form, key) !== value);
-export const formState = form => JSON.stringify([form.action, form.comment?.value(),
-  ...Object.keys(form.blank).map(key => form[key] != null && draftValue(form, key))]);
-export const alreadyLeft = (id, status) => new Error(`${id} already left the ${status}. Nothing was changed.`);
-export const discardHint = "Discard changes? Press Esc again to discard them.";
-
-export function mergeForm(form, current) {
-  const previous = form.ticket, before = editorFields(previous), after = editorFields(current);
-  if (previous.updated_at !== current.updated_at) form.history = null;
-  const rebound = previous.dev !== current.dev || previous.dev_instance !== current.dev_instance;
-  if (rebound || previous.status !== current.status) form.confirmClose = false;
-  // A staged Pause must never turn into Resume or follow a replacement dev.
-  if (form.action && (rebound || previous.status !== current.status || previous.paused_at !== current.paused_at
-      || (form.action === "force" && (previous.priority === "now") !== (current.priority === "now")))) {
-    form.action = null;
-    form.actionNotice = "Ticket changed. Check the on-save action again.";
-  }
-  for (const [key, value] of Object.entries(after)) {
-    const local = draftValue(form, key);
-    if (local === value) form.conflicts.delete(key);
-    else if (before[key] !== value) {
-      if (local === before[key]) {
-        if (typeof form[key] === "string") form[key] = value;
-        else form[key].set_value(value);
-        if (key === "status") form.index = STATUSES.indexOf(value);
-        form.conflicts.delete(key);
-      } else {
-        form.conflicts.set(key, null);
-        form.overwrite = null;
-      }
-    }
-  }
-  if (!previous.ci && current.ci) form.ciOpen = true;
-  form.ticket = current;
-}
-
-export function conflictAuthors(form, current) {
-  if (!form.conflicts.size) return;
-  const history = Array.isArray(current.history) ? [...current.history].reverse() : [];
-  for (const key of form.conflicts.keys()) {
-    const entry = history.find(e => e?.field === (fieldName[key] || key));
-    // Lead title and detail edits are not logged. Never credit an older user edit.
-    const by = entry && JSON.stringify(entry.to) === JSON.stringify(current[entry.field]) ? entry.by : null;
-    form.conflicts.set(key, OWNERS.find(([k]) => k === by)?.[1] || "someone else");
-  }
-}
-
-export function activeConflicts(form) {
-  if (!form.conflicts.size) return [];
-  const fields = editorFields(form.ticket);
-  return [...form.conflicts.keys()].filter(key => draftValue(form, key) !== fields[key]);
-}
-
-// Both a poll and a failed conditional write can uncover conflicting edits.
-export function overwriteKey(form) {
-  const keys = activeConflicts(form);
-  return keys.length ? JSON.stringify(keys.map(key => [key, draftValue(form, key)])) : null;
-}
 
 // Same look as FilesPart.seg, with the keyboard support of the shared buttons. view owns the focus handles.
 export const segment = view => (t, id, label, on, tip, action) =>
   smallButton(t, view, id, label, (_, cx) => action(cx), "ghost").font_normal()
     .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
     .when(Boolean(tip), el => el.tooltip(tip));
-export const reportControls = id => ["report", "implement", "confirm-implement", "cancel-implement"]
-  .map(name => `director-tickets-${id}-${name}`);
-
 // flex_wrap moves whole items. Bound the text too, including the node inside a segment,
 // so GPUI can wrap even a single long path and grow the button to fit all lines.
 export const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();

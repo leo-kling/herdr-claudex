@@ -34,7 +34,7 @@ export function viewOf(saved) {
   const layout = ["board", "list"].includes(page) ? page : (kept.layout ?? old.ticketsView) === "list" ? "list" : "board";
   const filters = (Array.isArray(kept.filters) ? kept.filters : []).filter(f => keys(FIELDS).includes(f?.field) && texts(f.values).length);
   return {
-    version: VERSION, boardView: page ?? layout, layout, showDecisions: old.showDecisions === true, showDone: old.showDone === true,
+    version: VERSION, boardView: page ?? layout, layout, showDone: old.showDone === true,
     view: Object.hasOwn(VIEWS, kept.view) ? kept.view : "open",
     group: oneOf(GROUPS, kept.group), order: oneOf(ORDERS, kept.order),
     empty: typeof kept.empty === "boolean" ? kept.empty : null,

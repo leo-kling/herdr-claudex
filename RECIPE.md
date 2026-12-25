@@ -299,7 +299,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    Enabling categories or raising Integration in the bar or Settings sends one reminder to the
    idle lead to revisit open choices with `decide take`. Rapid clicks count as one change.
    Skip the reminder if only user questions, quoted limits, deferred or external waits remain.
-   Then **I'm away**, **New ticket** and the side panel, selected while open. The bar sits above terminals: its controls are `quiet`, so a
+   Then **I'm away**, **New ticket**, which opens the Board's window for it and keeps an existing draft, and the side panel, selected
+   while open. The bar sits above terminals: its controls are `quiet`, so a
    click leaves the keyboard where it was, and a menu gives it back when it closes.
    During setup the bar shows a loader with
    `brand/Director.svg` 40px, "Setting up Director…" 15px, a dim 12px phase and a 240×5px progress bar in the Director
@@ -363,11 +364,11 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      letter (M `ansi3`, A `ansi2`, D `ansi1`, R `ansi6`, U conflict in `ansi9`). Outside Git, a plain tree of the folder.
    - **Tickets** shows the open count, **Display** (Show done) and **+** above a list in groups: **Needs you**, **In review**, **Doing**,
      **Blocked**, **To do** and **Backlog**. A row has the icon of its status with its progress, the title, the priority when it is high or
-     **NOW**, and who does it. Hover over it for the ID, details, time and comments. Click it to edit the ticket here.
+     **NOW**, and who does it. Hover over it for the ID, details, time and comments. Click it to open the ticket here.
    - **Notes** shows the inbox of the dev of the selected worktree, and a field to leave an instruction. Without a dev it says so.
      The same notes open in a dialog from the row of a dev.
    - **Plan usage** is one line at the bottom: each agent with its highest share used, the fullest first. Click it to unfold every account
-     (the choice is remembered per project, and the line steps aside while a ticket is edited in the panel). The figures come from the
+     (the choice is remembered per project, and the line steps aside while a ticket is open in the panel). The figures come from the
      main copy's poll (the accounts of the allowed agents, every 16 s and as soon as the account changes or a limit resets, then the
      lead's own when it is another one). An account shows the agent, its label (`default` when unknown) and a short verdict; below, its
      first two windows (`5h`, `Day`, then `Week`), the second giving way to a later one with a worse verdict. When two limits
@@ -375,30 +376,23 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      used and red from 95%. Hover over a bar for its window, share used and reset time, over an account for the agent, who uses it (Lead,
      Devs or both) and every window. Before any figure it reads "Plan usage: not reported yet".
 
-The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List** switch,
-**Filters · N**, **Show done** and **+ New ticket**. Each project remembers its last view.
-Without room for the wake status on that line, the open count takes its color and tooltip, so **New ticket** does not
-wrap alone.
-The **Default | Auto** switch, captioned **Board layout**, shows in the Board view and starts on **Auto**.
-**Auto** shares the space left by the drawer evenly between the visible columns, with no minimum
-and no horizontal scroll (card titles use up to two lines, the rest wraps, each column keeps its own
-vertical scroll), and lets the list use the full width. **Default** uses the fixed sizes below.
-The narrow stacked layout does not change.
+The separate **Director Board** tab starts with one 44 px line: the title, **Open | Active | Backlog | All**, then search, filter,
+display options and **+**. Below 640 px the four views become a menu. Hover over the title for the open count, the dev
+slots in use and the wake status. Filters in use add a second line. Each project remembers its last view.
 
-- **Board** (default) places 300 px status columns side by side from the left. Scroll horizontally
-  when the columns do not fit. Below 700 px of available space, cards stack under collapsible status
-  headings. Each card starts with the ID and title. Its footer shows the owner, estimate, nonzero
-  time spent, comment count and progress when available. Whole hours read `1h`, `2h`, and so on.
-  Drag a card by any part except its controls: past 5 px it lifts, follows the pointer and leaves a dashed
-  place behind. The column under the pointer lights up as a whole, because only the status changes and never the
-  order. Near an edge the column, or the board in **Default** width, scrolls one card or one column at a time.
-  A Board that cannot be edited says why beside the pointer. **Esc**, a release outside the columns, another
-  window, a resize or a view change puts the card back. Stacked cards and List rows do not drag: use
-  **⋯ → Move to…** on a card, which also reaches hidden columns, or the status in the editor.
-- **List** groups compact rows under collapsible status headings with counts, in the same order as
-  the columns. The list starts at the left and uses up to 1060 px. Rows show the ID, title, owner,
-  estimate, time spent, progress, comment count and pending dependencies. Below 700 px the details
-  wrap under the title.
+- **Board** (default) places the columns side by side: 300 px wide, down to 200 px when that shows them all, else they
+  scroll. A column holds only the cards on screen, so Herdr accepts no handler inside a card: the column reports the pointer, and the
+  height of a card is computed from what it holds (`cardOf` in ticket-board.js). A card has its ID and owner, the status icon and up to
+  two lines of title, one line in color for what needs attention, then its small facts. What does not fit becomes **+N**.
+  Collapsed columns take 40 px and hidden ones are listed at the right.
+  Drag a card by any part: past 5 px it lifts, follows the pointer and leaves its outline behind. The checked cards go with it. A line shows
+  the place the order gives it. Near an edge the column or the Board scrolls one card or one column at a time.
+  **Esc**, a release outside the columns, another window, a resize or a view change puts the card back.
+- **List** shows 36 px rows under sticky group headers with counts. Rows show the priority, ID, status, title, the line in color,
+  then links, comments, CI, labels, estimate, age and owner. Labels and age give way first in a narrow pane.
+- Both group by status, priority or owner, and the List by label or not at all. A ticket with several labels shows once, under the first.
+- Every change saves one property at once with `changeTickets`, on the condition that nobody else changed it. The message offers **Undo**,
+  except after **Force now**, a pause or a return to a status that needs a reason.
 - **Decisions** (`decisions.js`) reads like an inbox: a 340 px list, and the decision beside it, its text at most 720 px wide.
   Under 900 px it shows one part at a time, with an arrow to go back.
   - The list has **Needs you** (the oldest first), **Lead chose** with **OK to all**, **Later** and **Done**, which starts folded. A row of 56 px
@@ -462,16 +456,13 @@ The narrow stacked layout does not change.
   ticket or the question. **Runs** lists the past ones.
   Workflows that run commands ask for **Allow commands** once per project.
 
-A lead comment starting with `Flagged:` adds a **Flagged** pill in `ansi3` on both Board cards and
-List rows. Hover to read the flags. During **I'm away**, new flags on selected tickets appear under
-**Flagged for review** in the return summary.
+What needs attention, the most urgent first (`ticketNote`): a question for the user, failed CI, a dev that works on someone
+else's ticket or despite a pause, the reason of a block, a `Flagged:` comment, a canceled dependency, a report to read, what
+the lead does now, a dev that starts or stopped, a request not sent yet, a missing dev slot. The others show on hover.
+During **I'm away**, new flags on selected tickets appear under **Flagged for review** in the return summary.
 
-Empty sections start collapsed. **Filters · N** expands the status, owner, **Only NOW**, **Hide paused**
-and **Hide waiting** choices. The count tracks changes from the default filters. Filtering hides empty
-groups. Both modes share filters and the editor drawer. Switching modes keeps any open draft.
-
-Both ticket views use attention for `blocked`, review for `review` and doing for `doing`.
-The assignee remains the owner. Board, List, side rows and the editor's **Assign to** row show
+Tickets use attention for `blocked`, review for `review` and doing for `doing`.
+The assignee remains the owner. Board, List, side rows and the ticket's **Dev** row show
 who is working alongside the owner. Hover for the owner, current activity, last dev, slug and task.
 
 - A working dev has a numbered tile and a pulsing dot. Director checks the local terminal's project and full slug,
@@ -489,10 +480,8 @@ Hover over a **CI** badge to see the short commit SHA and how long ago Director 
 Before the first check the tooltip gives the target and its registration age. In review it also
 explains whether the ticket awaits checks, failure verification, a manual check or final confirmation.
 
-A canceled dependency appears in red with
-instructions on hover. **Show done** includes done and canceled tickets with struck-through titles.
-Board filters also let you select these two statuses separately. The side panel and Director Board remember their
-settings independently for each project.
+In the side panel, a canceled dependency appears in red with instructions on hover, and **Show done** includes done and
+canceled tickets with struck-through titles. **All** does so on the Board. Both remember their settings for each project.
 
 **Settings** is a dialog of 960×680 (at most 90% by 86% of the window) with a 200 px list of sections: **General**,
 **Tech lead**, **Autonomy**, **Automation** · **Dev team**, **Agents** · **Appearance**, **Connections**, **Keyboard**,
@@ -601,23 +590,22 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   and **Save** creates it again. Saving an unmodified file writes nothing.
   Save writes through a symbolic link and keeps the file's mode, extended attributes and CRLF line endings. It
   warns before replacing a read-only file or separating hard links. Text that is not UTF-8 is refused. Files over 1 MB and binary files are refused.
-- **Tickets**. Click a row or card to edit it, or **+ New** to create a ticket. In the side panel, the editor
-  replaces the list. In Board, it opens in a drawer about 420 px wide to the right of the cards.
-  Save or cancel before opening another ticket. **Esc** closes an untouched form at once.
-  After a change it shows **Discard changes?** and only a second **Esc** discards. It has a title, detail, estimate in minutes,
-  dependencies, a status menu and **Lead / Dev / You** assignment. Each known dependency shows its title
-  and status below the field. **+ New** defaults to **Dev** and `backlog` (no lead notification); **▶** on a backlog card moves it to `todo`. Creating a `blocked` or `canceled`
-  ticket uses the required detail as its reason. Existing tickets show a counted, scrollable comment
-  thread with a **First comment** link when it overflows. **History** loads earlier changes on demand. **Comment** posts just the comment. **Save**
-  includes it with the other edits. Moving to `blocked` or `canceled` requires a fresh comment.
-  - Select `done` or `canceled` to close, or an open status to reopen. Closing a ticket with a live dev
-    requires **Confirm** after **Save** or Enter in the title. **Cancel** at the prompt restores the status.
-  - While editing, untouched fields follow changes on disk. A simultaneous edit to the same field
-    keeps your draft and shows **Changed by Lead meanwhile: status**, for example. The author reads
-    **someone else** if history cannot identify them. Review the warning and click **Save** a second
-    time to overwrite. A further change to that field requires confirmation again. If another
-    update lands during **Save**, the editor keeps the draft open and refreshes the other fields.
-    Review them before saving again.
+- **Tickets**. A click or **Enter** opens a ticket in place of the Board, **Space** as a 440 px sheet over it. In the side panel
+  it replaces the list. The three are one view, `ticket-page.js`: `ticketPage` for the page, `ticketSheet` for the two narrow ones.
+  From 900 px the properties are a column of `size.properties` at the right, below that they are buttons under the title.
+  - There is no Save button. A property is saved from its menu, the title and the description when their field is left or with
+    **⌘Enter**. **Esc** leaves an edit without saving it. An empty title is refused. Every write goes through `changeTickets`, with
+    the ticket the user saw when the edit began: if someone changed the same text meanwhile, nothing is written, the message names
+    them and the page keeps the text under **Edit again · Discard**.
+  - A comment is written at the bottom and kept with its ticket until it is sent. `blocked` and `canceled` ask why first, and
+    closing a ticket with a live dev asks for a yes.
+  - **Activity** merges the history and the comments, the oldest first. The same property changed again by the same person within
+    5 minutes is one line, and none if it is back where it was. The last 20 lines show, **Show N earlier** adds the rest.
+  - Above it, one line per thing that needs attention: a question, a report, failed checks, why it is blocked, a dead dependency.
+  - **New ticket** (`new-ticket.js`) is a dialog on the Board and the whole view in the side panel. It starts with **Dev** and
+    `backlog` (no lead notification), then what the filters and the column say. **Now** moves it to `todo`. A `blocked` or `canceled`
+    ticket takes its description as the reason. **Esc** keeps the text in `localStorage` for the project, and the next one offers it.
+  - While something is typed there, `form` is set: the project cannot change under it and another request is refused with a notice.
   - **Pause** rechecks the dev's address and identity after saving before attempting an interrupt.
     **Resume** asks the lead to continue. **Force now** asks the lead to do the ticket first and is
     hidden on `NOW` tickets.
@@ -658,7 +646,7 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   reading and saving settings. `shell.js` draws the bar and its menus, `overview.js` the headers and the dev rows,
   `brief.js` the Brief, `notes.js` the notes of a dev (side panel and dialog),
   `settings.js` Settings and the Changelog, `dialogs.js` the I'm away and Exit dialogs. `common.js` holds what they
-  share. For tickets, `tickets.js` draws the Board and List, `ticket-page.js` the open ticket, `ticket-model.js`
+  share. For tickets, `tickets.js` reads them and draws the side panel, `ticket-board.js` the Board and List, `ticket-toolbar.js` the top of their page, `ticket-actions.js` what one can do to a ticket, `ticket-page.js` the open ticket, `new-ticket.js` a new one, `ticket-model.js`
   reads the board and saves one property at a time (`changeTickets`: shown at once, conditional, one toast with Undo), and
   `ticket-filters.js` says which tickets a view shows and in what order. A screen's functions take the view first (`renderBar(view, t, cx)`) and never import
   `main.js`. The class keeps a one-line method only when a test or another part calls it. A page of the Board tab needs

@@ -16,7 +16,7 @@ const view = changes => f.viewOf({ version: 3, ...changes });
 const only = (field, values, not = false) => view({ view: "all", filters: [{ field, not, values }] });
 
 test("a first view shows open tickets on the Board by status and priority, with every property", () => {
-  assert.deepEqual(f.viewOf(null), { version: 3, boardView: "board", layout: "board", showDecisions: false, showDone: false, view: "open",
+  assert.deepEqual(f.viewOf(null), { version: 3, boardView: "board", layout: "board", showDone: false, view: "open",
     group: "status", order: "priority", empty: null, shown: ["id", "priority", "labels", "estimate", "age", "owner", "comments", "external"],
     folded: [], hiddenColumns: [], filters: [] });
   storage.set("broken", "{");
@@ -27,7 +27,7 @@ test("a first view shows open tickets on the Board by status and priority, with 
 test("a view saved before version 3 keeps its page, layout, columns, owners and switches", () => {
   const migrated = f.viewOf({ boardView: "team", ticketsView: "list", columnsVersion: 2, columns: ["todo", "doing", "blocked", "review"],
     owners: ["dev"], onlyNow: true, hidePaused: true, hideWaiting: true, showDecisions: true, showDone: true, boardWidth: "auto" });
-  assert.deepEqual([migrated.boardView, migrated.layout, migrated.view, migrated.showDecisions, migrated.showDone], ["team", "list", "active", true, true]);
+  assert.deepEqual([migrated.boardView, migrated.layout, migrated.view, migrated.showDone], ["team", "list", "active", true]);
   assert.deepEqual(migrated.filters, [{ field: "owner", not: false, values: ["dev"] }, { field: "priority", not: false, values: ["now"] },
     { field: "paused", not: false, values: ["no"] }, { field: "waiting", not: false, values: [""] }]);
   assert.ok(!("columns" in migrated || "boardWidth" in migrated));

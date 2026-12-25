@@ -9,7 +9,7 @@ import { ago } from "../mods/director/terms.js";
 
 // A screen's code is spread over several files that import each other. The tests run them as one script.
 const PARTS = {
-  tickets: ["ticket-model", "ticket-filters", "ticket-page", "tickets"],
+  tickets: ["ticket-model", "ticket-filters", "ticket-page", "new-ticket", "ticket-actions", "ticket-toolbar", "ticket-board", "tickets"],
   notes: ["common", "notes"], // for a side panel loaded on its own
   main: ["common", "notes", "dialogs", "settings", "overview", "commands", "shell", "decisions", "main"],
 };
@@ -65,7 +65,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   });
   // Rows of a lazy list are drawn at once here: all of them, unless the test says which part is on screen.
   const lazy = (id, count, sizes, key, render) => element().id(id).children(render(host.range?.(id, count) ?? { start: 0, end: count }));
-  const State = { new: () => ({ on() {}, value: () => "", set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }), set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
+  const State = { new: ({ value = "" } = {}) => ({ on() {}, value: () => value, set_value(next) { value = next; }, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }), set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
   const path = () => new Proxy({}, { get: (_, method) => (...args) => { if (method === "build") return host.path?.() ?? {}; host.draw?.(method, args); return path(); } });
   const base = { ...tokens, window: { viewport_size: () => ({ width: 1300, ...viewport }), paint_path: () => element() }, settings: () => ({ zoom: viewport.zoom }),
     hostWindow: () => ({ platform: host.platform ?? "macos" }), focused: () => host.focused?.() ?? null, panes: () => host.panes?.() ?? [], run: (...args) => host.run?.(...args), PathBuilder: { fill: path, stroke: path }, v_virtual_list: lazy, Scrollbar: { vertical: () => element() },
@@ -94,7 +94,12 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   const chat = load("chat", "({ ChatPart, chatPath, blocks, excerpt, plain, pieces, handlesOf, rowsOf, dayName, sections, mentionAt, listed })", {
     ...tokens, ...components, ...team, ago, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: viewport.zoom }),
     ScrollHandle: { new: element }, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
-  return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, ...chat, directorTheme, svg: element };
+  // The header and the frame of a page, without the rest of the shell.
+  const shell = read("shell").match(/^export function viewHeader[\s\S]*?^export function pageFrame[\s\S]*?^}/m)[0].replace(/^export /gm, "");
+  const frame = Function("tokens", "components", "h_flex", "v_flex", "div", `const { size, type } = tokens, { iconButton, keyText, line, text, toastLayer, uiIcon } = components,
+    sidebarMode = () => "wide", pagesMenu = null;\n${shell}\nreturn { viewHeader, pageFrame };`)(tokens, components, element, element, element);
+  return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element,
+    v_virtual_list: base.v_virtual_list, Scrollbar: base.Scrollbar, VirtualListScrollHandle: base.VirtualListScrollHandle };
 }
 
 // The Workflows page and its drawing. host: exec, the input states and the ticket helpers.

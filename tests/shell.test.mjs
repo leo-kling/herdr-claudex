@@ -76,21 +76,22 @@ test("Director selects the current destination and New ticket preserves an open 
   click("new-ticket");
   tab.syncBoard(h.cx);
   assert.equal(tab.board.view.boardView, "board");
-  const draft = tab.board.form;
-  assert.equal(draft.ticket, null);
-  draft.title.type("Keep this draft");
+  const title = tab.board.directorInputs.get("ticket-new-title");
+  assert.equal(tab.board.form, null, "nothing typed yet, so nothing to lose");
+  title.set_value("Keep this draft");
+  assert.equal(tab.board.form.ticket, null);
   click("new-ticket");
   tab.syncBoard(h.cx);
-  assert.equal(tab.board.form.title.value(), "Keep this draft");
-  tab.board.closeForm();
+  assert.equal(title.value(), "Keep this draft");
+  tab.board.pageDialog().escape(h.cx);
   tab.syncBoard(h.cx);
-  assert.equal(tab.board.form, null, "a duplicate request is not deferred");
+  assert.equal(tab.board.draft, null, "a duplicate request is not deferred");
   click("new-ticket");
   view.live.folder = "/another-project";
   tab.syncBoard(h.cx);
   await h.drain();
   tab.syncBoard(h.cx);
-  assert.ok(!tab.board.form, "a request cannot transfer to another project");
+  assert.ok(!tab.board.draft, "a request cannot transfer to another project");
 });
 
 // The first frame after a click, as Herdr draws it: the tab is selected and drawn before any timer runs.
@@ -112,7 +113,7 @@ async function navHost({ page = "board", mounted = true } = {}) {
       h.labels.length = 0;
       from.render(h.cx);
       const on = Object.keys(NAV).filter(key => h.controls[NAV[key]]?.aria_selected);
-      const drawn = [h.childIds["director-tickets-viewport"] && "board", h.childIds["decisions-page"] && "decisions",
+      const drawn = [h.childIds["tickets-page"] && "board", h.childIds["decisions-page"] && "decisions",
         h.childIds["team-page"] && "team", h.childIds["chat-page"] && "chat", h.childIds["workflows-page"] && "workflows"].filter(Boolean);
       return { on: on.join(), drawn: drawn.join() };
     },
@@ -213,7 +214,7 @@ test("the keys of the app work on every page: G and a letter, C, ? and Cmd K", a
     assert.equal(key("c"), false, "an open menu keeps the letters");
     tab.directorMenu = null;
     key("c");
-    assert.ok(tab.board.form && !tab.board.form.ticket, page);
+    assert.ok(tab.board.draft, page);
     assert.equal(n.frame().on, "board");
   }
 });
@@ -294,14 +295,15 @@ test("a click while another project loads is the page that project opens on", as
 test("a ticket draft survives a trip to another page", async () => {
   const n = await navHost();
   n.tab.board.startForm(null, n.cx);
-  n.tab.board.form.title.type("Keep this draft");
+  const title = n.tab.board.directorInputs.get("ticket-new-title");
+  title.set_value("Keep this draft");
   for (const next of ["team", "board"]) {
     n.overview();
     n.clickIn(n.view, NAV[next]);
     assert.equal(n.frame().on, next);
     await n.settle();
   }
-  assert.equal(n.tab.board.form.title.value(), "Keep this draft");
+  assert.ok(n.tab.board.draft && title.value() === "Keep this draft");
 });
 
 test("New ticket and a link from the Brief show their page in the first frame", async () => {
@@ -311,8 +313,8 @@ test("New ticket and a link from the Brief show their page in the first frame", 
     n.clickIn(n.view, "director-new-ticket");
     assert.deepEqual(n.frame(), { on: "board", drawn: "board" });
     await n.settle();
-    assert.ok(n.tab.board.form && !n.tab.board.form.ticket);
-    n.tab.board.closeForm();
+    assert.ok(n.tab.board.draft && !n.tab.board.current);
+    n.tab.board.pageDialog().escape(n.cx);
     for (const [id, shown] of [["D-1", "decisions"], ["T-1", "board"]]) {
       n.overview();
       n.view.openItem({ id, folder: "/project" });
@@ -320,7 +322,7 @@ test("New ticket and a link from the Brief show their page in the first frame", 
       await n.settle();
       assert.equal(n.frame().on, shown);
     }
-    assert.equal(n.tab.board.form.ticket.id, "T-1");
+    assert.equal(n.tab.board.current.id, "T-1");
   }
 });
 
@@ -345,38 +347,41 @@ test("Open ticket behind an unfinished Board edit is dropped with a notice, not 
   const board = tab.board, notice = "Finish editing the current ticket first";
   const ask = id => { view.live.awayTarget = { id, folder: "/project" }; tab.syncBoard(h.cx); };
   ask("T-2");
-  assert.equal(board.form.ticket.id, "T-2");
-  board.form.title.type("Draft");
+  assert.equal(board.current.id, "T-2");
+  board.editTicket("title", h.cx);
+  const title = board.directorInputs.get("ticket-title");
+  title.set_value("Draft");
   ask("T-2");
   assert.equal(board.closeNotice ?? null, null, "the requested ticket is already open");
   ask("T-1");
   assert.equal(view.live.awayTarget, null);
   assert.equal(board.closeNotice, notice);
-  assert.equal(board.form.title.value(), "Draft");
-  board.closeForm();
+  assert.equal(title.value(), "Draft");
+  tab.board.pageKeys().escape(h.cx);
+  tab.board.pageKeys().escape(h.cx);
   tab.syncBoard(h.cx);
-  assert.ok(!board.form, "the old request does not open on its own");
+  assert.ok(!board.current, "the old request does not open on its own");
   assert.equal(board.closeNotice, null, "the notice leaves with the edit");
   ask("T-1");
-  assert.equal(board.form.ticket.id, "T-1");
+  assert.equal(board.current.id, "T-1");
 });
 const unreadable = "Wait until tickets can be read again";
 
 test("a Board request made while tickets cannot be read says why and opens at the next good read", async () => {
   for (const first of [false, true]) for (const [ask, opened] of [
-    [b => b.ask("T-2"), b => b.board.form?.ticket?.id === "T-2"],
-    [b => b.add(), b => b.board.form && !b.board.form.ticket]]) {
+    [b => b.ask("T-2"), b => b.board.current?.id === "T-2"],
+    [b => b.add(), b => b.board.draft]]) {
     const b = await unreadableBoard({ first });
     ask(b);
     assert.equal(b.board.closeNotice, unreadable);
     await b.poll();
-    assert.ok(!b.board.form);
+    assert.ok(!b.board.current && !b.board.draft);
     await b.repair();
     assert.ok(opened(b));
     assert.equal(b.board.closeNotice, null);
-    b.board.closeForm();
+    if (b.board.draft) b.tab.board.pageDialog().escape(b.h.cx); else b.tab.board.pageKeys().escape(b.h.cx);
     await b.poll();
-    assert.ok(!b.board.form, "it opens once");
+    assert.ok(!b.board.current && !b.board.draft, "it opens once");
   }
 });
 
@@ -387,17 +392,17 @@ test("only the newest Board request opens once tickets can be read", async () =>
   b.add();
   b.ask("T-2");
   await b.repair();
-  assert.equal(b.board.form.ticket.id, "T-2");
+  assert.equal(b.board.current.id, "T-2");
   const late = await unreadableBoard();
   late.ask("T-1");
   late.add();
   await late.repair();
-  assert.equal(late.board.form.ticket, null);
+  assert.ok(late.board.draft && !late.board.current);
   const decisions = await unreadableBoard();
   decisions.ask("T-1");
   decisions.view.live.page = "decisions";
   await decisions.repair();
-  assert.ok(!decisions.board.form);
+  assert.ok(!decisions.board.current);
   assert.equal(decisions.tab.page, "decisions");
   assert.equal(decisions.board.closeNotice, null);
 });
@@ -410,7 +415,7 @@ test("a waiting Board request ends when the user leaves the Board or changes pro
     assert.equal(left.board.closeNotice, null);
     left.show(true);
     await left.repair();
-    assert.ok(!left.board.form);
+    assert.ok(!left.board.current && !left.board.draft);
 
     const minimized = await unreadableBoard();
     ask(minimized);
@@ -418,7 +423,7 @@ test("a waiting Board request ends when the user leaves the Board or changes pro
     minimized.tab.syncBoard(minimized.h.cx);
     minimized.h.visible = true;
     await minimized.repair();
-    assert.ok(minimized.board.form, "a hidden window is not another tab");
+    assert.ok(minimized.board.current || minimized.board.draft, "a hidden window is not another tab");
 
     const moved = await unreadableBoard();
     ask(moved);
@@ -427,7 +432,7 @@ test("a waiting Board request ends when the user leaves the Board or changes pro
     moved.view.live.folder = "/project";
     await moved.repair();
     await moved.poll();
-    assert.ok(!moved.tab.board.form);
+    assert.ok(!moved.tab.board.current && !moved.tab.board.draft);
   }
 });
 

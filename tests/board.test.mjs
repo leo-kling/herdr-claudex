@@ -1,0 +1,400 @@
+// The Board and the List with a fake Herdr host: what they show, their mouse and keys, and the commands they run.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { descendants, earlier, host, ticket, today } from "./ticket-host.js";
+
+const say = (n, name = "backend", color = "#5B8DEF") => ({ name, color, n });
+const board = async (items, view, options) => {
+  const h = host(options);
+  h.items = items;
+  if (view) h.storage.set("director.tickets.view./repo", JSON.stringify(view));
+  await h.open("board");
+  return h;
+};
+const some = [ticket(1, "backlog"), ticket(2, "todo", { priority: "high" }), ticket(3, "todo"), ticket(5, "doing", { assignee: "dev", dev: "fix" }), ticket(6, "review"), ticket(7, "done")];
+const heads = h => h.part.drawn && [...h.elements.keys()].filter(k => /^tickets-column-\w+-head$/.test(k)).map(k => k.slice(15, -5));
+
+test("the Board shows the open tickets in five columns that fit a 1300 px window", async () => {
+  const h = await board(some);
+  assert.deepEqual(heads(h), ["backlog", "todo", "doing", "blocked", "review"]);
+  assert.deepEqual(h.cards(), ["T-1", "T-2", "T-3", "T-5", "T-6"]);
+  const last = h.column("review");
+  assert.ok(last.left + last.width <= 1300 - 12);
+  await h.tap("tickets-view-all");
+  assert.ok(h.cards().includes("T-7"));
+  await h.tap("tickets-view-active");
+  assert.deepEqual(heads(h), ["todo", "doing", "blocked", "review"]);
+  await h.tap("tickets-view-backlog");
+  assert.deepEqual(h.cards(), ["T-1"]);
+});
+
+test("a column wider than the window keeps its size and scrolls into view with the cursor", async () => {
+  const h = await board(some, null, { width: 800 });
+  await h.resize({ width: 800, height: 600 }, "tickets-viewport");
+  assert.equal(h.column("todo").width, 300);
+  await h.key("down", "right", "right");
+  assert.equal(h.part.list.cursor, "T-5");
+  assert.equal(h.jumps.at(-1), 2);
+});
+
+test("the view, the layout, the order and the shown properties last until changed", async () => {
+  const h = await board(some);
+  await h.key("mod-b");
+  assert.deepEqual(h.listed(), ["T-6", "T-5", "T-2", "T-3", "T-1"]);
+  h.part.setView({ group: "owner", order: "newest", shown: ["id"] }, h.cx);
+  await h.open("board");
+  assert.equal(h.part.view.layout, "list");
+  assert.deepEqual([h.part.view.group, h.part.view.order, h.part.view.shown], ["owner", "newest", ["id"]]);
+  await h.tap("tickets-display");
+  assert.ok(h.labels.includes("Group by"));
+  await h.tap("tickets-display-reset");
+  assert.deepEqual([h.part.view.group, h.part.view.order], ["status", "priority"]);
+});
+
+test("a card says one thing at a time, the most urgent, and the rest on hover", async () => {
+  const h = await board([
+    ticket(1, "blocked", { comments: [{ by: "lead", at: today, text: "Needs a quote\nfrom finance" }], ci: { state: "failed", failures: [{ name: "Unit tests" }] } }),
+    ticket(2, "blocked", { comments: [{ by: "lead", at: today, text: "Needs a quote\nfrom finance" }] }),
+    ticket(3, "todo", { waiting_on: ["T-9"], depends_on: ["T-9"] }),
+    ticket(4, "review", { kind: "investigation", dev: "fix" }),
+  ]);
+  h.omitted = { "T-9": { id: "T-9", title: "Gone", status: "canceled" } };
+  h.part.lastAt = null;
+  h.part.text = "";
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.equal(h.styles.find(([words]) => words === "CI failed")[1], "red");
+  assert.equal(h.labels.filter(words => words === "Needs a quote").length, 1);
+  assert.ok(h.tips.some(tip => tip === "Unit tests\nNeeds a quote\nfrom finance"));
+  assert.ok(h.labels.includes("Waits for T-9, which is canceled") && h.labels.includes("Report ready"));
+});
+
+test("a dev at work, a stopped one, a request not sent and a full team each show on the card", async () => {
+  const h = await board([ticket(1, "doing", { assignee: "dev", dev: "fix" }), ticket(2, "doing", { assignee: "dev", dev: "gone", created_at: earlier, updated_at: earlier }),
+    ticket(3, "todo", { assignee: "dev", queued: false })]);
+  assert.ok(h.labels.includes("Dev stopped") && !h.labels.includes("Dev starting"));
+  h.live.set("fix", { engine: "codex", state: "working" });
+  await h.render();
+  const owner = descendants(h.elements.get("tickets-card-T-1"));
+  assert.ok(owner.some(node => node.bg === "green"));
+});
+
+test("a click opens a ticket, the first press on a menu button opens its actions", async () => {
+  const h = await board(some);
+  await h.clickCard("T-2");
+  assert.equal(h.part.current.id, "T-2");
+  await h.key("escape");
+  const { width } = h.column("todo");
+  await h.clickCard("T-3", width - 8 - 46, 18);
+  assert.equal(h.part.form ?? null, null);
+  assert.equal(h.part.directorMenu.open, "tickets-more");
+  assert.ok(h.choices("tickets-more").includes("Force now"));
+});
+
+test("the status changes with three keys, shows at once and can be undone", async () => {
+  const h = await board(some);
+  await h.key("down", "s", "2");
+  assert.deepEqual(h.writes(), [["T-1", "--status=todo"]]);
+  assert.match(h.toast(), /T-1/);
+  assert.equal(h.part.directorToast.action.label, "Undo");
+});
+
+test("priority, owner and labels each have their letter", async () => {
+  const h = await board([ticket(1, "todo", { labels: [{ name: "bug", color: "#E5484D" }] })]);
+  await h.key("down", "p");
+  await h.pick("tickets-set-priority", "High");
+  await h.key("a");
+  await h.pick("tickets-set-owner", "You");
+  await h.key("l");
+  await h.pick("tickets-set-labels", "bug");
+  assert.deepEqual(h.writes().map(([, ...args]) => args), [["--priority", "high"], ["--member=none", "--assignee=user"], ["--label", "none"]]);
+});
+
+test("Blocked asks for the reason first and saves both in one change", async () => {
+  const h = await board(some);
+  await h.key("down", "s");
+  await h.pick("tickets-set-status", "Blocked");
+  assert.equal(h.writes().length, 0);
+  assert.ok(h.labels.includes("Move T-1 to Blocked"));
+  assert.ok(!h.clicks.has("tickets-reason-send"));
+  h.part.directorInputs.get("tickets-reason").set_value("Waits for a quote");
+  await h.render();
+  await h.tap("tickets-reason-send");
+  assert.deepEqual(h.writes(), [["T-1", "--comment=Waits for a quote", "--status=blocked"]]);
+});
+
+test("closing a ticket whose dev still runs asks first", async () => {
+  const h = await board([ticket(1, "doing", { assignee: "dev", dev: "fix", dev_instance: "first" })]);
+  h.terminals = [{ name: "dr-fix", state: "live", status: "working", address: "t2", labels: { "director.role": "dev", "director.project": "/repo", "director.task": "Fix login", "director.slug": "fix", "director.instance": "first" } }];
+  await h.key("down", "s");
+  await h.pick("tickets-set-status", "Done");
+  assert.equal(h.writes().length, 0);
+  assert.ok(h.labels.some(words => words.startsWith("Its dev is still running")));
+  await h.tap("tickets-reason-send");
+  assert.deepEqual(h.writes(), [["T-1", "--status=done"]]);
+});
+
+test("a refused change says so and puts the card back", async () => {
+  const h = await board(some);
+  h.refusal = "Someone else has it";
+  await h.key("down", "s", "2");
+  assert.ok(h.column("backlog").faces.some(face => face.ticket.id === "T-1"));
+  assert.ok(h.part.directorToast.failed || h.labels.some(words => words.includes("Someone else has it")));
+});
+
+test("several tickets change together, with one bar to do it by mouse", async () => {
+  const h = await board(some);
+  await h.key("down", "right", "x", "down", "x");
+  assert.ok(h.labels.includes("2 selected"));
+  await h.key("p");
+  await h.pick("tickets-set-priority", "Low");
+  assert.deepEqual(h.writes().map(([id]) => id).sort(), ["T-2", "T-3"]);
+  await h.key("escape");
+  assert.ok(!h.labels.includes("2 selected"));
+  await h.key("mod-a");
+  assert.ok(h.labels.includes("5 selected"));
+});
+
+test("search narrows as one types, Esc clears it and the keys stay out of the field", async () => {
+  const h = await board([ticket(1, "todo", { title: "Fix login" }), ticket(2, "todo", { title: "Ship invoices" })]);
+  await h.key("/");
+  h.part.directorInputs.get("tickets-search").set_value("invo");
+  await h.render();
+  assert.deepEqual(h.cards(), ["T-2"]);
+  h.part.directorTyped = { key: "c", at: Date.now() };
+  await h.key("c");
+  assert.equal(h.part.form ?? null, null);
+  await h.key("escape");
+  assert.deepEqual(h.cards(), ["T-1", "T-2"]);
+});
+
+test("a filter is a line one can read, flip, change and drop, and it lasts", async () => {
+  const h = await board([ticket(1, "todo", { assignee: "dev" }), ticket(2, "todo"), ticket(3, "todo", { assignee: "user" })]);
+  await h.key("f");
+  await h.pick("tickets-filter", "Owner");
+  await h.pick("tickets-filter", "Dev");
+  await h.key("escape", "escape");
+  assert.deepEqual(h.cards(), ["T-1"]);
+  assert.ok(h.labels.includes("Owner") && h.labels.includes("is"));
+  await h.tap("tickets-by-owner-is");
+  assert.deepEqual(h.cards(), ["T-2", "T-3"]);
+  await h.open("board");
+  assert.deepEqual(h.cards(), ["T-2", "T-3"]);
+  await h.tap("tickets-by-owner-drop");
+  assert.equal(h.cards().length, 3);
+});
+
+test("filters that hide everything offer the way back", async () => {
+  const h = await board(some);
+  h.part.setView({ filters: [{ field: "priority", values: ["now"] }] }, h.cx);
+  await h.render();
+  assert.ok(h.labels.includes("No ticket matches"));
+  await h.key("shift-f");
+  assert.equal(h.cards().length, 5);
+});
+
+test("a project without tickets, a first read and a failed one each say what to do", async () => {
+  const h = await board([]);
+  assert.ok(h.labels.includes("No tickets yet") && h.clicks.has("tickets-first"));
+  const slow = host();
+  slow.part = slow.newPart();
+  slow.part.poll(slow.cx);
+  slow.draw();
+  assert.ok(slow.elements.has("tickets-loading"));
+  const broken = await board(some);
+  broken.items = null;
+  broken.part.refresh(broken.cx);
+  await broken.render();
+  assert.equal(broken.cards().length, 5);
+  assert.ok(broken.labels.includes("Cannot read tickets. These are the last ones read."));
+  await broken.key("down", "s", "2");
+  assert.equal(broken.writes().length, 0);
+  assert.match(broken.toast(), /Wait until tickets can be read again/);
+  broken.items = some;
+  await broken.tap("tickets-error-act");
+  assert.ok(!broken.elements.has("tickets-error"));
+});
+
+test("a List row opens on a click, checks on its box, and a header folds or adds", async () => {
+  const h = await board(some, { layout: "list", boardView: "list" });
+  await h.clickRow("rT-2");
+  assert.equal(h.part.current.id, "T-2");
+  await h.key("escape");
+  await h.clickRow("rT-2", 10);
+  assert.deepEqual([...h.part.list.checked], ["T-2"]);
+  await h.clickRow("gtodo");
+  assert.ok(!h.listed().includes("T-2") && h.listed().includes("T-1"));
+  h.part.list.width = 1200;
+  await h.render();
+  await h.clickRow("gbacklog", 1190);
+  assert.equal(h.part.draft.values.status, "backlog");
+});
+
+test("a List line keeps what fits: labels and age go first in a narrow pane", async () => {
+  const items = [ticket(1, "todo", { priority: "high", estimate_min: 45, labels: [say(1)], comments: [{ by: "lead", at: today, text: "Hi" }] })];
+  const h = await board(items, { layout: "list", boardView: "list" });
+  assert.ok(["backend", "45 min", "5 min ago", "T-1"].every(words => h.labels.includes(words)));
+  await h.resize({ width: 600, height: 600 }, "tickets-viewport");
+  assert.ok(h.labels.includes("T-1") && !h.labels.includes("backend") && !h.labels.includes("45 min") && !h.labels.includes("5 min ago"));
+});
+
+test("time over the estimate shows both, in the color of a warning", async () => {
+  for (const layout of ["board", "list"]) {
+    const h = await board([ticket(1, "doing", { estimate_min: 20, spent_min: 65 })], { layout, boardView: layout });
+    assert.equal(h.styles.find(([words]) => words === "1h 05m / 20 min")?.[1], "warning");
+  }
+});
+
+test("a column collapses, hides and comes back", async () => {
+  const h = await board(some);
+  h.part.fold("todo", h.cx);
+  await h.render();
+  assert.ok(h.column("todo").folded && !h.cards().includes("T-2"));
+  await h.tap("tickets-column-todo-box");
+  assert.ok(h.cards().includes("T-2"));
+  h.part.hideColumn("todo", true, h.cx);
+  await h.render();
+  assert.ok(!heads(h).includes("todo"));
+  await h.tap("tickets-hidden-todo");
+  assert.ok(heads(h).includes("todo"));
+});
+
+test("the + of a column starts a ticket there", async () => {
+  const h = await board(some);
+  await h.tap("tickets-column-todo-add");
+  assert.equal(h.part.draft.values.status, "todo");
+});
+
+// ── Moving a card ──
+const drag = async (h, id, to) => { await h.press(id); await h.move(h.grab.x + 20, h.grab.y); await h.move(h.middle(to), 200); };
+
+test("dropping a card on a column saves only its status", async () => {
+  const h = await board(some);
+  await drag(h, "T-2", "review");
+  assert.ok(h.elements.has("tickets-lifted"));
+  await h.drop(h.middle("review"), 200);
+  assert.deepEqual(h.writes(), [["T-2", "--status=review"]]);
+  // It glides to its place, then the column draws it again.
+  assert.ok(h.elements.has("tickets-lifted"));
+  await h.tick();
+  await h.tick();
+  assert.ok(!h.elements.has("tickets-lifted"));
+});
+
+test("checked cards move together", async () => {
+  const h = await board(some);
+  await h.key("down", "right", "x", "down", "x");
+  await drag(h, "T-3", "backlog");
+  await h.drop(h.middle("backlog"), 200);
+  assert.deepEqual(h.writes().sort(), [["T-2", "--status=backlog"], ["T-3", "--status=backlog"]]);
+});
+
+test("a press that barely moves is a click, and the end of a drag is not", async () => {
+  const h = await board(some);
+  await h.press("T-2");
+  await h.move(h.grab.x + 3, h.grab.y);
+  assert.ok(!h.elements.has("tickets-lifted"));
+  await h.drop(h.grab.x + 3, h.grab.y);
+  await h.press("T-2");
+  await h.move(h.grab.x + 30, h.grab.y);
+  await h.drop(h.grab.x, h.grab.y);
+  h.elements.get("tickets-column-todo-cards").on_item_click("T-2", h.cx);
+  await h.render();
+  assert.equal(h.part.form ?? null, null);
+  assert.equal(h.writes().length, 0);
+});
+
+test("Esc, a drop outside, a lost release and a lost window put the card back", async () => {
+  for (const end of [h => h.key("escape"), h => h.drop(-50, 200), h => h.move(300, 200, null), async h => { await h.tick(); h.active = false; await h.tick(); }]) {
+    const h = await board(some);
+    await drag(h, "T-2", "review");
+    await end(h);
+    assert.ok(!h.part.drag, String(end));
+    assert.equal(h.writes().length, 0);
+  }
+});
+
+test("a drop on Blocked asks why, and leaving the question puts the card back", async () => {
+  const h = await board(some);
+  await drag(h, "T-2", "blocked");
+  await h.drop(h.middle("blocked"), 200);
+  assert.ok(h.labels.includes("Move T-2 to Blocked"));
+  await h.tap("tickets-reason-back");
+  assert.equal(h.writes().length, 0);
+  assert.ok(h.column("todo").faces.some(face => face.ticket.id === "T-2"));
+});
+
+test("a ticket that changed during its drag is let go and says so", async () => {
+  const h = await board(some);
+  await drag(h, "T-2", "review");
+  h.items = some.map(item => item.id === "T-2" ? { ...item, status: "doing" } : item);
+  h.part.refresh(h.cx);
+  await h.render();
+  assert.equal(h.part.drag, null);
+  assert.match(h.toast(), /T-2 changed meanwhile/);
+});
+
+test("a drag redraws at most about 30 times a second and ends on the last position", async () => {
+  const h = await board(some);
+  await h.press("T-2");
+  await h.move(h.grab.x + 20, h.grab.y);
+  let drawn = 0;
+  h.cx.notify = () => drawn++;
+  const { on_window_mouse_move: move } = h.elements.get("tickets-viewport");
+  for (let i = 0; i < 20; i++) move(h.pointer(400 + i, 200), h.cx);
+  assert.ok(drawn <= 1);
+  assert.equal(h.part.drag.x, 419);
+});
+
+test("a drag near the edge scrolls a tall column", async () => {
+  const h = await board(Array.from({ length: 30 }, (_, i) => ticket(i + 1, "todo")));
+  await h.resize({ width: 1300, height: 600 }, "tickets-viewport");
+  await h.press("T-1");
+  await h.move(h.grab.x + 20, h.grab.y);
+  await h.move(h.middle("todo"), 580);
+  h.jumps.length = 0;
+  await h.tick();
+  assert.ok(h.jumps.length > 0);
+});
+
+test("the pointer finds its card at 125 % too", async () => {
+  const h = host();
+  h.zoom = 1.25;
+  h.items = some;
+  await h.open("board");
+  await h.press("T-3");
+  assert.equal(h.part.drag.id, "T-3");
+});
+
+// ── The keyboard and the names ──
+test("every control of the page can be reached with Tab and has a name", async () => {
+  for (const layout of ["board", "list"]) {
+    const h = await board(some, { layout, boardView: layout, filters: [{ field: "owner", values: ["lead", "dev"] }] });
+    h.part.list.toggle("T-2", h.cx);
+    await h.render();
+    const bare = [...h.clicks.keys()].filter(id => {
+      const node = h.elements.get(id), inside = node && descendants(node);
+      return node && !(node.tab || inside.some(n => n.tab)) || !(node?.accessibility_label || inside?.some(n => n.accessibility_label || n.text));
+    });
+    assert.deepEqual(bare, []);
+    assert.ok(h.clicks.size > 12, String(h.clicks.size));
+  }
+});
+
+test("the command menu acts on the ticket under the cursor", async () => {
+  const h = await board(some);
+  await h.key("down");
+  const commands = h.part.pageCommands(), named = label => commands.find(command => command.label === label);
+  assert.equal(named("Force now").section, "This ticket");
+  assert.ok(named("Show as a list"));
+  named("Copy ID").run(h.cx);
+  assert.deepEqual(h.copied, ["T-1"]);
+});
+
+test("300 tickets draw in one pass", async () => {
+  const items = Array.from({ length: 300 }, (_, i) => ticket(i + 1, ["backlog", "todo", "doing", "review", "blocked"][i % 5], { labels: [say(1)], priority: "low" }));
+  for (const layout of ["board", "list"]) {
+    const h = await board(items, { layout, boardView: layout });
+    assert.equal((layout === "board" ? h.cards() : h.listed()).length, 300);
+  }
+});

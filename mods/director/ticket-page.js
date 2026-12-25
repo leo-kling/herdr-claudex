@@ -1,207 +1,414 @@
-// One ticket: its form, saving, comments, history and status menu.
-// view is the TicketsPart that owns the form.
+// The open ticket: a page in place of the Board, a sheet over it (peek), or the side panel. view is the TicketsPart. view.current is
+// the ticket on screen: { id, peek, order, full, editing, seen, earlier, error }. Everything is saved one property at a time.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, NumberInput, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
-import { terminals } from "herdr";
-import { buttonSize, radius, type } from "./director.js";
-import { avatar, button, initControls, menuList, releaseControls, smallButton } from "./components.js";
-import { teamOf, teammate } from "./team.js";
-import { OWNERS, STATUSES, STATUS_LABEL, activeConflicts, age, alreadyLeft, ciBadge, ciLink, closed, commentError, commentRequired, conflictAuthors, decisionText, devTerminal, disabledButton, discardHint, editorFields, fieldLabel, fieldName, formComment, formDirty, formState, investigationReview, keepsRunning, mergeForm, message, overwriteKey, ownerLabel, reportActions, reportControls, saveTicket, statusColor, ticketCommand, ticketDev, ticketIdentity, ticketOwner, ticketQueue, workWarnings } from "./ticket-model.js";
+import { v_flex, ScrollHandle } from "gpui-base";
+import { size } from "./director.js";
+import { avatar, button, closePopover, createInput, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
+import { teammate } from "./team.js";
+import { viewHeader } from "./shell.js";
+import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, age, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, day, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue } from "./ticket-model.js";
+import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, minutesWords, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
+import { ownerKey } from "./ticket-filters.js";
+import { boardOrder, boardStrips, ticketNotes } from "./ticket-board.js";
 
-export function startForm(view, ticket, cx, status = "backlog") {
-  if (view.locked) return;
-  view.menuId = view.drag = null;
-  view.saveError = null;
-  const form = view.form = {
-    blank: editorFields({ title: "", assignee: "dev", status }),
-    kind: ticket?.kind ?? "change", ticket, assignee: ticket?.assignee ?? "dev", member: ticket?.member ?? "", conflicts: new Map(),
-    status: ticket?.status ?? status, focus: cx.focus_handle(),
-    trigger: cx.focus_handle(), menu: cx.focus_handle(), statusScroll: ScrollHandle.new(), thread: ticket ? ScrollHandle.new() : null,
-    title: InputState.new({ placeholder: "Title (required)", value: ticket?.title ?? "" }),
-    detail: TextareaState.new({ placeholder: "Detail", value: ticket?.detail ?? "", rows: 3 }),
-    estimate: InputState.new({ placeholder: "Optional", value: String(ticket?.estimate_min ?? "") }),
-    dependsOn: InputState.new({ placeholder: "e.g. T-4, T-7", value: ticket?.depends_on?.join(", ") ?? "" }),
-    ciOpen: Boolean(ticket?.ci),
-    revision: ticket ? InputState.new({ placeholder: "Full pushed commit SHA", value: ticket.ci?.revision ?? "" }) : null,
-    pr: ticket ? InputState.new({ placeholder: "GitHub PR URL (optional)", value: ticket.ci?.pr ?? "" }) : null,
-    comment: ticket ? TextareaState.new({ placeholder: "Comment", value: "", rows: 2 }) : null,
-  };
-  initControls(form, cx, ["director-tickets-cancel", "director-tickets-save", "director-tickets-confirm", "director-tickets-keep", "director-tickets-history",
-    ...["kind-change", "kind-investigation", "ci-toggle", "post", ...OWNERS.map(([key]) => "form-" + key),
-      `${ticket?.id}-pause`, `${ticket?.id}-force`,
-      ...["", ...(teamOf(view.teamRoot)?.members || []).map(m => m.id), form.member].map(id => "member-" + id)].map(key => "director-tickets-" + key), ...reportControls(ticket?.id)]);
-  form.estimate.set_step(1);
-  for (const input of [form.title, form.detail, form.estimate, form.dependsOn, form.comment, form.revision, form.pr])
-    input?.on("change", (_e, cx) => { form.confirmClose = false; cx.notify(); });
-  form.title.on("submit", (_e, cx) => view.submit(cx));
-  form.title.focus();
-  // An offscreen drawer may not receive a layout callback. Set the second
-  // target from the view timer so the transition also runs on a quiet board.
-  if (view.layout === "board" && !view.reducedMotion) cx.timer.after(32, cx => {
-    if (view.form === form) { form.entered = true; cx.notify(); }
-  });
+const TITLE_ID = "ticket-title", DETAIL_ID = "ticket-detail", COMMENT = "ticket-comment", CI = "ticket-ci", CI_SHA = "ticket-ci-sha", CI_PR = "ticket-ci-pr";
+const FIELD = { title: TITLE_ID, detail: DETAIL_ID };
+const AT_FIRST = 20, SAME_MS = 5 * 60 * 1000; // lines of activity at first, and how close two changes of one property are one
+const TWO_COLUMNS = 900;
+
+// ── Opening and leaving ──
+export function openPage(view, id, cx, { peek = false, comment = false } = {}) {
+  if (!/^T-\d+$/.test(id)) return;
+  commitEdit(view, cx);
+  const same = view.current?.id === id, order = view.current && !view.current.peek ? view.current.order : view.layout === "board" ? boardOrder(view) : [];
+  view.drag = view.move = null;
+  view.reportAction = same ? view.reportAction : null;
+  view.current = { ...same && view.current, id, peek, order: order.includes(id) ? [...order] : [] };
+  if (!same) {
+    if (popoverOpen(view) === CI) closePopover(view, cx);
+    view.pageScroll ??= own(view, ScrollHandle.new());
+    view.pageScroll.scroll_to_item(0);
+    // What was typed is kept for each ticket until it is sent.
+    const kept = keptOf(view, id), field = createInput(view, COMMENT, { value: kept.comment || "", placeholder: "Write a comment…", rows: [1, 8], onChange: words => { kept.comment = words; } });
+    field.on("submit", (e, cx) => { if (e?.secondary) postComment(view, cx); });
+    readCurrent(view, cx);
+  }
+  if (view.list?.place(id) && view.list.cursor !== id) view.list.focus(id, cx, { ring: false });
+  if (comment) view.directorInputs.get(COMMENT).focus();
+  else if (!peek) keysOf(view)?.focus();
   cx.notify();
 }
-
-export function blurForm(view) {
-  view.form?.title.blur();
-  view.form?.detail.blur();
-  view.form?.estimate.blur();
-  view.form?.dependsOn.blur();
-  view.form?.revision?.blur();
-  view.form?.pr?.blur();
-  view.form?.comment?.blur();
+export function closePage(view, cx) {
+  if (!view.current) return;
+  commitEdit(view, cx);
+  if (popoverOpen(view) === CI) closePopover(view, cx); // its fields go now
+  view.current = view.reportAction = null;
+  for (const id of [TITLE_ID, DETAIL_ID, COMMENT, CI_SHA, CI_PR]) removeInput(view, id);
+  keysOf(view)?.focus();
+  cx.notify();
 }
-
-export function closeForm(view) {
-  if (!view.form) return;
-  view.blurForm();
-  view.form.title.release();
-  view.form.detail.release();
-  view.form.estimate.release();
-  view.form.dependsOn.release();
-  view.form.revision?.release();
-  view.form.pr?.release();
-  view.form.comment?.release();
-  view.form.trigger.release();
-  view.form.menu.release();
-  view.form.statusScroll.release();
-  view.form.thread?.release();
-  view.form.focus.release();
-  releaseControls(view.form);
-  view.form = null;
-  view.reportAction = null;
-  view.saveError = null;
+const keptOf = (view, id) => { view.kept ??= new Map(); if (!view.kept.has(id)) view.kept.set(id, { unsaved: {} }); return view.kept.get(id); };
+export function stepPage(view, by, cx) {
+  const { order, id } = view.current, next = order[order.indexOf(id) + by];
+  if (order.includes(id) && next) openPage(view, next, cx);
 }
-
-function formChanges(view, cx, confirmed) {
-  const { ticket, status, assignee } = view.form;
-  const title = view.form.title.value(), detail = view.form.detail.value();
-  if (!title.trim()) {
-    view.saveError = "Title is required";
-    view.form.title.focus(); cx.notify(); return;
-  }
-  const raw = view.form.estimate.value().trim(), estimate = raw ? Number(raw) : null;
-  if (raw && (!/^\d+$/.test(raw) || !Number.isSafeInteger(estimate) || estimate < 1)) {
-    view.saveError = "Enter whole minutes (at least 1), or clear the estimate";
-    view.form.estimate.focus(); cx.notify(); return;
-  }
-  const { comment, error } = formComment(view.form);
-  if (error) {
-    (view.form.comment ?? view.form.detail).focus(); cx.notify(); return;
-  }
-  const changes = {};
-  if (view.form.kind !== (ticket?.kind ?? "change")) changes.kind = view.form.kind;
-  if (estimate !== (ticket?.estimate_min ?? null)) changes.estimate_min = estimate;
-  const dependsOn = view.form.dependsOn.value().trim();
-  if (dependsOn !== (ticket?.depends_on?.join(", ") ?? "")) changes.depends_on = dependsOn;
-  if (comment) changes.comment = comment;
-  // Another owner clears the teammate in the CLI.
-  if (assignee === "dev" && view.form.member !== (ticket?.member ?? "")) changes.member = view.form.member;
-  if (!ticket) return { ...changes, title, detail, assignee, status };
-  const revision = view.form.revision.value().trim(), pr = view.form.pr.value().trim();
-  if (ticket.ci && !revision) {
-    view.form.ciOpen = true;
-    view.saveError = "Enter a commit SHA. A CI target can be replaced, not removed.";
-    view.form.revision.focus(); cx.notify(); return;
-  }
-  if (revision !== (ticket.ci?.revision ?? "") || pr !== (ticket.ci?.pr ?? ""))
-    changes.ci = { revision, pr };
-  if (assignee !== ticket.assignee) changes.assignee = assignee;
-  if (title !== ticket.title) changes.title = title.trim();
-  if (detail !== (ticket.detail ?? "")) changes.detail = detail;
-  if (status !== ticket.status) changes.status = status;
-  if (keepsRunning(view, ticket, changes.status) && !(confirmed && view.form.confirmClose)) {
-    view.form.confirmClose = true;
-    cx.notify(); return;
-  }
-  if (view.form.action === "force") changes.priority = "now";
-  if (view.form.action === "pause") changes.paused = !ticket.paused_at;
-  if (!Object.keys(changes).length) { view.closeForm(); cx.notify(); return; }
-  return changes;
-}
-
-export function submit(view, cx, confirmed = false) {
-  if (view.saving || view.error || !view.form) return;
-  const changes = formChanges(view, cx, confirmed);
-  if (!changes) return;
-  const { ticket } = view.form;
-  const expected = changes.paused ? devTerminal(ticket.dev, view.root, terminals(), ticket.dev_instance) : null;
-  save(view, ticket?.id, changes, cx, expected, confirmed);
-}
-
-export function save(view, id, changes, cx, expected, confirmed) {
-  const form = view.form;
-  write(view, id, cx, async () => {
-    if (form?.ticket) {
-      // A click can fall between polls. Rebase the draft before building the final CLI arguments,
-      // keeping the original interrupt target even if a terminal restarts during this read.
-      const current = await view.readTicket(id);
-      if (view.form !== form) return;
-      const action = form.action;
-      mergeForm(form, current);
-      conflictAuthors(form, current);
-      if (action && !form.action) return;
-      changes = formChanges(view, cx, confirmed);
-      if (!changes) return;
-      const edits = overwriteKey(form);
-      if (edits && edits !== form.overwrite) {
-        form.overwrite = edits;
-        form.confirmClose = false;
-        return;
-      }
-      form.confirmClose = false;
-      changes.ifRevision = current.revision;
-    } else if (changes.from) {
-      // A move from the Board: the same check against the latest ticket, without fields to merge.
-      const current = await view.readTicket(id);
-      if (current.status !== changes.from) throw alreadyLeft(id, changes.from);
-      if (!confirmed && keepsRunning(view, current, changes.status)) {
-        if (view.prompt) view.prompt.confirm = true;
-        else view.startPrompt(current, changes.status);
-        return;
-      }
-      changes.ifRevision = current.revision;
-    }
+// The board has no history and leaves out old closed tickets. The page reads the whole ticket when it opens and after every change.
+export function readCurrent(view, cx) {
+  const { current } = view;
+  if (!current) return;
+  if (current.reading) { current.again = true; return; }
+  current.reading = true;
+  cx.spawn(async cx => {
     try {
-      await saveTicket(view.root, id, changes, expected, { onSaved: out => {
-        if (id && changes.status && view.layout === "board" && view.view.boardView === "board")
-          view.savedMove = { id, status: changes.status };
-        view.closeForm();
-        view.closePrompt();
-        if (!id) view.created = out.id;
-        view.closeNotice = out.unresolved_decisions?.length
-          ? `${id} closed. Still unresolved in Decisions: ${out.unresolved_decisions.join(", ")}` : null;
-      } });
-    } catch (e) {
-      if (e.code === 4 && changes.ifStatus) throw alreadyLeft(id, changes.ifStatus);
-      if (e.code === 4 && changes.from) {
-        const latest = await view.readTicket(id);
-        if (latest.status !== changes.from) throw alreadyLeft(id, changes.from);
-        if (latest.revision !== changes.ifRevision) throw new Error("Ticket changed meanwhile. Nothing was changed.");
-      }
-      // Exit 4 also covers unrelated refusals. Only a different revision indicates a lost race.
-      if (e.code !== 4 || !changes.ifRevision || view.form !== form) throw e;
-      const latest = await view.readTicket(id);
-      if (view.form !== form || latest.revision === changes.ifRevision) throw e;
-      mergeForm(form, latest);
-      conflictAuthors(form, latest);
-      form.overwrite = overwriteKey(form);
-      if (!form.overwrite && !form.actionNotice)
-        form.actionNotice = "Ticket changed meanwhile. Review the updated fields and save again.";
-    }
+      const full = await view.readTicket(current.id);
+      Object.assign(current, { full, error: null });
+      if (!view.byId?.get(full.id)?.created_at) view.byId?.set(full.id, full);
+      const { unsaved } = keptOf(view, current.id);
+      for (const key of Object.keys(unsaved)) if ((full[key] ?? "") === unsaved[key]) delete unsaved[key];
+    } catch (e) { current.error = message(e); }
+    current.reading = false;
+    if (view.current !== current) return;
+    if (current.again) { current.again = false; readCurrent(view, cx); }
+    cx.notify();
   });
+}
+// The ticket on screen with the changes on their way. null while it is read.
+export function currentTicket(view) {
+  const { current } = view, known = view.byId?.get(current?.id), base = known?.created_at ? known : current?.full;
+  return base ? { ...shownTicket(view, base), history: current.full ? current.full.history ?? [] : null } : null;
+}
+// Something typed here would be lost if the project changed.
+export function pageDirty(view) {
+  const { current } = view;
+  if (!current) return false;
+  return Boolean(view.directorInputs?.get(COMMENT)?.value().trim())
+    || Boolean(current.editing && view.directorInputs.get(FIELD[current.editing]).value() !== (current.seen[current.editing] ?? ""));
+}
+
+// ── The keys of the page. Leaving goes one step at a time: the field, then the ticket. ──
+export function pageKeys(view) {
+  const property = name => cx => { view.openPageMenu(SET + name, cx); };
+  return { ...Object.fromEntries(Object.entries(PROPERTY_KEY).map(([name, key]) => [key, property(name)])),
+    e: cx => editTicket(view, "title", cx), m: cx => { view.directorInputs.get(COMMENT).focus(); cx.notify(); },
+    ...(!view.current.peek && { j: cx => stepPage(view, 1, cx), k: cx => stepPage(view, -1, cx) }),
+    "mod-enter": cx => view.current.editing ? commitEdit(view, cx) : postComment(view, cx),
+    escape(cx) {
+      if (view.current.editing) return cancelEdit(view, cx);
+      if (view.directorTyping === COMMENT) return keysOf(view)?.focus();
+      closePage(view, cx);
+    } };
+}
+
+// ── Title and description: text that turns into a field of the same size ──
+export function editTicket(view, key, cx) {
+  const ticket = currentTicket(view), { current } = view;
+  if (!ticket || view.error || current.editing === key) return;
+  commitEdit(view, cx);
+  const { unsaved } = keptOf(view, ticket.id), value = unsaved[key] ?? ticket[key] ?? "";
+  delete unsaved[key];
+  Object.assign(current, { editing: key, seen: ticket });
+  const field = createInput(view, FIELD[key], { value, placeholder: key === "title" ? "Title" : "Add a description…", rows: key === "title" ? [1, 5] : [3, 24],
+    onBlur: (_, cx) => { if (view.current === current && current.editing === key) commitEdit(view, cx); } });
+  // Enter ends a title. In a description it adds a line.
+  field.on("submit", (e, cx) => { if (e?.secondary || key === "title") commitEdit(view, cx); });
+  field.focus();
+  cx.notify();
+}
+function endEdit(view, key, cx) {
+  view.current.editing = null;
+  if (view.directorTyping === FIELD[key]) keysOf(view)?.focus();
+  cx.notify();
+}
+function cancelEdit(view, cx) { endEdit(view, view.current.editing, cx); }
+export function commitEdit(view, cx) {
+  const { current } = view, key = current?.editing;
+  if (!key) return;
+  const typed = view.directorInputs.get(FIELD[key]).value(), value = key === "title" ? typed.replace(/\s+/g, " ").trim() : typed.trimEnd(), { seen } = current;
+  endEdit(view, key, cx);
+  if (value === (seen[key] ?? "")) return;
+  if (!value && key === "title") return view.tell({ text: "A ticket needs a title", failed: true }, cx);
+  keptOf(view, current.id).unsaved[key] = value;
+  changeTickets(view, [current.id], { [key]: value }, cx, { seen });
+}
+// A refused text is never lost: the page offers it again.
+function unsavedTexts(view, ticket) {
+  const { unsaved } = keptOf(view, ticket.id), saving = savingKeys(view, ticket.id);
+  return Object.keys(unsaved).filter(key => !saving.has(key) && (ticket[key] ?? "") !== unsaved[key]);
 }
 
 export function postComment(view, cx) {
-  const form = view.form, id = form.ticket.id, text = form.comment.value().trim();
-  if (view.error || !text || commentError(text) || commentRequired(form.ticket.status, form.status)) return;
-  write(view, id, cx, async () => {
-    await ticketCommand(["comment", id, "--root", view.root, "--by", "user", "--json", "--queue", ticketQueue(), "--", text]);
-    if (view.form === form) form.comment.set_value("");
+  const { current } = view, field = view.directorInputs?.get(COMMENT), words = field?.value().trim();
+  if (!current || view.error || !words || view.posting || commentError(words)) return;
+  view.posting = current.id;
+  cx.notify();
+  cx.spawn(async cx => {
+    try {
+      await ticketCommand(["comment", current.id, "--root", view.root, "--by", "user", "--json", "--queue", ticketQueue(), "--", words]);
+      keptOf(view, current.id).comment = "";
+      if (view.current === current) { field.set_value(""); current.toEnd = true; }
+    } catch (e) { view.tell({ text: `Not sent: ${message(e)}`, failed: true }, cx); }
+    view.posting = null;
+    view.refresh(cx);
+    if (view.current === current) readCurrent(view, cx);
+    cx.notify();
   });
 }
 
+// ── Properties ──
+const PROPERTIES = ["status", "priority", "owner", "labels", "estimate", "depends", "kind"];
+export const MENU_WIDTH = { depends: 360 }; // it lists titles
+const UNSET = { priority: "Set priority", labels: "Add label", estimate: "Set estimate", depends: "Add a ticket" };
+const SAVED_AS = { owner: ["assignee", "member"], estimate: ["estimate_min"], depends: ["depends_on"] };
+// What a property shows: { icon, value, words }. value can be an element. The new-ticket form draws the same.
+export function propertyValue(t, view, name, ticket) {
+  if (name === "status") {
+    const pct = ticketProgress(ticket);
+    return { icon: statusIcon(t, ticket.status, { pct: pct ?? undefined, paused: Boolean(ticket.paused_at) }), value: STATUS_LABEL[ticket.status] + (ticket.paused_at ? " · Paused" : pct != null ? ` · ${pct}%` : "") };
+  }
+  if (name === "priority") return { icon: priorityIcon(t, ticket.priority ?? "none"), value: ticket.priority && PRIORITY_LABEL[ticket.priority] };
+  if (name === "owner") return { icon: ownerIcon(t, ticket, view), value: ticket.assignee === "dev" && ticket.member ? teammate(view.teamRoot, ticket.member)?.name || ticket.member : OWNERS.find(([key]) => key === ownerKey(ticket))?.[1] };
+  if (name === "estimate") return { icon: "clock", value: minutesWords(ticket.estimate_min) || null };
+  if (name === "kind") return { icon: ticket.kind === "investigation" ? "file" : "branch", value: ticket.kind === "investigation" ? "Investigation" : "Code change" };
+  if (name === "depends") return { icon: "link", value: ticket.depends_on?.length ? countWords(ticket.depends_on.length) : null };
+  const labels = ticket.labels || [];
+  return { icon: labels.length ? null : "label", value: labels.length ? labels.map(label => line(6).flex_none().max_w("100%").child(labelDot(label)).child(text(t, label.name, "control", t.text).truncate())) : null, words: labels.map(label => label.name).join(", ") };
+}
+function property(t, view, name, ticket, narrow) {
+  const { icon, value, words } = propertyValue(t, view, name, ticket), id = SET + name, saving = savingKeys(view, ticket.id), off = Boolean(view.error);
+  const muted = (SAVED_AS[name] ?? [name]).some(key => saving.has(key)), list = Array.isArray(value), shown = list ? line(10).flex_wrap().children(value) : value;
+  const options = propertyMenu(view, name, ticket, (patch, cx) => requestChange(view, [ticket.id], patch, cx));
+  if (!narrow) return propertyRow(t, view, id, { label: PROPERTY_LABEL[name], icon, value: shown, ...(off ? { onOpen: null } : options), empty: UNSET[name], keys: PROPERTY_KEY[name], width: MENU_WIDTH[name] ?? 240, anchor: "right" }).when(muted, el => el.opacity(0.5));
+  return menu(t, view, id, { ...options, label: PROPERTY_LABEL[name], width: MENU_WIDTH[name] ?? 240, trigger: (click, open) => smallButton(t, view, id, "", off ? null : click, "ghost").px(6).max_w("100%")
+    .accessibility_label(`${PROPERTY_LABEL[name]}: ${words || value || UNSET[name]}`).tooltip(PROPERTY_LABEL[name] + (PROPERTY_KEY[name] ? `, ${PROPERTY_KEY[name].toUpperCase()}` : ""))
+    .when(open, el => el.bg(t.selected)).when(muted, el => el.opacity(0.5)).when(icon, el => el.child(typeof icon === "string" ? uiIcon(t, icon, 14, t.muted) : icon))
+    .child(list ? shown : text(t, value || UNSET[name], "control", value ? t.text : t.muted).font_normal().truncate()) });
+}
+// Other tickets, one per line.
+function linkLines(t, view, words, ids, from) {
+  if (!ids.length) return null;
+  return v_flex().w_full().gap(0).child(text(t, words, "small", t.muted).h(24)).children(ids.map(id => {
+    const other = view.byId?.get(id), open = (_, cx) => openPage(view, id, cx), name = `${from}-${id}`;
+    return pressable(t, view, line(8).id(name).w_full().h(size.property).px(8).mx(-8).rounded(6).hover(s => s.bg(t.hover)).cursor_pointer().on_click(open)
+      .child(other?.status ? statusIcon(t, other.status) : uiIcon(t, "link", 14, t.muted)).child(text(t, id, "small", t.muted).flex_none())
+      .child(text(t, other?.title || "Not on this Board", "control", other && closed(other.status) ? t.muted : t.secondary).min_w(0).flex_1().truncate()).tooltip(other?.title || id), name, open, `Open ${id}`);
+  }));
+}
+function links(t, view, ticket) {
+  const decisions = (ticket.depends_on || []).filter(id => id.startsWith("T-")), blocks = (view.file ?? []).filter(other => other.depends_on?.includes(ticket.id)).map(other => other.id);
+  return [linkLines(t, view, "Waits for", decisions, "ticket-waits"), linkLines(t, view, "Blocks", blocks, "ticket-blocks")].filter(Boolean);
+}
+// Only https opens, and only on a click: the address came with the ticket.
+const external = ticket => ticket.external?.key && /^https:\/\/[^\s]+$/.test(ticket.external.url || "") ? ticket.external : null;
+const fact = (t, label, value) => line(0).w_full().min_h(size.property).child(text(t, label, "small", t.muted).flex_none().w(88)).child(line(6).flex_1().min_w(0).pl(8).child(value));
+// Who works on it now, or who did last.
+function devName(t, dev) {
+  const engine = dev.terminal?.engine, name = [dev.member?.name, dev.number ? "Dev " + String(dev.number).padStart(2, "0") : !dev.member && "Dev"].filter(Boolean).join(" · ");
+  return line(6).min_w(0).tooltip(dev.tip).when(dev.member || engine, el => el.child(dev.member ? avatar(t, dev.member, 16) : engineIcon(t, engine, 14)))
+    .child(text(t, name, "control", dev.terminal ? t.text : t.muted).min_w(0).truncate())
+    .child(dev.working ? div().flex_none().size(8).rounded_full().bg(t.working).when(!t.reducedMotion, el => el.loop("opacity", { from: 0.4, to: 1, period: 1200 }))
+      : text(t, dev.terminal ? dev.terminal.state || "" : "stopped", "small", t.muted).flex_none());
+}
+function workRows(t, view, ticket, live) {
+  const dev = ticketDev(t, ticket, live, view), rows = [], add = (label, value) => rows.push(fact(t, label, value));
+  if (dev.terminal || dev.number) add("Dev", devName(t, dev));
+  if (ticket.dev) {
+    const branch = "director/" + ticket.dev, copy = (_, cx) => { cx.write_to_clipboard(branch); view.tell({ text: `${branch} copied` }, cx); };
+    add("Branch", smallButton(t, view, "ticket-branch", "", copy, "ghost").px(6).ml(-6).max_w("100%").tooltip(`Copy ${branch}`).accessibility_label(`Copy ${branch}`)
+      .child(text(t, ticket.dev, "small", t.secondary).font_family(t.type.data).min_w(0).truncate()));
+  }
+  if (ticket.spent_min) add("Time spent", text(t, minutesWords(ticket.spent_min), "control", overEstimate(ticket) ? t.attention : t.secondary).tooltip(overEstimate(ticket) ? "In doing, without pauses. Over its estimate." : "In doing, without pauses"));
+  if (ticket.ci || (!closed(ticket.status) && ticket.kind !== "investigation" && ticket.dev)) add("CI", ciTarget(t, view, ticket));
+  return rows;
+}
+// The commit and pull request GitHub is asked about. It can be replaced, not removed.
+function ciTarget(t, view, ticket) {
+  const row = line(4).flex_wrap().min_w(0).when(ticket.ci, el => el.child(ciBadge(t, ticket, "editor").ml(-6)));
+  if (closed(ticket.status)) return row;
+  const open = (_, cx) => {
+    if (popoverOpen(view) === CI) return closePopover(view, cx);
+    createInput(view, CI_SHA, { value: ticket.ci?.revision ?? "", placeholder: "Full pushed commit SHA", onSubmit: (_, cx) => save(cx) });
+    createInput(view, CI_PR, { value: ticket.ci?.pr ?? "", placeholder: "GitHub PR URL (optional)", onSubmit: (_, cx) => save(cx) });
+    openPopover(view, CI, cx, { back: keysOf(view)?.handle });
+    view.directorInputs.get(CI_SHA).focus();
+  };
+  const save = cx => {
+    const revision = view.directorInputs.get(CI_SHA).value().trim(), pr = view.directorInputs.get(CI_PR).value().trim();
+    if (!revision) return;
+    closePopover(view, cx);
+    changeTickets(view, [ticket.id], { ci: { revision, pr } }, cx);
+  };
+  return row.child(popover(t, view, CI, { label: "CI target", width: 320, anchor: "right", trigger: () => smallButton(t, view, CI, ticket.ci ? "Change" : "Set a commit", view.error ? null : open, "ghost").px(6).ml(ticket.ci ? 0 : -6).font_normal().text_color(t.muted),
+    content(close) {
+      const empty = !view.directorInputs.get(CI_SHA).value().trim();
+      return v_flex().w_full().gap(8).child(text(t, "Follow GitHub CI", "control", t.text).font_medium())
+        .child(input(t, view, CI_SHA, { label: "Commit", mono: true })).child(input(t, view, CI_PR, { label: "Pull request" }))
+        .child(text(t, "Turn on Follow GitHub CI in Settings → Automation. A target can be replaced, not removed.", "small", t.muted).whitespace_normal())
+        .child(line(8).justify_end().child(button(t, view, CI + "-cancel", "Cancel", (_, cx) => close(cx), "ghost")).child(button(t, view, CI + "-save", "Save", empty ? null : (_, cx) => save(cx), "primary")));
+    } }));
+}
+const externalRow = (t, view, ticket) => {
+  const link = external(ticket);
+  return !link ? null : smallButton(t, view, "ticket-external", link.key, (_, cx) => cx.open_url(link.url), "ghost").px(6).font_normal().tooltip(`From another tracker\n${link.url}`)
+    .child(uiIcon(t, "external", 12, t.muted));
+};
+// The column at the right.
+function propertyColumn(t, view, ticket, live) {
+  const work = workRows(t, view, ticket, live), link = externalRow(t, view, ticket), more = [...links(t, view, ticket)];
+  const block = rows => v_flex().w_full().gap(2).pt(12).mt(12).border_t_1().border_color(t.divider).children(rows);
+  return v_flex().id("ticket-properties").w(size.properties).h_full().overflow_y_scrollbar().px(16).py(16)
+    .child(v_flex().w_full().flex_none().gap(2).children(PROPERTIES.map(name => property(t, view, name, ticket, false))))
+    .children([more.length && block(more), work.length && block(work), link && block([fact(t, "Link", link.ml(-6))])].filter(Boolean).map(el => el.flex_none()));
+}
+
+// ── What needs attention, above the activity ──
+function pageStrip(t, view, key, { icon, words, more, color, tip, end }) {
+  return line(8).id("ticket-strip-" + key).flex_none().w_full().min_h(36).px(12).py(6).rounded(8).bg(t.tile).items_start()
+    .child(line(0).flex_none().h(24).child(typeof icon === "string" ? uiIcon(t, icon, 16, color) : icon))
+    .child(line(8).flex_1().flex_wrap().min_h(24).child(text(t, words, "control", t.text).min_w(0).max_w("100%").whitespace_normal().when(tip, el => el.tooltip(tip)))
+      .when(more, el => el.child(text(t, more, "small", t.muted).min_w(0).max_w("100%").whitespace_normal())).when(end, el => el.child(div().flex_1()).child(end)));
+}
+function strips(t, view, ticket, live) {
+  const list = [], decision = view.pendingDecision(ticket);
+  for (const key of unsavedTexts(view, ticket)) list.push(pageStrip(t, view, "unsaved-" + key, { icon: statusIcon(t, "error"), words: `Your ${key === "title" ? "title" : "description"} was not saved`,
+    end: line(4).child(smallButton(t, view, `ticket-unsaved-${key}-edit`, "Edit again", (_, cx) => editTicket(view, key, cx)))
+      .child(smallButton(t, view, `ticket-unsaved-${key}-drop`, "Discard", (_, cx) => { delete keptOf(view, ticket.id).unsaved[key]; cx.notify(); }, "ghost")) }));
+  if (decision) list.push(pageStrip(t, view, "decision", { icon: statusIcon(t, "decision"), words: decision.question, end: smallButton(t, view, "ticket-decision", decision.status === "open" ? "Answer" : "Show",
+    (_, cx) => view.showDecision(decision, cx), decision.status === "open" ? "primary" : "secondary") }));
+  if (investigationReview(ticket)) list.push(pageStrip(t, view, "report", { icon: "file", color: t.review, words: "The report is ready",
+    end: reportActions(t, view, view.root, ticket, cx => { view.refresh(cx); readCurrent(view, cx); }) }));
+  if (ticket.ci?.state === "failed") list.push(pageStrip(t, view, "ci", { icon: statusIcon(t, "error"), words: "CI failed", end: line(8).flex_wrap().children((Array.isArray(ticket.ci.failures) ? ticket.ci.failures : [])
+    .filter(run => typeof run?.name === "string" && typeof run.link === "string").map(run => ciLink(t, line(4).id("ticket-check-" + run.id).h(24).px(6).rounded(6).tooltip(run.link)
+      .child(text(t, run.name, "small", t.secondary)).child(uiIcon(t, "external", 12, t.muted)), run.link))) }));
+  for (const note of ticketNotes(t, view, ticket, live)) {
+    if (["decision", "ci", "flag", "report"].includes(note.key)) continue;
+    const reason = note.key === "reason";
+    list.push(pageStrip(t, view, note.text.toLowerCase().replace(/[^a-z]+/g, "-").slice(0, 24), { icon: reason ? statusIcon(t, ticket.status) : note.color === "danger" ? statusIcon(t, "error") : note.color === "attention" ? statusIcon(t, "warning") : uiIcon(t, "clock", 14, t.muted), ...(!reason && note.tip !== note.text && { [note.tip.includes("\n") ? "tip" : "more"]: note.tip }),
+      words: reason ? ticket.status === "blocked" && ticket.history && blockedReason(ticket) || reasonText(ticket, view) : note.text }));
+  }
+  return list;
+}
+
+// ── Activity: the history and the comments, oldest first ──
+const actor = (view, ticket, by) => by === "dev" ? teammate(view.teamRoot, ticket.member)?.name || "Dev" : OWNERS.find(([key]) => key === by)?.[1] || String(by || "Unknown");
+function eventWords(view, { field, to }) {
+  const list = Array.isArray(to) ? to : [];
+  switch (field) {
+    case "status": return `moved it to ${STATUS_LABEL[to] || to}`;
+    case "priority": return to ? `set its priority to ${PRIORITY_LABEL[to] || to}` : "removed its priority";
+    case "assignee": return `gave it to ${OWNERS.find(([key]) => key === to)?.[1] || to}`;
+    case "member": return to ? `gave it to ${teammate(view.teamRoot, to)?.name || to}` : "left the choice of the teammate to the lead";
+    case "dev": return to ? `started a dev on director/${to}` : "released its dev";
+    case "estimate_min": return to ? `estimated ${minutesWords(to)}` : "removed the estimate";
+    case "depends_on": return list.length ? `made it wait for ${list.join(", ")}` : "removed its dependencies";
+    case "kind": return to === "investigation" ? "made it an investigation" : "made it a change";
+    case "title": return `renamed it “${to}”`;
+    case "detail": return to ? "changed the description" : "removed the description";
+    case "paused": return "paused it";
+    case "resumed": return "resumed it";
+    default: return `changed the ${fieldLabel(field)}`;
+  }
+}
+const EVENT_ICON = { priority: "sparkle", assignee: "team", member: "team", dev: "branch", estimate_min: "clock", depends_on: "link", kind: "file", title: "note", detail: "note", paused: "pause", resumed: "play" };
+export function activityOf(ticket) {
+  const events = [];
+  for (const entry of Array.isArray(ticket.history) ? ticket.history : []) {
+    if (!entry?.field) continue;
+    const last = events.at(-1), near = last && last.by === entry.by && Date.parse(entry.at) - Date.parse(last.at) <= SAME_MS;
+    // The same property again is one line. So is a teammate chosen with the owner.
+    if (near && (last.field === entry.field || (last.field === "assignee" && entry.field === "member" && entry.to)))
+      events[events.length - 1] = { ...entry, from: last.field === entry.field ? last.from : null };
+    else events.push({ ...entry });
+  }
+  const kept = events.filter(e => JSON.stringify(e.from ?? null) !== JSON.stringify(e.to ?? null)), comments = (ticket.comments || []).map(comment => ({ ...comment, comment: true }));
+  return [...kept, ...comments].map((item, i) => [item, i]).sort(([a, i], [b, j]) => Date.parse(a.at) - Date.parse(b.at) || i - j).map(([item]) => item);
+}
+const when = iso => { const at = new Date(iso); return Number.isFinite(at.getTime()) ? `${day(at)}, ${at.toTimeString().slice(0, 5)}` : ""; };
+const eventLine = (t, icon, words, at) => line(4).w_full().min_h(28).child(line(0).flex_none().w(20).mr(4).justify_center().child(icon))
+  .child(text(t, words, "small", t.muted).min_w(0).max_w("100%").whitespace_normal()).when(at, el => el.child(text(t, "· " + age(at, true), "small", t.muted).flex_none().tooltip(when(at))));
+function activity(t, view, ticket) {
+  const { current } = view, items = activityOf(ticket), hidden = current.earlier ? 0 : Math.max(0, items.length - AT_FIRST);
+  return v_flex().w_full().flex_none().gap(4).pt(16).border_t_1().border_color(t.divider)
+    .child(text(t, "Activity", "control", t.text).font_medium().pb(4).role("heading"))
+    .child(eventLine(t, uiIcon(t, "plus", 14, t.muted), `${ticket.created_by === "user" ? "You" : "Lead"} created it`, ticket.created_at))
+    .when(!ticket.history, el => el.child(eventLine(t, uiIcon(t, "history", 14, t.muted), current.error ? "The history cannot be read: " + current.error : "Loading the history…", null)))
+    .when(hidden, el => el.child(line(0).child(smallButton(t, view, "ticket-earlier", `Show ${hidden} earlier`, (_, cx) => { current.earlier = true; cx.notify(); }, "ghost").text_color(t.secondary))))
+    .children(items.slice(hidden).map(item => !item.comment
+      ? eventLine(t, item.field === "status" ? statusIcon(t, item.to) : uiIcon(t, EVENT_ICON[item.field] || "note", 14, t.muted), `${actor(view, ticket, item.by)} ${eventWords(view, item)}`, item.at)
+      : v_flex().w_full().gap(6).my(4).p(12).rounded(8).border_1().border_color(t.divider)
+        .child(line(8).child(line(0).flex_none().size(20).justify_center().child(ownerIcon(t, { assignee: item.by, member: item.by === "dev" ? ticket.member : null }, view, 18)))
+          .child(text(t, actor(view, ticket, item.by), "control", t.text).font_medium()).child(text(t, age(item.at, true), "small", t.muted).tooltip(when(item.at))))
+        .child(decisionText().child(text(t, item.text, "body", t.text).whitespace_normal()))));
+}
+function composer(t, view, ticket) {
+  const words = view.directorInputs.get(COMMENT)?.value() ?? "", error = words && commentError(words), empty = !words.trim();
+  return v_flex().id("ticket-composer").w_full().flex_none().gap(6).pt(8).pb(16)
+    .child(line(8).w_full().items_end().child(div().flex_1().min_w(0).child(textarea(t, view, COMMENT, { label: "Write a comment", step: "control", error: Boolean(error) })))
+      .child(button(t, view, "ticket-send", "Comment", empty || error || view.error ? null : (_, cx) => postComment(view, cx), "secondary", null, { loading: view.posting === ticket.id, tip: empty ? "Write a comment first" : "⌘Enter" }).h(34).flex_none()))
+    .when(error, el => el.child(text(t, error, "small", t.danger)));
+}
+
+// ── The page ──
+function ticketWords(t, view, ticket, between) {
+  const size = view.layout === "board" ? "title" : "section", { editing } = view.current, saving = savingKeys(view, ticket.id), edit = key => (_, cx) => editTicket(view, key, cx);
+  const field = (key, step, look) => look(textarea(t, view, FIELD[key], { label: key === "title" ? "Title" : "Description", step, bare: true })).py(0);
+  // A click on the text edits it. The box is the same in both states, so nothing moves.
+  const area = () => div().mx(-8).px(8).py(4).rounded(6);
+  const box = (key, el, name) => editing === key || view.error ? area().child(el) : pressable(t, view, area().id("ticket-edit-" + key).cursor_text()
+    .hover(s => s.bg(t.hover)).when(saving.has(key), el => el.opacity(0.5)).child(el), "ticket-edit-" + key, edit(key), name);
+  const title = editing === "title" ? field("title", size, el => el.font_semibold()) : text(t, ticket.title, size, closed(ticket.status) ? t.secondary : t.text).font_semibold().whitespace_normal();
+  const detail = editing === "detail" ? field("detail", "body", el => el) : text(t, ticket.detail || "Add a description…", "body", ticket.detail ? t.secondary : t.muted).whitespace_normal();
+  return v_flex().w_full().flex_none().gap(4).child(box("title", title, "Edit the title")).when(between, el => el.child(between)).child(box("detail", detail, "Edit the description"));
+}
+function pageContent(t, view, ticket, live, narrow, pad) {
+  const { current } = view, middle = el => line(0).w_full().justify_center().child(v_flex().w_full().max_w(size.readMax).px(pad).child(el));
+  const link = narrow && externalRow(t, view, ticket);
+  // In a narrow page they come before the description, which can be long.
+  const chosen = narrow && line(2).flex_none().flex_wrap().mx(-6).py(4).children(PROPERTIES.map(name => property(t, view, name, ticket, true))).when(link, el => el.child(link));
+  const column = v_flex().w_full().gap(16).pt(narrow ? 12 : 24).pb(16).child(ticketWords(t, view, ticket, chosen));
+  const list = strips(t, view, ticket, live), alerts = list.length && v_flex().w_full().flex_none().gap(6).children(list);
+  if (narrow) {
+    const work = workRows(t, view, ticket, live), more = links(t, view, ticket);
+    if (alerts) column.child(alerts);
+    if (more.length || work.length) column.child(v_flex().w_full().flex_none().gap(2).children(more).children(work));
+  } else if (alerts) column.child(alerts);
+  column.child(activity(t, view, ticket));
+  if (current.toEnd) { current.toEnd = false; view.pageScroll?.scroll_to_bottom?.(); }
+  return v_flex().size_full().min_h(0).children(boardStrips(t, view)).child(v_flex().id("ticket-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.pageScroll).child(middle(column)))
+    .child(middle(composer(t, view, ticket)));
+}
+const waiting = (t, view) => v_flex().size_full().items_center().justify_center().p(24).gap(8)
+  .child(text(t, view.current.error ? `${view.current.id} cannot be read` : "Loading…", "control", t.secondary)).when(view.current.error, el => el.child(text(t, view.current.error, "small", t.muted).whitespace_normal()));
+
+// The actions at the right of its header.
+function headerActions(t, view, ticket) {
+  const { current } = view, { order, id, peek } = current, at = order.indexOf(id), step = (by, icon, words) => iconButton(t, view, "ticket-" + icon, uiIcon(t, icon), words, at + by >= 0 && at + by < order.length ? (_, cx) => stepPage(view, by, cx) : null);
+  return [!peek && at >= 0 && order.length > 1 && line(2).flex_none().child(text(t, `${at + 1} / ${order.length}`, "small", t.muted).px(4)).child(step(-1, "chevron-up", "Previous ticket, K")).child(step(1, "chevron-down", "Next ticket, J")),
+    peek && iconButton(t, view, "ticket-expand", uiIcon(t, "panel"), "Open the page, Enter", (_, cx) => openPage(view, id, cx)),
+    ticket && menu(t, view, MORE, { label: "Actions", search: false, width: 240, anchor: "right", items: () => ticketActions(view, [id]),
+      trigger: (click, open) => iconButton(t, view, MORE, uiIcon(t, "more"), "More actions", click, { active: open }) })].filter(Boolean);
+}
+const reasonHere = (t, view) => div().absolute().top(size.viewHeader).right(24).child(reasonPopover(t, view));
+/* In place of the Board. Returns what pageFrame() takes. width: the room of the page. */
+export function ticketPage(t, view, live, width) {
+  const ticket = currentTicket(view), narrow = width < TWO_COLUMNS;
+  const title = line(2).flex_none().child(smallButton(t, view, "ticket-board", "Board", (_, cx) => closePage(view, cx), "ghost").px(6).ml(-6).font_normal().text_color(t.secondary)).child(uiIcon(t, "chevron-right", 12, t.muted))
+    .child(text(t, view.current.id, "control", t.text).font_medium().ml(6).role("heading"));
+  return { header: viewHeader(t, view, { title, back: cx => closePage(view, cx), right: headerActions(t, view, ticket) }),
+    body: v_flex().relative().size_full().min_h(0).child(ticket ? pageContent(t, view, ticket, live, narrow, narrow ? 20 : 32) : waiting(t, view)).child(reasonHere(t, view)),
+    side: ticket && !narrow ? propertyColumn(t, view, ticket, live) : null };
+}
+// The same, narrow, with a small header: over the Board, or in the side panel.
+export function ticketSheet(t, view, live, { back } = {}) {
+  const ticket = currentTicket(view), { id, peek } = view.current;
+  return v_flex().relative().size_full().min_h(0).bg(t.panel)
+    .child(line(6).flex_none().w_full().h(peek ? size.viewHeader : size.paneHeader).pl(peek ? 16 : 8).pr(8).border_b_1().border_color(t.divider)
+      .when(!peek, el => el.child(iconButton(t, view, "ticket-back", uiIcon(t, "back"), `Back to ${back}, Esc`, (_, cx) => closePage(view, cx))))
+      .child(text(t, id, "control", t.text).font_medium().role("heading")).child(div().flex_1()).children(headerActions(t, view, ticket))
+      .when(peek, el => el.child(iconButton(t, view, "ticket-close", uiIcon(t, "close"), "Close, Space", (_, cx) => closePage(view, cx)))))
+    .child(div().flex_1().min_h(0).child(ticket ? pageContent(t, view, ticket, live, true, peek ? 20 : 12) : waiting(t, view))).child(reasonHere(t, view));
+}
+
+// What Decisions sends: view.saving and view.saveError say how it goes.
 export function write(view, id, cx, action) {
   if (view.saving) return;
   view.lastAt = null; // discard an in-flight board read
@@ -209,275 +416,11 @@ export function write(view, id, cx, action) {
   cx.notify();
   cx.spawn(async (cx) => {
     try { await action(); }
-    catch (e) {
-      view.saveError = message(e);
-      if (view.landing && !view.prompt) view.putBack(view.landing, cx);
-    }
+    catch (e) { view.saveError = message(e); }
     finally {
       view.saving = null;
       view.refresh(cx);
       cx.notify();
     }
   });
-}
-
-function statusSelect(view, t) {
-  const form = view.form, open = Boolean(form.menuOpen);
-  const toggle = (show, cx) => {
-    form.menuOpen = show;
-    form.index = STATUSES.indexOf(form.status);
-    if (show) form.statusScroll.scroll_to_item(form.index);
-    (show ? form.menu : form.trigger).focus();
-    cx.notify();
-  };
-  const choose = (status, cx) => {
-    if (form.status !== status) {
-      form.action = null;
-      form.confirmClose = false;
-      form.status = status;
-    }
-    toggle(false, cx);
-  };
-  const trigger = h_flex().id("director-tickets-status-trigger").track_focus(form.trigger).tab_stop(true)
-    .w_full().h(buttonSize.height).px(buttonSize.padding).items_center().rounded(radius.action).border_1().border_color(open ? t.accent : t.border)
-    .cursor_pointer().hover((s) => s.bg(t.hover))
-    .on_click((_e, cx) => { cx.stop_propagation(); toggle(!open, cx); })
-    .child(div().flex_1().text_color(statusColor(t, form.status)).child(STATUS_LABEL[form.status])).child("▾");
-  const popup = Popup.new("director-tickets-status-popup", trigger).w_full().anchor("bottom_left");
-  if (open) {
-    const rowHeight = buttonSize.height;
-    const list = menuList("director-tickets-status-options", STATUSES.length, rowHeight)
-      .track_focus(form.menu).role("list_box").track_scroll(form.statusScroll)
-      .on_key_down((e, cx) => {
-        if (e.key !== "up" && e.key !== "down") return;
-        cx.stop_propagation();
-        form.index = (form.index + (e.key === "up" ? -1 : 1) + STATUSES.length) % STATUSES.length;
-        form.statusScroll.scroll_to_item(form.index);
-        cx.notify();
-      })
-      .children(STATUSES.map((status, i) => div().id(`director-tickets-form-${status}`).role("list_box_option")
-        .aria_selected(form.status === status).flex_none().h(rowHeight).rounded(4).px(7).py(4).text_size(12)
-        .when(form.index === i, (el) => el.aria_active_descendant().bg(t.selected))
-        .cursor_pointer().hover((s) => s.bg(t.hover)).text_color(statusColor(t, status))
-        .on_click((_e, cx) => { cx.stop_propagation(); choose(status, cx); }).child(STATUS_LABEL[status])));
-    popup.content(v_flex().w(124).p(6).rounded(6).shadow_md().bg(t.popover ?? t.background).border_1().border_color(t.border)
-      .on_mouse_down_out((_e, cx) => toggle(false, cx)).child(list));
-  }
-  return Select.new("director-tickets-status").accessibility_label("Status").open(open).track_focus(form.trigger)
-    .content_focus_handle(form.menu).on_open_change(toggle)
-    .on_confirm((_e, cx) => choose(STATUSES[form.index], cx)).child(popup);
-}
-
-function history(view, t, form) {
-  const load = (_, cx) => {
-    if (form.history) { form.history = null; cx.notify(); return; }
-    const state = form.history = {};
-    cx.notify();
-    cx.spawn(async cx => {
-      try {
-        const full = await view.readTicket(form.ticket.id);
-        state.entries = Array.isArray(full.history) ? full.history.slice().reverse() : [];
-      } catch (e) { state.error = message(e); }
-      if (view.form === form && form.history === state) cx.notify();
-    });
-  };
-  const history = form.history;
-  const block = v_flex().flex_none().gap(4)
-    .child(button(t, form, "director-tickets-history", history ? "▾ History" : "▸ History", load, "ghost")
-      .h(buttonSize.small).px(4).justify_start().text_color(t.secondary));
-  if (!history) return block;
-  if (!history.entries?.length) return block.child(div().text_color(history.error ? t.danger : t.secondary)
-    .child(history.error || (history.entries ? "No changes yet." : "Loading history…")));
-  return block.child(v_flex().id("director-tickets-history-list").max_h(180).overflow_y_scrollbar().gap(8).p(8)
-    .rounded(radius.action).bg(t.tile).children(history.entries.map(entry => {
-      const value = v => typeof v === "string" ? v : JSON.stringify(v ?? "—");
-      const actor = OWNERS.find(([key]) => key === entry.by)?.[1] || entry.by;
-      return v_flex().flex_none().gap(4)
-        .child(div().text_color(t.muted).tooltip(entry.at).child(`${actor} · ${fieldLabel(entry.field)} · ${age(entry.at)}`))
-        .child(decisionText().child(`${value(entry.from)} → ${value(entry.to)}`));
-    })));
-}
-
-function thread(view, t, comments) {
-  const form = view.form, id = form.ticket.id;
-  const measure = (key) => ({ height }, cx) => {
-    form[key] = height;
-    const overflow = form.contentHeight > form.threadHeight;
-    if (overflow !== form.overflow) { form.overflow = overflow; cx.notify(); }
-  };
-  return v_flex().flex_1().min_h(112).gap(8)
-    .child(h_flex().flex_none().items_center().h(20).text_size(type.control)
-      .child(div().flex_1().font_semibold().child(`${comments.length} comment${comments.length === 1 ? "" : "s"}`))
-      .when(form.overflow, (el) => el.child(div().id("director-tickets-earlier").cursor_pointer().text_color(t.accent)
-        .on_click((_e, cx) => { form.thread.scroll_to_item(0); cx.notify(); }).child("↑ First comment"))))
-    .child(v_flex().id(`director-tickets-thread-${id}`).flex_1().min_h(0).track_scroll(form.thread)
-      .overflow_y_scrollbar().on_size_change(measure("threadHeight")).text_size(13)
-      .child(div().flex_none().h(1))
-      .child(v_flex().id(`director-tickets-comments-${id}`).flex_none().gap(8).on_size_change(measure("contentHeight"))
-        .children(comments.map(({ by, at, text }) => v_flex().flex_none().gap(4).bg(t.tile).rounded(radius.card).p(8)
-          .child(h_flex().items_center().gap(5).text_size(11)
-            .child(div().font_semibold().child(OWNERS.find(([key]) => key === by)?.[1] || String(by || "Unknown")))
-            .child(div().text_color(t.dim).tooltip(at).child(age(at, true))))
-          .child(decisionText().child(text))))));
-}
-
-export function editor(view, t, seg, live) {
-  const form = view.form, ticket = form.ticket, id = ticket?.id;
-  const conflicts = activeConflicts(form);
-  const comments = ticket?.comments ?? [];
-  const pending = view.decisions.filter(d => ["open", "deferred"].includes(d.status) && d.linked_tickets.includes(id));
-  const dev = ticketDev(t, ticket, live, view);
-  const required = commentRequired(ticket?.status, form.status);
-  const { comment, error } = formComment(form);
-  const dependencies = new Set(form.dependsOn.value().split(",").map((s) => s.trim()).filter((s) => s && s !== "none"));
-  const action = (key, label, tip) => seg(t, `director-tickets-${id}-${key}`, label, form.action === key, tip, (cx) => {
-    form.action = form.action === key ? null : key;
-    form.actionNotice = null;
-    cx.notify();
-  });
-  const canPause = id && !closed(ticket.status) && !["blocked", "backlog"].includes(ticket.status);
-  const canForce = id && !closed(ticket.status) && ticket.priority !== "now";
-  const step = (label) => h_flex().size(18).items_center().justify_center().text_color(t.dim)
-    .rounded(4).cursor_pointer().hover((s) => s.bg(t.hover)).child(label);
-  const cancel = cx => {
-    view.closeForm();
-    view.directorFocus?.get("director-tickets-view-" + view.view.boardView)?.focus();
-    cx.notify();
-  };
-  const escape = cx => {
-    const state = formState(form);
-    if (!formDirty(form) || state === form.discard) return cancel(cx);
-    form.discard = state;
-    cx.notify();
-  };
-  const field = (name, state, input, height) => div().id(`director-tickets-${name}`).h(height).px(8).flex_none().flex().items_center()
-    .rounded(radius.action).border_1().border_color(t.input).bg(t.tile).cursor_text()
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .child(input.h_full().w_full().text_size(type.control).text_color(state.value() ? t.foreground : t.dim));
-  return v_flex().id("director-tickets-form").track_focus(form.focus).flex_1().min_h(0).overflow_y_scrollbar()
-    .p(view.layout === "board" ? 16 : 12).gap(8).bg(t.panel).text_size(13)
-    .border_b_1().border_color(t.border)
-    .on_key_down((e, cx) => { if (e.key === "escape" && !form.menuOpen) { cx.stop_propagation(); escape(cx); } })
-    .when(!form.confirmClose, el => el.child(h_flex().flex_none().items_center().gap(8).flex_wrap()
-      .child(div().flex_1().min_w(0).text_size(type.section).font_semibold().child(id ? `Edit ${id}` : "New ticket"))
-      .child(button(t, form, "director-tickets-cancel", "Cancel", (_, cx) => cancel(cx), "ghost").tooltip("Cancel (Esc)"))
-      .child(button(t, form, "director-tickets-save", view.saveError ? "Retry" : "Save", error || view.error ? null : (_, cx) => view.submit(cx), "primary")
-        .tooltip(error || (view.error ? view.locked : "Save (Enter in title)")))))
-    .when(form.confirmClose, el => el.child(h_flex().flex_none().items_center().flex_wrap().gap(8)
-      .child(div().text_color(t.attention).child(view.closeQuestion(ticket, dev)))
-      .child(button(t, form, "director-tickets-confirm", "Confirm", view.error ? null : (_, cx) => view.submit(cx, true), "primary"))
-      .child(button(t, form, "director-tickets-keep", "Cancel", (_, cx) => {
-        form.confirmClose = false; form.status = ticket.status; cx.notify();
-      }))))
-    .when(form.discard === formState(form), el => el.child(div().flex_none().text_color(t.attention).child(discardHint)))
-    .children(conflicts.map(key => div().flex_none().text_size(11.5).text_color(t.ansi3)
-      .child(`Changed by ${form.conflicts.get(key) || "someone else"} meanwhile: ${fieldLabel(fieldName[key] || key)}`)))
-    .when(Boolean(conflicts.length && form.overwrite), el => el.child(div().flex_none().text_size(11.5)
-      .text_color(t.ansi3).child("Save again to overwrite these changes.")))
-    .when(Boolean(form.actionNotice), el => el.child(div().flex_none().text_size(11.5)
-      .text_color(t.ansi3).child(form.actionNotice)))
-    .when(pending.length > 0, el => el.child(div().flex_none().text_size(11.5).text_color(t.ansi3)
-      .tooltip(pending.map(d => d.question).join("\n"))
-      .child(`Closing leaves these decisions unresolved in Decisions · ${pending.map(d => d.id).join(", ")}`)))
-    .child(field("title", form.title, Input.new(form.title), 36))
-    .child(h_flex().flex_none().items_center().gap(4)
-      .child(div().text_size(11).text_color(t.dim).child("Kind"))
-      .children([["change", "Change", "Deliver code for review"], ["investigation", "Investigation", "Deliver a Markdown report"]]
-        .map(([value, label, tip]) => value === "change" && investigationReview(ticket)
-          ? disabledButton(t, "director-tickets-kind-change", label, "Use Implement to approve a change")
-          : seg(t, `director-tickets-kind-${value}`, label, form.kind === value, tip, cx => { form.kind = value; cx.notify(); }))))
-    .when(investigationReview(ticket), el => {
-      return el.child(reportActions(t, view, view.root, ticket, cx => {
-        if (view.form === form && !formDirty(form)) view.closeForm();
-        view.refresh(cx);
-      }, formDirty(form) ? "Save or cancel your edits first" : "", form));
-    })
-    .when(!id && required, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi3)
-      .child("Detail is required and will also be posted as the reason.")))
-    .when(Boolean(id && (ticket.ci || (!closed(ticket.status) && form.kind === "change"))), el => {
-      const editable = !closed(ticket.status);
-      el.child(h_flex().items_center().gap(6).flex_none()
-        .when(editable, row => row.child(seg(t, "director-tickets-ci-toggle", "GitHub CI " + (form.ciOpen ? "▾" : "▸"),
-          form.ciOpen, "Set the pushed revision and optional pull request", cx => {
-            form.ciOpen = !form.ciOpen; cx.notify();
-          })))
-        .when(Boolean(ticket.ci), row => row.child(ciBadge(t, ticket, "editor")))
-        .when(Boolean(ticket.ci?.checked_at), row => row.child(div().text_size(11).text_color(t.dim)
-          .child(age(ticket.ci.checked_at)))));
-      if (Array.isArray(ticket.ci?.failures)) for (const run of ticket.ci.failures) {
-        if (typeof run?.name !== "string" || typeof run.link !== "string") continue;
-        el.child(ciLink(t, div().id(`director-tickets-${id}-check-${run.id}`).flex_none().min_w(0).truncate()
-          .tooltip(run.link).text_size(11.5).text_color(t.ansi1).child(`↗ ${run.name}`), run.link));
-      }
-      if (editable && form.ciOpen) el
-        .child(field("revision", form.revision, Input.new(form.revision), 24))
-        .child(field("pr", form.pr, Input.new(form.pr), 24))
-        .when(Boolean(ticket.ci), row => row.child(div().text_size(11).text_color(t.dim)
-          .child("A CI target can be replaced, not removed.")))
-        .when(!ticket.ci || ticket.ci.state === "not_followed", row => row.child(div()
-          .text_size(11).text_color(t.dim).child("Check Follow GitHub CI in Settings → Tech lead.")));
-      return el;
-    })
-    .child(field("detail", form.detail, Textarea.new(form.detail), 72))
-    .child(h_flex().flex_none().items_center().gap(6)
-      .child(div().text_size(11).text_color(t.dim).child("Estimate (min)"))
-      .child(field("estimate", form.estimate, NumberInput.new(form.estimate)
-        .decrement_button(step("−")).increment_button(step("+")), 30).w(122)))
-    .child(h_flex().flex_none().items_center().gap(6)
-      .child(div().text_size(11).text_color(t.dim).child("Depends on"))
-      .child(div().flex_1().min_w(0).child(field("depends-on", form.dependsOn, Input.new(form.dependsOn), 30))))
-    .children([...dependencies].map((depId) => {
-      const dep = view.byId.get(depId);
-      return h_flex().flex_none().items_center().gap(5).text_size(11.5)
-        .child(div().flex_1().min_w(0).truncate().tooltip(dep?.title || depId).child(dep ? `${depId} ${dep.title}` : depId))
-        .child(div().flex_none().text_color(statusColor(t, dep?.status)).child(`· ${dep?.status ?? "unknown"}`));
-    }))
-    .when(Boolean(view.saveError || view.error), (el) => el.child(div().flex_none().text_size(12)
-      .text_color(t.ansi1).child(view.saveError || view.error)))
-    .child(h_flex().flex_none().gap(6).items_center()
-      .child(div().text_size(11).text_color(t.dim).child("Status"))
-      .child(div().w(110).child(statusSelect(view, t))))
-    .child(h_flex().flex_none().gap(4).items_center().flex_wrap()
-      .child(div().text_size(11).text_color(t.dim).child("Assign to"))
-      .children(OWNERS.map(([value, label]) => seg(t, `director-tickets-form-${value}`,
-        value === "dev" && !dev.working && dev.terminal && !(dev.dim && dev.label)
-          ? ticketIdentity(t, dev) : ownerLabel(t, value, label),
-        form.assignee === value,
-        value === "dev" && id ? dev.tip : null, (cx) => { form.assignee = value; cx.notify(); })))
-      .when(Boolean(dev.dim && dev.label), row => row.child(ticketIdentity(t, dev).text_size(11).tooltip(dev.tip)))
-      .when(Boolean(dev.working || dev.lead), row => row.child(ticketOwner(t, ticket.assignee, dev, false, true)))
-      .children(workWarnings(t, dev)))
-    .when(form.assignee === "dev" && Boolean(teamOf(view.teamRoot)?.members.length), el => el.child(teammateChoice(view, t, form)))
-    .when((canPause || canForce) && form.status === ticket.status, (el) =>
-      el.child(h_flex().flex_none().gap(4).items_center()
-        .child(div().text_size(11).text_color(t.dim).child("On save"))
-        .when(canPause, (row) => row.child(action("pause", ticket.paused_at ? "Resume" : "Pause",
-          ticket.paused_at ? "Ask the lead to continue" : "Interrupt its dev and tell the lead to wait")))
-        .when(canForce, (row) => row.child(action("force", "Force now", "Ask the lead to do this first")))))
-    .when(Boolean(id), el => el.child(history(view, t, form)))
-    .when(comments.length > 0, (el) => el.child(thread(view, t, comments)))
-    .when(Boolean(id), (el) => el.child(h_flex().flex_none().items_center().gap(6)
-      .child(div().flex_1().min_w(0).child(field("comment", form.comment, Textarea.new(form.comment), 52)))
-      .when(required, (row) => row.child(div().text_size(11).text_color(t.ansi3).child("Required")))
-      .when(!required, (row) => row.child(!comment || error || view.error
-        ? disabledButton(t, "director-tickets-post", "Comment", error || (view.error ? view.locked : "Type a comment first"))
-        : seg(t, "director-tickets-post", "Comment", false, "Post just this comment", (cx) => view.postComment(cx))))));
-}
-
-// Optional. Without a choice the lead picks who does it.
-function teammateChoice(view, t, form) {
-  const { members } = teamOf(view.teamRoot), current = teammate(view.teamRoot, form.member);
-  // A teammate removed since, or one that came with a clone, stays visible until another is chosen.
-  const shown = current && !members.includes(current) ? [...members, current] : members;
-  const option = (id, name, icon, off) => {
-    const key = "director-tickets-member-" + id, on = form.member === id;
-    return smallButton(t, form, key, name, off && !on ? null : (_, cx) => { form.member = id; cx.notify(); }, "ghost", icon)
-      .font_normal().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
-      .tooltip(off ? `${name} is off. Turn on “Gets work” on the Team page.` : id ? [name, current?.id === id ? current.role : teammate(view.teamRoot, id).role].filter(Boolean).join(" · ") : "The lead picks who does it");
-  };
-  return h_flex().flex_none().gap(4).items_start()
-    .child(div().flex_none().h(buttonSize.small).flex().items_center().text_size(11).text_color(t.dim).child("Teammate"))
-    .child(h_flex().id("director-tickets-members").flex_1().min_w(0).max_h(112).overflow_y_scroll().flex_wrap().gap(4)
-      .child(option("", "Lead decides"))
-      .children(shown.map(m => option(m.id, m.name, avatar(t, m, 16), m.active === false))));
 }
