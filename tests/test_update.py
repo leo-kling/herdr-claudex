@@ -552,6 +552,20 @@ def test_apply_still_takes_an_intermediate_release(clone):
     assert update("apply")["to"] == "1.0.10"
 
 
+@pytest.mark.parametrize("name, age, deferred", [("events/old.json", 3600, False), ("events/new.json", 0, True),
+                                                  ("ticket-queue.json", 3600, True)])
+def test_a_damaged_private_file_is_named_and_an_old_one_defers_nothing(clone, name, age, deferred):
+    """A send holds its claim 130 s. What was written long before cannot hold one, whatever it says."""
+    c = clone
+    linked(c)
+    path = c.manifest.parent / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"cla')
+    os.utime(path, (time.time() - age,) * 2)
+    result = update("apply", exit_code=1 if deferred else 0)
+    assert (f"cannot read {path}" in result) if deferred else result["to"] == "1.0.10"
+
+
 @pytest.fixture
 def broken(clone):
     """A linked clone whose next release has an installer that fails while `broken` exists."""

@@ -295,6 +295,9 @@ def at_rest(term: dict, *, feed: bool) -> bool:
     return os.path.basename(argv[0]) in shells and argv[1:] in ([], ["-i"], ["-l"], ["--login"])
 
 
+CLAIM = 200  # director-watch reserves a send for 130 s; the rest allows for a corrected clock
+
+
 def require_idle(data: Path, *, no_sessions=False) -> None:
     """Scan all local projects, including hidden leads and pane-less devs. Fail closed."""
     deadline = time.monotonic() + 10
@@ -309,17 +312,33 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
             raise ValueError()
         return json.loads(result.stdout)
 
+    unread = []
+
     def private(path):
         try:
-            return json.loads(path.read_bytes())
+            value = json.loads(path.read_bytes())
+            if isinstance(value, dict):
+                return value
         except FileNotFoundError:
             return {}
+        except (OSError, ValueError, RecursionError):
+            pass
+        unread.append(path)
+        raise ValueError()
+
+    def claimed(path):
+        """A send is at most CLAIM seconds away from the last write: an older file, even a damaged one, holds none."""
+        try:
+            recent = path.stat().st_mtime > time.time() - CLAIM
+        except FileNotFoundError:
+            return False
+        return recent and (private(path).get("claim") or {}).get("until", 0) > time.time()
 
     reason = None
     try:
         leads = private(data / "leads.json")
         terms = hc("ls")["terminals"]
-        if not isinstance(terms, list) or not isinstance(leads, dict):
+        if not isinstance(terms, list):
             raise ValueError()
         for row in terms:
             if row.get("state") in ("dead", "exited"):
@@ -351,11 +370,10 @@ def require_idle(data: Path, *, no_sessions=False) -> None:
                 reason = "a Director session is running" if no_sessions else "a Director session is busy"
                 break
         if not no_sessions and (private(data / "ticket-queue.json").get("events") or any(
-                (private(p).get("claim") or {}).get("until", 0) > time.time()
-                for p in (data / "events").glob("*.json"))):
+                map(claimed, (data / "events").glob("*.json")))):
             reason = "a send is pending"
     except (*ERRORS, KeyError, TypeError, AttributeError, RecursionError):
-        reason = "could not verify Director sessions"
+        reason = f"cannot read {unread[0]}" if unread else "could not verify Director sessions"
     if reason:
         raise ValueError(f"Update deferred, retry when idle ({reason}).")
 
