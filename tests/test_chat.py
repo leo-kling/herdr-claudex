@@ -598,7 +598,11 @@ def test_wake_on_events_off_holds_agents_but_not_the_user(world):
     world.ok("t2", "open", "One", "--with", "lead")
     assert scan(world) == {"enabled": False}
     world.ok("user", "send", "C-1", "@lead please answer")
+    world.ok("t2", "send", "C-1", "@lead me too")  # before the lead was woken: the user still waits
     assert [e["id"] for e in scan(world)["events"]] == ["C-1"]
+    world.ok("t1", "read", "C-1")
+    world.ok("t2", "send", "C-1", "@lead and again")
+    assert not scan(world).get("events")
 
 
 def test_agents_lists_who_can_be_reached(world):

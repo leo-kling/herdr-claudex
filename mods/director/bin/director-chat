@@ -525,9 +525,11 @@ class Turn:
             return
         if me not in (LEAD, USER) and self.chat["since"]["total"] >= IN_ALL:
             return
-        self.box.wakes[:] = [w for w in self.box.wakes if (w["to"], w["chat"]) != (id_, self.chat["id"])]
+        old = [w for w in self.box.wakes if (w["to"], w["chat"]) == (id_, self.chat["id"])]
+        self.box.wakes[:] = [w for w in self.box.wakes if w not in old]
         self.box.wakes.append({"to": id_, "chat": self.chat["id"], "n": n, "at": message["metadata"]["at"],
-                               **({"user": True} if me == USER else {})})
+                               # The user waits until it is read, whoever writes next.
+                               **({"user": True} if me == USER or any(w.get("user") for w in old) else {})})
         self.woken.append(id_)
 
     def say(self, text: str, reply_to: int | None = None) -> dict:
