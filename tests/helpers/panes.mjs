@@ -201,17 +201,18 @@ export function host() {
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, listTickets, message, readBoard, saveArgs, ticketCommand, ticketQueue }", { TextareaState: imports.InputState, viewHeader: (...args) => h.page.viewHeader(...args) });
+  const tickets = load("tickets", "{ TicketsPart, leftTicketTexts, listTickets, message, readBoard, saveArgs, ticketCommand, ticketQueue }", { TextareaState: imports.InputState, viewHeader: (...args) => h.page.viewHeader(...args) });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
-  const FilesPart = load("files", "FilesPart", { ...tickets, ...git, ...load("notes", "{ NotesPart, notesDialog }", { ...tickets, ...git }) });
+  const notes = load("notes", "{ NotesPart, leftNotes, notesDialog }", { ...tickets, ...git });
+  const FilesPart = load("files", "FilesPart", { ...tickets, ...git, ...notes });
   const canvas = load("canvas", "{ FlowCanvas, canvasParts, nodeIcon, runIcon, runName }", { ...flow, View: class {}, PathBuilder: { stroke: element }, window: { paint_path: () => element() } });
   const workflows = load("workflows", "{ WorkflowsPart, wakeBridge }", { ...flow, ...canvas, ...tickets });
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
   const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, barStep, leadRoles, viewHeader, pageFrame })",
-    { ...imports, ...tickets, ...workflows, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
+    { ...imports, ...tickets, ...workflows, ...git, ...notes, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
   h.page = { viewHeader: app.viewHeader, pageFrame: app.pageFrame };
   // What the project menu and the command menu do. A command with a second step runs that one.

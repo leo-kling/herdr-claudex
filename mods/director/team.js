@@ -231,8 +231,13 @@ export class TeamPart {
     this.directorFocus = this.scroll = this.list = null;
   }
   // A project switch waits for this, as it waits for an open ticket.
-  get unsaved() { return Boolean(this.form && this.dirty); }
-  get busy() { return Boolean(this.saving || this.unsaved); }
+  get busy() { return Boolean(this.saving || (this.form && this.dirty)); }
+  get texts() {
+    if (!this.form) return [];
+    const { draft } = this, { base, blank } = this.form, trim = value => typeof value === "string" ? value.trim() : value;
+    const changed = Object.keys(base).some(key => trim(draft[key]) !== trim((blank || base)[key]));
+    return changed ? [[this.root + "\n" + (this.form.name || "new"), "changed"]] : [];
+  }
 
   // The router of the tab asks for these.
   pageKeys() {

@@ -16,7 +16,8 @@ const keptKey = view => "director.tickets.draft." + view.root;
 const readKept = view => { try { const kept = JSON.parse(localStorage.getItem(keptKey(view))); return typeof kept?.title === "string" ? kept : null; } catch { return null; } };
 const keep = (view, kept) => localStorage.setItem(keptKey(view), JSON.stringify(kept));
 const typed = view => ({ title: view.directorInputs.get(NEW_TITLE).value(), detail: view.directorInputs.get(NEW_DETAIL).value() });
-export const draftDirty = view => Boolean(view.draft && (typed(view).title.trim() || typed(view).detail.trim()));
+export const draftText = view => (typed(view).title + typed(view).detail).trim();
+export const draftDirty = view => Boolean(view.draft && draftText(view));
 
 // preset: values to start with, such as { status: "todo" }.
 export function openDraft(view, cx, preset = {}) {

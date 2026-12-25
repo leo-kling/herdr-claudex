@@ -94,7 +94,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   const connections = load("connections", "({ ConnectionsPart, connectCommand, connectionState })", {
     ...tokens, ...components, ...agents, ...terms, div: element, h_flex: element, v_flex: element, Input: { new: element }, ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
     InputState: {}, writeTextFile: async () => null, settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
-  const chat = load("chat", "({ ChatPart, chatPath, blocks, excerpt, plain, pieces, handlesOf, rowsOf, dayName, sections, mentionAt, listed })", {
+  const chat = load("chat", "({ ChatPart, leftChats, chatPath, blocks, excerpt, plain, pieces, handlesOf, rowsOf, dayName, sections, mentionAt, listed })", {
     ...tokens, ...components, ...page, ...team, ...terms, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: viewport.zoom }),
     ScrollHandle: { new: element }, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
   // The header and the frame of a page, without the rest of the shell.

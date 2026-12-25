@@ -22,8 +22,8 @@ import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
-import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, leftText, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
-import { checkOffer, closeDraft, draftDirty, draftForm, draftKeys, keepDraft, openDraft } from "./new-ticket.js";
+import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, openPage, pageDirty, pageKeys, pageTexts, readCurrent, ticketSheet } from "./ticket-page.js";
+import { checkOffer, closeDraft, draftDirty, draftForm, draftKeys, draftText, keepDraft, openDraft } from "./new-ticket.js";
 import { dateTime } from "./terms.js";
 const POLL_MS = 2000;
 const REASON_RETRY_MS = 10000;
@@ -119,7 +119,8 @@ export class TicketsPart {
     return !open ? null : this.draft ? { ticket: null } : this.current ? { ticket: currentTicket(this) ?? { id: this.current.id } } : null;
   }
 
-  get unsaved() { return draftDirty(this) || leftText(this); }
+  get texts() { return [...pageTexts(this), ...(this.draft ? [[this.root + "\nnew", draftText(this)]] : [])]; }
+  nameOf(id) { return [id, this.byId?.get(id)?.title].filter(Boolean).join(" "); }
 
   setView(changes, cx) {
     this.move = this.drag = null;

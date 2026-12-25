@@ -24,6 +24,8 @@ const message = e => String(e?.message ?? e).slice(0, 240);
 const length = text => [...text].length;
 // What the user typed and did not send, by project and conversation. It outlives the page.
 const drafts = new Map();
+// For the question of Update, as [key, words], where key is the project and the conversation. See unsavedTexts in main.js.
+export const leftChats = () => [...drafts].map(([key, left]) => [key, typeof left === "string" ? left : left.title + left.text]);
 
 const chatPath = root => teamPath(root).replace("/team/", "/chat/").replace(/\.json$/, "/index.json");
 async function chatCommand(root, args, run = exec) {
@@ -189,13 +191,12 @@ export class ChatPart {
     this.directorFocus = this.composer = null;
   }
   get busy() { return Boolean(this.saving); } // a project switch waits for this
-  // A message or a new conversation not sent, also in one that is not open.
-  get unsaved() {
-    const open = this.composer && [this.composer, this.summary, this.form.title, this.form.text].some(field => field.value().trim());
-    const now = this.composer ? [this.key("new"), this.selected && this.key(this.selected)] : [];
-    return Boolean(open) || [...drafts].some(([key, left]) => key.startsWith(this.key("")) && !now.includes(key)
-      && (typeof left === "string" ? left : left.title + left.text).trim());
+  // What is in the fields now, newer than what a closed copy left.
+  get texts() {
+    if (!this.composer) return [];
+    return [[this.key("new"), this.form.title.value() + this.form.text.value()], ...(this.selected ? [[this.key(this.selected), this.composer.value() + this.summary.value()]] : [])];
   }
+  nameOf(id) { return this.chats?.find(chat => chat.id === id)?.title; }
   get wide() { return (this.width || 1000) >= WIDE; }
   get chat() { return this.chats?.find(c => c.id === this.selected) ?? null; }
   get log() { return this.logs.get(this.selected); }

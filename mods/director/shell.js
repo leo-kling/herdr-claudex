@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { focused, layout, settings, theme, window } from "herdr";
 import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, popover, popoverOpen, pressable, smallButton, statusIcon, text, toastLayer, transition, uiIcon } from "./components.js";
-import { AUTONOMY, appPages, awayState, commands, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, updateResult } from "./commands.js";
+import { AUTONOMY, appPages, awayState, commands, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, updateQuestion, updateResult } from "./commands.js";
 import { radius, size, type } from "./director.js";
 import { INTEGRATIONS, base, changedPlaybookCopy, engineIn, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
 import { awayTime } from "./dialogs.js";
@@ -194,7 +194,13 @@ function noticesPopover(view, t, found, spare) {
       .child(text(t, notice.label, "control", t.text).whitespace_normal())
       .when(notice.detail, el => el.child(text(t, notice.detail, "small", t.muted).whitespace_normal().max_h(180).overflow_hidden()))
       .when(notice.actions?.length || notice.dismiss, el => el.child(line(6).pt(4)
-        .children((notice.actions || []).map(([id, label, act, tip]) => smallButton(t, view, "director-" + id, label, (_, cx) => { close(cx); act(cx); cx.notify(); }, "secondary", null, { quiet: true, tip })))
+        .children((notice.actions || []).map(([id, label, act, tip]) => smallButton(t, view, "director-" + id, label, (_, cx) => {
+          // The question of Update takes the place of the notices, and the keyboard with it.
+          if (id !== "update") close(cx);
+          act(cx);
+          if (popoverOpen(view) === NOTICES) close(cx);
+          cx.notify();
+        }, "secondary", null, { quiet: true, tip })))
         .when(notice.dismiss, el => el.child(smallButton(t, view, `director-${notice.id}-dismiss`, "Dismiss", (_, cx) => { close(cx); notice.dismiss(); cx.notify(); }, "ghost", null, { quiet: true })))))))) });
 }
 
@@ -251,6 +257,7 @@ export function renderShell(view, t, cx) {
   const look = paneLook() || {}, own = theme() || {}, back = own.background || t.background, veil = Number(look.veil) || 0;
   if (veil && focused()?.pane === view.mine()?.pane) bar.child(div().id("director-veil").absolute().inset_0().bg(back).opacity(veil));
   const edge = () => div().flex_none().w_full().pt(Math.max(0, Number(look.gap) || 0)).bg(back).child(div().w_full().h(1).bg(own.border || t.divider));
+  bar.child(div().absolute().right(PAD).bottom(0).child(updateQuestion(t, view)));
   const root = v_flex().id("director-root").relative().size_full().bg(t.backdrop).child(bar)
     .when(open, el => el.child(edge()).child(div().id("director-page").flex_1().w_full().min_h(0).child(view.renderPage(t, cx))))
     .child(commandMenu(t, view, { commands: () => commands(view), popup: !open })).when(view.keys, el => el.child(view.keys.hint(t)));

@@ -41,18 +41,20 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus, dateTime } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, closeMenu, closePopover, directorMark, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
+import { acpAgents, acpName, badge, button, closeMenu, closePopover, directorMark, hover, initControls, line, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
 import { boardPages, buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
 import { FilesPart } from "./files.js";
 import { TicketsPart } from "./tickets.js";
+import { leftTicketTexts } from "./ticket-page.js";
+import { leftNotes } from "./notes.js";
 import { ticketCommand } from "./ticket-model.js";
 import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
-import { ChatPart } from "./chat.js";
-import { DecisionsPart } from "./decisions.js";
+import { ChatPart, leftChats } from "./chat.js";
+import { DecisionsPart, leftAnswers } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
@@ -61,7 +63,7 @@ import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, op
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { pageFrame, renderShell, viewHeader } from "./shell.js";
-import { CHECK_SHOWN_MS, appKeys, appPages, leadRoles, releaseNotes, updateResult } from "./commands.js";
+import { CHECK_SHOWN_MS, appKeys, askUpdate, leadRoles, releaseNotes, updateQuestion, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
@@ -229,15 +231,29 @@ function checkNow(view, cx) {
   });
 }
 
-function applyUpdate(view, cx, space, version) {
+/* What the user typed and did not save, in every space and project still in memory: "Chat · Names of the columns". A closed page
+ * leaves its texts in its module (left). An open one also has them in its fields (texts), which are newer. */
+function unsavedTexts(home) {
+  const bars = [...live.values()].map(({ view }) => view).filter(Boolean), of = pick => bars.map(pick).filter(Boolean), panel = bar => bar.reviewState()?.files;
+  return [["Decisions", "New question", leftAnswers(), of(bar => bar.decisions)], ["Board", "New ticket", leftTicketTexts(), of(bar => bar.board)],
+    ["Chat", "New conversation", leftChats(), of(bar => bar.chat)], ["Team", "New teammate", [], of(bar => bar.team)],
+    ["Workflows", "New request", [], of(bar => bar.workflows)], ["Side panel", "New ticket", [], of(bar => panel(bar)?.tickets)],
+    ["Side panel", "Note", leftNotes(), of(bar => panel(bar)?.notesPart)]].flatMap(([page, fresh, left, parts]) => {
+    const found = new Map(left), open = parts.flatMap(part => part.texts);
+    for (const [key] of open) found.delete(key);
+    for (const [key, words] of open) if (words.trim()) found.set(key, words);
+    return [...found].filter(([, words]) => words.trim()).map(([key]) => {
+      const [root, id] = key.split("\n"), name = id === "new" ? fresh : parts.find(part => part.root === root)?.nameOf?.(id) || id;
+      return [page, name, root !== home && base(root)].filter(Boolean).join(" · ");
+    });
+  });
+}
+
+// An update starts every copy again: what is typed and not saved goes, so the user says yes first (discard).
+function applyUpdate(view, cx, space, version, discard) {
   if (updates.busy || !version || updates.latest !== version) return;
-  // An update starts every copy again, in every space: what is typed and not saved would go.
-  for (const { view: bar } of live.values()) {
-    const place = bar?.unsavedPlace();
-    if (!place) continue;
-    Object.assign(updates, { failed: true, space, notice: `Unsaved text ${place}${bar.spaceId === space ? "" : ` of ${base(bar.folder())}`}. Save or discard it, then update.` });
-    return redraw();
-  }
+  const texts = discard ? [] : unsavedTexts(view.cockpit?.board?.root ?? view.folder());
+  if (texts.length) return askUpdate(view, cx, texts);
   updates.busy = true;
   updates.busyAt = Date.now();
   updates.owner = MODULE;
@@ -3498,7 +3514,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   // The copy that draws the bar. It owns the lead, the pages and the update: a dialog or the side panel acts through it.
   get cockpit() { return this.part === "main" ? this : live.get(this.spaceId)?.view ?? null; }
-  installUpdate(cx) { applyUpdate(this, cx, this.spaceId, updates.latest); }
+  installUpdate(cx, discard = false) { applyUpdate(this, cx, this.spaceId, updates.latest, discard); }
   checkForUpdate(cx) { checkNow(this, cx); }
   exitDirector() { openExit(this); }
 
@@ -3537,11 +3553,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.turnPage(cx);
     this.team.poll(cx); // read once ahead, so that Team opens on its people
     cx.notify();
-  }
-  // Where the user has typed something that is not saved, on screen or not. Each part of a page answers with unsaved.
-  unsavedPlace() {
-    const page = appPages.find(({ id }) => this[id]?.unsaved), panel = this.reviewState()?.files;
-    return page ? `on ${page.label}` : panel?.tickets?.unsaved || panel?.notesPart?.unsaved ? "in the side panel" : null;
   }
   closePages() {
     for (const part of [this.board, this.chat, this.decisions, this.team, this.workflows]) part?.close();
@@ -3858,8 +3869,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         .id("director-check").tooltip(result.tip);
       return this.actionButton(t, "director-check", "Check for updates", "Check for updates", cx => checkNow(this, cx), "ghost").text_color(t.secondary);
     }
-    return this.actionButton(t, "director-update", `Update to v${version}`, releaseNotes() || "Pull and reinstall Director",
-      cx => applyUpdate(this, cx, this.spaceId, version)).border_color(t.action).text_color(t.action);
+    return line(0).child(this.actionButton(t, "director-update", `Update to v${version}`, releaseNotes() || "Pull and reinstall Director",
+      cx => this.installUpdate(cx)).border_color(t.action).text_color(t.action)).child(updateQuestion(t, this));
   }
 
   versionInfo() {

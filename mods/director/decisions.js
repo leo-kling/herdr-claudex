@@ -20,7 +20,8 @@ const LATER = "decision-later", MORE = "decision-more"; // the menus
 // What the user chose or typed and did not send, by project and decision. It outlives the page.
 const answers = new Map(), questions = new Map(); // questions: the one being written when its page closed, by project
 const toReview = d => d.status === "decided_by_lead" && !d.acknowledged_at;
-const worded = ({ question, why, options }) => [question, why, ...options.flat()].some(words => words.trim());
+const worded = ({ question, why, options }) => [question, why, ...options.flat()].join("").trim();
+export const leftAnswers = () => [...[...answers].map(([key, { words }]) => [key, words]), ...[...questions].map(([root, left]) => [root + "\nnew", worded(left)])];
 const pending = d => d.status === "open" || d.status === "deferred";
 const number = d => Number(d.id.slice(2));
 
@@ -75,11 +76,13 @@ export class DecisionsPart {
   get wide() { return (this.width || 1000) >= INBOX.wide; }
   get decisions() { return this.board.decisions || []; }
   get decision() { return this.decisions.find(d => d.id === this.selected) ?? null; }
-  // An answer or a question that is written and not sent.
-  get unsaved() {
-    return Boolean(this.draft ? worded(this.written()) : questions.has(this.board.root)) || Boolean(this.step && this.ask?.value().trim())
-      || this.decisions.some(d => pending(d) && answers.get(this.key(d.id))?.words.trim());
+  get root() { return this.board.root; }
+  // An answer is kept as it is typed: only these two live in their fields.
+  get texts() {
+    const ask = this.step && this.ask?.value().trim();
+    return [...(this.draft ? [[this.key("new"), worded(this.written())]] : []), ...(ask ? [[this.key(this.selected), ask]] : [])];
   }
+  nameOf(id) { return this.decisions.find(d => d.id === id)?.question; }
   get locked() { return Boolean(this.board.saving || this.board.error); }
   // A confirmation belongs to the revision it was opened on.
   get step() { return this.mode && this.mode.id === this.decision?.id && this.mode.revision === this.decision.revision ? this.mode.name : null; }

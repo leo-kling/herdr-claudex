@@ -1,6 +1,7 @@
 // The pages of the app, and everything it can do by name: one list for the command menu, the project menu, the
 // shortcuts and their tooltips. view is the main class's instance, the copy that draws the bar. Never import main.js.
-import { keyRouter, openCommands, openPopover, statusIcon, terminalBack } from "./components.js";
+import { v_flex } from "gpui-base";
+import { button, closePopover, keyRouter, line, openCommands, openPopover, popover, statusIcon, terminalBack, text } from "./components.js";
 import { boardPages } from "./director.js";
 import { ticketProgress } from "./ticket-model.js";
 import { awayDialog, newTicketDialog } from "./dialogs.js";
@@ -90,6 +91,21 @@ export const CHECK_SHOWN_MS = 5000;
 export const updateResult = () => updates.result && Date.now() - updates.result.at < CHECK_SHOWN_MS ? updates.result : null;
 export const releaseNotes = () => (updates.releases || []).filter(r => r.new && r.entries.length)
   .map(r => [`v${r.version}`, ...r.entries.map(entry => `• ${entry}`)].join("\n")).join("\n\n");
+
+// Update would drop these texts. Where the update was asked for, one question lists them: three, then how many more.
+const DISCARD = "director-update-discard", LISTED = 3;
+export function askUpdate(view, cx, texts) {
+  view.updateDrops = texts;
+  openPopover(view, DISCARD, cx, { back: view.directorPopover?.back || (view.part === "main" ? terminalBack(view) : view.keys?.handle) });
+}
+export const updateQuestion = (t, view) => popover(t, view, DISCARD, { label: "Discard unsaved text and update?", width: 340, anchor: "right", quiet: true, content(close) {
+  const texts = view.updateDrops, more = texts.length - LISTED;
+  return v_flex().w_full().gap(12).child(text(t, "Discard unsaved text and update?", "control", t.text).font_medium())
+    .child(v_flex().w_full().gap(4).children(texts.slice(0, LISTED).map(words => text(t, words, "control", t.secondary).w_full().truncate()))
+      .when(more > 0, el => el.child(text(t, `and ${more} more`, "small", t.muted))))
+    .child(line(8).justify_end().child(button(t, view, DISCARD + "-back", "Keep editing", (_, cx) => close(cx), "ghost"))
+      .child(button(t, view, DISCARD + "-send", "Discard and update", (_, cx) => { closePopover(view, cx); view.installUpdate(cx, true); }, "danger")));
+} });
 
 function appCommands(view) {
   const version = view.versionInfo(), folder = view.folder(), tag = leadRoles(view) && projectTag(view), label = tag && tag !== "none" && projectTags[tag];

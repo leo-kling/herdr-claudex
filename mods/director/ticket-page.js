@@ -67,9 +67,14 @@ export function leaveTexts(view) {
   }
   for (const [id, kept] of view.kept ?? []) if (kept.comment || Object.keys(kept.unsaved).length) leftTexts.set(leftKey(view, id), kept);
 }
-// Is a comment or an edit of a ticket of this project written and not saved, on the open ticket or on another?
-export const leftText = view => pageDirty(view) || [...leftTexts.keys()].some(key => key.startsWith(leftKey(view, "")))
-  || [...view.kept?.values() ?? []].some(({ comment, unsaved }) => comment?.trim() || Object.keys(unsaved).length > 0);
+// The comments and the edits not saved: in closed views, then in this one, where the open edit is still in its field.
+const keptText = ({ comment, unsaved }) => [comment, ...Object.values(unsaved)].join("");
+export const leftTicketTexts = () => [...leftTexts].map(([key, kept]) => [key, keptText(kept)]);
+export function pageTexts(view) {
+  const { current } = view, key = current?.editing, typed = key ? view.directorInputs.get(FIELD[key]).value() : "";
+  return [...[...view.kept ?? []].map(([id, kept]) => [leftKey(view, id), keptText(kept)]),
+    ...(key && typed !== (current.seen[key] ?? "") ? [[leftKey(view, current.id), typed]] : [])];
+}
 function stepPage(view, by, cx) {
   const { order, id } = view.current, next = order[order.indexOf(id) + by];
   if (order.includes(id) && next) openPage(view, next, cx);

@@ -2878,41 +2878,94 @@ test("waiting stops when the pane closes, and follows a project change", async (
   }
 });
 
-test("Update never drops a text that is not saved: it says where, and works once the text is gone", async () => {
+test("Update lists the texts it would drop, and discards them only after a yes", async () => {
   const h = await updateHost(), { view, cx } = h;
   await h.poll(4000);
   view.loadPages(cx);
   await h.drain();
-  view.board.decisions = [{ id: "D-1", status: "open", revision: 1, linked_tickets: [], options: [] }];
+  view.board.decisions = [{ id: "D-1", question: "Which provider?", status: "open", revision: 1, linked_tickets: [], options: [] }];
   view.decisions.init(cx);
   view.decisions.selected = "D-1";
   view.chat.init(cx);
+  view.chat.chats = [{ id: "C-1", title: "Export columns", state: "open" }];
+  view.chat.selected = "C-1";
   const field = (part, id) => part.directorInputs.get(id), files = view.reviewState();
+  const kept = (id, value) => () => { view.board.kept = value && new Map([[id, value]]); };
+  const panel = part => () => { files.files = part; };
   const texts = [
-    ["on Board", () => { view.board.startForm(null, cx); field(view.board, "ticket-new-title").set_value("A title"); }, () => { view.board.draft = null; }],
-    ["on Board", () => { view.board.kept = new Map([["T-1", { comment: "Not sent", unsaved: {} }]]); }, () => { view.board.kept = null; }],
-    ["on Board", () => { view.board.kept = new Map([["T-1", { unsaved: { detail: "Refused" } }]]); }, () => { view.board.kept = null; }],
-    ["on Decisions", () => view.decisions.keep({ words: "My answer" }), () => view.decisions.keep({ words: "" })],
-    ["on Chat", () => view.chat.composer.set_value("Hello"), () => view.chat.composer.set_value("")],
-    ["on Team", () => { view.team.startForm({}, cx); field(view.team, "team-name").set_value("Mia"); }, () => view.team.closeForm()],
-    ["on Workflows", () => view.workflows.ask.set_value("runs the tests"), () => view.workflows.ask.set_value("")],
-    ["on Workflows", () => { view.workflows.open = { history: { dirty: true, ops: [] } }; }, () => { view.workflows.open = null; }],
-    ["in the side panel", () => { files.files = { tickets: { unsaved: true } }; }, () => { files.files = null; }],
+    ["Board · New ticket", words => { view.board.startForm(null, cx); field(view.board, "ticket-new-title").set_value(words); }, () => { view.board.draft = null; }],
+    ["Board · T-1", words => kept("T-1", { comment: words, unsaved: {} })(), kept()],
+    ["Board · T-1", words => kept("T-1", { unsaved: { detail: words } })(), kept()],
+    ["Decisions · Which provider?", words => view.decisions.keep({ words }), () => view.decisions.keep({ words: "" })],
+    ["Chat · Export columns", words => view.chat.composer.set_value(words), () => view.chat.composer.set_value("")],
+    ["Chat · New conversation", words => view.chat.form.text.set_value(words), () => view.chat.form.text.set_value("")],
+    ["Team · New teammate", words => { view.team.startForm({}, cx); field(view.team, "team-name").set_value(words); }, () => view.team.closeForm()],
+    ["Workflows · New request", words => view.workflows.ask.set_value(words), () => view.workflows.ask.set_value("")],
+    ["Side panel · search", words => panel({ notesPart: { texts: [["/project\nsearch", words]] } })(), panel(null)],
   ];
-  assert.equal(view.unsavedPlace(), null);
+  const question = "Discard unsaved text and update?", asks = () => drawBar(h, view, null).includes(question);
   for (const [place, type, drop] of texts) {
-    type();
+    type("Not sent");
     for (const start of [() => { h.render(); h.click("director-update"); }, () => h.command(view, "update")]) {
       start();
       await h.drain();
       assert.ok(!h.updates.includes("apply"), place);
-      assert.ok(h.render().some(label => label.startsWith(`Unsaved text ${place}. Save or discard it`)), place);
+      assert.ok(asks() && h.labels.includes(place), place + ": " + h.labels.join());
+      h.click("director-update-discard-back");
+      assert.ok(!asks(), "Keep editing closes it");
     }
     drop();
-    assert.equal(view.unsavedPlace(), null, place);
   }
-  h.render();
+  // Three by name, then a number. Nothing on screen has to be reachable to say yes.
+  for (const [, type] of texts.slice(3, 8)) type("Not sent");
+  h.command(view, "update");
+  assert.ok(asks() && h.labels.includes("and 2 more"));
+  h.click("director-update-discard-send");
+  await h.drain();
+  assert.equal(h.updates.filter(cmd => cmd === "apply").length, 1);
+  assert.ok(!asks());
+});
+
+test("Update asks for a text of another project, and never for spaces", async () => {
+  const h = await updateHost(), { view, cx } = h;
+  await h.poll(4000);
+  view.loadPages(cx);
+  await h.drain();
+  // The lead moved: the pages of /project closed and left their texts.
+  view.chat.init(cx);
+  view.chat.selected = "C-1";
+  view.chat.composer.set_value("Hello");
+  view.board.kept = new Map([["T-1", { comment: "Later", unsaved: {} }], ["T-2", { comment: "  ", unsaved: {} }]]);
+  view.closePages();
+  view.live.folder = view.project = "/other";
+  view.loadPages(cx);
+  await h.drain();
+  view.chat.init(cx);
+  view.chat.composer.set_value("   ");
+  view.workflows.ask.set_value(" ");
+  h.command(view, "update");
+  await h.drain();
+  assert.ok(!h.updates.includes("apply"));
+  drawBar(h, view, null);
+  assert.deepEqual(h.labels.filter(label => label.endsWith(" · project")), ["Board · T-1 · project", "Chat · C-1 · project"]);
+  assert.ok(!h.labels.some(label => /and \d+ more/.test(label)));
+});
+
+test("Update in Settings asks there, over the Changelog", async () => {
+  const h = await updateHost(), { view, cx } = h;
+  await h.poll(4000);
+  view.loadPages(cx);
+  await h.drain();
+  view.board.kept = new Map([["T-1", { comment: "Not sent", unsaved: {} }]]);
+  const popup = await h.settings();
+  popup.section = "changelog";
+  h.render(popup);
   h.click("director-update");
+  await h.drain();
+  assert.ok(h.render(popup).includes("Board · T-1"));
+  assert.ok(!view.directorPopover?.open, "not in the bar behind it");
+  assert.ok(!h.updates.includes("apply"));
+  h.click("director-update-discard-send");
   await h.drain();
   assert.equal(h.updates.filter(cmd => cmd === "apply").length, 1);
 });

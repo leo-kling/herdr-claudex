@@ -11,6 +11,7 @@ const STATES = { pending: ["todo", "Not read yet"], read: ["doing", "Read"], don
 
 // What was typed and not sent, by folder and dev. The panel can move to another worktree, and the dialog can close.
 const drafts = new Map();
+export const leftNotes = () => [...drafts].map(([key, words]) => [key.replace("\0", "\n"), words]);
 
 // owner: the view that holds the focus handles and the field. Make it in init or in an event, never in a render.
 export class NotesPart {
@@ -19,7 +20,8 @@ export class NotesPart {
     this.input = createInput(owner, "director-note", { placeholder: "Leave an instruction for this dev…", rows: [2, 6], value: drafts.get(this.key) });
   }
   get key() { return this.folder + "\0" + this.slug; }
-  get unsaved() { return !this.closed && Boolean(this.input.value().trim()); }
+  get root() { return this.folder; }
+  get texts() { return this.closed ? [] : [[this.folder + "\n" + this.slug, this.input.value()]]; }
   is(target) { return this.folder === target?.folder && this.slug === target?.slug; }
   close() {
     if (this.closed) return;

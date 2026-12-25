@@ -143,7 +143,10 @@ export class WorkflowsPart {
   }
   // A project switch waits for this, as it waits for an open ticket.
   get busy() { return Boolean(this.saving || this.open?.history?.dirty); }
-  get unsaved() { return this.busy || Boolean(this.ask?.value().trim()); }
+  get texts() {
+    return [[this.root + "\nnew", this.ask?.value() ?? ""], ...(this.open?.history?.dirty ? [[this.root + "\n" + this.open.id, "changed"]] : [])];
+  }
+  nameOf(id) { return this.list?.find(flow => flow.id === id)?.name; }
   get ready() { return this.status?.state === "ready"; }
   command(args, options) { return workflowCommand(this.root, args, options); }
 
