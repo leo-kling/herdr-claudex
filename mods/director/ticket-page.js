@@ -6,7 +6,7 @@ import { size } from "./director.js";
 import { avatar, button, closePopover, createInput, crumbs, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
 import { teammate } from "./team.js";
 import { viewHeader } from "./shell.js";
-import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, typedSince, writtenSince } from "./ticket-model.js";
+import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, typedSince, writtenSince } from "./ticket-model.js";
 import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
 import { ownerKey } from "./ticket-filters.js";
 import { boardOrder, boardStrips, ticketNotes } from "./ticket-board.js";
@@ -369,7 +369,7 @@ function activity(t, view, ticket) {
       : v_flex().w_full().gap(6).my(4).p(12).rounded(8).border_1().border_color(t.divider)
         .child(line(8).child(line(0).flex_none().size(20).justify_center().child(ownerIcon(t, { assignee: item.by, member: item.by === "dev" ? ticket.member : null }, view, 18)))
           .child(text(t, actor(view, ticket, item.by), "control", t.text).font_medium()).child(text(t, ago(item.at) || "", "small", t.muted).tooltip(dateTime(item.at))))
-        .child(decisionText().child(text(t, item.text, "body", t.text).whitespace_normal()))));
+        .child(text(t, item.text, "body", t.text).min_w(0).max_w("100%").whitespace_normal())));
 }
 function composer(t, view, ticket) {
   const words = view.directorInputs.get(COMMENT)?.value() ?? "", error = words && commentError(words), empty = !words.trim();

@@ -486,9 +486,6 @@ export const investigationReview = ticket => ticket?.kind === "investigation" &&
 export const fieldLabel = field => ({ estimate_min: "estimate", depends_on: "dependencies",
   "ci.revision": "CI revision", "ci.pr": "CI pull request", member: "teammate" })[field] || field;
 
-// flex_wrap moves whole items. Bound the text too, so GPUI can wrap even a single long path.
-export const decisionText = () => div().min_w(0).max_w("100%").whitespace_normal();
-
 export function ciBadge(t, ticket, location) {
   const ci = ticket.ci, failed = ci.state === "failed", passed = ci.state === "passed";
   const label = failed ? "CI failed" : passed ? "CI passed" : ci.state === "pending" ? "CI pending" : "CI not followed";
