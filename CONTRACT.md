@@ -2006,7 +2006,9 @@ pending summaries when starting again. Example entry (times are Unix seconds)
 
 `python3 mods/director/cached.py <command file> ARGS` runs a command of `bin/` as a direct start would, and keeps its compiled code in
 `$XDG_CACHE_HOME/director/compiled` (default `~/.cache/director/compiled`), never in the installed or linked folder. Python checks the file's date and size
-at each start. Without a writable cache the command still runs. It is worth it only for what starts again and again (`director-status`, `director-watch`).
+at each start. Without a writable cache the command still runs. `common.js:tool` starts `director-status` and
+`director-watch` this way, and starts them directly when Python cannot open the launcher (an update that has not brought it yet).
+In the tests, `moduleSource` of `tests/director-host.js` drops the launcher before a fake `exec` sees it.
 
 ### Private project events and `director-watch`
 

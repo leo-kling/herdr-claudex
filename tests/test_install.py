@@ -262,6 +262,28 @@ def test_merge_updates_same_mode_and_destinations(clone, linked):
         assert not (c.home / "touches").exists()
 
 
+@pytest.mark.parametrize("flags", [[], ["--link"]])
+def test_an_update_brings_the_launcher_and_its_kept_code_never_counts_as_a_change(clone, flags):
+    c = clone
+    mod = c.app / "mods/director"
+    c.git("rm", "-q", "mods/director/cached.py")
+    c.git("commit", "-qm", "a version from before the launcher")
+    c.install(*flags)
+    assert not (mod / "cached.py").exists()
+    c.git("revert", "--no-edit", "HEAD")
+    c.install(*flags)
+    assert mod.is_symlink() == bool(flags)
+    assert (mod / "cached.py").read_bytes() == (ROOT / "mods/director/cached.py").read_bytes()
+    before, cache = payload(c), c.home / "cache"
+    for _ in range(2):
+        c.run("python3", str(mod / "cached.py"), str(mod / "bin/director-watch"), "--help", XDG_CACHE_HOME=str(cache))
+    assert len(list(cache.rglob("director-watch*.pyc"))) == 1
+    assert payload(c) == before and c.git("status", "--porcelain").stdout == ""
+    again = c.install(*flags)
+    assert "backup" not in (again.stdout + again.stderr).lower()
+    assert payload(c) == before
+
+
 def test_default_install_adds_no_hooks(clone):
     c = clone
     result = c.install()

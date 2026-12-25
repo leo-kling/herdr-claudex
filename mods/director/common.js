@@ -86,7 +86,12 @@ export function setPrograms(next) { programs = next; }
 export const modDir = () => `${appHome()}/mods/director`;
 export const toolPath = (name) => `${modDir()}/bin/${name}`;
 export const interpreter = () => "python3"; // every bundled tool is a Python script (bin/*: #!/usr/bin/env python3)
-export const tool = (name, args, timeout) => exec(interpreter(name), [toolPath(name), ...args], { timeout });
+// Started every few seconds: cached.py keeps their compiled code. While an update has not brought it yet, they start without it.
+const REPEATED = ["director-status", "director-watch"];
+export const tool = (name, args, timeout) => {
+  const start = (...launcher) => exec(interpreter(name), [...launcher, toolPath(name), ...args], { timeout });
+  return REPEATED.includes(name) ? start(`${modDir()}/cached.py`).then(r => r.code === 2 && /can't open file .*cached\.py/.test(r.stderr) ? start() : r) : start();
+};
 
 export const issueTool = (...args) => exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", "-I",
   toolPath("director-issue"), ...args], { timeout: args[0] === "_check" ? 90000 : 4000 });
