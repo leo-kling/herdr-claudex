@@ -53,7 +53,7 @@ export function viewScope() {
   };
 }
 
-// host: what team.js and agents.js take from Herdr and gpui-base beyond the plain elements. Without it, no project has a team.
+// host: what team.js, chat.js and agents.js take from Herdr and gpui-base beyond the plain elements. Without it, no project has a team.
 export function directorHost(element, shared = () => null, viewport = { height: 800, zoom: 1 }, host = {}) {
   const directorTheme = load("theme", "directorTheme", {
     ...tokens, ...accent, shared, fonts: () => ["Helvetica Neue", "Menlo"], settings: () => ({}), theme: () => ({}),
@@ -74,5 +74,11 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   const connections = load("connections", "({ ConnectionsPart, connectCommand, connectionState })", {
     ...tokens, ...components, ...agents, ago, div: element, h_flex: element, v_flex: element, Input: { new: element }, ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
     InputState: {}, writeTextFile: async () => null, settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
-  return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, directorTheme, svg: element };
+  const text = { new: () => ({ on() {}, value: () => "", set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }),
+    set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
+  const chat = load("chat", "({ ChatPart, chatPath, blocks, excerpt, plain, pieces, handlesOf, rowsOf, dayName, sections, mentionAt, listed })", {
+    ...tokens, ...components, ...team, ago, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: viewport.zoom }),
+    ...Object.fromEntries(["Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),
+    InputState: text, TextareaState: text, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
+  return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, ...chat, directorTheme, svg: element };
 }

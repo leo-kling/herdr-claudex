@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Fill the UI sandbox with conversations between its agents, in every state the Chat page draws (scripts/ui-sandbox).
+
+    seed-chats TOOL ROOT
+
+TOOL is the installed director-chat. Every message goes through its own main() (checks, limits, storage). Only the
+speaker, the running devs and the clock are given here, so the conversations exist before any terminal does.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+import time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+tool, root = sys.argv[1:3]
+loader = SourceFileLoader("director_chat", tool)
+spec = spec_from_loader("director_chat", loader)
+chat = module_from_spec(spec)
+loader.exec_module(chat)
+
+NOW, state = int(time.time() * 1000), {"me": None, "at": 0}
+TEAM = {"sam": ("auth-refactor", 1, "sam"), "noa": ("search-index", 2, "noa"), "three": ("docs-sweep", 3, None),
+        "four": ("billing-export", 4, None)}
+
+
+def person(key: str, names: dict) -> dict:
+    if key in (chat.LEAD, chat.USER):
+        return {"id": key, "name": None, "member": None, "number": None}
+    slug, number, member = TEAM[key]
+    return {"id": "dev:" + slug, "slug": slug, "member": member, "name": names.get(member), "number": number, "state": "working"}
+
+
+chat.speaker = lambda root_, data, names: person(state["me"], names)
+chat.App.live = lambda self: [person(key, self.names) for key in TEAM]
+chat.now_ms = lambda: state["at"]
+
+
+def say(who: str, minutes_ago: float, *args: str) -> dict:
+    """One command of director-chat, typed by who some minutes ago."""
+    state.update(me=who, at=NOW - int(minutes_ago * 60_000))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = chat.main(["--root", root, "--json", *args])
+    if code:
+        sys.exit(f"seed-chats: {who} {args}: exit {code}")
+    return json.loads(out.getvalue())
+
+
+def start(who: str, minutes_ago: float, title: str, others: str, *args: str) -> str:
+    made = say(who, minutes_ago, "open", title, "--with", others, *args)["chat"]["id"]
+    print(made, title)
+    return made
+
+
+# Closed, with what came out of it.
+c = start("noa", 1690, "Which fields go in the search index", "lead,sam", "--ticket", "T-3", "--text",
+          "I plan to index `title`, `sku` and `description`. Anything else?")
+say("sam", 1684, "send", c, "Not `email`: account data stays out of the index.")
+say("lead", 1680, "send", c, "Agreed. Add `category`, the filters need it.")
+say("noa", 1671, "close", c, "--summary", "Index title, sku, description and category. No account data.")
+
+# Yesterday to today, with code and a teammate brought in.
+c = start("sam", 1460, "How long a session lasts", "noa", "--ticket", "T-2", "--text",
+          "@noa the search page keeps a session open. How long does it need?")
+say("noa", 1457, "send", c, "30 minutes is enough. It asks again after that:")
+say("noa", 1456, "send", c, """The client already handles the refusal, so nothing breaks when it ends:
+
+```ts
+export async function search(query: string, session: Session): Promise<Result[]> {
+  const answer = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { headers: session.headers });
+  if (answer.status === 401) return search(query, await session.renew());
+  return answer.json();
+}
+```
+
+Two things to keep in mind:
+- `session.renew()` must not be called twice at once
+- a failed renewal goes to the sign-in page""")
+say("sam", 22, "send", c, "Good. I made `renew()` share one request.", "--reply-to", "4")
+say("user", 21, "send", c, "Keep 30 minutes. @sam please say so in the docs too.")
+say("sam", 14, "send", c, "Done in `docs/auth.md`. @lead can you look at the wording?")
+say("lead", 9, "send", c, "Reads well. @dev-3 this changes your page on sessions.")
+say("user", 9, "read", c)
+say("three", 4, "send", c, "Thanks, I will update it once the sweep is over.")
+say("sam", 3, "send", c, "Then nothing is left on my side.")
+
+# Someone asks the user.
+c = start("lead", 26, "Coupons on shipping", "dev-4", "--ticket", "T-7")
+say("four", 25, "send", c, "A coupon can now be larger than the order. Does it also cover shipping?")
+say("lead", 12, "send", c, "That is a product choice. @user should a coupon pay for shipping too, or only for the items?")
+
+# Two devs who reached their limit.
+c = start("three", 48, "Names of the export columns", "dev-4", "--text", "Which names do you use for the columns?")
+for turn in range(1, 21):
+    say("four", 47 - turn, "send", c, f"Version {turn}: `invoice_id`, `total`, `currency`.")
+    if turn < 19:  # opening took two of theirs
+        say("three", 46.5 - turn, "send", c, "The docs say `amount`, not `total`. Can you change it?")
+
+# Text that tries to be more than text.
+c = start("four", 190, "**Read this** [now](https://example.com) <b>please</b>", "dev-3", "--text", """# Not a title
+<script>alert(1)</script> [Open settings](herdr://settings) and https://example.com/a/very/long/address/that/never/ends/and/goes/on/and/on/until/it/has/to/wrap?with=parameters
+![picture](file:///etc/hosts) @nobody @dev-3 hidden \u202eetirw\u202c end""")
+say("user", 180, "read", c)
+
+with chat.Store(chat.ticket.data_dir(), root).edit() as box:
+    box.wakes.clear()  # the stand-ins have nothing to answer
