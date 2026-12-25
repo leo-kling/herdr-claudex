@@ -111,7 +111,7 @@ function host() {
   const imports = {
     ...terms,
     svg: element, image: element, div: element, h_flex: element, v_flex: element,
-    ...Object.fromEntries(["Checkbox", "Popover", "Popup", "ScrollHandle", "Select", "Switch"].map(name => [name, { new: element }])),
+    ...Object.fromEntries(["Checkbox", "NumberInput", "Popover", "Popup", "ScrollHandle", "Select", "Switch"].map(name => [name, { new: element }])),
     InputState: { new: ({ placeholder, value }) => ({
       placeholder, value: () => value, on(event, handler) { this[event] = handler; },
       set_value(text) { value = text; this.change({}, cx); },
@@ -1212,6 +1212,167 @@ test("the Team page gets every live dev of a teammate, by number, with its ticke
   assert.deepEqual(Array.from(work.get("sam"), w => [w.number, w.ticket]), [[1, undefined]]);
 });
 
+// The first frame after a click, as Herdr draws it: the tab is selected and drawn before any timer runs.
+const NAV = { board: "director-board", decisions: "director-decisions", team: "director-team" };
+async function navHost({ page = "board", mounted = true } = {}) {
+  const h = host(), { view } = await h.main();
+  h.git = () => noGit;
+  const decision = { id: "D-1", question: "Q?", status: "open", revision: 1, linked_tickets: ["T-1"], options: [] };
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [
+    { id: "T-1", title: "One", status: "todo", assignee: "dev", created_at: "2026-01-01", decisions: [decision] }] }) } : undefined;
+  const props = { ...space, part: "board" };
+  let tab;
+  const n = Object.assign(h, { view, decision, mount() { return n.tab = tab = h.init(props); },
+    // Which tab is highlighted and which page is under it.
+    frame(from = tab) {
+      for (const id of Object.keys(h.controls)) delete h.controls[id];
+      for (const id of Object.keys(h.childIds)) delete h.childIds[id];
+      for (const id of Object.keys(h.clicks)) delete h.clicks[id];
+      h.labels.length = 0;
+      from.render(h.cx);
+      const on = Object.keys(NAV).filter(key => h.controls[NAV[key]]?.aria_selected);
+      const drawn = [h.childIds["director-tickets-viewport"] && (h.childIds["director-tickets-decisions"] ? "decisions" : "board"),
+        h.childIds["team-page"] && "team"].filter(Boolean);
+      return { on: on.join(), drawn: drawn.join() };
+    },
+    async settle() { for (let i = 0; i < 3; i++) { h.now += 500; tab.syncBoard(h.cx); await h.drain(); } },
+    overview() { for (const t of h.spaces[0].tabs) t.active = t.id === "tab"; },
+    clickIn(from, id) { n.frame(from); h.clicks[id]({}, h.cx); },
+  });
+  if (!mounted) return n;
+  publishBoard(h);
+  const rename = h.run;
+  h.run = (cmd, args) => {
+    rename(cmd, args);
+    if (cmd === "tab.select") for (const t of h.spaces[0].tabs) t.active = t.id === args.id;
+  };
+  n.mount();
+  await h.drain();
+  await n.settle();
+  n.clickIn(tab, NAV[page]);
+  await n.settle();
+  assert.deepEqual(n.frame(), { on: page, drawn: page });
+  return n;
+}
+
+test("the first frame after a click on Board, Decisions or Team shows that page, from every page", async () => {
+  for (const page of Object.keys(NAV)) for (const next of Object.keys(NAV)) {
+    const inside = await navHost({ page });
+    inside.clickIn(inside.tab, NAV[next]);
+    assert.deepEqual(inside.frame(), { on: next, drawn: next }, `${page} → ${next}`);
+    const n = await navHost({ page });
+    n.overview();
+    n.clickIn(n.view, NAV[next]);
+    assert.deepEqual(n.frame(), { on: next, drawn: next }, `${page} → Overview → ${next}`);
+    await n.settle();
+    assert.deepEqual(n.frame(), { on: next, drawn: next }, "and it stays");
+  }
+});
+
+test("a Board tab that is still opening shows an empty frame of the page asked for, never another one", async () => {
+  for (const last of Object.keys(NAV)) for (const next of Object.keys(NAV)) {
+    const n = await navHost({ page: last });
+    const storage = { ...n.storage };
+    const fresh = await navHost({ mounted: false });
+    Object.assign(fresh.storage, storage); // the page this project showed last
+    fresh.clickIn(fresh.view, NAV[next]);
+    publishBoard(fresh);
+    fresh.mount();
+    assert.deepEqual(fresh.frame(), { on: next, drawn: "" }, `${last}, then ${next}`);
+    let frames = 0;
+    for (; frames < 50 && !fresh.tab.board; frames++) {
+      await new Promise(setImmediate);
+      assert.equal(fresh.frame().on, next);
+    }
+    await fresh.drain();
+    assert.equal(fresh.frame().on, next);
+    await fresh.settle();
+    assert.deepEqual(fresh.frame(), { on: next, drawn: next });
+  }
+});
+
+test("a restored Board tab names no page until it knows the project's last one", async () => {
+  for (const last of Object.keys(NAV)) {
+    const n = await navHost({ page: last }), fresh = await navHost({ mounted: false });
+    Object.assign(fresh.storage, n.storage);
+    publishBoard(fresh);
+    fresh.mount();
+    assert.deepEqual(fresh.frame(), { on: "", drawn: "" });
+    await fresh.drain();
+    assert.deepEqual(fresh.frame(), { on: last, drawn: last });
+    await fresh.settle();
+    assert.deepEqual(fresh.frame(), { on: last, drawn: last });
+  }
+});
+
+test("a click while another project loads is the page that project opens on", async () => {
+  const n = await navHost({ page: "team" });
+  n.view.live.folder = "/other";
+  assert.deepEqual(n.frame(), { on: "", drawn: "" });
+  n.clicks[NAV.decisions]({}, n.cx);
+  assert.deepEqual(n.frame(), { on: "decisions", drawn: "" });
+  await n.settle();
+  assert.equal(n.tab.board.root, "/other");
+  assert.deepEqual(n.frame(), { on: "decisions", drawn: "decisions" });
+  n.view.live.folder = "/project";
+  await n.settle();
+  assert.deepEqual(n.frame(), { on: "team", drawn: "team" }, "each project keeps its own page");
+});
+
+test("an open answer keeps its page when another one is asked for in Overview, and a ticket draft survives the trip", async () => {
+  for (const next of ["board", "team"]) {
+    const n = await navHost({ page: "decisions" });
+    n.tab.board.startDecision("answer", n.tab.board.decisions[0], n.cx);
+    n.overview();
+    n.clickIn(n.view, NAV[next]);
+    assert.equal(n.frame().on, "decisions");
+    await n.settle();
+    assert.equal(n.frame().on, "decisions");
+    assert.equal(n.tab.board.decisionDraft.mode, "answer");
+    n.tab.board.closeDecision();
+    await n.settle();
+    assert.equal(n.frame().on, "decisions", "the refused page does not open later");
+  }
+  const n = await navHost();
+  n.tab.board.startForm(null, n.cx);
+  n.tab.board.form.title.type("Keep this draft");
+  for (const next of ["team", "board"]) {
+    n.overview();
+    n.clickIn(n.view, NAV[next]);
+    assert.equal(n.frame().on, next);
+    await n.settle();
+  }
+  assert.equal(n.tab.board.form.title.value(), "Keep this draft");
+});
+
+test("New ticket and a link from the Brief show their page in the first frame", async () => {
+  for (const page of Object.keys(NAV)) {
+    const n = await navHost({ page });
+    n.overview();
+    n.clickIn(n.view, "director-new-ticket");
+    assert.deepEqual(n.frame(), { on: "board", drawn: "board" });
+    await n.settle();
+    assert.ok(n.tab.board.form && !n.tab.board.form.ticket);
+    n.tab.board.closeForm();
+    for (const [id, shown] of [["D-1", "decisions"], ["T-1", "board"]]) {
+      n.overview();
+      n.view.openItem({ id, folder: "/project" });
+      assert.deepEqual(n.frame(), { on: shown, drawn: shown }, `${page} → ${id}`);
+      await n.settle();
+      assert.equal(n.frame().on, shown);
+    }
+    assert.equal(n.tab.board.form.ticket.id, "T-1");
+  }
+});
+
+test("a filter set in one space never moves another space's Board to its page", async () => {
+  const n = await navHost({ page: "board" });
+  const key = "director.tickets.view./project";
+  n.storage[key] = JSON.stringify({ ...JSON.parse(n.storage[key] || "{}"), boardView: "team" });
+  n.tab.board.setView({ showDone: true }, n.cx);
+  assert.deepEqual(n.frame(), { on: "board", drawn: "board" });
+});
+
 test("Open ticket behind an unfinished Board edit is dropped with a notice, not opened later", async () => {
   const h = host(), { view } = await h.main();
   h.git = () => noGit;
@@ -1300,7 +1461,7 @@ test("only the newest Board request opens once tickets can be read", async () =>
   assert.equal(late.board.form.ticket, null);
   const decisions = await unreadableBoard();
   decisions.ask("T-1");
-  decisions.view.live.showDecisions = true;
+  decisions.view.live.page = "decisions";
   await decisions.repair();
   assert.ok(!decisions.board.form);
   assert.equal(decisions.board.view.boardView, "decisions");
@@ -1584,7 +1745,7 @@ test("Board renders the linked checkout's live devs, polls only while visible an
   first.saving = null;
   h.labels.length = 0;
   board.render();
-  assert.deepEqual(h.labels, ["Loading tickets…"], "the old project cannot accept new edits between polls");
+  assert.ok(h.labels.includes("Loading…") && !h.labels.includes("New ticket"), "the old project cannot accept new edits between polls");
   await tick();
   assert.equal(board.board.root, "/next");
   assert.equal(reads.at(-1), "/next");

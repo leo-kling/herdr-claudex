@@ -99,7 +99,8 @@ export default class UiTest extends Director {
       this.syncBoard(cx, true);
       const tickets = this.board;
       if (u.view === "team" && this.board) {
-        this.setTeamOpen(true, cx);
+        this.showPage("team", cx);
+        this.pollTeam(cx);
         const team = this.team;
         if (!team?.team || this.teamSet || (u.import && !team.others?.length)) return;
         this.teamSet = true;

@@ -63,6 +63,9 @@ export const devTerminalName = slug => `dr-${slug}`;
 // A role default describes future launches. It cannot identify a running or past dev.
 export const devEngine = (dev, status) => status?.engine || dev.labels?.["director.engine"];
 
+// The pages of the Board tab, as its saved view names them.
+export const boardPages = ["board", "decisions", "team"];
+
 /* Work that several views wait for: the first one that asks starts it, the others share its answer.
  * Herdr drops the answers a view waits for when it closes, even in a task without an owner. So a job knows
  * the view that started it: once that view is gone, the next one that asks starts the work again, and one

@@ -11,7 +11,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, settings, terminals } from "herdr";
-import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, shareWork, type, validDevSlug } from "./director.js";
+import { agentIdentity, boardPages, buttonSize, devEngine, devTerminalName, motionMs, radius, shareWork, type, validDevSlug } from "./director.js";
 import { acpName, isAcp, activitySignal, agentTile, avatar, badge, button, card, chip, countPill, data, directorIcon, directorMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, pressable, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, titleLines, toast, transition } from "./components.js";
 import { readTeam, teamOf, teammate } from "./team.js";
 import { openEditor } from "./editor.js";
@@ -38,9 +38,10 @@ export function ticketView(view) {
   // Old views stored only visible columns. Remember the migration even if both new columns are hidden.
   const selected = Array.isArray(view?.columns) ? view.columns : null;
   return {
-    boardView: ["list", "decisions"].includes(view?.boardView) ? view.boardView : "board",
-    // Where the Board tab returns to from Decisions.
-    ticketsView: (view?.boardView === "decisions" ? view.ticketsView : view?.boardView) === "list" ? "list" : "board",
+    // The page of the Board tab. The Board itself has two layouts, board and list.
+    boardView: view?.boardView === "list" || boardPages.includes(view?.boardView) ? view.boardView : "board",
+    // The layout the Board tab returns to from another page.
+    ticketsView: (["board", "list"].includes(view?.boardView) ? view.boardView : view?.ticketsView) === "list" ? "list" : "board",
     showDecisions: view?.showDecisions === true,
     // Older views saved "default" even when the user never chose a layout.
     widthVersion: 1,
@@ -765,15 +766,17 @@ export class TicketsPart {
       this.saveError = null;
     }
     this.menuId = this.move = this.drag = this.landing = null;
-    this.closePrompt();
+    // A page without tickets hides a move and its typed comment. It does not end them.
+    if (![this.view.boardView, changes.boardView].some(page => page && !["board", "list", "decisions"].includes(page))) this.closePrompt();
     this.collapsed.clear();
-    // Files and Board can be open at once. Preserve the other view's latest preferences.
-    this.view = ticketView({ ...loadView(this.viewKey), ticketsView: this.view.ticketsView, ...changes });
+    // Files and Board can be open at once. Preserve the other view's latest preferences, but only a click changes a Board's page.
+    this.view = ticketView({ ...loadView(this.viewKey), ...(this.layout === "board" ? { boardView: this.view.boardView } : {}),
+      ticketsView: this.view.ticketsView, ...changes });
     localStorage.setItem(this.viewKey, JSON.stringify(this.view));
     cx.notify();
   }
 
-  // From Decisions back to the Board or the List, whichever was used last.
+  // From another page back to the Board or the List, whichever was used last.
   showTickets(cx) {
     this.setView({ boardView: this.view.ticketsView }, cx);
   }
@@ -2495,7 +2498,7 @@ export class TicketsPart {
       .child(seg(t, "director-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, toggleDone))
       .when(this.owner?.openBoard, el => el.child(TicketsPart.decisionTab(t, this, "director-tickets-decisions-open",
         this.error ? "!" : this.items ? TicketsPart.decisionCount(this.decisions) : null,
-        { click: () => this.owner.openBoard(true), compact: true }).h(buttonSize.small)));
+        { click: () => this.owner.openBoard("decisions"), compact: true }).h(buttonSize.small)));
 
     header.p(16).gap(12)
       .when(showTitle, el => el.child(h_flex().items_center().gap(8).flex_none().child(directorMark(t))

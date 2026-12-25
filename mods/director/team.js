@@ -220,6 +220,8 @@ export class TeamPart {
     Object.assign(this, { root, owner, team: null, error: null, form: null, saving: false });
   }
 
+  static loading(t) { return div().p(24).text_size(type.control).text_color(t.muted).child("Loading your team…"); }
+
   init(cx) {
     this.scroll = ScrollHandle.new();
     initControls(this, cx, ["s-teammate-effort"], true);
@@ -522,7 +524,7 @@ export class TeamPart {
       });
     if (!this.team) return root.child(this.error
       ? emptyState(t, "Your team cannot be read", this.error, button(t, this, "team-retry", "Try again", (_, cx) => this.retry(cx)))
-      : div().p(24).text_color(t.muted).child("Loading your team…"));
+      : TeamPart.loading(t));
     const width = this.width || 960, open = Boolean(this.form || this.importing), narrow = width < NARROW;
     const side = Math.min(DRAWER, Math.round(width * 0.5));
     const page = open && narrow ? null : this.page(t, width - (open ? side : 0), work, rules);

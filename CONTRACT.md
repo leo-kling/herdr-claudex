@@ -1692,7 +1692,8 @@ a decision. Its revision starts at 1 and increases on every change.
 - While open or deferred, `--wait` appends the ID to each linked ticket's computed `waiting_on`.
   Answer or drop removes just that wait. Keep statuses, pauses, manual blocks and dependencies intact.
   Closing a linked ticket returns a warning with unresolved IDs. Board reads always include their owners,
-  even with `--done 0`. The Board's `boardView` also accepts `decisions`. Its `showDecisions` boolean
+  even with `--done 0`. The Board's `boardView` is the one page its tab shows: `board`, `list`,
+  `decisions` or `team` (`ticketsView` keeps the layout Board returns to). Its `showDecisions` boolean
   includes deferred and resolved decisions when true. A close returns `unresolved_decisions` in JSON
   when any remain.
 - `decide answer D-1 --revision 1 --option CSV [--text TEXT]` records the exact label in `answer`,

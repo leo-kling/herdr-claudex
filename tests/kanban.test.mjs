@@ -1,6 +1,6 @@
 // Exercise Tickets with the Files panel's real segment buttons and a fake Herdr host.
 import test from "node:test";
-import { devEngine, devTerminalName, validDevSlug } from "../mods/director/director.js";
+import { boardPages, devEngine, devTerminalName, validDevSlug } from "../mods/director/director.js";
 import { directorHost } from "./director-host.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -14,7 +14,7 @@ function load(name, result, imports = {}) {
 
 const { saveArgs, sortTickets, ticketColumns, ticketView, listTickets, formatMinutes, overEstimate, ticketProgress,
   commentRequired, commentError } = load("tickets", `({ saveArgs, sortTickets, ticketColumns, ticketView, listTickets,
-    formatMinutes, overEstimate, ticketProgress, commentRequired, commentError })`);
+    formatMinutes, overEstimate, ticketProgress, commentRequired, commentError })`, { boardPages });
 const today = "2026-12-19T10:00:00Z", earlier = "2026-12-18T10:00:00Z";
 const ticket = (n, status, extra = {}) => ({ id: "T-" + n, title: "Task " + n, status,
   created_at: today, updated_at: today, assignee: "lead", ...extra });
@@ -1792,7 +1792,7 @@ test("the side panel's Decisions entry is plain until a question waits and opens
   h.items = [ticket(4, "doing", { decisions: [leadChoice(2)] })];
   await h.open("panel");
   assert.equal(entry(), undefined);
-  h.part.owner = { openBoard: decisions => opened.push(decisions) };
+  h.part.owner = { openBoard: page => opened.push(page) };
   h.draw();
   assert.equal(entry().tooltip, "Decisions · Nothing needs you");
   assert.ok(!entry().bg && !entry().children.some(child => child.bg === entry().color));
@@ -1803,7 +1803,7 @@ test("the side panel's Decisions entry is plain until a question waits and opens
   assert.equal(entry().accessibility_label, "Decisions · 1 decision needs you");
   assert.ok(entry().bg && entry().children.some(child => child.bg === entry().color)); // a dot, never colour alone
   await h.click("decisions-open");
-  assert.deepEqual(opened, [true]);
+  assert.deepEqual(opened, ["decisions"]);
 });
 
 test("Board and List keep the lead flag visible after other comments", async () => {

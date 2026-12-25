@@ -59,6 +59,8 @@ const HEAD = { lead: "Tech lead", feed: "Dev team" };
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
 const live = new Map();
+// The Board copy of each space, so that Overview can turn its page before it selects its tab.
+const boardTabs = new Map();
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
 // Herdr can publish the new tab after the main copy's init, when the launcher's pane is the only candidate.
 const launchers = new Set();
@@ -819,8 +821,9 @@ export default class Director extends View {
       const space = this.space();
       if (!space) { this.unavailable = localOnly; return; }
       this.spaceId = space.id;
+      if (this.part === "board") boardTabs.set(this.spaceId, this);
       if (["files", "editor", "board", "inbox"].includes(this.part)) {
-        this.unavailable = "Checking project…";
+        if (this.part !== "board") this.unavailable = "Checking project…"; // the Board shows its page, still empty
         cx.spawn(cx => this.openPart(P, cx));
         return;
       }
@@ -1130,6 +1133,7 @@ export default class Director extends View {
       redraw();
     }
     if (this.launcherPane) launchers.delete(this.launcherPane);
+    if (boardTabs.get(this.spaceId) === this) boardTabs.delete(this.spaceId);
     this.board?.close();
     this.closeTeam();
     this.agentsPart?.close();
@@ -2091,7 +2095,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (this.restarting) this.restarting.cancelled = true;
       this.notice = "Restart cancelled. The lead changed projects.";
     }
-    this.live.newTicketFolder = null;
+    this.live.page = this.live.newTicketFolder = null;
     this.live.away = this.live.awayTarget = this.awayStamp = null;
     this.awayPending = this.returnPending = false;
     this.nextAway = 0;
@@ -3592,8 +3596,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           cx.notify();
           return;
         }
-        data.awayTarget = { id, folder: data.folder };
-        this.openBoard();
+        this.openItem({ id, folder: data.folder });
         if (this.part === "away") closeOverlay(props().overlay);
       }, id.startsWith("D-") ? t.ansi3 : t.accent);
       const title = active && m.scope?.[id]?.title;
@@ -4090,17 +4093,21 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   // ── Board is its own tab. Only the cockpit owns the layout and the lead. ──
-  openBoard(decisions = false, newTicket = false, team = false) {
+  // The live data holds what was asked for until the Board tab takes it: a page, and a new ticket or an item to open on it.
+  openBoard(page = "board", { newTicket = false, target = null } = {}) {
     const space = this.space();
     if (!space || this.closed) return;
     const data = live.get(this.spaceId);
     if (!data) return;
-    data.showDecisions = decisions;
-    data.showTeam = team;
+    data.page = page;
+    data.awayTarget = target;
     data.newTicketFolder = newTicket ? this.folder() : null;
     const pane = boardIn(space);
     if (pane) {
       data.openingBoard = null;
+      // Turn the page while the tab is still hidden. At its next timer tick, the old page would show first.
+      boardTabs.get(this.spaceId)?.takePage({ notify() {} });
+      redraw();
       return run("tab.select", { id: pane.tab });
     }
     // Ignore repeat clicks until Herdr publishes the new pane. Allow a retry if creation failed.
@@ -4108,6 +4115,43 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     data.openingBoard = Date.now() + 3000;
     run("tab.new", { space: space.id, mod: MOD, name: BOARD_TITLE,
       props: { space: space.id, folder: this.folder(), part: "board" } });
+  }
+  openItem(target) { this.openBoard(target.id.startsWith("D-") ? "decisions" : "board", { target }); }
+
+  // ── The page on screen, one state: "overview" is the Director tab, boardPages share the Board tab, which keeps its
+  // page in the project's saved view. A new page needs its name in boardPages, a tab in navigation() and its content
+  // in renderBoard(). ──
+  get page() {
+    if (this.part !== "board") return "overview";
+    // Until the project's tickets are there: the page asked for, or none. Never the page of another project.
+    if (this.boardNeedsProject()) return live.get(this.spaceId)?.page ?? null;
+    const { boardView } = this.board.view;
+    return boardView === "list" ? "board" : boardView;
+  }
+  // A click on a tab of the navigation, in either tab.
+  goTo(page, cx) {
+    if (this.part !== "board") return this.openBoard(page);
+    const data = live.get(this.spaceId);
+    if (!this.boardNeedsProject()) this.showPage(page, cx);
+    else if (data) data.page = page; // takePage() shows it once the project has loaded
+    cx.notify();
+  }
+  showPage(page, cx) {
+    if (page === this.page) return;
+    // The Board refuses while an answer is open: it stays on that dialog.
+    if (page === "board") this.board.showTickets(cx);
+    else this.board.setView({ boardView: page, showDecisions: false }, cx);
+    if (this.page === "team" && this.teamRules?.error) this.teamRulesRev = null; // try again
+  }
+  // Shows the page asked for in Overview. A new ticket or a link never turns the page under an unfinished edit.
+  takePage(cx) {
+    const data = live.get(this.spaceId), page = data?.page;
+    if (!page || this.boardNeedsProject()) return;
+    data.page = null;
+    this.dropRequest(cx);
+    const { form, prompt, saving, decisionDraft } = this.board;
+    const editing = (data.newTicketFolder || data.awayTarget) && (form || prompt || saving || decisionDraft);
+    this.showPage(!editing ? page : this.page === "decisions" ? "decisions" : "board", cx);
   }
   visibleBoard(space = this.space()) {
     if (window()?.visible === false) return;
@@ -4157,14 +4201,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   // ── Team: a page of the Board tab. Settings keeps the rules, so the page only reads them. ──
-  setTeamOpen(open, cx) {
-    if (open === Boolean(this.teamOpen)) return;
-    this.teamOpen = open;
-    localStorage.setItem(`director.team.open.${this.board.root}`, open ? "1" : "");
-    if (this.teamRules?.error) this.teamRulesRev = null; // try again
-    if (open) this.pollTeam(cx);
-    cx.notify();
-  }
   closeTeam() {
     this.team?.close();
     // An opened menu also holds its highlighted value and its confirm action.
@@ -4173,7 +4209,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.team = this.teamRules = this.teamRulesRev = null;
   }
   pollTeam(cx) {
-    this.team ??= new TeamPart(this.board.root, this);
     this.team.poll(cx);
     const rev = shared("director.settings.rev") || 0;
     if (this.teamRulesRev === rev || this.loadingRules) return;
@@ -4258,6 +4293,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     return found;
   }
+  // A request that waits for readable tickets ends, with its notice.
+  dropRequest(cx) {
+    const { board, notice } = this.boardRequest || {};
+    this.boardRequest = null;
+    if (notice && board.closeNotice === notice) { board.closeNotice = null; cx.notify(); }
+  }
   syncBoard(cx, mount = false) {
     if (this.closed) return;
     const space = this.space();
@@ -4268,13 +4309,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.boardRequest = { asked, folder: this.boardFolder, board, notice };
       cx.notify();
     };
-    const release = () => {
-      const { board, notice } = this.boardRequest || {};
-      this.boardRequest = null;
-      if (notice && board.closeNotice === notice) { board.closeNotice = null; cx.notify(); }
-    };
     if (!mount && !pane) {
-      if (window()?.visible !== false) release();
+      if (window()?.visible !== false) this.dropRequest(cx);
       return;
     }
     const data = live.get(this.spaceId);
@@ -4282,7 +4318,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const tab = pane && space.tabs.find(t => t.id === pane.tab);
     if (tab?.name === "Board") run("tab.rename", { id: tab.id, name: BOARD_TITLE });
     if (pane && pane.name !== BOARD_TITLE) run("pane.rename", { pane: pane.pane, name: BOARD_TITLE });
-    if (this.boardRequest && this.boardRequest.folder !== this.panelFolder()) release();
+    if (this.boardRequest && this.boardRequest.folder !== this.panelFolder()) this.dropRequest(cx);
     if (this.boardNeedsProject()) {
       if (this.loadingBoard || (this.boardError && Date.now() < this.retryBoardAt)) return;
       const folder = this.panelFolder();
@@ -4298,8 +4334,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (this.closed || folder !== this.panelFolder()) return;
           this.boardFolder = folder;
           this.board = this.createBoard(root);
-          this.teamOpen = localStorage.getItem(`director.team.open.${root}`) === "1";
+          this.team = new TeamPart(root, this);
+          this.takePage(cx);
           this.pollBoard(cx);
+          this.pollTeam(cx); // read once ahead, so that Team opens on its cards
         } catch (e) {
           modFault(root, "board", e);
           this.boardError = String(e.message || e);
@@ -4311,16 +4349,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       });
       return;
     }
+    this.takePage(cx);
     const board = this.board, waiting = this.boardRequest;
-    // Asking for a ticket clears the two others, so New ticket and Decisions are newer than a ticket not opened yet.
-    if (data?.showTeam != null) {
-      this.setTeamOpen(data.showTeam, cx);
-      data.showTeam = null;
-    }
-    if (data?.newTicketFolder || data?.showDecisions) data.awayTarget = null;
-    if (data?.awayTarget || data?.newTicketFolder || data?.showDecisions) release();
+    // Asking for a ticket clears New ticket, so New ticket is newer than a ticket not opened yet.
+    if (data?.newTicketFolder) data.awayTarget = null;
+    if (data?.awayTarget || data?.newTicketFolder) this.dropRequest(cx);
     else if (waiting && data && !board.error) {
-      release();
+      this.dropRequest(cx);
       Object.assign(data, waiting.asked);
     }
     const target = data?.awayTarget;
@@ -4338,7 +4373,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       else {
         const ticket = board.items.find(item => item.id === target.id);
         if (ticket) {
-          if (board.view.boardView === "decisions") board.showTickets(cx);
+          this.showPage("board", cx);
           board.startForm(ticket, cx);
         } else {
           board.closeNotice = `${target.id} is no longer on this Board.`;
@@ -4362,33 +4397,32 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       const folder = data.newTicketFolder;
       data.newTicketFolder = null;
       if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.decisionDraft && !board.saving) {
-        if (board.view.boardView === "decisions") board.showTickets(cx);
+        this.showPage("board", cx);
         if (board.error) wait({ newTicketFolder: folder });
         else board.startForm(null, cx);
       }
     }
-    if (data?.showDecisions) {
-      data.showDecisions = false;
-      this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
-    }
     this.pollBoard(cx);
-    if (this.teamOpen) this.pollTeam(cx);
+    if (this.page === "team") this.pollTeam(cx);
     const sig = TicketsPart.devSig(this.devs(terminals()));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
   renderBoard(t, cx) {
+    const { page } = this;
+    const frame = content => v_flex().size_full().min_h(0).bg(t.backdrop).on_size_change((size, cx) => this.measureBar(size, cx))
+      .child(this.navigation(t)).child(div().flex_1().min_h(0).child(content));
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
-    if (this.boardNeedsProject()) return div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim)
-      .child(this.boardError || "Loading tickets…");
+    if (this.boardNeedsProject()) return frame(page === "team" && !this.boardError ? TeamPart.loading(t)
+      : div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim).child(this.boardError || (page ? "Loading tickets…" : "Loading…")));
     const devs = this.devs(terminals());
     this.board.limit = awayLimit(this.board.projectLimit, live.get(this.spaceId)?.away);
     this.board.used = devs.length;
     const liveDevs = TicketsPart.liveDevs(this.board.root, devs, d => this.statusOf(d.address));
-    const work = this.teamOpen && this.team && this.teamWork(devs, liveDevs);
-    const content = work ? this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) })
-      : this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs);
-    return v_flex().size_full().min_h(0).on_size_change((size, cx) => this.measureBar(size, cx))
-      .child(this.navigation(t)).child(div().flex_1().min_h(0).child(content));
+    if (page === "team") {
+      const work = this.teamWork(devs, liveDevs);
+      return frame(this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) }));
+    }
+    return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs)); // Board and Decisions
   }
 
   measureBar({ width }, cx) {
@@ -4399,53 +4433,40 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return this.barWidth ? this.barWidth / (settings().zoom || 1) : this.viewport?.width || 1440;
   }
 
+  // The tickets the navigation counts: this Board's own, or those the side panel has read.
+  navTickets() { return (this.part === "board" && !this.boardNeedsProject() && this.board) || this.reviewState()?.files?.tickets; }
+  // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
+  deciding() { return Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving)); }
   boardButton(t, compact) {
-    const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
-    const count = tickets ? openCount(tickets) : state?.count ?? "…";
-    const active = Boolean(this.board && !this.teamOpen && this.board.view.boardView !== "decisions");
-    const open = (_event, cx) => {
-      if (!this.board) return this.openBoard();
-      this.setTeamOpen(false, cx);
-      if (this.board.view.boardView === "decisions") this.board.showTickets(cx);
-    };
-    // The Board refuses to leave a decision dialog. Its own tabs are disabled then too.
-    const deciding = Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving));
-    return navTab(t, this, "director-board", "Board", active, deciding ? null : open, count,
+    const tickets = this.navTickets(), active = this.page === "board", deciding = this.deciding();
+    const count = tickets ? openCount(tickets) : this.reviewState()?.count ?? "…";
+    return navTab(t, this, "director-board", "Board", active, deciding ? null : (_event, cx) => this.goTo("board", cx), count,
       { icon: directorIcon(t, "board", active ? t.text : t.secondary), compact })
       .tooltip(deciding ? "Send or cancel the open decision first" : count === "!" ? "Cannot read tickets. Open Director Board" : "Open Director Board");
   }
   decisionButton(t, compact) {
-    const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
-    const count = tickets ? decisionCount(tickets) : state?.decisions;
-    const active = !this.teamOpen && this.board?.view.boardView === "decisions";
-    const click = (_event, cx) => {
-      if (!this.board) return this.openBoard(true);
-      this.setTeamOpen(false, cx);
-      if (!active) this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
-    };
-    return TicketsPart.decisionTab(t, this, "director-decisions", count, { active, click, compact });
+    const tickets = this.navTickets(), count = tickets ? decisionCount(tickets) : this.reviewState()?.decisions;
+    return TicketsPart.decisionTab(t, this, "director-decisions", count,
+      { active: this.page === "decisions", click: (_event, cx) => this.goTo("decisions", cx), compact });
   }
 
   teamButton(t, compact) {
-    const active = Boolean(this.board && this.teamOpen);
-    // Like the Board's own tabs: finish the question on screen first.
-    const deciding = Boolean(this.board?.decisionDraft && (this.board.decisionModal || this.board.saving));
-    return navTab(t, this, "director-team", "Team", active, deciding ? null : (_event, cx) => {
-      if (this.board) this.setTeamOpen(true, cx);
-      else this.openBoard(false, false, true);
-    }, null, { icon: directorIcon(t, "team", active ? t.text : t.secondary), compact })
+    const active = this.page === "team", deciding = this.deciding();
+    return navTab(t, this, "director-team", "Team", active, deciding ? null : (_event, cx) => this.goTo("team", cx), null, { icon: directorIcon(t, "team", active ? t.text : t.secondary), compact })
       .tooltip(deciding ? "Send or cancel the open decision first" : "Team · Who your lead can hand work to");
   }
 
   navigation(t, roles) {
     const width = this.barSpace(), compact = width < 960, small = width < 720;
-    const folder = this.boardFolder || this.folder(), version = this.versionInfo();
-    const tag = this.board ? this.board.tag : roles && this.projectFolder === folder && projectTag(this);
+    // While another project loads, the bar already names it.
+    const inBoard = this.part === "board", loading = inBoard && this.boardNeedsProject();
+    const folder = (!loading && this.boardFolder) || this.folder(), version = this.versionInfo();
+    const tag = inBoard ? !loading && this.board.tag : roles && this.projectFolder === folder && projectTag(this);
     const label = tag && tag !== "none" && projectTags[tag];
     const title = h_flex().id("director-title").gap(8).items_center().flex_none()
-      .tooltip((version?.tip || (this.board ? BOARD_TITLE : TAB_NAME)) + (label && width < 560 ? " · " + label : ""))
+      .tooltip((version?.tip || (inBoard ? BOARD_TITLE : TAB_NAME)) + (label && width < 560 ? " · " + label : ""))
       .child(directorMark(t, { size: small ? 24 : 32 }))
-      .when(!small, el => el.child(div().text_size(24).font_bold().child(this.board ? BOARD_TITLE : TAB_NAME)));
+      .when(!small, el => el.child(div().text_size(24).font_bold().child(inBoard ? BOARD_TITLE : TAB_NAME)));
     const left = h_flex().flex_1().min_w(0).gap(12).items_center().overflow_hidden().child(title)
       .when(width >= 560, el => el.child(h_flex().id("director-project").min_w(0).gap(8).items_center()
         .border_l_1().border_color(t.stroke).pl(12).tooltip(folder)
@@ -4458,14 +4479,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const space = this.space(), overview = space && this.barIn(space);
     const tabs = h_flex().role("tab_list").flex_none().items_center()
-      .child(navTab(t, this, "director-overview", "Overview", !this.board,
+      .child(navTab(t, this, "director-overview", "Overview", !inBoard,
         overview ? () => run("tab.select", { id: overview.tab }) : null, null,
-        { icon: directorIcon(t, "overview", this.board ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
+        { icon: directorIcon(t, "overview", inBoard ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
       .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact)).child(this.teamButton(t, compact));
     const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
     if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
       .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
-    if (!this.board) {
+    if (!inBoard) {
       actions.child(this.updateButton(t))
         .child(iconButton(t, this, "director-files", directorIcon(t, "panel", this.filesWanted() ? t.action : t.secondary),
           "Side panel · Show or hide files, tickets and usage", (_event, cx) => this.toggleFiles(cx))
@@ -4473,7 +4494,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     actions.child(iconButton(t, this, "director-preferences", directorIcon(t, "settings", t.text),
       "Settings", () => this.openSettings()));
-    if (!this.board) actions.child(this.barMenu(t, roles));
+    if (!inBoard) actions.child(this.barMenu(t, roles));
     return h_flex().id("director-navigation").flex_none().h(52).items_center().px(small ? 8 : 20)
       .gap(8).bg(t.panel).text_color(t.text).border_b_1().border_color(t.stroke)
       .child(left).child(tabs).child(actions.when(width < 1100, el => el.flex_none()))
@@ -5092,7 +5113,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         `${capacity} · Change Max concurrent devs in Settings`, () => this.openSettings(), "ghost",
         div().size(8).rounded_full().bg(used ? t.working : t.muted)).text_color(t.secondary))
       .child(this.actionButton(t, "director-new-ticket", narrow ? "" : "New ticket", "New ticket on the Board",
-        () => this.openBoard(false, true), "primary", directorIcon(t, "plus", t.ink))
+        () => this.openBoard("board", { newTicket: true }), "primary", directorIcon(t, "plus", t.ink))
         .accessibility_label("New ticket").when(narrow, btn => btn.w(buttonSize.height).px(0).gap(0)));
     return root.child(controls);
   }
@@ -5451,8 +5472,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (!brief) return header;
     const navigate = (id, mode, revision) => {
       if (data.brief !== brief) return;
-      data.awayTarget = { folder: this.folder(), id, mode, revision };
-      this.openBoard();
+      this.openItem({ folder: this.folder(), id, mode, revision });
     };
     const cards = data.review?.cards, teamDevs = this.devs(terminals());
     const running = cards?.root && TicketsPart.liveDevs(cards.root, teamDevs);

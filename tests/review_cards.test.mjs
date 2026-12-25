@@ -354,9 +354,9 @@ test("the Decisions tab is highlighted for open questions, even on closed ticket
   await h.tick(2000);
   const tab = () => { h.main.decisionButton(palette("dark")); return [h.labels.at(-1), h.tips.at(-1)]; };
   assert.deepEqual(tab(), ["Decisions", "1 decision needs you"]);
-  h.main.openBoard = decisions => { h.decisions = decisions; };
+  h.main.openBoard = page => { h.page = page; };
   h.click("director-decisions");
-  assert.equal(h.decisions, true);
+  assert.equal(h.page, "decisions");
   h.tickets[0].decisions[0].status = "answered";
   await h.tick(2000);
   assert.deepEqual(tab(), ["Decisions", "Decisions · Nothing needs you"]);
@@ -513,6 +513,7 @@ test("Board, List and Files share the verified live number and task and reject a
   const files = await h.openFiles();
   files.showTickets = true;
   const board = h.main.board = h.main.createBoard("/repo");
+  h.main.part = "board";
   h.main.boardNeedsProject = () => false;
   board.poll(h.cx);
   await h.drain();
