@@ -5,9 +5,12 @@ import http.client
 import os
 import re
 import ssl
+import subprocess
+import sys
 import urllib.error
 import urllib.request
 from contextlib import suppress
+from functools import lru_cache
 
 # Where systems keep the root certificates: the system's own file first, then Homebrew's.
 BUNDLES = (
@@ -22,6 +25,20 @@ BUNDLES = (
     "/opt/homebrew/etc/openssl@3/cert.pem",
     "/usr/local/etc/openssl@3/cert.pem",
 )
+
+
+APPLE_ROOTS = "/System/Library/Keychains/SystemRootCertificates.keychain"
+
+
+@lru_cache(maxsize=1)
+def apple_roots() -> str:
+    """The public roots macOS itself trusts. Its /etc/ssl/cert.pem lacks recent ones, so some sites would fail."""
+    if sys.platform != "darwin":
+        return ""
+    with suppress(OSError, subprocess.SubprocessError):
+        return subprocess.run(["/usr/bin/security", "find-certificate", "-a", "-p", APPLE_ROOTS], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=10, check=True).stdout
+    return ""
 
 
 def own_store() -> ssl.SSLContext:
@@ -52,9 +69,12 @@ def holds_certificates(store: ssl.SSLContext) -> bool:
 def context() -> ssl.SSLContext:
     """A context that always verifies: Python's own certificates, or the system's when it has none."""
     verified = own_store()
+    chosen = [name for name in ("SSL_CERT_FILE", "SSL_CERT_DIR") if os.environ.get(name)]
+    if not chosen and apple_roots():
+        with suppress(ssl.SSLError):
+            verified.load_verify_locations(cadata=apple_roots())
     if holds_certificates(verified):
         return verified
-    chosen = [name for name in ("SSL_CERT_FILE", "SSL_CERT_DIR") if os.environ.get(name)]
     if chosen:
         raise urllib.error.URLError(f"no certificate can be read from {' or '.join(chosen)}, so correct or unset "
                                     f"{'it' if len(chosen) == 1 else 'them'}")

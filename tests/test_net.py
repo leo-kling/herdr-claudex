@@ -43,6 +43,7 @@ def bare(monkeypatch, tmp_path):
     def bundles(*files):
         monkeypatch.setitem(NET.context.__globals__, "BUNDLES", tuple(map(str, files)))
     bundles()
+    monkeypatch.setitem(NET.context.__globals__, "apple_roots", lambda: "")
     return bundles
 
 
@@ -104,6 +105,21 @@ def test_the_variables_win_over_the_system_bundle(bare, server, stranger, tmp_pa
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "gone.pem"))
     with pytest.raises(urllib.error.URLError, match="no certificate can be read from SSL_CERT_FILE, so correct or unset it"):
         get(f"{server.https}/file")
+
+
+def test_the_roots_of_macos_complete_its_own_store(bare, server, stranger, monkeypatch):
+    monkeypatch.setitem(NET.context.__globals__, "apple_roots", server.cert.read_text)
+    assert get(f"{server.https}/file") == b"hello"
+    monkeypatch.setenv("SSL_CERT_FILE", str(stranger))  # what the user chose is not completed
+    with pytest.raises(urllib.error.URLError, match="CERTIFICATE_VERIFY_FAILED"):
+        get(f"{server.https}/file")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS only")
+def test_macos_gives_its_roots():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=NET.apple_roots())
+    assert context.cert_store_stats()["x509_ca"] > 50
 
 
 def test_a_store_that_is_a_folder_counts_as_python_s_own(bare, server, tmp_path):
