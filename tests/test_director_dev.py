@@ -1045,19 +1045,25 @@ def test_a_report_written_before_a_question_is_kept(fake, tmp_path):
     out = tmp_path / "out.json"
     hc = fake([("idle", 2)])
     out.write_text("of an earlier turn")
-    hc.states = [("idle", 2), ("idle", 2), ("blocked", 2)]
+    hc.states = [("idle", 2), ("idle", 2), ("blocked", 3)]  # hc counts a stop to ask
     assert cd.ask("x", _brief(tmp_path), expect=str(out)) == 3
     out.write_text("fresh")
-    hc.states = [("blocked", 2), ("idle", 3)]
+    hc.states = [("blocked", 3), ("blocked", 4)]
+    assert cd.reply("x", "yes", expect=str(out)) == 3
+    hc.states = [("blocked", 4), ("idle", 5)]
     assert cd.reply("x", "yes", expect=str(out)) == 0
     assert out.read_text() == "fresh"
     # The next turn starts without --expect, then asks: the report on disk is the previous turn's.
-    hc.states = [("idle", 3), ("idle", 3), ("blocked", 3)]
+    hc.states = [("idle", 5), ("idle", 5), ("blocked", 6)]
     time.sleep(0.01)
     assert cd.ask("x", _brief(tmp_path)) == 3
-    hc.states = [("blocked", 3), ("idle", 4)]
+    hc.states = [("blocked", 6), ("idle", 7)]
     assert cd.reply("x", "yes", expect=str(out)) == 1
     assert not out.exists()
+    # A turn typed in the terminal is not the one that was sent.
+    out.write_text("of an earlier turn")
+    hc.states = [("blocked", 9), ("idle", 10)]
+    assert cd.reply("x", "yes", expect=str(out)) == 1
 
 
 @pytest.mark.parametrize("state, send", [("idle", lambda brief: cd.ask("x", brief)), ("blocked", lambda _: cd.reply("x", "yes"))])

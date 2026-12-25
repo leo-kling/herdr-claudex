@@ -147,6 +147,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import io
 import json
 import logging
 import math
@@ -168,7 +169,6 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TextIO
 
 log = logging.getLogger("director-dev")
 PREFIX = "dr-"
@@ -3093,11 +3093,11 @@ class SenderBusy(RuntimeError):
 
 
 @contextmanager
-def sole_sender(dev: DevTerminal, data: Path | None = None) -> Iterator[TextIO]:
+def sole_sender(dev: DevTerminal, data: Path | None = None) -> Iterator[io.TextIOWrapper]:
     """One command types into a dev at a time, until its agent had time to react: close what this yields then.
 
     Two that both saw it idle would each paste a brief, and take the first turn's end for their own. The file holds
-    the turn of the last send that began one."""
+    hc's turn number at the last send, and when the dev's turn began."""
     folder = inbox_dir(data or SETTINGS_DIR, dev.root)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(os.open(folder / f"{dev.name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+") as lock:
@@ -3133,16 +3133,17 @@ def send_turn(dev: DevTerminal, info: dict, text: str, expect: str, log_path: st
         code = await_turn(dev, info.get("turn") or 0, timeout, log_path, before=state(info), landed=lock.close)
         return finish_turn(dev, code, expect, since=began)
 
-    turn = str(info.get("turn") or 0)
+    turn = info.get("turn") or 0
     with sole_sender(dev) as lock:
-        since = None
-        if state(info) not in STUCK:
-            lock.truncate(0)
-            lock.write(turn)
-            lock.flush()
-        elif lock.read() == turn:  # its turn goes on: it may have written its report before it stopped to ask
-            since = os.fstat(lock.fileno()).st_mtime
-            since = since if since * 1000 >= (info.get("created_ms") or 0) else None
+        last = re.fullmatch(r"(\d+) (\d+\.\d+)", lock.read())
+        # Its turn goes on (hc also counts the stop to ask): it may have written its report before the question.
+        since = float(last[2]) if last and state(info) in STUCK and 0 <= turn - int(last[1]) <= 1 else 0
+        if since * 1000 < (info.get("created_ms") or 1):
+            since = None
+        lock.seek(0)
+        lock.truncate()
+        lock.write(f"{turn} {since or time.time():.6f}")
+        lock.flush()
         return dispatch_turn(expect, send, finish, since)
 
 

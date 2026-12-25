@@ -1392,7 +1392,7 @@ engine, working directory and launch settings.
   failed delivery unless a concurrent writer has taken the path. On a failed turn, keep the previous
   report under the reported `.director-previous-*` name so `wait` cannot accept stale output. SIGTERM follows
   the same rules, then exits 143. A `reply` to a dev that stopped to ask leaves a report written since its turn began:
-  the slug's `.lock` holds that turn's number, and its modification time is when it was sent.
+  the slug's `.lock` holds hc's turn number at the last send, which also counts a stop to ask, and when the turn began.
 - `stop` succeeds when another command has already removed the terminal.
 
 ### Per-dev inbox
