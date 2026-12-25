@@ -1,13 +1,12 @@
-// The lead header grows into this view. Only the composer can request a terminal send.
+// The Brief takes the place of the lead's terminal: what waits for the user, the last exchange, results, the team.
+// Only the composer can request a terminal send.
 import { settings } from "herdr";
-import { div } from "gpui-kit";
-import { h_flex, v_flex, Input } from "gpui-base";
-import { button, smallButton, card, emptyState, engineIcon, sectionLabel, statusPill } from "./components.js";
-import { TicketsPart } from "./tickets.js";
-import { buttonSize, radius, type } from "./director.js";
+import { v_flex, Input } from "gpui-base";
+import { cell, emptyState, line, row, rowText, rowTitle, smallButton, statusIcon, text, uiIcon } from "./components.js";
+import { lineHeight, radius, size, type } from "./director.js";
 
-const paragraph = text => div().min_w(0).max_w("100%").whitespace_normal().child(text);
 const clipped = (s, n = 140) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+const paragraph = (t, words, color = t.text) => text(t, words, "body", color).min_w(0).max_w("100%").whitespace_normal();
 
 // A review or a closed ticket alone says nothing about merge or approval.
 // Quote explicit lead evidence with attribution, never synthesize a project-wide verdict.
@@ -29,94 +28,83 @@ function ticketUpdates(items) {
     if (last?.by === "lead" && typeof last.text === "string"
         && /^(?:merged\b|pushed\b|nothing merged\b|waiting for (?:your |merge )?approval\b|integration[: ])/i.test(last.text)
         && !/secret|password|token|key|bearer|:\/\/|[\w-]{40}/i.test(last.text))
-      results.push({ source: id + " · Lead comment", at: last.at, text: clipped(last.text) });
+      results.push({ source: id + " · Lead comment", at: last.at, text: clipped(last.text), tone: "comment" });
     if (closed(ticket)) continue;
     if (activity?.phase === "integrating")
-      results.push({ source: id + " · Lead activity", at: activity.at, text: "Integrating · " + clipped(title) });
+      results.push({ source: id + " · Lead activity", at: activity.at, text: "Integrating · " + clipped(title), tone: "merge" });
     const reason = paused_at ? "Paused" : waiting_on?.length ? "Waiting for " + waiting_on.join(", ")
       : status === "blocked" ? "Blocked" : null;
-    if (reason) waits.push({ source: id + " · Board", text: reason + " · " + clipped(title), tone: "pending" });
+    if (reason) waits.push({ source: id + " · Board", text: reason + " · " + clipped(title), tone: "waiting" });
   }
   return { results, waits, decisions: [...decisions.values()] };
 }
 
+const TONES = { passed: ["done"], failed: ["error"], pending: ["doing"], waiting: ["waiting"], comment: [null, "comment"], merge: [null, "merge"] };
+function toneIcon(t, tone) {
+  const [status, name] = TONES[tone] ?? [null, "clock"];
+  return status ? statusIcon(t, status) : uiIcon(t, name, 14, t.secondary);
+}
+
 export function renderBrief(t, view, brief, team, message, navigate, date) {
   const { turns = [], handoff, checks } = brief.files || {};
-  const items = brief.tickets || [];
-  const { results, waits, decisions } = ticketUpdates(items);
+  const { results, waits, decisions } = ticketUpdates(brief.tickets || []);
   const narrow = view.headW < 480;
-  const pad = view.headW < 260 ? 6 : narrow ? 12 : 20;
   const body = v_flex().id("lead-brief-scroll").flex_1().min_h(0).min_w(0).overflow_y_scrollbar()
-    .when(view.headW < 160, el => el.overflow_scrollbar())
-    .p(pad).gap(16).text_size(type.body);
-  const source = (label, at) => div().min_w(0).truncate().text_size(12).text_color(t.muted)
-    .child([label, date(at)].filter(Boolean).join(" · "));
-  const showTurn = turn => {
-    const lead = turn.role === "assistant";
-    const text = paragraph(turn.text);
-    body.child(v_flex().flex_none().gap(8)
-      .child(h_flex().items_center().gap(8)
-        .child(sectionLabel(t, lead ? "Tech lead" : "You").flex_none().text_color(lead ? t.action : t.secondary))
-        .child(div().flex_1()).child(source(brief.transcriptEngine === "codex" ? "Codex" : "Claude Code", turn.at)))
-      .child(lead ? text : text.p(12).rounded(radius.card).bg(t.tile)));
-  };
-  const showUpdate = ({ source: label, at, text, tone }) => {
-    const [mark, color] = tone === "passed" ? ["✓", t.working] : tone === "failed" ? ["!", t.danger]
-      : tone === "pending" ? ["Ⅱ", t.attention] : ["·", t.secondary];
-    body.child(h_flex().flex_none().items_center().flex_wrap().gap(8).bg(t.tile).rounded(radius.action).p(12)
-      .child(source(label, at)).child(paragraph(mark + " " + text).text_size(type.control).text_color(color)));
-  };
-  if (!turns.length && !checks && !results.length && !decisions.length && !waits.length && !team.length && !handoff?.text) {
-    body.child(emptyState(t, "No updates yet", "Open the terminal to see the lead.",
-      button(t, view, "lead-open", "Open terminal", () => view.selectLead(false), "primary")));
-  }
-  // Keep the latest exchange and open decisions near the top even on a busy board.
-  turns.slice(-2).forEach(showTurn);
+    .when(view.headW < 160, el => el.overflow_scrollbar()).py(12).gap(20);
+  const stamped = (label, at) => [label, date(at)].filter(Boolean).join(" · ");
+  const section = (title, ...children) => body.child(v_flex().w_full().flex_none().gap(4)
+    .child(text(t, title, "section", t.text).font_semibold().px(12)).children(children));
+  const update = ({ source, at, text: words, tone }, i) => row(t, view, `lead-brief-${tone}-${i}-${source}`, { height: size.compactRow })
+    .child(cell(16, "center").child(toneIcon(t, tone))).child(rowTitle(t, words).font_normal().tooltip(words))
+    .child(rowText(t, stamped(source, at)).flex_none().max_w(narrow ? 120 : 220).tooltip(stamped(source, at)));
+  const turn = ({ role, text: words, at }) => v_flex().flex_none().gap(2).px(12).pb(8)
+    .child(line(8).child(text(t, role === "assistant" ? "Tech lead" : "You", "control", t.secondary).font_medium())
+      .child(text(t, stamped(role === "assistant" && (brief.transcriptEngine === "codex" ? "Codex" : "Claude Code"), at), "small", t.muted).truncate()))
+    .child(paragraph(t, words, role === "assistant" ? t.text : t.secondary));
+
+  if (!turns.length && !checks && !results.length && !decisions.length && !waits.length && !team.length && !handoff?.text)
+    body.child(emptyState(t, { icon: "note", title: "No updates yet", text: "The terminal shows what the lead does now.",
+      action: smallButton(t, view, "lead-open", "Open terminal", () => view.selectLead(false), "secondary", null, { quiet: true }) }));
+  // What needs the user and the latest exchange stay near the top, even on a busy board.
+  if (decisions.length) section("Needs you", ...decisions.map(d => {
+    const open = () => navigate(d.id, "answer", d.revision);
+    return row(t, view, "lead-brief-" + d.id, { height: size.compactRow, onOpen: open, label: `Decide: ${d.question}` })
+      .child(cell(16, "center").child(statusIcon(t, "decision"))).child(rowTitle(t, d.question).tooltip(`${d.question}\nRecommended: ${d.recommended}. ${d.why}`))
+      .child(rowText(t, (d.linked_tickets || []).join(", ")).flex_none().max_w(120));
+  }));
+  if (turns.length) section("Latest", ...turns.slice(-2).map(turn));
+  const shown = [...results];
   if (checks) {
     const { passed, failed, unknown, at, slug } = checks;
-    showUpdate({ source: slug + " · report.json", at,
-      text: passed + " passed · " + failed + " failed" + (unknown ? " · " + unknown + " unknown" : ""),
+    shown.unshift({ source: slug + " · report.json", at, text: passed + " passed · " + failed + " failed" + (unknown ? " · " + unknown + " unknown" : ""),
       tone: failed ? "failed" : unknown ? "pending" : "passed" });
   }
-  // Reuse the Board card. Route edits to its single revision-checked draft, including Later and Drop.
-  const board = {
-    width: view.headW - 2 * pad, byId: new Map(items.map(item => [item.id, item])),
-    startDecision: (mode, d) => navigate(d.id, mode, d.revision),
-    startForm: ticket => navigate(ticket.id),
-  };
-  if (decisions.length) body.child(sectionLabel(t, "Needs you").flex_none().text_color(t.action));
-  for (const decision of decisions)
-    body.child(TicketsPart.prototype.decisionCard.call(board, t, decision).min_w(144).p(Math.min(pad, 16)));
-  results.forEach(showUpdate);
-  if (team.length) body.child(v_flex().flex_none().gap(8).child(source("Herdr · Dev team"))
-    .child(h_flex().flex_wrap().gap(8).children(team.map(({ label, state, engine, name }) => h_flex().items_center().gap(4)
-      .tooltip(`${label} · ${name || "Unknown engine"}`).child(engineIcon(t, engine, 20))
-      .child(div().text_size(type.control).child(label)).child(statusPill(t, state))))));
-  waits.forEach(showUpdate);
-  if (handoff?.text) body.child(card(t).flex_none().child(source("Handoff · lead-state.md", handoff.at))
-    .child(paragraph(handoff.text).text_size(type.control)));
-  if (turns.length > 2) {
-    body.child(sectionLabel(t, "Earlier messages").flex_none());
-    turns.slice(0, -2).forEach(showTurn);
-  }
+  if (shown.length) section("Results", ...shown.map(update));
+  if (team.length) section("Dev team", ...team.map(({ id, label, name, face, title, state, pct, open }) =>
+    row(t, view, "lead-brief-dev-" + id, { height: size.compactRow, onOpen: open, label: `${label}. ${title}. Show terminal` })
+      .child(cell(16, "center").child(statusIcon(t, state, { pct }))).child(cell(20, "center").child(face))
+      .child(rowTitle(t, label).flex_none().max_w("40%").tooltip([label, name].filter(Boolean).join(" · "))).child(rowText(t, title).flex_1().min_w(0))
+      .when(pct != null, el => el.child(cell(36, "right").child(rowText(t, pct + "%", t.secondary))))));
+  if (waits.length) section("Waiting", ...waits.map(update));
+  if (handoff?.text) section("Handoff", v_flex().px(12).gap(4).child(paragraph(t, handoff.text)).child(text(t, stamped("lead-state.md", handoff.at), "small", t.muted)));
+  if (turns.length > 2) section("Earlier", ...turns.slice(0, -2).map(turn));
+
   const stamp = brief.synced ? Math.min(brief.synced, brief.boardAt || Infinity) : brief.boardAt;
-  const composer = v_flex().flex_none().gap(8).px(pad).pb(12).pt(8).border_t_1().border_color(t.divider)
-    .child(h_flex().items_center().gap(8)
-      .child(source(stamp ? "Last sync" : "Sync pending", stamp)).child(div().flex_1())
-      .when(message, el => el.child(paragraph(message.status).text_size(13)
-        .text_color(message.pending ? t.attention : message.status === "Sent" ? t.working : t.danger)))
-      .when(message?.text && !message.pending && !view.composer.value(), el => el.child(
-        smallButton(t, view, "lead-restore", "Restore", (_, cx) => {
-          if (view.composer.value() || view.composerFolder !== view.folder()) return;
-          view.composer.set_value(message.text);
-          delete message.text;
-          view.composer.focus();
-          cx.notify();
-        }))))
-    .child(h_flex().items_center().gap(8).rounded(radius.card).border_1().border_color(t.stroke).bg(t.backdrop).p(8)
-      .child(div().flex_1().min_w(0).h(32).child(Input.new(view.composer).size_full().text_size(type.body).text_color(t.text)))
-      .child(button(t, view, "lead-send", "↑", message?.pending ? null : (_, cx) => view.submitMessage(cx), "primary")
-        .w(buttonSize.height).px(0).text_size(buttonSize.icon).accessibility_label("Send message").tooltip("Send message · Enter")));
+  const said = message && text(t, message.status, "small", message.pending ? t.attention : message.status === "Sent" ? t.working : t.danger);
+  const restore = message?.text && !message.pending && !view.composer.value();
+  const composer = v_flex().flex_none().gap(8).p(12).border_t_1().border_color(t.divider)
+    .child(line(8).h(20).child(text(t, stamped(stamp ? "Last sync" : "Sync pending", stamp), "small", t.muted).flex_1().min_w(0).truncate())
+      .when(said, el => el.child(said.min_w(0).truncate().tooltip(message.status).role("status")))
+      .when(restore, el => el.child(smallButton(t, view, "lead-restore", "Restore", (_, cx) => {
+        if (view.composer.value() || view.composerFolder !== view.folder()) return;
+        view.composer.set_value(message.text);
+        delete message.text;
+        view.composer.focus();
+        cx.notify();
+      }, "ghost"))))
+    .child(line(8).child(line(0).flex_1().h(32).px(8).rounded(radius.action).border_1().border_color(t.control).bg(t.tile).cursor_text()
+      .child(Input.new(view.composer).flex_1().min_w(0).h_full().text_size(type.control).line_height(lineHeight.control).text_color(t.text).accessibility_label("Message to the lead")))
+      .child(smallButton(t, view, "lead-send", "Send", message?.pending ? null : (_, cx) => view.submitMessage(cx), "secondary", null, { tip: "Send to the lead, Enter" }).h(32)));
   // Leave the updates reachable even when the composer would fill the pane.
   const short = view.briefShort && decisions.length;
   if (short) body.child(composer);

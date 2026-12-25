@@ -1,19 +1,20 @@
-// Overview: the lead and Dev Team headers, the dev list, its cards and notes.
+// Overview: the headers of the lead and of the Dev Team, the row of each dev, and the notes dialog.
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Textarea } from "gpui-base";
-import { ago, tok, usageLimits, usageLine, usageVerdict } from "./terms.js";
+import { v_flex } from "gpui-base";
+import { ago, tok, usageLimits, usageLine, usageTone, usageVerdict } from "./terms.js";
 import { panes, terminals, props, settings, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, agentTile, avatar, card, chip, countPill, data, directorMark, emptyState, engineIcon, hover, paneBanner, paneIcon, panelHeader, pressable, progressBar, smallButton, statusPill, statusPillColor } from "./components.js";
-import { devEngine, paneHeader, radius, validDevSlug } from "./director.js";
+import { acpAgents, avatar, cell, emptyState, engineIcon, gaugeIcon, groupHeader, iconButton, line, menu, menuOpen, row, rowTitle, segmented, smallButton, statusIcon, statusName, text, uiIcon } from "./components.js";
+import { buttonSize, devEngine, size, validDevSlug } from "./director.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
+import { NotesPart, notesDialog } from "./notes.js";
 import { TicketsPart } from "./tickets.js";
 import { readBoard } from "./ticket-model.js";
 import { readTeam, teamOf, teammate } from "./team.js";
-import { BASIC_MODES, CARD_W, FULL_ENGINES, HEAD, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, commitDate, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, limitTag, live, modFault, noteCommand, numberedTitle, openCount, paneStatus, programs, projectWorktrees, readNotes, redraw, stateOf, validKey, validText } from "./common.js";
+import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, commitDate, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText } from "./common.js";
 import { returnCard } from "./dialogs.js";
-import { devAccountBlocked, gear } from "./settings.js";
+import { devAccountBlocked } from "./settings.js";
 
 // "Dev #3", or the dev's task or name before it has a number.
 const devShort = (t, cards) => {
@@ -32,20 +33,18 @@ function modelTag(engine, model, effort, compact = false) {
 
 export const ticketProgress = task => Number.isFinite(task?.progress) && task.progress >= 0 && task.progress <= 100
   ? { pct: task.progress, at: task.at } : null;
+// How many devs, and how many need the lead or work.
 const devCounts = (devs, limit) => {
-  const working = devs.filter((d) => stateOf(d) === "working").length;
-  const waiting = devs.filter((d) => stateOf(d) === "blocked").length;
-  const count = limit ? `${devs.length}/${limit}` : devs.length;
-  return { label: `${count}${waiting ? ` · ${waiting} waiting` : working ? ` · ${working} working` : ""}`,
-    tip: `${devs.length} dev${devs.length === 1 ? "" : "s"} · ${working} working · ${waiting} waiting` };
+  const of = state => devs.filter(d => stateOf(d) === state).length, working = of("working"), waiting = of("blocked");
+  const words = `${devs.length} dev${devs.length === 1 ? "" : "s"}`;
+  return { label: (limit ? `${devs.length}/${limit} devs` : words) + (waiting ? ` · ${waiting} waiting` : working ? ` · ${working} working` : ""),
+    tip: `${words} · ${working} working · ${waiting} waiting` };
 };
-const devAge = (d) => {
+const devAge = d => {
   if (!d.created_ms) return "";
   const m = Math.max(0, Math.floor((Date.now() - d.created_ms) / 60000));
-  return m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
+  return m < 1 ? "<1 min" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
 };
-const bannerLine = () => h_flex().w_full().min_w(0).gap(6).items_center();
-const metricsLine = () => bannerLine().h(paneHeader.metrics).flex_none();
 const money = (n) => (n == null ? null : `$${Number(n).toFixed(2)}`);
 // Claude Code can measure its percentage against a limit below the window. director-status works that limit out:
 // the rounded percentage alone names a wrong one.
@@ -55,88 +54,16 @@ const contextTip = (engine, { used, window, percent, limit }) => {
   return `${tip}\n${Math.round(percent)}% of about ${tok(limit)}, the limit behind Claude Code's own percentage`;
 };
 
-function notesButton(view, t, root, slug, id, label) {
-  const inboxes = live.get(view.spaceId)?.inboxes;
-  const notes = inboxes?.root === root ? inboxes.notes.get(slug) : null;
-  const pending = notes?.filter(n => n.state === "pending").length || 0;
-  const read = notes?.filter(n => n.state === "read").length || 0;
-  const count = pending || read ? `${pending} note${pending === 1 ? "" : "s"} pending / ${read} read`
-    : notes?.length ? `Notes (${notes.length})` : "+ Note";
-  const labelChip = div().px(4).text_size(11).rounded(5).border_1().border_color(pending ? t.action : t.stroke).child(count);
-  return smallButton(t, view, `director-notes-${id}`, labelChip, (_, cx) => {
-    cx.stop_propagation();
-    openOverlay({ mod: MOD, kind: "dialog", width: 580, height: 0.68,
-      props: { part: "inbox", space: view.spaceId, folder: root, slug, label } });
-  }, "ghost").px(0).font_normal().text_color(pending ? t.action : t.secondary)
-    .tooltip("View notes or leave an instruction for the next milestone");
+// Notes: a dev's row opens them in a dialog, the side panel has them in a tab.
+export function openNotes(view, folder, slug, label) {
+  openOverlay({ mod: MOD, kind: "dialog", width: 580, height: 0.68, props: { part: "inbox", space: view.spaceId, folder, slug, label } });
 }
-
-export function refreshNotes(view, cx, action) {
-  const { folder, slug } = props();
-  if (view.savingNote || (view.loadingNotes && !action)) return;
-  if (action) { view.savingNote = true; view.noteError = null; }
-  view.loadingNotes = true;
-  const revision = view.noteRevision = (view.noteRevision || 0) + 1;
-  cx.spawn(async cx => {
-    try {
-      if (action) {
-        await noteCommand(folder, action[0], slug, ...action.slice(1));
-        if (action[1] === "--" && view.noteInput.value() === action[2]) view.noteInput.set_value("");
-      }
-      view.noteDir ||= await noteCommand(folder, "inbox", "--path");
-      const notes = await readNotes(view.noteDir, folder, slug);
-      if (revision === view.noteRevision) { view.notes = notes; view.loadNoteError = null; }
-    } catch (e) {
-      modFault(folder, "inbox", e);
-      if (action) view.noteError = e.message;
-      else view.loadNoteError = e.message;
-    } finally {
-      if (revision === view.noteRevision) {
-        view.loadingNotes = view.savingNote = false;
-        cx.notify();
-      }
-    }
-  });
+export function initInbox(view, cx) {
+  view.notesPart = new NotesPart(view, props());
+  view.notesPart.refresh(cx);
+  cx.timer.every(500, cx => view.notesPart.poll(cx));
 }
-
-export function renderInbox(view, t) {
-  const { slug, label, overlay } = props();
-  const list = v_flex().id("director-notes-list").min_h(0).flex_1().overflow_y_scrollbar();
-  if (!view.notes?.length) list.child(div().py(12).text_color(t.dim)
-    .child(view.notes ? "No notes yet." : "Loading notes…"));
-  for (const note of [...(view.notes || [])].reverse()) {
-    const { id, state } = note, pending = state === "pending";
-    const head = h_flex().items_center().gap(8)
-      .child(div().font_semibold().child(`#${id}`))
-      .child(view.pill(t, state, pending ? t.accent : state === "done" ? t.ansi2 : null))
-      .child(div().flex_1().text_size(11).text_color(t.dim).child(ago(note.at) || ""));
-    if (pending || state === "read") {
-      const action = pending ? "read" : "done";
-      head.child(view.btn(t, `director-note-${action}-${id}`, `Mark ${action}`, pending
-        ? "Acknowledge for the dev and stop reminders" : "Mark this instruction complete",
-        view.savingNote ? null : cx => refreshNotes(view, cx, ["inbox", "--" + action, String(id)])));
-      head.child(view.btn(t, `director-note-cancel-${id}`, "Cancel", "Withdraw this instruction",
-        view.savingNote ? null : cx => refreshNotes(view, cx, ["note", "--cancel", String(id)])));
-    }
-    list.child(v_flex().w_full().flex_none().gap(5).py(10).border_b_1().border_color(t.border)
-      .child(head).child(div().text_color(state === "cancelled" ? t.dim : t.foreground).child(note.text)));
-  }
-  const error = view.noteError || view.loadNoteError;
-  return v_flex().size_full().p(16).gap(10).bg(t.chrome).text_color(t.foreground).text_size(13)
-    .child(h_flex().items_center().gap(10)
-      .child(directorMark(t, { size: 20 }))
-      .child(div().font_semibold().text_size(16).child("Dev notes"))
-      .child(div().flex_1().truncate().text_color(t.dim).tooltip(slug).child(label || slug))
-      .child(view.btn(t, "director-notes-close", "Close", "Close notes", () => closeOverlay(overlay))))
-    .child(div().text_color(t.dim).child("The dev checks at milestones and gets a reminder when idle."))
-    .child(list)
-    .when(Boolean(error), el => el.child(div().text_color(t.ansi1).child(error)))
-    .child(div().h(66).px(8).flex_none().rounded(5).border_1().border_color(t.input).bg(t.background)
-      .cursor_text().child(Textarea.new(view.noteInput).h_full().w_full().text_size(13).text_color(t.foreground)))
-    .child(h_flex().justify_end().child(view.btn(t, "director-note-add", view.savingNote ? "Saving…" : "Add note",
-      "Queue without interrupting the dev", view.savingNote ? null : cx =>
-        refreshNotes(view, cx, ["note", "--", view.noteInput.value()]), t.accent)));
-}
+export const renderInbox = (view, t) => notesDialog(t, view, view.notesPart, props().label, () => closeOverlay(props().overlay));
 
 export function pollDevCards(view, cx) {
   if (view.readingCards || !view.onScreen()) return;
@@ -201,7 +128,7 @@ export function pollDevCards(view, cx) {
           : status === "blocked" ? "stopped" : null;
         if (!pending && !["doing", "blocked", "review"].includes(status)) continue;
         const at = Date.parse(progress_at);
-        cards.tasks.push({ id, title, dev, dev_number, dev_instance, status, progress, at: Number.isFinite(at) ? at : null, waiting, queueTip, pending, member });
+        cards.tasks.push({ id, title, dev, dev_number, dev_instance, status, progress, at: Number.isFinite(at) ? at : null, waiting, queueTip, pending, member, paused: Boolean(ticket.paused_at) });
       }
       cards.numbers = Object.create(null);
       // Older terminals have no number label. Reuse the board that already supplies progress.
@@ -251,84 +178,192 @@ function devWork(view, dev, cards, running) {
   return { ticket, progress: progress || (ticket?.status === "review" && ticketProgress(ticket)) };
 }
 
-function renderDevs(view, t, devs, status, team, roles, cx) {
-  const root = v_flex().id("director-devs").size_full().min_h(0).overflow_hidden()
-    .bg(t.panel).text_color(t.text).text_size(12).child(team);
-  const addr = view.shownDev();
-  const cards = view.reviewState()?.cards;
-  const running = cards?.root && TicketsPart.liveDevs(cards.root, devs, d => status?.[d.address]);
-  const draw = (dev, opened, taken) => view.devBanner(t, dev, status?.[dev.address], roles, opened,
-    devWork(view, dev, cards, running), cx, taken);
-  if (addr) {
-    // Keep Back available until the feed detaches, even if the terminal just exited.
-    const dev = devs.find(d => d.address === addr) || { address: addr, state: "exited" };
-    return root.child(v_flex().p(8).child(draw(dev, true)));
+// ── The row of a dev ──
+// In the order of the list. A dev that waits for nothing and does nothing is last.
+const GROUPS = [["attention", "Needs attention", ["blocked", "disconnected", "error", "quota", "stopped"]], ["working", "Working", ["working", "starting"]],
+  ["review", "In review", ["review"]], ["waiting", "Waiting to start", ["queued", "external"]], ["idle", "Idle", []]];
+const groupOf = state => (GROUPS.find(([, , states]) => states.includes(state)) ?? GROUPS.at(-1))[0];
+const ICONS = { blocked: "waiting" }; // a terminal that is blocked waits for the lead
+// Work, review and idle are plain from the icon. The other states say their name.
+const said = (t, state, name = statusName(ICONS[state] ?? state)) => ["working", "review", "idle"].includes(state) ? null
+  : text(t, name, "small", ["disconnected", "error", "quota"].includes(state) ? t.danger : ["blocked", "external"].includes(state) ? t.attention : t.secondary).flex_none();
+
+const ROW_SIDE = 88, ACTION = 24;
+// Two lines: the title and its figures, then who and where. The actions take the place of the figures under the pointer.
+function devRow(view, t, { key, icon, face, title, titleTip, state, words, wordsTip, figures = [], marks = [], actions = [], back, below, onOpen, label, selected }) {
+  const own = actions.map(action => key + action.name), on = view.devOver === key || own.includes(menuOpen(view))
+    || [key, ...own].some(id => view.directorFocus?.get(id)?.is_focused?.());
+  const two = line(8).w_full().h(16).when(state, el => el.child(state))
+    .child(text(t, words.filter(Boolean).join(" · "), "small", t.muted).flex_1().min_w(0).truncate().when(wordsTip, el => el.tooltip(wordsTip)));
+  const el = row(t, view, key, { height: size.devRow, onOpen, label, selected })
+    .when(back, el => el.child(back)).child(cell(16, "center").child(icon)).child(cell(20, "center").child(face))
+    .child(v_flex().flex_1().min_w(0).gap(2).child(line(0).w_full().child(rowTitle(t, title).tooltip(titleTip || title))).child(two));
+  const side = v_flex().flex_none().min_w(actions.length * (ACTION + 2)).items_end().gap(2)
+    .child(line(8).h(20).children(figures)).child(line(6).h(16).children(marks));
+  if (actions.length) {
+    side.opacity(on ? 0 : 1);
+    el.on_hover((over, cx) => {
+      if (!over && view.devOver !== key) return;
+      view.devOver = over ? key : null;
+      cx.notify();
+    });
   }
-  const reviews = (cards?.reviews || []).filter(item => item.kind === "investigation" || item.ci
-    || !TicketsPart.matchDev(item, running));
+  el.child(side).when(actions.length, el => el.child(line(2).absolute().top(0).bottom(0).right(12).opacity(on ? 1 : 0).children(actions.map(action => action.draw(key + action.name)))));
+  return below ? v_flex().w_full().flex_none().child(el).child(line(0).w_full().pl(64).pr(16).pb(8).child(below)) : el;
+}
+const inside = click => (e, cx) => { cx.stop_propagation(); click(e, cx); }; // a button in a row that opens something else
+
+function rowActions(view, t, { root, slug, ticket, label, items }) {
+  const icon = (name, id, tip, click, on) => iconButton(t, view, id, uiIcon(t, name, buttonSize.smallIcon), tip, inside(click), { small: true, quiet: true, active: on });
+  return [
+    root && validDevSlug(slug) && { name: "-notes", draw: id => icon("note", id, "Notes for this dev", () => openNotes(view, root, slug, label)) },
+    ticket && { name: "-ticket", draw: id => icon("board", id, `Open ${ticket}`, () => view.openItem({ folder: view.folder(), id: ticket })) },
+    items && { name: "-more", draw: id => menu(t, view, id, { quiet: true, label: "More", anchor: "right", items,
+      trigger: (toggle, open) => icon("more", id, "More", toggle, open) }) },
+  ].filter(Boolean);
+}
+// Notes that the dev has not read yet.
+function notesMark(view, t, root, slug) {
+  const inboxes = live.get(view.spaceId)?.inboxes, notes = root && inboxes?.root === root ? inboxes.notes.get(slug) : null;
+  const of = state => notes?.filter(note => note.state === state).length || 0, pending = of("pending");
+  if (!pending) return null;
+  return line(4).flex_none().tooltip(`${pending} note${pending === 1 ? "" : "s"} pending / ${of("read")} read`)
+    .child(uiIcon(t, "note", 12, t.secondary)).child(text(t, pending, "small", t.secondary));
+}
+const mark = (t, name, color, tip) => div().flex_none().tooltip(tip).child(uiIcon(t, name, 14, color));
+const alertMark = (t, level, tip) => div().flex_none().tooltip(tip).child(statusIcon(t, level === "danger" ? "error" : "warning", { size: 14, label: tip }));
+// What a session needs the user to know, one icon each: no permission asked, a limit near its end, lost arguments.
+function warnings(view, t, engine, st, { quiet = false } = {}) {
+  const access = st && view.accessOf(st), limits = usageLimits(st?.limits), worst = limits.reduce((max, l) => l.percent > (max?.percent ?? -1) ? l : max, null);
+  const level = usageTone(worst?.percent);
+  return [
+    access?.danger && mark(t, "shield", quiet ? t.muted : t.danger, `${access.label}\n${access.tip}`),
+    level && alertMark(t, level, limits.map(l => view.limitText(l)).join("\n")),
+    st?.dropped_args && alertMark(t, "attention", launcherWarning(st.dropped_args)),
+  ].filter(Boolean);
+}
+
+const contextShare = context => context?.percent ?? (context?.used && context.window ? (100 * context.used) / context.window : null);
+// Everything about one session, on its model.
+function sessionTip(view, engine, st, place) {
+  const lines = engine ? [view.badgeTip(engine, st?.account, st?.engine_name)] : [];
+  if (engine && !hasModel(engine)) {
+    const saved = view.stateFile?.projects?.[view.stateKey]?.dev, mode = st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo";
+    lines.push(`Mode: ${BASIC_MODES[mode] ?? mode}`, st?.mode ? "Reported mode" : "Configured mode. A launch override may differ.");
+  }
+  const model = hasModel(engine) && (st?.model_label || st?.model);
+  if (model) lines.push(`Model: ${model} · ${st.modelSource}`);
+  if (model && st.effort) lines.push(`${view.termsFor(engine).effort}: ${st.effort} · ${st.effortSource}`);
+  const access = st && view.accessOf(st);
+  if (access) lines.push(`${view.termsFor(engine).mode}: ${access.label}`);
+  if (place?.cwd) {
+    const { label, tip } = view.placeText(place);
+    lines.push(`Folder: ${label}${place.worktree ? " · worktree" : ""}`, tip);
+  }
+  const { context, tokens, cost_usd, skill } = st || {};
+  if (context?.used && context.window) lines.push(contextTip(engine, context));
+  if (tokens?.total) lines.push(`Session tokens: input ${tok(tokens.input)} (cached ${tok(tokens.cached)}), output ${tok(tokens.output)}`);
+  if (cost_usd != null) lines.push(`Session cost: ${money(cost_usd)}`);
+  if (skill) lines.push(`Skill: ${cut(skill, 40)}`);
+  const limits = usageLimits(st?.limits);
+  if (limits.length) lines.push(...limits.map(l => view.limitText(l)));
+  else if (engine === "claude" && st) lines.push("No usage limit reported yet");
+  return lines.filter(Boolean).join("\n");
+}
+const faceOf = (t, member, engine, other = "team") => member ? avatar(t, member, 20) : engine ? engineIcon(t, engine, 16, t.secondary) : uiIcon(t, other, 16, t.secondary);
+const devName = (member, number) => member?.name || (number ? `Dev ${number}` : null);
+
+// opened: the dev whose terminal is under this row. taken: its terminal is already in a pane of its own.
+export function devBanner(view, t, dev, st, roles, opened, { ticket, progress, review } = {}, cx, taken = false) {
+  const engine = devEngine(dev, st), cards = view.reviewState()?.cards, number = devNumber(dev, cards);
+  const label = devLabel(dev, cards), slug = devSlug(dev), root = dev.labels?.[PROJECT];
+  const member = teammate(cards?.root || root, dev.labels?.["director.member"]);
+  let state = paneStatus(stateOf(dev) || st?.state, st, ticket, dev.state);
+  if (ticket?.paused && ["idle", "unknown"].includes(state)) state = "paused";
+  if (hasModel(engine)) {
+    const agent = roles?.dev.agents?.[engine];
+    st = sessionLabels(view, cx, engine, st && { ...st, state }, agent && { ...agent, account: view.teamAccount(engine, roles) });
+  }
+  const key = `director-dev-${dev.address}`, branch = slug && "director/" + slug, age = devAge(dev), share = contextShare(st?.context);
+  const show = () => pickDev(view, dev.address), title = ticket?.title || dev.labels?.[TASK] || dev.name || dev.address;
+  const model = hasModel(engine) ? modelTag(engine, st?.model_label || st?.model || "Default", st?.effort, true) : engine && paneEngine(view, engine, st?.engine_name);
+  const wide = (view.headW ?? Infinity) >= 300;
+  const tip = [sessionTip(view, engine, st, st?.place ?? { cwd: dev.cwd }), age && `Started ${age} ago`].filter(Boolean).join("\n");
+  const element = devRow(view, t, { key, title, titleTip: ticket ? `${ticket.id} · ${title}` : title, selected: !opened && Boolean(branch && cards?.selectedBranch === branch),
+    icon: statusIcon(t, state === "paused" ? "doing" : ICONS[state] ?? state, { pct: progress?.pct, paused: state === "paused" }), face: faceOf(t, member, engine),
+    state: state === "external" ? text(t, ticket.waiting, "small", t.attention).flex_none().max_w("60%").truncate() : said(t, state, state === "paused" ? "Paused" : undefined),
+    words: [taken && "Terminal open", devName(member, number), ticket?.id, slug, model], wordsTip: tip,
+    figures: [progress && text(t, progress.pct + "%", "small", t.secondary).when(progress.at, el => el.tooltip(`Reported ${ago(progress.at) === "now" ? "less than 1 min ago" : ago(progress.at)}`)),
+      age && cell(44, "right").child(text(t, age, "small", t.muted))].filter(Boolean),
+    marks: [notesMark(view, t, root, slug), ...warnings(view, t, engine, st, { quiet: true }), share != null && wide && text(t, `context ${Math.round(share)}%`, "small", t.muted)].filter(Boolean),
+    actions: rowActions(view, t, { root, slug, ticket: ticket?.id, label: devName(member, number) || slug, items: [
+      !opened && !taken && { id: "show", label: "Show terminal", icon: "play", run: show },
+      opened && { id: "all", label: "All devs", icon: "team", run: () => pickDev(view, null) },
+      branch && { id: "files", label: "Show its files", icon: "file", run: () => pickReview(view, branch) },
+    ].filter(Boolean) }),
+    below: !opened && review && reviewExtra(view, t, review),
+    back: opened && iconButton(t, view, "director-back", uiIcon(t, "back"), "All devs", () => pickDev(view, null), { small: true, quiet: true }),
+    onOpen: opened || taken ? null : show, label: `${member ? member.name + ". " : ""}${numberedTitle(number, title)}. ${statusName(ICONS[state] ?? state)}. Show terminal` });
+  return { state, element };
+}
+
+const reviewExtra = (view, t, review) => review.kind === "investigation" ? TicketsPart.reportActions(t, view, view.folder(), review, cx => view.pollDevCards(cx))
+  : review.ci ? TicketsPart.ciBadge(t, review, "dev") : null;
+// A ticket whose dev has no live terminal: in review, queued, stopped or lost. A click shows its files.
+function ticketRow(view, t, review, task) {
+  const { id, title, branch, dev, dev_number } = review, state = task?.pending || "review", root = view.reviewState()?.cards?.root;
+  const number = TicketsPart.devNumber(dev_number), member = teammate(root, task?.member), progress = ticketProgress(task);
+  const last = number && `Last: Dev ${number}${dev ? " · " + dev : ""}`, show = branch && (() => pickReview(view, branch));
+  return { state, element: devRow(view, t, { key: `director-review-${id}`, title, titleTip: `${id} · ${title}`,
+    icon: statusIcon(t, state, { pct: progress?.pct }), face: faceOf(t, member, task?.engine, review.kind === "investigation" ? "note" : "branch"),
+    state: state === "external" ? text(t, task.waiting, "small", t.attention).flex_none().max_w("60%").truncate() : said(t, state, task?.queueTip || undefined),
+    words: [member?.name, id, dev], wordsTip: last, selected: Boolean(branch && view.reviewState()?.cards?.selectedBranch === branch),
+    figures: progress ? [text(t, progress.pct + "%", "small", t.secondary)] : [], marks: [notesMark(view, t, root, dev)].filter(Boolean),
+    actions: rowActions(view, t, { root, slug: dev, ticket: id, label: member?.name || dev }),
+    below: reviewExtra(view, t, review), onOpen: show, label: `${id} · ${title}. Show its files` }) };
+}
+
+function renderDevs(view, t, devs, status, head, roles, cx) {
+  const root = v_flex().id("director-devs").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).font_family(t.type.ui).child(head);
+  const addr = view.shownDev(), cards = view.reviewState()?.cards;
+  const running = cards?.root && TicketsPart.liveDevs(cards.root, devs, d => status?.[d.address]);
+  const reviews = (cards?.reviews || []).filter(item => item.kind === "investigation" || item.ci || !TicketsPart.matchDev(item, running)), told = new Set();
+  const draw = (dev, opened, taken) => {
+    const work = devWork(view, dev, cards, running), review = !opened && reviews.find(item => item.id === work.ticket?.id);
+    if (review) told.add(review.id);
+    return view.devBanner(t, dev, status?.[dev.address], roles, opened, { ...work, review }, cx, taken);
+  };
+  // Keep Back available until the feed detaches, even if the terminal just exited.
+  if (addr) return root.child(v_flex().py(2).child(draw(devs.find(d => d.address === addr) || { address: addr, state: "exited" }, true).element));
   const pending = (cards?.tasks || []).filter(item => item.pending && !TicketsPart.matchDev(item, running));
   // A disconnected local session is display-only. Never add it to the live count or attach its terminal.
   const disconnected = terminals().filter(d => d.state === "disconnected" && !d.machine && d.address && !d.address.includes("/")
     && d.labels?.[ROLE] === "dev" && d.labels[PROJECT] && d.labels[PROJECT] === cards?.root && d.labels["director.slug"]);
-  const m = live.get(view.spaceId)?.away;
-  const showReturn = m && !awayActive(m) && !m.returned_at;
-  const filter = view.teamFilter;
-  const visible = filter ? devs.filter(dev => devEngine(dev, status?.[dev.address]) === filter) : devs;
-  const attached = new Set(panes().map(p => p.terminal));
-  const list = v_flex().id("director-dev-list").flex_1().min_h(0).overflow_y_scrollbar()
-    .p(view.denseTeam ? 8 : 12).gap(8)
-    .on_size_change(({ height }, cx) => {
-      const dense = height / (settings().zoom || 1) < 590;
-      if (view.denseTeam !== dense) { view.denseTeam = dense; cx.notify(); }
-    });
-  if (showReturn) list.child(returnCard(view, t, m));
-  if (!visible.length && (filter || (!showReturn && !reviews.length && !pending.length))) {
-    list.child(filter ? emptyState(t, "No live dev on " + view.engineName(filter), "Choose another engine or clear the filter.",
-      view.btn(t, "director-all-devs", "Show all", "Clear the engine filter", cx => { view.teamFilter = null; cx.notify(); }))
-      : emptyState(t, "No dev running.", "Enter a first goal in the Tech lead terminal to get started."));
-  }
-  for (const dev of visible) list.child(draw(dev, false, attached.has(dev.address)));
+  const m = live.get(view.spaceId)?.away, showReturn = m && !awayActive(m) && !m.returned_at;
+  const filter = view.teamFilter, attached = new Set(panes().map(p => p.terminal));
+  const rows = (filter ? devs.filter(dev => devEngine(dev, status?.[dev.address]) === filter) : devs).map(dev => draw(dev, false, attached.has(dev.address)));
   if (!filter) {
-    for (const review of reviews) list.child(ticketCard(view, t, review, TicketsPart.matchDev(review, running),
-      cards.tasks?.find(task => task.id === review.id)));
+    for (const review of reviews) if (!told.has(review.id)) rows.push(ticketRow(view, t, review, cards.tasks?.find(task => task.id === review.id)));
     for (const task of pending) {
       const lost = disconnected.find(d => d.labels["director.slug"] === task.dev
         && (!task.dev_instance || task.dev_instance === d.labels["director.instance"]));
-      list.child(ticketCard(view, t, task, null, lost ? { ...task, pending: "disconnected", engine: devEngine(lost) } : task));
+      rows.push(ticketRow(view, t, task, lost ? { ...task, pending: "disconnected", engine: devEngine(lost) } : task));
     }
   }
+  const list = v_flex().id("director-dev-list").flex_1().min_h(0).overflow_y_scrollbar().py(4);
+  if (showReturn) list.child(v_flex().flex_none().p(8).child(returnCard(view, t, m)));
+  if (!rows.length && filter) list.child(emptyState(t, { icon: "team", title: "No live dev on " + view.engineName(filter),
+    action: smallButton(t, view, "director-all-devs", "Show all devs", (_, cx) => { view.teamFilter = null; cx.notify(); }, "secondary", null, { quiet: true }) }));
+  else if (!rows.length && !showReturn) list.child(emptyState(t, { icon: "team", title: "No dev running", text: "Give the lead a first goal in its terminal. Its devs show up here." }));
+  const groups = GROUPS.map(([id, label]) => ({ id, label, rows: rows.filter(({ state }) => groupOf(state) === id) })).filter(group => group.rows.length);
+  const folded = view.foldedDevs ??= new Set();
+  for (const { id, label, rows } of groups) {
+    const open = groups.length === 1 || !folded.has(id);
+    if (groups.length > 1) list.child(v_flex().flex_none().px(4).pt(id === groups[0].id ? 0 : 4).child(groupHeader(t, view, "director-devs-" + id, { label, count: rows.length, open,
+      onToggle: (_, cx) => { if (!folded.delete(id)) folded.add(id); cx.notify(); } })));
+    if (open) list.children(rows.map(({ element }) => element));
+  }
   return root.child(list);
-}
-
-function ticketCard(view, t, review, terminal, task) {
-  const { id, title, branch, dev_number, dev } = review;
-  const number = terminal?.number ?? TicketsPart.devNumber(dev_number);
-  const history = !terminal && number;
-  const last = history && `last: Dev #${number}${dev ? " · " + dev : ""}`;
-  const state = task?.pending || "review";
-  const key = `director-review-${id}`;
-  const selected = branch && view.reviewState()?.cards?.selectedBranch === branch;
-  const root = card(t, selected).id(key).flex_none().gap(4).px(12).py(8);
-  if (branch) pressable(t, view, hover(t, root, view, key, t.hover, 12), key, () => pickReview(view, branch),
-    `${id} · ${title}. Show in Files`, radius.card)
-    .tooltip([`${id} · ${title}`, last, `Show ${branch} in Files`].filter(Boolean).join("\n"));
-  const engine = terminal?.engine || task?.engine;
-  const caption = engine ? paneEngine(view, engine) : branch || dev || "Dev";
-  const member = teammate(view.reviewState()?.cards?.root, terminal ? terminal.member : task?.member);
-  root.child(bannerLine().child(agentTile(t, number, 32, { engine, caption, history, member }).when(last, el => el.tooltip(last)))
-    .child(div().flex_1()).child(statusPill(t, state).bg(t.panel).when(task?.waiting || task?.queueTip, el => el.tooltip(task.waiting || task.queueTip))))
-    .child(taskLine(view, t, id, title, view.project, dev, id, (history ? "Last " : "") + numberedTitle(number, id)));
-  const progress = ["doing", "blocked", "review"].includes(task?.status) && ticketProgress(task);
-  if (progress) root.child(devProgress(view, t, progress, state));
-  if (review.kind === "investigation") root.child(TicketsPart.reportActions(t, view, view.folder(), review, cx => view.pollDevCards(cx)));
-  else if (review.ci) root.child(TicketsPart.ciBadge(t, review, "dev"));
-  return root;
-}
-
-function taskLine(view, t, id, title, project, slug, key, label) {
-  return bannerLine().when(id, el => el.child(data(t, id).flex_none().text_color(t.muted)))
-    .child(div().flex_1().min_w(0).truncate().text_size(t.type.control).font_semibold().tooltip(title).child(title))
-    .when(project && validDevSlug(slug), el => el.child(notesButton(view, t, project, slug, key, label)));
 }
 
 function paneEngine(view, engine, reported) {
@@ -411,28 +446,41 @@ function teamTip(view, a) {
   return lines.join("\n");
 }
 
-function teamBadge(view, t, a) {
-  const active = view.teamFilter === a.key;
-  const id = "director-filter-" + a.key;
-  return pressable(t, view, chip(t, view.engineName(a.key), active).id(id), id,
-    (_event, cx) => { view.teamFilter = active ? null : a.key; cx.notify(); },
-    active ? "Show all devs" : `Show ${view.engineName(a.key)} devs only`).h(20).py(0).px(6).flex().items_center()
-    .text_size(11).max_w(160).hover(s => s.bg(t.hover))
-    .child(engineIcon(t, a.key, 14))
-    .when(!active && a.default, el => el.border_color(t.muted))
-    .when(!a.installed, el => el.opacity(0.45))
-    .when(a.count > 0, el => el.child(data(t, a.count, 11).pl(4)))
-    .tooltip(teamTip(view, a) + (active ? "\nShow all devs" : ""));
-}
+// ── The two headers ──
+// Every pane of Overview starts with the same line.
+const paneHead = (t, id) => line(8).id(id).w_full().h(size.paneHeader).flex_none().overflow_hidden().pl(12).pr(8)
+  .bg(t.panel).border_b_1().border_color(t.divider).text_color(t.text).font_family(t.type.ui);
+// GPUI measures in window pixels, but sizes the contents in logical pixels.
+const measured = (view, el) => el.on_size_change((box, cx) => {
+  const width = box.width / (settings().zoom || 1);
+  if (Math.abs((view.headW ?? -100) - width) > 8) { view.headW = width; cx.notify(); }
+});
 
-function teamHead(view, t, root, roles, devs, pub, cx) {
+function teamHead(view, t, roles, devs, pub, cx) {
   const counts = devCounts(devs, awayLimit(roles?.dev.max_concurrent, live.get(view.spaceId)?.away));
-  const row = panelHeader(t, HEAD.feed, { compact: true, icon: paneIcon(t, "team") })
-    .w_full().child(countPill(t, counts.label).py(1).whitespace_nowrap().tooltip(counts.tip));
-  if (!roles) return root.child(row.child(view.pill(t, "—")));
+  const head = measured(view, paneHead(t, "director-head-feed")).child(text(t, counts.label, "control", t.text).font_medium().flex_1().min_w(0).truncate().tooltip(counts.tip));
+  if (roles) {
+    const agents = teamAgents(view, roles, devs, pub, cx);
+    if (!agents.some(a => a.key === view.teamFilter)) view.teamFilter = null;
+    if (view.teamMulti(roles)) head.child(alertMark(t, "danger",
+      "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings → Dev team."));
+    head.child(teamFilter(view, t, agents));
+  }
+  return head.child(iconButton(t, view, "director-gear-feed", uiIcon(t, "settings"), "Dev team settings", () => view.openSettings("dev"), { quiet: true }));
+}
+function teamFilter(view, t, agents) {
+  const now = agents.find(a => a.key === view.teamFilter), pick = key => cx => { view.teamFilter = key; cx.notify(); };
+  return menu(t, view, "director-team-filter", { quiet: true, label: "Agents", anchor: "right", width: 280, items: [
+    { id: "all", label: "All devs", icon: "team", checked: !now, run: pick(null) }, "-",
+    ...agents.map(a => ({ id: a.key, label: view.engineName(a.key), icon: t => engineIcon(t, a.key, 16, t.secondary), checked: a === now, tip: teamTip(view, a), run: pick(a.key),
+      hint: [a.count || null, a.installed ? a.account?.label : "Not installed"].filter(Boolean).join(" · ") }))],
+  trigger: (toggle, open) => now ? smallButton(t, view, "director-team-filter", view.engineName(now.key), toggle, "ghost", engineIcon(t, now.key, 14, t.secondary),
+    { quiet: true, tip: "Only the devs on " + view.engineName(now.key) }).bg(t.selected)
+    : iconButton(t, view, "director-team-filter", uiIcon(t, "filter"), "Filter by agent", toggle, { quiet: true, active: open }) });
+}
+function teamAgents(view, roles, devs, pub, cx) {
   const multi = view.teamMulti(roles);
-  if (multi) addMultiAccount(view, t, row);
-  const agents = view.teamEngines(roles, devs, pub.status).map((a) => {
+  return view.teamEngines(roles, devs, pub.status).map((a) => {
     // Any engine the poll reports a profile for, so a new engine with usage data shows without changes here.
     const setting = a.allowed ? view.teamAccount(a.key, roles) : "";
     const entry = !multi && a.allowed ? pub.profiles?.[a.key] : null;
@@ -441,7 +489,7 @@ function teamHead(view, t, root, roles, devs, pub, cx) {
     const saved = view.stateFile?.projects?.[view.stateKey]?.dev;
     const mode = roles.dev.agents?.[a.key]?.mode ?? saved?.agents?.[a.key]?.mode ?? saved?.mode ?? "yolo";
     const access = hasModel(a.key) ? view.accessOf({ engine: a.key, mode })?.label : BASIC_MODES[mode] ?? mode;
-    const why = multi ? "Multiple account devs: each dev's header shows its own usage"
+    const why = multi ? "Multiple account devs: each dev's row shows its own usage"
       : acpEngine(a.key) ? "This agent reports no plan usage"
       : !fullEngine(a.key) && !prof?.limits ? "Basic agent: no usage data"
       : !a.allowed ? "No usage report: not allowed for new devs"
@@ -451,36 +499,6 @@ function teamHead(view, t, root, roles, devs, pub, cx) {
       model: hasModel(a.key) ? teamModel(view, a.key, roles, setting, cx) : "",
       access: access && `${hasModel(a.key) ? "Mode" : "Configured mode"}: ${access}` };
   });
-  if (!agents.some(a => a.key === view.teamFilter)) view.teamFilter = null;
-  const width = view.headW ?? Infinity, stacked = view.stacked !== false, gap = 6;
-  const chars = (text) => Math.ceil(String(text).length * 6.5);
-  const badgeW = (a) => Math.min(160, 28 + chars(view.engineName(a.key)) + (a.count ? 4 + chars(a.count) : 0));
-  const accountW = (a) => a.account ? Math.min(210, Math.max(52, 14 + chars(a.account.label))) + gap : 0;
-  // Padding, then on one line also Devs, the counts, the MULTI badge and pill, and the Settings control.
-  const used = stacked ? 16 : 16 + 108 + chars(counts.label) + 24 + 3 * gap + (multi ? 140 : 0);
-  const showAccounts = width >= 320 && agents.reduce((sum, a) => sum + badgeW(a) + accountW(a) + 10, -10) <= width - used;
-  const groups = h_flex().id("director-engine-filters").min_w(0).overflow_x_scroll().gap(8).items_center()
-    .children(agents.map((a) => h_flex().flex_none().gap(4).items_center()
-      .child(teamBadge(view, t, a))
-      .when(Boolean(showAccounts && a.account), (el) => el.child(view.accountPill(t, a.account)))));
-  if (stacked) return root.child(row.child(div().flex_1()).child(gear(view, t, "feed")))
-    .child(metricsLine().child(groups));
-  return root.child(row.child(groups.flex_1()).child(gear(view, t, "feed")));
-}
-
-function addMultiAccount(view, t, row) {
-  const tip = "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings → Dev team.";
-  row.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).text_size(11).font_semibold()
-    .bg(t.ansi1).text_color(t.background).tooltip(tip).child("⚠ MULTI"))
-    .child(view.pill(t, "multi user", t.ansi1, tip).flex_none());
-}
-
-function devProgress(view, t, { pct, at }, state) {
-  const age = ago(at), color = statusPillColor(t, state);
-  return h_flex().flex_1().min_w(68).items_center().gap(8)
-    .when(Boolean(age), el => el.tooltip(age === "now" ? "Reported <1 min ago" : `Reported ${age}`))
-    .child(div().flex_1().child(progressBar(t, pct, color)))
-    .child(data(t, pct + "%").flex_none().text_color(color));
 }
 
 // Live fields win. Before the first report, preview this role's settings for the terminal's engine.
@@ -502,96 +520,55 @@ function sessionLabels(view, cx, engine, st, settings) {
     effort: effort || defaults.effort || (acpEngine(engine) ? "" : "Default"), modelSource, effortSource };
 }
 
-export function devBanner(view, t, dev, st, roles, opened, { ticket, progress } = {}, cx, taken = false) {
-  const width = Math.min((view.headW ?? Infinity) - (opened ? 40 : 48), CARD_W);
-  const engine = devEngine(dev, st);
-  const cards = view.reviewState()?.cards, number = devNumber(dev, cards);
-  const title = devLabel(dev, cards), slug = devSlug(dev);
-  const member = teammate(cards?.root || dev.labels?.[PROJECT], dev.labels?.["director.member"]);
-  const state = paneStatus(stateOf(dev) || st?.state, st, ticket, dev.state);
-  const key = `director-dev-${dev.address}`;
-  const selected = opened || (slug && cards?.selectedBranch === "director/" + slug);
-  const dense = view.denseTeam && !opened;
-  const root = card(t, selected).id(key).flex_none().px(12).py(8).gap(4).text_size(12)
-    .when(dense, el => el.py(4).gap(2).line_height("16px"));
-  const age = devAge(dev);
-  const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
-  if (!opened && !taken) pressable(t, view, hover(t, root, view, key, t.hover, 12), key, () => pickDev(view, dev.address),
-    `${member ? member.name + ". " : ""}${numberedTitle(number, title)}. Show terminal`, radius.card);
-  if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
-  let caption = engine ? paneEngine(view, engine, st?.engine_name) : "Dev";
-  let engineTip = engine && view.badgeTip(engine, st?.account, st?.engine_name);
-  if (engine && !hasModel(engine)) {
-    const saved = view.stateFile?.projects?.[view.stateKey]?.dev;
-    const mode = st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo";
-    caption += " · " + (BASIC_MODES[mode] ?? mode);
-    engineTip += "\n" + (st?.mode ? "Reported mode" : "Configured mode. A launch override may differ.");
+// The words that fit, the most telling first. A character of small text takes about 6 px.
+const fitting = (choices, room) => choices.find(words => words && words.length * 6 <= room) ?? null;
+
+function leadHead(view, t, pub, roles, brief, cx) {
+  let st = pub.status?.[pub.lead];
+  const engine = st?.engine || roles?.lead.engine, width = view.headW ?? Infinity, head = measured(view, paneHead(t, "director-head-lead"));
+  const place = view.project && st?.place?.repo !== view.project && live.get(view.spaceId)?.folder ? { cwd: view.project } : st?.place;
+  const face = teamOf(live.get(view.spaceId)?.review?.cards?.root)?.lead, known = Boolean(st);
+  let room = width - 20 - 126 - 8 - buttonSize.height; // the padding, the switch and the menu
+  if (face?.avatar) { head.child(avatar(t, { id: "lead", ...face }, 20)); room -= 28; }
+  if (face?.name && room > 260) { head.child(text(t, cut(face.name, 20), "control", t.text).font_medium().flex_none()); room -= cut(face.name, 20).length * 7 + 8; }
+  let state = null;
+  if (st) {
+    const session = terminals().find(term => term.address === pub.lead);
+    state = paneStatus(stateOf(session) || st.state, st, null, session?.state);
+    st = { ...st, state };
   }
-  const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption, member }).when(engineTip, el => el.tooltip(engineTip));
-  root.child(bannerLine().child(identity).child(div().flex_1())
-    .child(statusPill(t, state).bg(t.panel).when(ticket?.waiting, el => el.tooltip(ticket.waiting))));
-  root.child(taskLine(view, t, ticket?.id, ticket?.title || dev.labels?.[TASK] || dev.name || dev.address,
-    dev.labels?.[PROJECT], dev.labels?.["director.slug"], dev.address, title));
-  const row = bannerLine();
-  if (opened) row.child(view.btn(t, "director-back", "← Devs", "Back to all devs", () => pickDev(view, null)));
-  else row.child(div().min_w(0).truncate().text_color(t.secondary).font_semibold()
-    .child(taken ? "Terminal open" : number ? "Terminal ↗" : "Show terminal ↗"));
-  if (slug) row.child(data(t, slug, 11).min_w(0).truncate().text_color(t.muted).tooltip(st?.place?.cwd || dev.cwd || slug));
-  if (progress) row.child(devProgress(view, t, progress, state));
-  if (age) row.child(data(t, age, 11).flex_none().text_color(t.muted).tooltip("Time since start"));
-  if (hasModel(engine)) {
-    const agent = roles?.dev.agents?.[engine];
-    const settings = agent && { ...agent, account: view.teamAccount(engine, roles) };
-    finishBanner(view, t, root, row, "dev", sessionLabels(view, cx, engine, st && { ...st, state }, settings), width);
-  } else root.child(row);
-  return root;
+  if (fullEngine(engine)) st = sessionLabels(view, cx, engine, st, roles?.lead.engine === engine ? { ...roles.lead, account: view.leadAccountDir(roles.lead) } : null);
+  const tip = sessionTip(view, engine, st, place), share = contextShare(st?.context), marks = warnings(view, t, engine, st);
+  room -= marks.length * 22 + (share != null ? 52 : 0);
+  if (state) {
+    const name = state === "blocked" ? "Needs you" : statusName(ICONS[state] ?? state), words = room >= 24 + name.length * 7;
+    head.child(line(6).flex_none().tooltip(words ? tip : name + "\n" + tip).child(statusIcon(t, ICONS[state] ?? state, { label: name }))
+      .when(words, el => el.child(text(t, name, "control", state === "blocked" ? t.attention : t.text))));
+    room -= 28 + (words ? name.length * 7 : 0);
+  }
+  const model = st && (st.model_label || st.model), short = model && modelTag(engine, model, st.effort, true), full = model && hasModel(engine) && modelTag(engine, model, st.effort);
+  const name = engine && paneEngine(view, engine, st?.engine_name);
+  const words = !st && view.ready ? "Waiting for the lead's first status…" : fitting([[name, full].filter(Boolean).join(" · "), full, short], room);
+  head.child(words ? text(t, words, "small", t.muted).flex_1().min_w(0).truncate().tooltip(tip) : div().flex_1())
+    .children(marks);
+  if (share != null) head.child(line(4).flex_none().tooltip(contextTip(engine, st.context)).child(gaugeIcon(t, share, share >= 85 ? t.attention : t.secondary))
+    .child(text(t, Math.round(share) + "%", "small", t.muted)));
+  return head.child(segmented(t, view, "director-lead-view", { label: "Lead", value: brief ? "brief" : "terminal",
+    options: [{ value: "brief", label: "Brief" }, { value: "terminal", label: "Terminal" }], onChange: value => view.selectLead(value === "brief") }))
+    .child(menu(t, view, "director-lead-more", { quiet: true, label: "Lead", anchor: "right", items: [
+      { id: "settings", label: "Lead settings", icon: "settings", run: () => view.openSettings("lead") },
+      { id: "restart", label: "Restart lead", icon: "play", hint: "when idle", disabled: !known,
+        run: () => setShared("director.restart", { space: view.spaceId, folder: view.folder(), at: Date.now(), reason: "Restart requested" }) },
+    ], trigger: (toggle, open) => iconButton(t, view, "director-lead-more", uiIcon(t, "more"), "More", toggle, { quiet: true, active: open }) }));
 }
 
 export function renderHead(view, t, cx) {
-  const slot = props()?.slot === "feed" ? "feed" : "lead", team = slot === "feed";
-  const pub = live.get(view.space()?.id)?.batch || {};
-  const roles = view.ready && !view.settingsError ? view.roles() : null;
-  const devs = team ? view.devs(terminals()) : null;
-  let st = team ? null : pub.status?.[pub.lead];
-  const root = paneBanner(t, `director-head-${slot}`, view.stacked !== false)
-    .on_size_change((size, cx) => {
-      // GPUI measures in window pixels, but sizes the contents in logical pixels.
-      const zoom = settings().zoom || 1;
-      const width = size.width / zoom, two = size.height / zoom >= 45;
-      if (Math.abs((view.headW ?? -100) - width) > 8 || two !== view.stacked) {
-        view.headW = width; view.stacked = two; cx.notify();
-      }
-    });
-  if (team) return renderDevs(view, t, devs, pub.status, teamHead(view, t, root, roles, devs, pub, cx), roles, cx);
-  const engine = st?.engine || roles?.lead.engine;
-  const name = engine && paneEngine(view, engine, st?.engine_name);
-  const place = view.project && st?.place?.repo !== view.project && live.get(view.spaceId)?.folder
-    ? { cwd: view.project } : st?.place;
-  // Below 450 px the state, the Brief switch and the gear leave the name and the place no room but a few letters.
-  // The tooltip has them.
-  const narrow = (view.headW ?? Infinity) < 450, tip = [engine && view.badgeTip(engine, st?.account, st?.engine_name)];
-  if (narrow && place?.cwd) {
-    const text = view.placeText(place);
-    tip.push(text.label + (place.worktree ? " · worktree" : ""), text.tip);
+  const pub = live.get(view.space()?.id)?.batch || {}, roles = view.ready && !view.settingsError ? view.roles() : null;
+  if (props()?.slot === "feed") {
+    const devs = view.devs(terminals());
+    return renderDevs(view, t, devs, pub.status, teamHead(view, t, roles, devs, pub, cx), roles, cx);
   }
-  const face = teamOf(live.get(view.spaceId)?.review?.cards?.root)?.lead;
-  const row = panelHeader(t, face?.name && !narrow ? `${face.name} · ${HEAD.lead}` : HEAD.lead, { compact: true,
-    icon: face?.avatar ? avatar(t, { id: "lead", ...face }, 18) : paneIcon(t, "lead"),
-    subtitle: name && !narrow && "· " + name }).w_full()
-    .when(tip.some(Boolean), el => el.tooltip(tip.filter(Boolean).join("\n")));
-  if (st) {
-    const session = terminals().find(term => term.address === pub.lead);
-    const state = paneStatus(stateOf(session) || st.state, st, null, session?.state);
-    st = { ...st, state };
-    row.child(statusPill(t, state, state === "blocked" ? "Needs you" : null).py(1).gap(4));
-  } else if (view.ready) row.child(div().text_color(t.muted).truncate().child("Waiting for the lead's first status…"));
-  if (st?.account && view.headW >= 700) row.child(view.accountPill(t, st.account));
-  if (place?.cwd && !narrow) row.child(view.placeLabel(t, place).flex_1());
-  else row.child(div().flex_1()); // keeps the controls at the right edge
-  if (fullEngine(engine)) st = sessionLabels(view, cx, engine, st, roles?.lead.engine === engine
-    ? { ...roles.lead, account: view.leadAccountDir(roles.lead) } : null);
-  const header = finishBanner(view, t, root, row, slot, st);
-  const data = live.get(view.spaceId), brief = data?.brief;
+  const data = live.get(view.spaceId), brief = data?.brief, header = leadHead(view, t, pub, roles, brief, cx);
   if (!brief) return header;
   const navigate = (id, mode, revision) => {
     if (data.brief !== brief) return;
@@ -599,83 +576,12 @@ export function renderHead(view, t, cx) {
   };
   const cards = data.review?.cards, teamDevs = view.devs(terminals());
   const running = cards?.root && TicketsPart.liveDevs(cards.root, teamDevs);
-  const teamStates = teamDevs.map(dev => {
-    const { ticket } = devWork(view, dev, cards, running), status = pub.status?.[dev.address];
-    const number = devNumber(dev, cards), engine = devEngine(dev, status);
-    const member = teammate(cards?.root, dev.labels?.["director.member"]);
-    const label = [member?.name, number ? `Dev ${String(number).padStart(2, "0")}` : devShort(dev, cards)].filter(Boolean).join(" · ");
-    return { label, engine, name: engine && paneEngine(view, engine, status?.engine_name),
-      state: paneStatus(stateOf(dev) || status?.state, status, ticket, dev.state) };
+  const team = teamDevs.map(dev => {
+    const { ticket, progress } = devWork(view, dev, cards, running), status = pub.status?.[dev.address], engine = devEngine(dev, status);
+    const member = teammate(cards?.root, dev.labels?.["director.member"]), state = paneStatus(stateOf(dev) || status?.state, status, ticket, dev.state);
+    return { id: dev.address, label: devName(member, devNumber(dev, cards)) || devShort(dev, cards), face: faceOf(t, member, engine), title: ticket?.title || dev.labels?.[TASK] || "",
+      name: engine && paneEngine(view, engine, status?.engine_name), state: ICONS[state] ?? state, pct: progress?.pct, open: () => pickDev(view, dev.address) };
   });
-  return v_flex().size_full().bg(t.panel).text_color(t.text).font_family(t.type.ui)
-    .child(header)
-    .child(renderBrief(t, view, brief, teamStates, data.message, navigate, commitDate));
-}
-
-// On one line the identity can shrink, but the limits and controls must stay in view.
-function finishBanner(view, t, root, row, slot, st, width = view.headW ?? Infinity) {
-  const controls = line => line.when(slot === "lead", el => el.child(view.leadTabs(t))).child(gear(view, t, slot));
-  if (!st) return root.child(controls(row));
-  const stacked = slot === "dev" || view.stacked !== false;
-  if (st.dropped_args) {
-    const message = launcherWarning(st.dropped_args);
-    const warning = div().min_w(0).flex_1().truncate().text_color(t.attention).tooltip(message).child(message);
-    if (!stacked) return root.child(controls(bannerLine().child(warning)));
-    if (slot === "lead") return root.child(controls(row)).child(metricsLine().child(warning));
-    root.child(bannerLine().child(warning));
-  }
-  const line = stacked ? row : bannerLine().child(row.overflow_hidden());
-  const figures = slot === "dev" ? bannerLine() : stacked ? metricsLine() : line;
-  const engine = st.engine;
-  const codex = engine === "codex";
-  const ctx = st.context || {};
-  const pct = ctx.percent ?? (ctx.used && ctx.window ? (100 * ctx.used) / ctx.window : null);
-  const access = view.accessOf(st);
-  // Reserve only padding and the Settings control before fitting
-  // compact limits. Each needs up to 48px for "wk 100%" plus the row gap.
-  const gap = 6, compactWidth = 48 + gap;
-  const room = width - 16 - (stacked ? 0 : 36);
-  const limits = usageLimits(st.limits).filter((l, i, all) => all.findIndex(x => x.label === l.label) === i)
-    .slice(0, Math.max(0, Math.min(2, Math.floor((room + gap) / compactWidth))));
-  // Leave room for a readable identity before adding optional details.
-  const budget = stacked ? width : width - 310;
-  const compact = budget < 540;
-  const limitWidth = limits.length * (compact ? compactWidth : 70 + gap);
-  const w = budget - limitWidth;
-  const tk = st.tokens, claude = engine === "claude";
-  const meter = pct != null && w >= 150, cost = (claude || acpEngine(engine)) && st.cost_usd != null && budget >= 440;
-  const unknown = st.limits == null && w >= 440 && claude, tokens = codex && Boolean(tk?.total) && budget >= 640;
-  const model = st.model_label || st.model, effort = hasModel(engine) && st.effort;
-  const accessLabel = access && w >= 240 && cut(access.label, 34);
-  // A tag that does not fit is dropped, never cut: first the skill, then the effort (the model's tooltip has it), then
-  // the access. A character takes about 5.3 px in a tag, 7 in a compact limit and 6 elsewhere, and the context meter 74 px.
-  const tag = text => text ? String(text).length * 5.3 + 14 + gap : 0, figure = text => text.length * 6 + gap;
-  const full = model && modelTag(engine, model, effort), short = model && modelTag(engine, model, effort, true);
-  const limitsWidth = limits.reduce((sum, l) => sum + (compact ? limitTag(l).length * 7 : 70) + gap, 0);
-  const left = budget - limitsWidth + gap - (stacked && slot !== "dev" ? 2 * paneHeader.inset : 0) - (meter ? 74 + gap : 0)
-    - (cost ? figure(money(st.cost_usd)) : 0) - (unknown ? figure("limits: n/a") : 0) - (tokens ? figure(`${tok(tk.total)} tok`) : 0);
-  const shownAccess = accessLabel && (!model || tag(short) + tag(accessLabel) <= left) ? accessLabel : null;
-  const label = w < 150 || tag(full) + tag(shownAccess) > left ? short : full;
-  // The skill is semibold and has a gear while it works.
-  const skill = claude && st.skill && budget >= 640
-    && tag(label) + tag(shownAccess) + cut(st.skill, 24).length * 6 + 77 <= left;
-  if (model && w >= 80) {
-    const tip = [`Model: ${model} · ${st.modelSource}`];
-    if (effort) tip.push(`${view.termsFor(engine).effort}: ${effort} · ${st.effortSource}`);
-    figures.child(view.pill(t, label, t.secondary, tip.join("\n")));
-  }
-  figures.when(Boolean(shownAccess), (el) => el.child(view.pill(t, shownAccess, access.danger ? t.ansi1 : null, access.tip)))
-    .when(meter, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(contextTip(engine, ctx))
-      .child(view.meter(t, pct)).child(div().text_color(t.dim).child(`${Math.round(pct)}%`))))
-    .when(cost, (el) => el.child(div().flex_none().text_color(t.dim)
-      .tooltip(`Session cost, as ${paneEngine(view, engine)} reports it`).child(money(st.cost_usd))))
-    .children(limits.map((l) => view.limitChip(t, l, compact)))
-    .when(unknown, (el) => el.child(div().flex_none().text_color(t.dim)
-      .tooltip(slot === "dev" ? "No usage limits reported for this dev yet"
-        : "Restart the lead from Director to see its usage limits").child("limits: n/a")))
-    .when(tokens, (el) => el.child(div().flex_none().text_color(t.dim)
-      .tooltip(`Session tokens: input ${tok(tk.input)} (cached ${tok(tk.cached)}), output ${tok(tk.output)}`).child(`${tok(tk.total)} tok`)))
-    .when(skill, (el) => el.child(view.skillPill(t, st.skill, st.state === "working")));
-  if (slot !== "dev") controls(line);
-  return root.child(line).when(stacked, (el) => el.child(figures));
+  return v_flex().size_full().bg(t.panel).text_color(t.text).font_family(t.type.ui).child(header)
+    .child(renderBrief(t, view, brief, team, data.message, navigate, commitDate));
 }

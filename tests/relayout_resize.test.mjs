@@ -97,7 +97,7 @@ test("a move between screens debounces, sizes existing panes and balances the co
   h.sample();
   await h.finish();
   assert.deepEqual(h.calls, [
-    ["bar", "up", 3000], ["bar", "down", 110], ["lead", "up", 3000], ["lead", "down", 62],
+    ["bar", "up", 3000], ["bar", "down", 110], ["lead", "up", 3000], ["lead", "down", 46],
     ["files", "right", 3000], ["files", "left", 320], ["feed", "down", 3000], ["feed", "up", 12],
     ["lead", "right", 40],
   ].map((args) => ["pane.resize", ...args]));
@@ -196,7 +196,7 @@ test("height alone triggers sizing with Files hidden and keeps the selected dev 
   h.sample(600);
   await h.finish();
   assert.ok(h.calls.every(([cmd, pane]) => cmd === "pane.resize" && pane !== "files"));
-  assert.deepEqual(h.calls.filter(([, pane]) => pane === "feed").map((a) => a.slice(2)), [["up", 3000], ["down", 210]]);
+  assert.deepEqual(h.calls.filter(([, pane]) => pane === "feed").map((a) => a.slice(2)), [["up", 3000], ["down", 102]]);
   assert.ok(h.measured.some(([cmd, op, address]) => cmd === "hc" && op === "get" && address === "d"));
 });
 

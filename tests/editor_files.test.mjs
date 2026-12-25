@@ -29,9 +29,9 @@ function ui() {
       if (method === "h") heights.set(id, args[0]);
       if (method === "max_h") limits.set(id, args[0]);
       if (method === "rounded") rounded.set(id, args[0]);
-      if (method === "on_size_change") args[0]({ height: 600 }, { notify() {} });
+      if (method === "on_size_change") args[0]({ width: 480, height: 600 }, { notify() {} });
       if (method === "when" && args[0]) args[1](el);
-      if (method === "child" && typeof args[0] === "string") { labels.push(args[0]); colors.set(args[0], color); }
+      if (method === "child" && ["string", "number"].includes(typeof args[0])) { labels.push(String(args[0])); colors.set(args[0], color); }
       if (method === "on_key_down") keys.set(id, args[0]);
       if (method === "tooltip") tooltips.push(args[0]);
       if (method === "loop") loops.push(args[0]);
@@ -43,17 +43,19 @@ function ui() {
     } });
     return el;
   }
+  const v_virtual_list = (id, count, height, key, draw) => {
+    lists.push({ id, count, height, key, draw(start, end) {
+      inRow = true;
+      try { return draw({ start, end }); } finally { inRow = false; }
+    } });
+    return element().id(id);
+  };
+  // A popup draws its trigger, then its content once it is open.
+  const Popup = { new: (_, trigger) => element().child(trigger) };
   const imports = {
-    div: element, v_flex: element, h_flex: element, Editor: { new: element }, Scrollbar: { vertical: element },
-    v_virtual_list(id, count, height, key, draw) {
-      lists.push({ count, height, key, draw(start, end) {
-        inRow = true;
-        try { return draw({ start, end }); } finally { inRow = false; }
-      } });
-      return element().id(id);
-    },
+    div: element, v_flex: element, h_flex: element, Editor: { new: element }, Scrollbar: { vertical: element }, v_virtual_list,
     settings() { settingsCalls++; return { font_family: "Test", zoom: 1.5 }; },
-    ...directorHost(element), shared: () => false, home: () => "/home", props: () => ({}),
+    ...directorHost(element, undefined, undefined, { ui: { v_virtual_list, Popup } }), shared: () => false, home: () => "/home", props: () => ({}),
   };
   return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, limits, rounded, settingsCalls: () => settingsCalls };
 }
@@ -779,14 +781,28 @@ test("queued requests and waits do not mask missing devs", () => {
     assert.deepEqual(badges(changes), []);
 });
 
+// The notes of a dev, as notes.js gives them to the panel.
+class Notes {
+  constructor(owner, target) { Object.assign(this, target, { made: true }); Notes.all.push(this); }
+  is(target) { return target?.slug === this.slug && target.folder === this.folder; }
+  close() { this.closed = true; }
+  poll() { this.polls = (this.polls || 0) + 1; }
+  render() { return ui().imports.div(); }
+}
+Notes.all = [];
+
 function files(exec, store = new Map(), extra = {}) {
   const view = ui(), opened = [];
   const localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) };
+  const board = load("tickets", "({ TicketsPart, listTickets })", { ...view.imports, localStorage });
   const FilesPart = load("files", "FilesPart", {
-    TicketsPart: load("tickets", "TicketsPart", { ...view.imports, localStorage }),
-    ...git, ...terms, fileState: git.stateOf, ...view.imports, exec, localStorage, openEditor: path => opened.push(path), ...extra,
+    ...board, NotesPart: Notes, ...git, ...terms, fileState: git.stateOf, ...view.imports, exec, localStorage, openEditor: path => opened.push(path), ...extra,
   });
-  const part = new FilesPart({ folder: () => "/repo" });
+  const part = new FilesPart({ folder: () => "/repo", engineName: key => ({ claude: "Claude Code", codex: "Codex" })[key] ?? key });
+  // What init makes, without its timers and its first scan.
+  view.imports.initControls(part, { focus_handle: () => ({ release() {} }) }, [], true);
+  for (const id of ["director-files-changed", "director-files-tree", "director-files-tickets-list"]) view.imports.createList(part, id);
+  part.folded = new Set();
   Object.assign(part, { sel: "/repo", mainPath: "/repo", worktrees: [{ path: "/repo" }], tickets: { root: "/repo" }, ready: true });
   return { part, opened, ...view };
 }
@@ -803,7 +819,6 @@ function newFileFixture(t) {
     if (cmd === "python3") controls.beforeCreate?.();
     return { code: 0, stdout: execFileSync(cmd, args, { ...options, encoding: "utf8", stdio: "pipe" }) };
   }, new Map(), {
-    VirtualListScrollHandle: { new: () => ({ scroll_to_item: i => jumps.push(i) }) },
     Input: { new: () => ui().imports.div() },
     InputState: { new: ({ placeholder, value }) => {
       const events = {};
@@ -816,6 +831,7 @@ function newFileFixture(t) {
     } },
   });
   const { part, clicks } = view;
+  part.directorLists.get("director-files-tree").scroll.scroll_to_item = i => jumps.push(i);
   part.view.folder = () => main;
   part.mainPath = main;
   part.sel = root;
@@ -847,8 +863,8 @@ test("Files + creates in the selected checkout, reveals the file in All and open
   assert.equal(opened.length, 3);
   assert.deepEqual([...part.folders], ["__proto__", "__proto__/more files"]);
   draw();
-  clicks.get("director-files-tree")("d__proto__/more files", cx);
-  clicks.get("director-files-tree")("d__proto__/more files", cx);
+  clicks.get("director-files-tree")("rd__proto__/more files", cx);
+  clicks.get("director-files-tree")("rd__proto__/more files", cx);
   await flush();
   const prefill = begin();
   assert.equal(prefill.value(), "__proto__/more files/");
@@ -860,7 +876,7 @@ test("Files + warns only for devs on this worktree and cancels on Escape, blur o
   part.devs = () => [root + "/src", main].map((cwd, i) => ({
     state: "live", cwd, address: "t" + i, labels: { "director.number": String(i + 1) },
   }));
-  const input = begin(), warning = "Dev #1 is working in this worktree";
+  const input = begin(), warning = "Dev 1 is working in this worktree";
   assert.ok(tooltips.includes("New file in topic\n" + warning));
   assert.ok(labels.includes(warning));
   input.type("cancel.txt");
@@ -924,75 +940,78 @@ test("Files + preserves a concurrent writer, offers Open for a file and rejects 
   assert.equal(readFileSync(file, "utf8"), "dev edits");
 });
 
-test("Files puts the open count after Tickets and keeps loading, zero and error states", () => {
-  const { part, labels, tooltips, clicks } = files();
-  for (const [tickets, count] of [[{}, "…"], [{ open: [] }, "0"], [{ open: Array(19) }, "19"],
-    [{ error: "Board unavailable", open: [] }, "!"]]) {
+test("the side panel's tabs give the open tickets, or the reason they cannot be read", () => {
+  const { part, labels, tooltips, clicks } = files(), saved = [];
+  for (const [tickets, name] of [[{}, "Tickets"], [{ open: [] }, "Tickets 0"], [{ open: Array(19) }, "Tickets 19"],
+    [{ error: "Board unavailable", open: [] }, "Tickets"]]) {
     labels.length = 0;
     part.tickets = tickets;
     part.render();
     const start = labels.indexOf("Files");
-    assert.deepEqual(labels.slice(start, start + 3), ["Files", "Tickets", count]);
+    assert.deepEqual(labels.slice(start, start + 3), ["Files", name, "Notes"]);
     if (tickets.error) assert.ok(tooltips.includes(tickets.error));
   }
-  let selected;
-  part.switchTab = tickets => { selected = tickets; };
-  clicks.get("director-files-tickets")({});
-  assert.equal(selected, true);
+  part.switchTab = tab => { saved.push(tab); };
+  clicks.get("director-files-tab-1")({}, { notify() {} });
+  clicks.get("director-files-tab-2")({}, { notify() {} });
+  assert.deepEqual(saved, ["tickets", "notes"]);
 });
 
-test("worktree chips show a branch with state dots, keeping dev and ticket details on hover", () => {
-  const { part, icons, labels, tooltips, loops, clicks, imports } = files();
+test("the worktree menu lists each worktree with its dev and state, then what it is compared with", () => {
+  const { part, labels } = files(), cx = { notify() {} };
   const path = "/repo/.director/worktrees/auth", task = "Refactor session handling into an auth service";
-  part.worktrees = [{ path: "/repo", branch: "main" }, { path, branch: "director/auth" }];
-  part.view.engineName = () => "Claude Code";
+  part.worktrees = [{ path: "/repo/.director/worktrees/old", branch: "director/old" }, { path: "/repo", branch: "main" }, { path, branch: "director/auth" }];
   part.devs = () => [
     { address: "t1", name: "dr-auth", state: "live", cwd: path + "/src", status: { state: "working" },
       labels: { "director.role": "dev", "director.project": "/repo", "director.slug": "auth", "director.task": task, "director.engine": "claude" } },
     { address: "t2", name: "dr-docs", foreground: { cwd: path }, status: "blocked" },
   ];
   part.tickets.open = [{ id: "T-6", dev: "auth", title: "Rotate refresh tokens" }];
-  part.selector(imports.directorTheme());
-  assert.deepEqual(labels, ["main", "auth"]);
-  assert.deepEqual(icons, ["mods/director/brand/asterisk.svg", "mods/director/brand/grid.svg"]);
-  assert.deepEqual(loops, ["opacity"]);
-  assert.ok(tooltips.some(tip => tip.includes("Main checkout") && tip.includes("/repo")));
-  const tip = tooltips.find(tip => tip.includes(path));
-  for (const text of ["director/auth", "dr-auth", "Claude Code", "working", task, "T-6", "Rotate refresh tokens", "dr-docs", "blocked"])
-    assert.ok(tip.includes(text), text);
-  let selected;
-  part.select = value => { selected = value; };
-  clicks.get("director-files-wt-" + path)({});
-  assert.equal(selected, path);
+  const items = () => part.worktreeItems(part.worktreeTags());
+  assert.deepEqual(items().map(item => item === "-" ? "-" : [item.label, item.hint, item.checked]), [
+    ["main", "Main checkout", true], ["auth", "dr-auth +1 · Working", false], ["old", "", false], "-", ["Refresh", undefined, undefined]]);
+  const auth = items().find(item => item.label === "auth");
+  for (const text of [path, "director/auth", "dr-auth", "Claude Code", "Working", task, "T-6", "Rotate refresh tokens", "dr-docs", "Needs lead"])
+    assert.ok(auth.tip.includes(text), text);
+  assert.ok(auth.keywords.includes("T-6"), "a ticket finds its worktree");
+  part.select = value => { part.sel = value; };
+  auth.run(cx);
+  assert.deepEqual(items().filter(item => item.checked).map(item => item.label), ["auth", "Since main"]);
+  part.tab = "notes";
+  assert.ok(!items().some(item => item.id === "base-branch"), "a note has no base");
+  part.tab = "files";
+  part.stats = { root: path, items: [], sum: git.totals([]), label: "Since main" };
+  part.render();
+  assert.ok(labels.includes("auth"));
 });
 
-test("Files tracks live dev numbers in worktree tooltips and the Tickets map", () => {
-  const { part, tooltips, imports } = files();
+test("Files tracks live dev numbers in worktree tooltips and the ticket form", () => {
+  const { part } = files();
   const labels = { "director.role": "dev", "director.project": "/repo", "director.number": "5", "director.slug": "auth", "director.task": "Fix login" };
   part.devs = () => [{ address: "t1", name: "dr-auth", state: "live", cwd: "/repo", status: "working", labels }];
   part.tickets.open = [{ id: "T-1", dev: "auth", title: "Check sessions", dev_number: 2 }];
-  part.selector(imports.directorTheme());
-  assert.equal(tooltips.filter(tip => tip.includes("Dev #5 · auth") && tip.includes("Fix login")
-    && tip.includes("T-1 · Check sessions")).length, 2, "both dot and chip");
-  part.showTickets = true;
+  const { tip } = part.worktreeItems(part.worktreeTags())[0];
+  for (const text of ["Dev 5 · auth", "Fix login", "T-1 · Check sessions"]) assert.ok(tip.includes(text), text);
+  part.tab = "tickets";
+  part.tickets.form = {};
   let live;
   part.tickets.render = (_t, _seg, devs) => { live = devs.get("auth"); };
   part.render();
   assert.equal(live.number, 5);
   assert.equal(live.task, "Fix login");
-  assert.match(part.devTag({}, { ...part.devs()[0], status: null }).tip, / · unknown\n/);
+  assert.match(part.devTag({ ...part.devs()[0], status: null }).tip, / · Unknown\n/);
   const sig = part.devSig();
   labels["director.number"] = "2x";
   assert.notEqual(part.devSig(), sig);
   part.render();
   assert.equal(live.number, null);
-  assert.match(part.devTag({}, part.devs()[0]).tip, /^Dev #2 · auth/);
+  assert.match(part.devTag(part.devs()[0]).tip, /^Dev 2 · auth/);
   part.tickets.open[0].dev_instance = "first";
   labels["director.instance"] = "replacement";
-  assert.doesNotMatch(part.devTag({}, part.devs()[0]).tip, /T-1|Dev #2/);
+  assert.doesNotMatch(part.devTag(part.devs()[0]).tip, /T-1|Dev 2/);
   delete part.tickets.open[0].dev_instance;
   delete labels["director.slug"];
-  assert.doesNotMatch(part.devTag({}, part.devs()[0]).tip, /T-1|Dev #2/);
+  assert.doesNotMatch(part.devTag(part.devs()[0]).tip, /T-1|Dev 2/);
 });
 
 test("Files keeps the ticket's dev number for review cards after exit", async () => {
@@ -1029,7 +1048,7 @@ test("Files closes its ticket view when it closes, changes project or loses the 
     },
   });
   Object.assign(part.view, { onScreen: () => true, reviewState: () => null });
-  Object.assign(part, { tickets: null, showTickets: true });
+  Object.assign(part, { tickets: null, tab: "tickets" });
   const refresh = async () => { events.length = 0; part.refresh(cx); while (tasks.length) await tasks.shift(); return events.slice(); };
   assert.deepEqual(await refresh(), ["open /one"]);
   assert.deepEqual(await refresh(), [], "the same project keeps its view");
@@ -1233,14 +1252,6 @@ test("All shows a file created or deleted in an open folder of a dev worktree at
   assert.deepEqual(await scans(`/repo/${dev}/src/new.js`, { open: [".director", ".director/worktrees"] }), [0], "closed folder");
 });
 
-test("the worktree chips scroll by whole rows, with no slice of a cut row", () => {
-  const { part, imports, limits } = files();
-  part.worktrees = [{ path: "/r", branch: "main" }];
-  part.selector(imports.directorTheme(), new Map());
-  const row = imports.buttonSize?.small ?? 24, gap = 4, height = limits.get("director-files-worktrees");
-  assert.equal((height + gap) % (row + gap), 0, `${height} px`);
-});
-
 test("a file list cut at Herdr's output limit says so and shows no half name", async () => {
   const limit = 8 << 20, name = i => `folder/file-${String(i).padStart(8, "0")}.txt`;
   let list = "";
@@ -1285,7 +1296,7 @@ test("submodules and nested repositories are shown as folders and never open in 
   const list = lists.at(-1);
   list.draw(0, 3);
   for (const rel of ["nested/", "vendor lib"]) assert.ok(tooltips.includes(rel + " · Another Git repository"), rel);
-  for (let i = 0; i < 3; i++) clicks.get("director-files-changed")(list.key(i));
+  for (let i = 0; i < 3; i++) clicks.get("director-files-changed")(list.key(i), { notify() {} });
   assert.deepEqual(opened, [root + "/new name"]);
 });
 
@@ -1300,31 +1311,30 @@ test("a new repository shows its files with either Git object format", async t =
   }
 });
 
-test("Changed draws only visible rows, uses one font lookup, ignores deleted and stale clicks", () => {
-  const { part, opened, clicks, lists, settingsCalls, labels } = files();
+test("Changed draws only visible rows, ignores deleted and stale clicks", () => {
+  const { part, opened, clicks, lists, labels } = files(), cx = { notify() {} };
   const items = Array.from({ length: 2100 }, (_, i) => ({ rel: "file" + i, a: 1, code: i ? "M" : "D" }));
   part.stats = { root: part.sel, items, sum: git.totals(items) };
   part.render();
   const list = lists[0];
   assert.equal(list.count, 2000);
-  assert.equal(list.height, 40);
+  assert.deepEqual([...new Set(list.height)], [28]);
   assert.equal(labels.includes("file0"), false);
   assert.equal(list.draw(1, 21).length, 20);
-  assert.equal(settingsCalls(), 1);
   assert.ok(labels.includes("file20") && !labels.includes("file21"));
   const click = clicks.get("director-files-changed");
-  click(list.key(0));
-  click(list.key(17));
+  click(list.key(0), cx);
+  click(list.key(17), cx);
   part.mainPath = null; // a failed Git lookup keeps the selection but invalidates the displayed rows
-  click(list.key(19));
+  click(list.key(19), cx);
   part.mainPath = "/repo";
   part.sel = "/another";
-  click(list.key(18));
+  click(list.key(18), cx);
   assert.deepEqual(opened, ["/repo/file17"]);
 });
 
 test("All reuses flattened paths across redraws and refreshes on folder toggles and loaded entries", async () => {
-  const { part, opened, clicks, lists, heights, settingsCalls } = files(async () => ({ code: 0, stdout: "f\0new\0" }));
+  const { part, opened, clicks, lists } = files(async () => ({ code: 0, stdout: "f\0new\0" })), cx = { notify() {} };
   part.local = true;
   part.treeRoot = part.sel;
   const dirs = Array.from({ length: 10 }, (_, i) => ({ name: "d" + i, dir: true }));
@@ -1338,19 +1348,17 @@ test("All reuses flattened paths across redraws and refreshes on folder toggles 
   part.render();
   assert.equal(part.treeRowsCache, flat);
   assert.equal(lists[1].count, 5000);
-  assert.equal(heights.get("director-files-tree"), 400);
   assert.equal(lists[1].draw(5, 15).length, 10);
-  assert.equal(settingsCalls(), 2);
   const click = clicks.get("director-files-tree");
-  click(lists[1].key(1));
+  click(lists[1].key(1), cx);
   assert.deepEqual(opened, ["/repo/d0/f0"]);
-  click(lists[1].key(0), { notify() {} });
+  click(lists[1].key(0), cx);
   part.render();
   assert.equal(lists[2].count, 4501);
   await part.loadFolder("d1", part.sel);
   part.render();
   assert.equal(lists[3].count, 4003);
-  assert.equal(lists[3].key(2), "fd1/new");
+  assert.equal(lists[3].key(2), "rfd1/new");
 });
 
 test("All checks one batch per folder in the selected worktree without delaying the tree", async t => {
@@ -1397,15 +1405,15 @@ test("All checks one batch per folder in the selected worktree without delaying 
     lists.length = 0;
     colors.clear();
     tooltips.length = 0;
-    part.render({ ...imports.directorTheme(), dim: "#888888", ansi2: "#00ff00" });
+    part.render({ ...imports.directorTheme(), muted: "#888888", working: "#00ff00" });
     const list = lists.at(-1);
     list.draw(0, list.count);
-    return tooltips.filter(tip => tip === "Ignored by git").length;
+    return tooltips.filter(tip => tip === "Ignored by Git").length;
   }
   part.refresh(cx);
   await tasks.shift();
   assert.equal(draw(), 0);
-  assert.ok(colors.has("build/"), "rows are visible while Git is pending");
+  assert.ok(colors.has("build"), "rows are visible while Git is pending");
   part.toggleFolder("build", cx);
   part.toggleFolder("src", cx);
   release();
@@ -1413,9 +1421,9 @@ test("All checks one batch per folder in the selected worktree without delaying 
   part.toggleFolder("build/out", cx);
   await flush();
   assert.equal(draw(), 7);
-  for (const name of ["build/", "out/", "file", "line\nbreak.log", "a b.tmp", "private.txt", "global.txt"])
+  for (const name of ["build", "out", "file", "line\nbreak.log", "a b.tmp", "private.txt", "global.txt"])
     assert.equal(colors.get(name), "#888888", name);
-  for (const name of ["tracked.log", "src/", "keep.tmp"]) assert.notEqual(colors.get(name), "#888888", name);
+  for (const name of ["tracked.log", "src", "keep.tmp"]) assert.notEqual(colors.get(name), "#888888", name);
   draw();
   assert.deepEqual(checks, [part.sel, part.sel], "only root and src, including after redraw");
   writeFileSync(root + "/src/.gitignore", "");
@@ -1442,46 +1450,43 @@ test("All checks one batch per folder in the selected worktree without delaying 
   assert.equal(checks.length, before);
 });
 
-test("the Plan usage card shows each account's 5h and week bars, and collapses to a heading remembered per project", () => {
-  const store = new Map();
-  const { part, labels, tooltips, clicks } = files(undefined, store);
-  const draw = () => { labels.length = 0; tooltips.length = 0; clicks.clear(); part.render(); };
+test("plan usage is one line with the highest limit of each agent, and unfolds to every window of each account", () => {
+  const store = new Map(), cx = { notify() {} };
+  const { part, labels, tooltips, clicks, colors, imports } = files(undefined, store), theme = imports.directorTheme();
+  const draw = () => { labels.length = 0; tooltips.length = 0; clicks.clear(); part.render(theme); };
   draw();
-  assert.ok(labels.includes("Plan usage") && labels.includes("Waiting for the first usage report…"));
+  assert.ok(labels.includes("Plan usage: not reported yet"));
   part.view.planUsage = () => [];
   draw();
-  assert.ok(labels.includes("No usage reported yet: it shows after each agent's first session"));
+  assert.ok(labels.includes("Plan usage: not reported yet"));
   const five = { label: "5h", percent: 31.4, resets_at: null }, week = { label: "week", percent: 92, resets_at: null };
   part.view.planUsage = () => [
+    { engine: "claude", name: "Claude Code", roles: ["devs", "lead"], account: null, limits: [{ ...five, percent: 10 }] },
     { engine: "codex", name: "Codex", roles: ["devs"], account: { label: "c@example.org", default: false }, limits: [five, week] },
-    { engine: "claude", name: "Claude Code", roles: ["devs", "lead"], account: null, limits: [{ ...five, percent: 10 }] }];
+    { engine: "codex", name: "Codex", roles: ["lead"], account: { label: "d@example.org", default: false }, limits: [{ ...week, percent: 12 }] }];
   draw();
-  for (const label of ["Codex", "c@example.org", "Nearly out", "5h", "31%", "wk", "92%", "Claude Code", "default", "Plenty left", "10%"])
+  assert.deepEqual(labels.slice(-4), ["Codex", "92%", "Claude Code", "10%"], "the fullest first");
+  assert.equal(colors.get("92%"), theme.attention);
+  assert.equal(colors.get("10%"), theme.text);
+  clicks.get("director-files-usage-line")({}, cx);
+  assert.deepEqual(JSON.parse(store.get("director.files.view"))["/repo"], { sel: "/repo", filter: "changed", base: "branch", usage: true });
+  draw();
+  for (const label of ["c@example.org", "d@example.org", "Nearly out", "5h", "31%", "Week", "92%", "default", "Plenty left", "12%"])
     assert.ok(labels.includes(label), label);
   assert.ok(tooltips.includes("5h ▓▓▓░░░░░░░ 31% used"));
   assert.ok(tooltips.includes("Codex · Devs\nAccount: c@example.org\n5h ▓▓▓░░░░░░░ 31% used\nWeek ▓▓▓▓▓▓▓▓▓░ 92% used\nWeek: Nearly out"));
   assert.ok(tooltips.some(tip => tip.startsWith("Claude Code · Lead and devs\nAccount: Default account\n")));
-  const two = part.view.planUsage;
-  part.view.planUsage = () => Array.from({ length: 7 }, (_, i) => ({ ...two()[0], account: { label: `account ${i}`, default: false } }));
-  draw();
-  assert.ok(labels.includes("account 0") && labels.includes("account 6"), "every account, the card scrolls");
-  part.view.planUsage = two;
-  draw();
-  clicks.get("director-files-usage-hide")({}, { notify() {} });
-  assert.deepEqual(JSON.parse(store.get("director.files.view"))["/repo"], { sel: "/repo", filter: "changed", base: "branch", usage: false });
-  draw();
-  assert.ok(labels.includes("Plan usage") && !labels.includes("Codex") && clicks.has("director-files-usage-show"));
   const again = files(undefined, store).part;
   again.loadView();
-  assert.equal(again.usageHidden, true);
-  clicks.get("director-files-usage-show")({}, { notify() {} });
+  assert.equal(again.usageOpen, true);
+  clicks.get("director-files-usage-line")({}, cx);
   assert.equal(JSON.parse(store.get("director.files.view"))["/repo"].usage, undefined);
   draw();
-  assert.ok(labels.includes("Plan usage"));
+  assert.ok(!labels.includes("c@example.org"));
   // A ticket being edited in the panel takes the whole height.
-  Object.assign(part, { showTickets: true, tickets: { form: {}, render: () => ui().imports.div() } });
+  Object.assign(part, { tab: "tickets", tickets: { form: {}, render: () => ui().imports.div() } });
   draw();
-  assert.ok(!labels.includes("Plan usage") && !labels.includes("Usage ▴"));
+  assert.ok(!labels.includes("Codex"));
 });
 
 test("Plan usage names the model group when two limits share a window, and always shows the worst one", () => {
@@ -1492,29 +1497,16 @@ test("Plan usage names the model group when two limits share a window, and alway
     part.usageRow(imports.directorTheme(), { engine: "agy", name: "Antigravity", roles: ["devs"], account: null, limits: terms.usageLimits(limits) }, 0);
     return labels.join("|");
   };
-  assert.match(draw(limit("week", 95, "Gemini Models"), limit("week", 20, "Other Models")), /Nearly out\|wk Gemini…\|95%\|wk Other …\|20%$/);
+  assert.match(draw(limit("week", 95, "Gemini Models"), limit("week", 20, "Other Models")), /Nearly out\|Week Gemini…\|95%\|Week Other …\|20%$/);
   assert.ok(tooltips.some(tip => /\nWeek · Gemini Models ▓+░* 95% used\nWeek · Other Models ▓+░* 20% used\nWeek · Gemini Models: Nearly out$/.test(tip)), tooltips.join("\n\n"));
-  assert.match(draw(limit("5h", 10, "A"), limit("5h", 5, "B"), limit("week", 30, "A"), limit("week", 92, "B")), /5h A\|10%\|wk B\|92%$/);
+  assert.match(draw(limit("5h", 10, "A"), limit("5h", 5, "B"), limit("week", 30, "A"), limit("week", 92, "B")), /5h A\|10%\|Week B\|92%$/);
   // One group needs no name.
-  assert.match(draw(limit("week", 40, "Gemini Models")), /\|wk\|40%$/);
+  assert.match(draw(limit("week", 40, "Gemini Models")), /\|Week\|40%$/);
   assert.ok(tooltips.includes("Week ▓▓▓▓░░░░░░ 40% used"));
 });
 
-test("Inspector keeps its magnifier in the pane and overlay while loading or editing", () => {
-  for (const overlay of [false, true]) {
-    const { part, imports, icons, labels } = files(undefined, undefined, { props: () => ({ overlay }) });
-    for (const ready of [false, true]) {
-      icons.length = labels.length = 0;
-      part.ready = ready;
-      part.header(imports.directorTheme(), part.worktrees[0], null, ready);
-      assert.deepEqual(icons, ["mods/director/brand/inspector.svg"]);
-      assert.equal(labels.includes("Inspector"), overlay);
-    }
-  }
-});
-
-test("Inspector follows the displayed dev once, switches branch and rows together and respects reduced motion", () => {
-  const { part, imports, labels, lists, clicks, transitions, heights, icons } = files();
+test("the side panel follows the displayed dev once, switches branch and rows together and respects reduced motion", () => {
+  const { part, imports, labels, lists, transitions, heights } = files();
   const path = "/repo/auth", cx = { notify() {} };
   part.worktrees.push({ path, branch: "director/auth" });
   part.view.reviewState = () => ({});
@@ -1525,12 +1517,8 @@ test("Inspector follows the displayed dev once, switches branch and rows togethe
   assert.equal(part.followReview(cx), true);
   assert.equal(part.sel, path);
   part.render();
-  assert.equal(heights.get("director-files-header"), imports.paneHeader.height);
-  assert.equal(icons[0], "mods/director/brand/inspector.svg");
-  assert.ok(!icons.some(path => path.includes("/Director")));
-  assert.ok(icons.includes("mods/director/brand/branch.svg"));
-  assert.ok(!labels.includes("Inspector"), "the native pane already shows the title");
-  assert.ok(labels.includes("Dev 02") && labels.includes("auth"));
+  assert.equal(heights.get("director-files-header"), imports.size.paneHeader);
+  assert.ok(labels.includes("Dev 2") && labels.includes("auth"));
   assert.equal(lists.length, 0);
   assert.ok(transitions.some(([id, prop, ms]) => id === "director-files-inspection" && prop === "opacity" && ms === imports.motionMs.view));
   transitions.length = 0;
@@ -1538,34 +1526,40 @@ test("Inspector follows the displayed dev once, switches branch and rows togethe
   part.stats = { root: path, items, sum: git.totals(items) };
   part.render(imports.directorTheme(null, true));
   lists.at(-1).draw(0, 1);
-  for (const text of ["1 changed file", "src/login.js", "+12", "−3", "M"]) assert.ok(labels.includes(text), text);
+  for (const text of ["1 changed file", "login.js", "src", "+12", "−3", "M"]) assert.ok(labels.includes(text), text);
   assert.deepEqual(transitions, []);
-  clicks.get("director-files-next")({}, cx);
-  assert.equal(part.sel, "/repo");
+  part.select("/repo", cx);
   assert.equal(part.followReview(cx), false, "manual selection sticks");
-  clicks.clear();
-  part.render();
-  clicks.get("director-files-prev")({}, cx);
-  assert.equal(part.sel, path);
 });
 
-test("Inspector opens the existing inbox and ticket for a verified dev and preserves a hidden draft", () => {
-  let overlay;
-  const { part, labels, clicks } = files(undefined, new Map(), { openOverlay: spec => { overlay = spec; } });
+test("the side panel shows the ticket and the notes of a verified dev, and preserves a hidden draft", () => {
+  const { part, labels, clicks } = files();
   const path = "/repo/auth", ticket = { id: "T-9", dev: "auth", title: "Login", status: "review", dev_instance: "first", dev_number: 4 };
   const dev = { address: "t2", state: "live", cwd: path, labels: { "director.role": "dev", "director.project": "/repo",
     "director.number": "2", "director.slug": "auth", "director.task": ticket.title, "director.instance": "first" } };
   part.worktrees.push({ path, branch: "director/auth" });
   part.sel = path;
-  part.view.space = () => ({ id: "space" });
+  part.tabKey = "tab";
+  part.refresh = () => {};
   part.devs = () => [dev];
-  const draw = () => { labels.length = 0; clicks.clear(); part.render(); };
-  Object.assign(part.tickets, { open: [ticket], poll() {}, startForm(item) { this.form = { ticket: item }; } });
+  const cx = { notify() {} }, draw = () => { labels.length = 0; clicks.clear(); part.render(); };
+  Object.assign(part.tickets, { open: [ticket], poll() {}, blurForm() {}, startForm(item) { this.form = { ticket: item }; } });
   draw();
-  for (const text of ["Dev 02", "Notes", "T-9", "Open ticket T-9"]) assert.ok(labels.includes(text), text);
-  clicks.get("director-files-notes")();
-  assert.deepEqual(overlay.props, { part: "inbox", space: "space", folder: "/repo", slug: "auth", label: "Dev 02 · auth" });
-  const open = clicks.get("director-files-ticket"), cx = { notify() {} };
+  assert.ok(labels.includes("Login") && labels.includes("T-9"));
+  Notes.all.length = 0;
+  part.switchTab("notes", cx);
+  assert.deepEqual([Notes.all[0].folder, Notes.all[0].slug, Notes.all[0].polls], ["/repo", "auth", 1]);
+  part.syncNotes(cx);
+  assert.equal(Notes.all.length, 1, "the same dev keeps its field");
+  part.sel = "/repo";
+  part.syncNotes(cx);
+  assert.ok(Notes.all[0].closed && !part.notesPart);
+  draw();
+  assert.ok(labels.includes("No dev in this worktree"));
+  part.sel = path;
+  part.switchTab("files", cx);
+  draw();
+  const open = clicks.get("director-files-ticket");
   part.tickets.form = { ticket: { id: "T-5" } };
   open({}, cx);
   assert.equal(part.tickets.form.ticket.id, "T-5");
@@ -1574,16 +1568,49 @@ test("Inspector opens the existing inbox and ticket for a verified dev and prese
   assert.equal(part.showTickets, true);
   assert.equal(part.tickets.form.ticket, ticket);
   part.tickets.form = null;
-  part.showTickets = false;
+  part.tab = "files";
   dev.labels["director.instance"] = "replacement";
   draw();
   assert.ok(!labels.includes("T-9") && !clicks.has("director-files-ticket"));
   part.devs = () => [];
   draw();
-  assert.ok(labels.includes("Dev 04") && labels.includes("Review") && clicks.has("director-files-ticket"));
+  assert.ok(labels.includes("Login") && clicks.has("director-files-ticket"), "a review keeps its worktree after its dev left");
   part.tickets.error = "Cannot read the board";
   draw();
-  assert.ok(!clicks.has("director-files-ticket") && !clicks.has("director-files-notes"));
+  assert.ok(!clicks.has("director-files-ticket"));
+});
+
+test("the Tickets tab groups open tickets, puts decisions first, and opens one in the panel", () => {
+  const { part, labels, lists, clicks, tooltips } = files(), cx = { notify() {} }, started = [];
+  const items = [{ id: "T-1", title: "Ship it", status: "todo", priority: "high" }, { id: "T-2", title: "Look at it", status: "review" },
+    { id: "T-3", title: "Choose it", status: "doing" }, { id: "T-4", title: "Closed", status: "done" }, { id: "T-5", title: "Later", status: "doing", paused_at: "2026-01-01T00:00:00Z" }];
+  Object.assign(part.tickets, { items, open: items.filter(item => item.status !== "done"), view: { showDone: false }, setView(patch) { this.view = patch; },
+    pendingDecision: ticket => ticket.id === "T-3" ? { status: "open" } : ticket.id === "T-1" ? { status: "deferred" } : null, startForm: ticket => started.push(ticket?.id ?? null) });
+  part.tab = "tickets";
+  const draw = () => { labels.length = tooltips.length = 0; clicks.clear(); part.render(); const list = lists.filter(list => list.id === "director-files-tickets-list").at(-1); list.draw(0, list.count); return Array.from({ length: list.count }, (_, i) => list.key(i)); };
+  assert.deepEqual(draw(), ["gdecision", "rT-3", "greview", "rT-2", "gdoing", "rT-5", "gtodo", "rT-1"]);
+  for (const text of ["4 open", "Needs you", "Choose it", "In review", "To do"]) assert.ok(labels.includes(text), text);
+  assert.ok(tooltips.includes("T-5 · Later\nPaused"));
+  clicks.get("director-files-tickets-list")("rT-2", cx);
+  clicks.get("director-tickets-new")({}, cx);
+  assert.deepEqual(started, ["T-2", null]);
+  clicks.get("director-files-tickets-list")("gdoing", cx);
+  assert.deepEqual(draw(), ["gdecision", "rT-3", "greview", "rT-2", "gdoing", "gtodo", "rT-1"]);
+  part.tickets.view.showDone = true;
+  assert.ok(draw().includes("rT-4"));
+  Object.assign(part.tickets, { closeNotice: "T-2 is closed.", saveError: "Not saved", error: "Cannot read the board", locked: "Wait until tickets can be read again" });
+  draw();
+  for (const text of ["T-2 is closed.", "Not saved", "Cannot read the board"]) assert.ok(labels.includes(text), text);
+  assert.ok(!clicks.has("director-tickets-new"));
+  clicks.get("director-files-dismiss-saveError")({}, cx);
+  assert.equal(part.tickets.saveError, null);
+  Object.assign(part.tickets, { items: [], open: [], error: null });
+  labels.length = 0;
+  part.render();
+  assert.ok(labels.includes("No open ticket"));
+  part.tickets.items = null;
+  part.render();
+  assert.ok(labels.includes("Loading tickets…"));
 });
 
 test("Hide Inspector only closes a unique Files pane on screen and protects ticket drafts", () => {
@@ -1603,12 +1630,11 @@ test("Hide Inspector only closes a unique Files pane on screen and protects tick
   assert.deepEqual(calls, [["pane.close", { pane: "inspector" }]]);
 });
 
-test("Plan bars follow engine colors until an individual window needs a warning", () => {
+test("plan bars are quiet until a window nears its end", () => {
   const { part, imports, fills } = files();
   for (const appearance of ["dark", "light"]) {
     const theme = imports.directorTheme({ theme: () => ({ appearance }) });
-    for (const [engine, percent, color] of [["claude", 12, theme.action], ["codex", 25, theme.doing], ["agy", 43, theme.attention], ["other", 43, theme.review],
-      ["claude", 78, theme.attention], ["agy", 98, theme.danger]]) {
+    for (const [engine, percent, color] of [["claude", 12, theme.secondary], ["codex", 79, theme.secondary], ["agy", 80, theme.attention], ["claude", 98, theme.danger]]) {
       fills.length = 0;
       part.usageRow(theme, { engine, name: engine, roles: ["lead"], limits: [{ label: "5h", percent }] }, 0);
       assert.equal(fills.at(-1), color);

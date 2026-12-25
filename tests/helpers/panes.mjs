@@ -178,10 +178,10 @@ export function host() {
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, ticketCommand, readBoard, saveArgs, ticketQueue }", { TextareaState: imports.InputState });
+  const tickets = load("tickets", "{ TicketsPart, ticketCommand, readBoard, listTickets, saveArgs, ticketQueue }", { TextareaState: imports.InputState });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
-  const FilesPart = load("files", "FilesPart", { ...tickets, ...git });
+  const FilesPart = load("files", "FilesPart", { ...tickets, ...git, ...load("notes", "{ NotesPart, notesDialog }", { ...tickets, ...git }) });
   const canvas = load("canvas", "{ FlowCanvas, canvasParts, nodeIcon, runIcon, runName }", { ...flow, View: class {}, PathBuilder: { stroke: element }, window: { paint_path: () => element() } });
   const workflows = load("workflows", "{ WorkflowsPart, wakeBridge }", { ...flow, ...canvas, ...tickets });
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it

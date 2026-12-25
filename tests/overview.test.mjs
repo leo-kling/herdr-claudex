@@ -1,8 +1,10 @@
-// node --test tests/overview.test.mjs — Overview: the headers, the Dev Team cards, the Brief and dev notes.
+// node --test tests/overview.test.mjs — Overview: the headers, the rows of the devs, the Brief and dev notes.
 import test from "node:test";
 import { palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import { host, state, shell, space, watchHost, ui, publishBoard, statusHost, settledTab, elapse, settle, hold, updateHost } from "./helpers/panes.mjs";
+
+const LEAD_VIEW = { "lead-brief": "director-lead-view-0", "lead-terminal": "director-lead-view-1" };
 
 test("lead summary and headers share cached defaults until live model and effort arrive", async () => {
   const h = host(), calls = [];
@@ -26,18 +28,18 @@ test("lead summary and headers share cached defaults until live model and effort
     else copy.renderHead(palette("dark"), h.cx);
     return h.labels;
   };
-  assert.ok(render(header).includes("Default · Default"));
+  assert.ok(render(header).includes("Claude Code · Default · Default"));
   render(view);
   await h.drain();
   render(view);
   assert.match(h.tips["director-start"], /model Opus 5\.5$/);
-  assert.ok(render(header).includes("Opus 5.5 · high"));
+  assert.ok(render(header).includes("Claude Code · Opus 5.5 · high"));
   assert.deepEqual(calls, [["claude", "default"]]);
   const status = { engine: "claude", model_default: "Sonnet 5", effort: "default" };
   view.live.batch = { lead: pane.terminal, status: { [pane.terminal]: status } };
-  assert.ok(render(header).includes("Sonnet 5 · high"));
+  assert.ok(render(header).includes("Claude Code · Sonnet 5 · high"));
   Object.assign(status, { model_label: "Haiku", effort: "max" });
-  assert.ok(render(header).includes("Haiku · max"));
+  assert.ok(render(header).includes("Claude Code · Haiku · max"));
 
   h.terms.push({ address: "t2", state: "live", labels: {
     "director.project": "/project", "director.role": "dev", "director.engine": "codex",
@@ -46,11 +48,12 @@ test("lead summary and headers share cached defaults until live model and effort
   await h.drain();
   render(feed);
   await h.drain();
-  assert.ok(render(feed).includes("GPT Agent · high"));
+  const tip = words => { h.tooltips.length = 0; render(feed); return h.tooltips.some(tip => tip.includes(words)); };
+  assert.ok(render(feed).some(text => text.endsWith("GPT Agent")) && tip("Reasoning: high · "));
   view.live.batch.status.t2 = { engine: "codex", account: { dir: "/live" }, model_default: "GPT Live" };
-  assert.ok(render(feed).includes("GPT Live · Default"));
+  assert.ok(render(feed).some(text => text.endsWith("GPT Live")) && tip("Reasoning: Default · "));
   await h.drain();
-  assert.ok(render(feed).includes("GPT Live · low"));
+  assert.ok(tip("Reasoning: low · "));
   assert.deepEqual(calls, [["claude", "default"], ["codex", "/agent"], ["codex", "/live"]]);
 });
 
@@ -67,7 +70,7 @@ async function briefHost() {
     return [...h.labels];
   };
   const select = async id => {
-    h.clicks[id]({}, h.cx);
+    h.clicks[LEAD_VIEW[id]]({}, h.cx);
     view.syncLeadView(h.cx);
     await h.drain();
     render();
@@ -79,9 +82,8 @@ async function briefHost() {
 
 test("Brief defaults to Terminal, remembers the project, and only resizes/refocuses the same pane", async () => {
   const { h, view, render, select, term } = await briefHost();
-  assert.equal(h.controls["lead-terminal"].aria_selected, true);
-  assert.equal(h.controls["director-head-lead"].h, 52);
-  assert.equal(h.controls["lead-terminal"].h, 24);
+  assert.equal(h.controls["director-lead-view-1"].aria_selected, true);
+  assert.equal(h.controls["director-head-lead"].h, 36);
   assert.ok(!render().includes("Open terminal"));
   const before = JSON.stringify(term);
   h.calls.length = 0;
@@ -92,10 +94,8 @@ test("Brief defaults to Terminal, remembers the project, and only resizes/refocu
   assert.deepEqual(h.calls.map(([cmd, { direction, px }]) => [cmd, direction, px]),
     [["pane.resize", "down", 3000], ["pane.resize", "up", 12]]);
   assert.equal(h.storage["director.brief./project"], "1");
-  assert.equal(h.controls["lead-brief"].aria_selected, true);
-  assert.equal(h.controls["director-head-lead"].h, 52);
-  assert.equal(h.controls["lead-brief"].h, 24);
-  assert.equal(h.controls["lead-send"].h, 28);
+  assert.equal(h.controls["director-lead-view-0"].aria_selected, true);
+  assert.equal(h.controls["director-head-lead"].h, 36);
   const reopened = h.init(space);
   await h.drain();
   reopened.syncLeadView(h.cx);
@@ -110,7 +110,7 @@ test("Brief defaults to Terminal, remembers the project, and only resizes/refocu
   reopened.syncLeadView(h.cx);
   reopened.syncLeadView(h.cx);
   assert.equal(h.storage["director.brief./project"], "0");
-  assert.equal(h.calls.at(-1)[1].px, 62);
+  assert.equal(h.calls.at(-1)[1].px, 46);
   assert.ok(h.calls.some(([cmd]) => cmd === "pane.focus"));
   assert.ok(h.calls.every(([cmd, args]) => ["pane.resize", "pane.focus"].includes(cmd) && args.pane === "lead"));
   assert.equal(JSON.stringify(term), before);
@@ -130,12 +130,12 @@ test("Brief attributes evidence and opens the linked decision without assuming a
       { id: "T-2", title: "Docs", status: "blocked", waiting_on: ["T-1"] }, { id: "T-3", status: "done", title: "Tests" }] });
   const text = render().join(" | ");
   for (const token of ["Codex", "Check CSV", "Checking", "Last sync", "T-1 · CI abcdef1", "CI passed", "csv · report.json",
-    "3 passed · 1 failed", "lead-state.md", "Review next", "T-2 · Board", "Waiting for T-1", "Make decision"])
+    "3 passed · 1 failed", "lead-state.md", "Review next", "T-2 · Board", "Waiting for T-1 · Docs", "Include headers?"])
     assert.ok(text.includes(token), token);
   assert.doesNotMatch(text, /merged|approval/i);
   view.live.brief.tickets[0].comments = [{ by: "lead", text: "Nothing merged. Waiting for your approval." }];
-  assert.match(render().join(" "), /T-1 · Lead comment .*Nothing merged/);
-  h.clicks["director-tickets-D-1-make"]({}, h.cx);
+  assert.match(render().join(" "), /Nothing merged.* T-1 · Lead comment/);
+  h.clicks["lead-brief-D-1"]({}, h.cx);
   assert.equal(view.live.awayTarget.id, "D-1");
   assert.equal(view.live.awayTarget.mode, "answer");
   assert.equal(view.live.awayTarget.revision, 2);
@@ -152,8 +152,8 @@ test("Brief attributes evidence and opens the linked decision without assuming a
   tab.board.closeDecision();
   tab.board.startDecision("drop", tab.board.decisions[0], h.cx);
   h.controls["lead-brief-content"].on_size_change({ height: 110 }, h.cx);
-  assert.ok(render().includes("Make decision"));
-  h.clicks["director-tickets-D-1-make"]({}, h.cx);
+  assert.ok(render().includes("Include headers?"));
+  h.clicks["lead-brief-D-1"]({}, h.cx);
   tab.syncBoard(h.cx);
   assert.equal(tab.board.decisionDraft.mode, "answer");
   assert.equal(view.live.awayTarget, null);
@@ -261,8 +261,10 @@ test("closing the dev notes releases its text field", async () => {
   h.exec = () => ({ code: 0, stdout: "/notes" });
   const view = h.init({ ...space, part: "inbox", slug: "dev-a", label: "A" });
   await h.drain();
+  let released = 0;
+  view.directorInputs.get("director-note").release = () => { released++; };
   await view.close(h.cx);
-  assert.equal(view.noteInput.released, true);
+  assert.equal(released, 1);
 });
 
 test("the context tooltip names a limit only when director-status gives one", async () => {

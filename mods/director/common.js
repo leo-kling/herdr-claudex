@@ -32,7 +32,6 @@ export async function projectWorktrees(folder) {
   return list;
 }
 export const ROLE = "director.role", TASK = "director.task", PROJECT = "director.project", ENGINE = "director.engine";
-export const CARD_W = 640, CARD_H = 148;
 export const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 export const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
 // In order of autonomy: the index is the permission rank.
@@ -251,8 +250,7 @@ export function projectTag(snapshot) {
 export const validDevLimit = n => Number.isSafeInteger(n) && n > 0;
 export const slotLabel = (used, limit) => `${used}/${limit} devs`;
 export const freeSlots = (used, limit) => `${Math.max(0, limit - used)} free`;
-export const limitTag = l => `${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`;
-export const launcherWarning = name => `⚠ ${name} drops arguments. Forward "$@".`;
+export const launcherWarning = name => `${name} drops arguments. Forward "$@".`;
 
 // An agent runs in the pane (not its shell): Claude Code or Codex.
 export const engineIn = (p) => {

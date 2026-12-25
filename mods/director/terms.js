@@ -266,6 +266,9 @@ export function usageLevel(limit, now = Date.now()) {
   return p >= USAGE_OUT ? "out" : p >= USAGE_HIGH ? "high" : "ok";
 }
 
+// "danger", "attention" or null for a share used: what turns red or amber in a line that has room for one number.
+export const usageTone = percent => percent >= 95 ? "danger" : percent >= 80 ? "attention" : null;
+
 // "31% of the week gone", or null when the window's length or reset is unknown.
 export function usagePaceText(limit, now = Date.now()) {
   const { elapsed } = usagePace(limit, now);

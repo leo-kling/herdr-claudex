@@ -1,8 +1,8 @@
-// The side panel of a Director tab (copy {space, folder, part: "files"}, pane "Inspector"): its Files tab shows the
-// changed files and their +/− lines of the main checkout or of a dev's worktree, its Tickets tab the project's tickets,
-// and a Plan usage card at the bottom each polled account's 5h and weekly usage (view.planUsage(): no poll of its own).
-// Marks and status dots on each worktree chip show which dev works where (a dev's terminal cwd under a `git worktree list` path).
-// Click a file to edit it in Director's editor.
+// The side panel of a Director tab (copy {space, folder, part: "files"}, pane "Inspector"). Files shows the changed files
+// and their +/− lines in the main checkout or a dev's worktree, Tickets the project's tickets, Notes what is asked of the
+// worktree's dev. One line at the bottom sums up the plan usage of each polled account (view.planUsage(): no poll of its own).
+// The worktree menu says which dev works where (a dev's terminal cwd under a `git worktree list` path).
+// Click a file to edit it in Director's editor. A click never takes the keyboard from a terminal.
 // Stats: the main checkout is measured against HEAD (the empty tree before the first commit); a dev worktree from
 // merge-base(HEAD, <main checkout branch>) by default (its commits plus its uncommitted work), or against HEAD.
 // Untracked files count all their lines as added. Every git call is read-only (READ, see gitstat.js).
@@ -10,17 +10,19 @@
 // While files keep changing, scans leave a pause (REST_MS, or as long as the last scan took). A change during a
 // scan or a pause stays in dirtyAt, so one more scan always follows the last one.
 // Must not import main.js: the view it gets is the main class's instance (devs(), folder(), space(), onScreen()).
-import { agentTile, badge, button, smallButton, data, engineIcon, hover, iconButton, initControls, navTab, paneBanner, paneIcon, progressBar, releaseControls, transition } from "./components.js";
-import { buttonSize, devEngine, devTerminalName, paneHeader, radius } from "./director.js";
+import { avatar, button, cell, createList, emptyState, engineIcon, hover, iconButton, initControls, line, menu, priorityIcon, progressBar, releaseControls, row, rowList, rowText, rowTitle, segmented, smallButton, statusIcon, statusName, syncControls, text, transition, uiIcon } from "./components.js";
+import { buttonSize, devEngine, devTerminalName, radius, size } from "./director.js";
 import { directorTheme } from "./theme.js";
-import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Input, InputState } from "gpui-base";
-import { exec, openOverlay, props, run, settings, terminals, watchFolder } from "herdr";
+import { div } from "gpui-kit";
+import { h_flex, v_flex, Input, InputState } from "gpui-base";
+import { exec, props, run, terminals, watchFolder } from "herdr";
 import { READ, EMPTY_TREE, EMPTY_TREE_SHA256, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseSubmodulesZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart } from "./tickets.js";
-import { readBoard } from "./ticket-model.js";
-import { engineTint, limitName, usageBars, usageLevel, usageLine, usageStatus } from "./terms.js";
+import { listTickets, readBoard } from "./ticket-model.js";
+import { NotesPart } from "./notes.js";
+import { teammate } from "./team.js";
+import { limitName, usageBars, usageLimits, usageLine, usageStatus, usageTone } from "./terms.js";
 
 const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": { sel, filter, base, usage } }
 const PER_FOLDER = 500, TOTAL = 5000;       // "All" tree limits
@@ -30,10 +32,9 @@ const POLL_MS = 10000, DEBOUNCE_MS = 300, REST_MS = 2000;
 // Changes that Git does not report for the main checkout: files inside a dev's worktree and Git's own storage.
 // They show only in All, in an open folder (showsInTree).
 const ELSEWHERE = /^(\.director\/worktrees\/[^/]+|\.git\/objects|\.git\/worktrees\/[^/]+)\//;
-const FEW_WORKTREES = 6;                    // more than this: the selector shows the useful ones and "+N"
-const TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
-const usageColor = (t, level, normal) => level === "out" ? t.danger : level === "high" ? t.attention : normal;
-const fileIcon = (t) => svg("mods/director/brand/file.svg").size(16).flex_none().text_color(t.muted);
+const FILE_HEIGHT = 28, CHANGED = "director-files-changed", TREE = "director-files-tree", TICKETS = "director-files-tickets-list";
+const TABS = ["files", "tickets", "notes"];
+const LIST_STATUSES = ["review", "doing", "blocked", "todo", "backlog", "done", "canceled"]; // closest to done first
 const MARK = { M: "M", T: "M", A: "A", C: "A", "?": "A", D: "D", R: "R", U: "U" };
 
 const norm = (p) => (p ?? "").replace(/\/+$/, "");
@@ -44,12 +45,8 @@ const real = (p) => p.replace(/^\/private\//, "/"); // macOS reports /private/tm
 const termState = (t) => (typeof t?.status === "string" ? t.status : t?.status?.state) || null;
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const plural = (n, word) => `${thousands(n)} ${word}${n === 1 ? "" : "s"}`;
-// Theme colours by state, as VS Code does; folders take their most severe child's colour, faded.
-function gitColor(state, t) {
-  return state === "conflict" ? t.ansi9 || t.ansi1 : state === "deleted" ? t.ansi1 : state === "renamed" ? t.ansi6
-    : state === "added" ? t.ansi2 : state === "modified" ? t.ansi3 : null;
-}
-const fade = (c, alpha) => (c && /^#[0-9a-fA-F]{6}$/.test(c) ? c + alpha : c);
+// A changed file by what happened to it. A folder takes the color of its most severe child.
+const gitColor = (state, t) => t[{ conflict: "danger", deleted: "danger", renamed: "doing", added: "working", modified: "attention" }[state]] ?? null;
 
 // One folder's entries (no .git), at most 501: [{ name, dir }]. This machine only.
 async function directory(path) {
@@ -134,20 +131,23 @@ export class FilesPart {
   constructor(view) {
     this.view = view;
     this.worktrees = []; this.mainPath = null; this.sel = null;
-    this.filter = "changed"; this.baseMode = "branch";
+    this.filter = "changed"; this.baseMode = "branch"; this.tab = "files";
     this.stats = null;
     this.entries = new Map(); this.folders = new Set(); this.treeRoot = null;
     this.ignored = new Map();
     this.dirtyAt = this.restUntil = 0;
   }
 
+  get showTickets() { return this.tab === "tickets"; }
+
   init(cx) {
-    initControls(this, cx, ["prev", "next", "refresh", "collapse", "files", "tickets", "notes", "ticket", "wt-more",
-      "filter-changed", "filter-all", "base-branch", "base-head", "new", "open-existing", "usage-show", "usage-hide"]
-      .map(id => "director-files-" + id));
+    initControls(this, cx, [], true);
+    for (const id of [CHANGED, TREE, TICKETS]) createList(this, id);
+    this.folded = new Set();
     this.ready = true;
     this.tabKey = `director.files.tab.${this.view.space()?.id || props()?.space || this.view.folder()}`;
-    this.showTickets = localStorage.getItem(this.tabKey) === "tickets";
+    const tab = localStorage.getItem(this.tabKey);
+    this.tab = TABS.includes(tab) ? tab : "files";
     this.loadView();
     if (!this.followReview(cx)) this.refresh(cx);
     cx.timer.every(500, (cx) => {
@@ -159,13 +159,14 @@ export class FilesPart {
       if (usage !== this.usageSig) { this.usageSig = usage; cx.notify(); }
       if (this.followReview(cx)) return;
       if (this.fromFiles && !this.tickets?.form && !this.tickets?.saving) {
-        this.switchTab(false, cx);
+        this.switchTab("files", cx);
         return;
       }
       this.tickets?.poll(cx);
+      this.syncNotes(cx);
       const now = Date.now(), changed = this.dirtyAt && now - this.dirtyAt >= DEBOUNCE_MS && now >= this.restUntil;
       if (back || (!this.loading && (changed || now - this.lastAt >= POLL_MS))) { this.refresh(cx); return; }
-      if (this.local && !this.showTickets) return;
+      if (this.local && this.tab === "files") return;
       const sig = this.devSig(); // Follow devs even when tickets.json hasn't changed.
       if (sig !== this.sig) { this.sig = sig; cx.notify(); }
     });
@@ -173,9 +174,9 @@ export class FilesPart {
 
   async close() {
     this.closed = true;
-    if (this.directorFocus) releaseControls(this);
+    this.notesPart?.close();
     this.endFile();
-    this.treeScroll?.release();
+    if (this.directorFocus) releaseControls(this);
     const state = this.view.reviewState();
     if (state?.files === this) delete state.files;
     this.tickets?.close();
@@ -199,25 +200,40 @@ export class FilesPart {
     }
     this.reviewBranch = state.branch;
     delete state.branch;
-    if (this.showTickets) this.switchTab(false, cx);
+    if (this.tab !== "files") this.switchTab("files", cx);
     else this.refresh(cx);
     return true;
   }
 
-  switchTab(tickets, cx) {
-    if (tickets === this.showTickets) return;
+  switchTab(tab, cx) {
+    if (tab === this.tab) return;
     this.endFile();
     this.fromFiles = false;
-    this.showTickets = tickets;
-    localStorage.setItem(this.tabKey, tickets ? "tickets" : "files");
+    this.tab = tab;
+    localStorage.setItem(this.tabKey, tab);
     this.cancelWatch();
+    if (tab !== "tickets") this.tickets?.blurForm();
+    this.syncNotes(cx);
     // The checkout is already known while a potentially slow diff is still running.
-    if (tickets && this.tickets) this.tickets.poll(cx);
-    else {
-      this.tickets?.blurForm();
-      this.refresh(cx);
-    }
+    if (tab === "tickets" && this.tickets) this.tickets.poll(cx);
+    else if (tab !== "notes" || !this.worktrees.length) this.refresh(cx);
     cx.notify();
+  }
+
+  // The notes of the selected worktree's dev. The field needs a focus handle, so never call this from a render.
+  notesTarget() {
+    const w = this.worktrees.find(x => x.path === this.sel), slug = w && this.inspectorAgent(w)?.slug, folder = this.tickets?.root;
+    return folder && slug && /^[a-z0-9_-]+$/.test(slug) ? { folder, slug } : null;
+  }
+  syncNotes(cx) {
+    if (this.closed || this.tab !== "notes") return;
+    const target = this.notesTarget();
+    if (target ? !this.notesPart?.is(target) : this.notesPart) {
+      this.notesPart?.close();
+      this.notesPart = target && new NotesPart(this, target);
+      cx.notify();
+    }
+    this.notesPart?.poll(cx);
   }
 
   // ── Saved view (per project): selected worktree, filter, base ──
@@ -229,12 +245,12 @@ export class FilesPart {
     this.sel = typeof v.sel === "string" ? v.sel : null;
     this.filter = v.filter === "all" ? "all" : "changed";
     this.baseMode = v.base === "head" ? "head" : "branch";
-    this.usageHidden = v.usage === false;
+    this.usageOpen = v.usage === true;
   }
   saveView() {
     const all = Object.create(null);
     try { Object.assign(all, JSON.parse(localStorage.getItem(VIEW_KEY) || "{}")); } catch {}
-    all[this.view.folder()] = { sel: this.sel, filter: this.filter, base: this.baseMode, ...(this.usageHidden ? { usage: false } : {}) };
+    all[this.view.folder()] = { sel: this.sel, filter: this.filter, base: this.baseMode, ...(this.usageOpen ? { usage: true } : {}) };
     localStorage.setItem(VIEW_KEY, JSON.stringify(all));
   }
   select(path, cx) {
@@ -244,7 +260,8 @@ export class FilesPart {
       this.sel = path; this.stats = null; this.error = null; this.saveView();
       if (!this.showTickets) this.refresh(cx);
     }
-    if (this.showTickets) this.switchTab(false, cx);
+    if (this.showTickets) this.switchTab("files", cx);
+    this.syncNotes(cx);
     cx.notify();
   }
   collapse() {
@@ -259,8 +276,8 @@ export class FilesPart {
     cx.notify();
   }
   showUsage(on, cx) {
-    if (this.usageHidden === !on) return;
-    this.usageHidden = !on; this.saveView();
+    if (this.usageOpen === on) return;
+    this.usageOpen = on; this.saveView();
     cx.notify();
   }
   setBase(m, cx) {
@@ -353,12 +370,12 @@ export class FilesPart {
         if (!list.some((w) => w.path === this.sel)) this.sel = devWorktree(folder, list) || project;
         if (this.newFile && (this.local || this.newFile.root !== this.sel)) this.endFile();
         if (this.local) this.stats = null;
-        if (this.showTickets) return;
+        if (this.tab !== "files") return;
         if (this.local) { this.cancelWatch(); this.ignored.clear(); await this.loadTree(folder, cx); return; }
         const root = this.sel;
         this.watch(root, cx);
         const mode = this.baseMode, stats = await this.measure(root, main);
-        if (this.closed || this.showTickets) return;
+        if (this.closed || this.tab !== "files") return;
         if (this.sel !== root || mode !== this.baseMode) { this.again = true; return; }
         this.stats = stats; this.error = stats.error || null;
         if (this.filter === "all") await this.loadTree(root, cx);
@@ -445,6 +462,7 @@ export class FilesPart {
   resetTree(root) {
     if (this.treeRoot === root) return;
     this.treeRowsCache = this.selected = this.reveal = null;
+    this.directorLists.get(TREE).cursor = null;
     this.treeRoot = root; this.entries = new Map(); this.folders = new Set();
     this.ignored.clear();
   }
@@ -452,13 +470,18 @@ export class FilesPart {
     this.resetTree(root);
     this.limited = false;
     for (const path of ["", ...this.folders]) {
-      if (this.closed || this.showTickets || this.treeRoot !== root) return;
+      if (this.closed || this.tab !== "files" || this.treeRoot !== root) return;
       await this.loadFolder(path, root, cx);
     }
     if (this.reveal && !this.closed && this.treeRoot === root) {
       this.treeRowsCache = this.treeRows("", 0, []);
       const index = this.treeRowsCache.findIndex(row => row.path === this.reveal);
-      if (index >= 0) { this.treeScroll.scroll_to_item(index, "center"); this.reveal = null; }
+      if (index >= 0) {
+        const list = this.directorLists.get(TREE);
+        list.cursor = "f" + this.reveal;
+        list.scroll.scroll_to_item(index, "center");
+        this.reveal = null;
+      }
     }
   }
   async loadFolder(path, root, cx) {
@@ -563,7 +586,6 @@ export class FilesPart {
           const dirs = [];
           for (let dir = parent(rel); dir; dir = parent(dir)) dirs.push(dir);
           for (const dir of dirs.reverse()) this.folders.add(dir);
-          this.treeScroll ??= VirtualListScrollHandle.new();
           this.reveal = rel;
           this.filter = "all"; this.saveView(); this.refresh(cx);
           this.open(rel);
@@ -574,23 +596,23 @@ export class FilesPart {
   }
 
   newFileRow(t, form, warnings) {
-    return v_flex().id("director-files-new-row").flex_none().px(4).py(3).gap(3).text_size(11.5)
+    return v_flex().id("director-files-new-row").flex_none().px(12).py(4).gap(4)
       .on_key_down((e, cx) => {
         if (e.key === "escape") { cx.stop_propagation(); this.endFile(); cx.notify(); }
       })
       .on_mouse_down_out((_e, cx) => { this.endFile(); cx.notify(); })
-      .children(warnings.map(text => div().text_color(t.ansi3).child(text)))
-      .child(div().h(32).px(8).rounded(radius.action).bg(t.backdrop).border_1().border_color(form.error ? t.danger : t.action)
+      .children(warnings.map(words => text(t, words, "small", t.attention).whitespace_normal()))
+      .child(line(0).h(size.input).px(7).rounded(radius.action).bg(t.tile).border_2().border_color(form.error ? t.danger : t.action)
         .cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(Input.new(form.input).h_full().w_full().font_family(t.type.data).text_size(t.type.code).text_color(t.text)))
-      .when(Boolean(form.error), el => el.child(h_flex().items_center().gap(6)
-        .child(div().text_color(t.ansi1).child(form.error))
-        .when(Boolean(form.existing), row => row.child(this.choice(t, "director-files-open-existing", "Open", false, form.existing, cx => {
+        .child(Input.new(form.input).h_full().w_full().font_family(t.type.data).text_size(t.type.code).text_color(t.text).accessibility_label("Path of the new file")))
+      .when(Boolean(form.error), el => el.child(line(8).child(text(t, form.error, "small", t.danger).flex_1().min_w(0).whitespace_normal())
+        .when(Boolean(form.existing), el => el.child(smallButton(t, this, "director-files-open-existing", "Open", (_, cx) => {
           if (form === this.newFile) { this.endFile(); this.open(form.existing); cx.notify(); }
-        }).on_mouse_down("left", (_e, cx) => cx.stop_propagation())))));
+        }, "ghost", null, { tip: form.existing }).on_mouse_down("left", (_e, cx) => cx.stop_propagation())))));
   }
 
   // ── Drawing ──
+  // The Board still draws its older choices with it.
   seg(t, id, text, on, tip, action) {
     const button = h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
       .border_1().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim);
@@ -599,20 +621,14 @@ export class FilesPart {
       .on_click((_e, cx) => action(cx)).child(text);
   }
 
-  choice(t, id, label, on, tip, action) {
-    return smallButton(t, this, id, label, (_, cx) => action(cx))
-      .border_color(on ? t.action : t.stroke).text_color(on ? t.action : t.secondary).tooltip(tip);
-  }
-
-  counts(t, v, dir) {
+  counts(t, v) {
     if (!v || (!v.bin && !v.a && !v.d)) return null;
-    const box = h_flex().flex_none().gap(12).text_size(12).font_family(t.type.data).when(dir, el => el.opacity(0.8));
-    if (v.bin) return box.child(div().text_color(t.dim).child("bin"));
-    return box.when(v.a != null, (el) => el.child(div().text_color(t.working).child(`+${thousands(v.a)}`)))
-      .when(v.d != null, (el) => el.child(div().text_color(t.danger).child(`−${thousands(v.d)}`)));
+    if (v.bin) return rowText(t, "binary").flex_none();
+    return line(6).flex_none().when(v.a != null, el => el.child(rowText(t, `+${thousands(v.a)}`, t.working)))
+      .when(v.d != null, el => el.child(rowText(t, `−${thousands(v.d)}`, t.danger)));
   }
 
-  devTag(t, d, live = TicketsPart.liveDevs(this.tickets?.root || this.mainPath, [d])) {
+  devTag(d, live = TicketsPart.liveDevs(this.tickets?.root || this.mainPath, [d])) {
     const st = termState(d), eng = devEngine(d, this.view.statusOf?.(d.address));
     const slug = d.labels?.["director.slug"];
     const tickets = this.tickets?.error ? [] : (this.tickets?.open || []).filter(ticket =>
@@ -620,22 +636,20 @@ export class FilesPart {
     const task = d.labels?.["director.task"];
     const number = TicketsPart.devNumber(d.labels?.["director.number"])
       ?? tickets.map((ticket) => TicketsPart.devNumber(ticket.dev_number)).find(Boolean);
-    const name = number ? `Dev #${number}` : d.name || slug || d.address;
+    const member = teammate(this.tickets?.root || this.mainPath, d.labels?.["director.member"]);
+    const name = member?.name || (number ? `Dev ${number}` : d.name || slug || d.address);
     const identity = slug && name !== devTerminalName(slug) && name !== slug ? `${name} · ${slug}` : name;
-    const lines = [`${identity} · ${eng ? this.view.engineName(eng) : "Unknown engine"} · ${st || "unknown"}`];
+    const state = st === "blocked" ? "waiting" : ["working", "idle", "done"].includes(st) ? st === "done" ? "idle" : st : st || "unknown";
+    const lines = [`${identity} · ${eng ? this.view.engineName(eng) : "Unknown engine"} · ${statusName(state)}`];
     if (task && task !== slug && !tickets.some((ticket) => ticket.title === task)) lines.push(task);
     for (const ticket of tickets) lines.push(`${ticket.id} · ${ticket.title}`);
-    const tip = lines.join("\n");
-    const dot = div().id(`director-files-dev-${d.address}`).size(6).flex_none().rounded_full().tooltip(tip)
-      .bg(st === "working" ? t.working : st === "blocked" ? t.ansi3 : t.dim)
-      .when(st === "working" && !t.reducedMotion, (el) => el.loop("opacity", { from: 0.4, to: 1, period: 1200 }));
-    return { dot, engine: eng, tip, name, number, tickets, address: d.address,
+    return { state, engine: eng, member, tip: lines.join("\n"), name, number, tickets, address: d.address,
       slug: slug && live.get(slug)?.address === d.address ? slug : null };
   }
 
   // Follow the selected terminal when several share a checkout. A stopped review may
   // still own its branch, but never borrow its number for a replacement terminal.
-  inspectorAgent(w, tags) {
+  inspectorAgent(w, tags = this.worktreeTags().get(w.path) || []) {
     const tag = tags.find(tag => tag.address === this.shown) || tags[0];
     const ticket = tag ? tag.tickets[0] : !this.tickets?.error && w.path !== this.mainPath
       && this.tickets?.open?.find(item => item.status === "review" && item.dev && w.branch === `director/${item.dev}`);
@@ -648,7 +662,7 @@ export class FilesPart {
     if (this.sel !== path || !this.tickets || this.tickets.error || this.tickets.saving || this.tickets.form) return;
     const current = this.tickets.open?.find(item => item.id === ticket.id);
     if (!current) return;
-    this.switchTab(true, cx);
+    this.switchTab("tickets", cx);
     this.tickets.startForm(current, cx);
     this.fromFiles = true;
   }
@@ -658,62 +672,73 @@ export class FilesPart {
       : w.branch ? w.branch.replace(/^director\//, "") : base(w.path);
   }
 
-  wtChip(t, w, tags) {
-    const on = w.path === this.sel, isMain = w.path === this.mainPath;
-    const name = this.worktreeName(w);
-    const tip = [isMain ? "Main checkout" : "", w.path, w.branch ? `Branch ${w.branch}` : w.detached ? "Detached HEAD" : "",
-      ...tags.map((tag) => tag.tip)].filter(Boolean).join("\n");
-    const label = h_flex().gap(4).min_w(0).items_center().children(tags.flatMap(tag => [tag.dot, engineIcon(t, tag.engine)]))
-      .child(div().min_w(0).truncate().child(name));
-    return smallButton(t, this, `director-files-wt-${w.path}`, label, (_, cx) => this.select(w.path, cx))
-      .max_w_full().border_color(on ? t.action : t.stroke)
-      .text_color(on ? t.action : t.secondary).tooltip(tip);
-  }
-
-  worktreeTags(t) {
+  worktreeTags() {
     const paths = this.worktrees.map((w) => w.path), byWt = new Map();
     const devs = this.devs(), live = TicketsPart.liveDevs(this.tickets?.root || this.mainPath, devs);
     for (const d of devs) {
       const p = devWorktree(d.cwd || d.foreground?.cwd, paths);
-      if (p) { if (!byWt.has(p)) byWt.set(p, []); byWt.get(p).push(this.devTag(t, d, live)); }
+      if (p) { if (!byWt.has(p)) byWt.set(p, []); byWt.get(p).push(this.devTag(d, live)); }
     }
     return byWt;
   }
 
-  selector(t, byWt = this.worktreeTags(t)) {
-    const mine = (w) => w.path === this.mainPath || w.path === this.sel || byWt.has(w.path)
-      || (this.mainPath && w.path.startsWith(`${this.mainPath}/.director/worktrees/`));
-    const many = this.worktrees.length > FEW_WORKTREES;
-    const shown = many && !this.allWorktrees ? this.worktrees.filter(mine) : this.worktrees;
-    const hidden = this.worktrees.length - shown.length;
-    // The padding stays outside the scroller, so its height is exactly three rows of chips.
-    return v_flex().flex_none().py(8).child(h_flex().id("director-files-worktrees").flex_wrap().gap(4).px(12).items_center().content_start()
-      .max_h(3 * buttonSize.small + 2 * 4).overflow_y_scrollbar()
-      .children(shown.map((w) => this.wtChip(t, w, byWt.get(w.path) || [])))
-      .when(many && (hidden > 0 || this.allWorktrees), (el) => el.child(this.choice(t, "director-files-wt-more", this.allWorktrees ? "Fewer" : `+${hidden}`, false,
-        this.allWorktrees ? "Show the main checkout, Director worktrees and worktrees with a dev only" : "Show every worktree of the repository",
-        (cx) => { this.allWorktrees = !this.allWorktrees; cx.notify(); }))));
+  // Every worktree with its dev and state, the main checkout and the busy ones first. Then what a worktree is compared with.
+  worktreeItems(byWt) {
+    const main = this.worktrees.find(w => w.path === this.mainPath), rank = w => w === main ? 0 : byWt.has(w.path) ? 1 : 2;
+    const items = [...this.worktrees].sort((a, b) => rank(a) - rank(b)).map(w => {
+      const tags = byWt.get(w.path) || [], tag = tags[0];
+      return { id: w.path, label: this.worktreeName(w), checked: w.path === this.sel, icon: tag ? t => statusIcon(t, tag.state) : "branch",
+        hint: tag ? `${tag.name}${tags.length > 1 ? ` +${tags.length - 1}` : ""} · ${statusName(tag.state)}` : w === main ? "Main checkout" : "",
+        keywords: tags.flatMap(tag => [tag.name, ...tag.tickets.map(ticket => ticket.id)]).join(" "),
+        tip: [w.path, w.branch ? `Branch ${w.branch}` : w.detached ? "Detached HEAD" : "", ...tags.map(tag => tag.tip)].filter(Boolean).join("\n"),
+        run: cx => this.select(w.path, cx) };
+    });
+    if (this.tab === "files" && this.sel !== this.mainPath) items.push("-",
+      { id: "base-branch", label: `Since ${cut(main?.branch || "main", 18)}`, icon: "branch", checked: this.baseMode === "branch",
+        tip: `Its commits and its uncommitted work, from where it left ${main?.branch || "main"}`, run: cx => this.setBase("branch", cx) },
+      { id: "base-head", label: "Uncommitted", icon: "file", checked: this.baseMode === "head", tip: "Only the changes not committed yet", run: cx => this.setBase("head", cx) });
+    return [...items, "-", { id: "refresh", label: this.loading ? "Refreshing…" : "Refresh", icon: "clock", disabled: this.loading,
+      run: cx => { this.tickets?.refresh(cx); this.refresh(cx); } }];
+  }
+  worktreeLine(t, w, byWt, ...right) {
+    const name = this.worktreeName(w);
+    return line(8).flex_none().w_full().h(size.filterBar + 4).px(8)
+      .child(div().flex_1().min_w(0).child(menu(t, this, "director-files-worktree", { quiet: true, label: "Worktree", fill: true, width: 300, items: () => this.worktreeItems(byWt),
+        trigger: (toggle, open) => button(t, this, "director-files-worktree", "", toggle, "ghost", null, { quiet: true, tip: `${w.path}\nBranch ${w.branch || "detached"}` })
+          .w_full().px(6).justify_start().when(open, el => el.bg(t.selected)).accessibility_label(`Worktree: ${name}`)
+          .child(uiIcon(t, "branch", buttonSize.smallIcon, t.secondary)).child(text(t, name, "control", t.text).min_w(0).truncate()).child(uiIcon(t, "chevron-down", 12, t.muted)) })))
+      .children(right);
+  }
+
+  // Whose worktree it is, and its ticket.
+  devLine(t, w, { tag, ticket }) {
+    const busy = this.tickets?.form || this.tickets?.saving, member = tag?.member || teammate(this.tickets?.root, ticket?.member);
+    const open = ticket && !busy ? (_, cx) => this.openTicket(ticket, w.path, cx) : null;
+    const state = tag?.state ?? "review";
+    return row(t, this, "director-files-ticket", { height: size.compactRow, onOpen: open, label: ticket && `Open ${ticket.id}: ${ticket.title}` })
+      .child(cell(16, "center").child(statusIcon(t, state === "idle" && ticket?.status === "review" ? "review" : state, { pct: ticket?.progress })))
+      .child(cell(20, "center").child(member ? avatar(t, member, 20) : tag?.engine ? engineIcon(t, tag.engine, 16, t.secondary) : uiIcon(t, "team", 16, t.secondary)))
+      .child(rowTitle(t, ticket?.title || tag.name).font_normal().tooltip(tag?.tip || ticket.title))
+      .child(rowText(t, ticket ? ticket.id : statusName(state)).flex_none());
   }
 
   fileRow(t, it) {
-    const color = gitColor(fileState(it.code), t), deleted = it.code === "D", nums = this.counts(t, it);
-    return h_flex().id(`director-files-f-${it.rel}`).h(CHANGE_HEIGHT).flex_none().px(8).gap(8).items_center().rounded(radius.action)
-      .tooltip(deleted ? `${it.rel} · Deleted` : it.dir ? `${it.rel} · Another Git repository` : it.from ? `${it.rel}\nRenamed from ${it.from}` : it.rel)
-      .when(!deleted && !it.dir, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
-      .child(fileIcon(t))
-      .child(data(t, it.rel, 12).flex_1().min_w(0).truncate().text_ellipsis_middle().when(deleted, el => el.line_through()))
-      .child(data(t, MARK[it.code] || it.code, 11).flex_none().text_color(color || t.muted))
-      .when(Boolean(nums), el => el.child(nums));
+    const color = gitColor(fileState(it.code), t) || t.muted, deleted = it.code === "D", folder = parent(norm(it.rel)), nums = this.counts(t, it);
+    const tip = deleted ? `${it.rel} · Deleted` : it.dir ? `${it.rel} · Another Git repository` : it.from ? `${it.rel}\nRenamed from ${it.from}` : it.rel;
+    return [cell(16, "center").child(uiIcon(t, it.dir ? "folder" : "file", 14, t.muted)),
+      line(6).flex_1().min_w(0).overflow_hidden().tooltip(tip)
+        .child(text(t, base(it.rel), "control", deleted ? t.muted : t.text).min_w(0).truncate().when(deleted, el => el.line_through()))
+        .when(folder, el => el.child(rowText(t, folder).flex_1().min_w(24).text_ellipsis_middle())),
+      nums, cell(10, "center").child(rowText(t, MARK[it.code] || it.code, color))];
   }
 
-  // GPUI consumes each element once. Cache the flattened paths until a folder changes,
-  // then build only the visible elements with the current theme and Git snapshot.
+  // Cache the flattened paths until a folder changes, then build only the visible rows with the current theme and Git snapshot.
   treeRows(prefix, depth, out) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
-      out.push({ path, entry, depth, open });
+      out.push({ id: (entry.dir ? "d" : "f") + path, path, entry, depth, open });
       if (entry.dir && open) this.treeRows(path, depth + 1, out);
     }
     return out;
@@ -723,220 +748,191 @@ export class FilesPart {
     const ignored = this.ignored.get(parent(path))?.names.has(entry.name);
     const it = entry.dir ? null : S?.byRel?.get(path);
     const state = entry.dir ? S?.dirStates?.[path] : it ? fileState(it.code) : null;
-    const color = ignored ? t.dim : entry.dir ? fade(gitColor(state, t), "b3") : gitColor(state, t);
-    const nums = this.counts(t, entry.dir ? S?.dirLines?.[path] : it, entry.dir);
-    return h_flex().id(`director-files-t-${path}`).h(TREE_HEIGHT).flex_none().pl(8 + depth * 12).pr(8).gap(4).items_center().rounded(radius.action).font_family(t.type.data).cursor_pointer()
-      .when(Boolean(ignored), el => el.tooltip("Ignored by git"))
-      .when(path === this.selected, el => el.bg(t.selected || t.hover))
-      .hover((s) => s.bg(t.hover))
-      .child(entry.dir ? div().w(16).flex_none().text_color(ignored ? fade(t.muted, "b3") : t.muted).child(open ? "▾" : "▸") : fileIcon(t))
-      .child(div().flex_1().min_w(0).truncate().when(Boolean(color), (el) => el.text_color(color)).child(entry.dir ? `${entry.name}/` : entry.name))
-      .when(Boolean(nums), (el) => el.child(nums))
-      .when(Boolean(it), (el) => el.child(div().flex_none().w(10).text_size(11).text_color(color || t.dim).child(MARK[it.code] || it.code)));
+    const color = ignored ? t.muted : gitColor(state, t) || t.text, nums = this.counts(t, entry.dir ? S?.dirLines?.[path] : it);
+    return [div().flex_none().w(depth * 12 - (depth ? 8 : 0)),
+      cell(16, "center").child(entry.dir ? uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted) : uiIcon(t, "file", 14, t.muted)),
+      text(t, entry.name, "control", color).flex_1().min_w(0).truncate().when(ignored, el => el.opacity(0.7).tooltip("Ignored by Git")),
+      nums && line(0).flex_none().when(entry.dir, el => el.opacity(0.7)).child(nums),
+      it && cell(10, "center").child(rowText(t, MARK[it.code] || it.code, color))];
   }
 
-  fileList(t, tree, S, rows, count) {
-    const root = this.sel, s = settings(), id = tree ? "director-files-tree" : "director-files-changed";
-    const key = (i) => tree ? (rows[i].entry.dir ? "d" : "f") + rows[i].path
-      : (rows[i].code === "D" || rows[i].dir ? "x" : "f") + rows[i].rel;
-    // Lazy lists need an explicit height. Measure the space left by the header and any limit notes.
-    return v_flex().id("director-files-viewport").relative().flex_1().min_h(0).overflow_hidden()
-      .on_size_change(({ height }, cx) => {
-        if (height !== this.viewportHeight) { this.viewportHeight = height; cx.notify(); }
-      })
-      .child(v_virtual_list(id, count, tree ? TREE_HEIGHT : CHANGE_HEIGHT, key, ({ start, end }) => rows.slice(start, end)
-        .map((row) => tree ? this.treeRow(t, row, S) : this.fileRow(t, row)))
-        .w_full().h(Math.max(1, (this.viewportHeight || 0) / (s.zoom || 1))).flex_none()
-        .when(Boolean(tree && this.treeScroll), el => el.track_scroll(this.treeScroll))
-        .on_item_click((key, cx) => {
-          if (root !== this.sel || (!this.local && !this.mainPath)) return;
-          if (key[0] === "f") this.open(key.slice(1));
-          else if (key[0] === "d" && this.treeRoot === root) this.toggleFolder(key.slice(1), cx);
-        }))
-      .child(Scrollbar.vertical(id).absolute().inset_0());
+  fileList(t, tree, S, items) {
+    const root = this.sel;
+    return rowList(t, this, tree ? TREE : CHANGED, { items, height: FILE_HEIGHT, label: tree ? "Files" : "Changed files",
+      row: item => tree ? this.treeRow(t, item, S) : this.fileRow(t, item.it),
+      onOpen: (id, cx) => {
+        if (root !== this.sel || (!this.local && !this.mainPath)) return;
+        if (id[0] === "f") this.open(id.slice(1));
+        else if (id[0] === "d" && this.treeRoot === root) this.toggleFolder(id.slice(1), cx);
+      } });
   }
 
-  header(t, w, agent, editing) {
-    const actions = [iconButton(t, this, "director-files-refresh", this.loading ? "…" : "⟳", "Refresh now", (_, cx) => {
-      if (this.ready) { this.tickets?.refresh(cx); this.refresh(cx); }
-      cx.notify();
-    })];
-    if (w && this.worktrees.length > 1) {
-      const index = this.worktrees.indexOf(w), length = this.worktrees.length;
-      for (const [id, glyph, direction, step] of [["prev", "‹", "Previous", -1], ["next", "›", "Next", 1]]) {
-        const next = this.worktrees[(index + step + length) % length];
-        actions.push(iconButton(t, this, "director-files-" + id, glyph, `${direction} worktree · ${this.worktreeName(next)}`,
-          (_, cx) => this.select(next.path, cx)).text_size(buttonSize.icon).font_normal());
-      }
-    }
-    if (!props()?.overlay && !this.tickets?.form && !this.tickets?.saving && !this.newFile)
-      actions.push(iconButton(t, this, "director-files-collapse", "×", "Hide Inspector · reopen from the top bar", () => this.collapse())
-        .accessibility_label("Hide Inspector").text_size(buttonSize.icon).font_normal());
-    // Herdr already labels the pane. Only a standalone overlay needs its own heading.
-    const block = paneBanner(t, "director-files-header", false);
-    const title = h_flex().flex_none().items_center().gap(buttonSize.gap).h(buttonSize.height).min_w(0)
-      .child(paneIcon(t, "inspector"));
-    if (props()?.overlay) title.child(div().font_semibold().child("Inspector"));
-    if (!this.ready || editing || (!this.local && !w))
-      return block.child(title.child(div().flex_1()).children(actions));
-    if (this.local) return block.tooltip(this.sel)
-      .child(title.child(data(t, this.sel).flex_1().min_w(0).truncate().text_ellipsis_middle()).children(actions))
-      .child(div().text_color(t.secondary).child("Local folder outside Git"));
-    const branch = w.branch || `detached ${w.head?.slice(0, 7) || "HEAD"}`;
-    const detail = h_flex().gap(8).items_center().h(paneHeader.metrics).min_w(0).text_color(t.secondary)
-      .tooltip(`Git · ${base(this.mainPath)}\n${w.path}\n${branch}\nTickets: ${this.tickets?.path}`)
-      .child(svg("mods/director/brand/branch.svg").size(16).flex_none())
-      .child(data(t, w.branch ? this.worktreeName(w) : branch).flex_1().min_w(0).truncate().text_ellipsis_middle());
-    if (agent) {
-      const dev = h_flex().items_center().flex_1().min_w(0).gap(8)
-        .child(agentTile(t, agent.number, paneHeader.title, { engine: agent.tag?.engine }))
-        .when(!agent.number, el => el.child(div().min_w(0).truncate().child(agent.tag?.name || agent.slug)));
-      if (agent.tag) dev.tooltip(agent.tag.tip);
-      title.child(dev);
-      if (!agent.tag) detail.child(badge(t, "Review", t.review).py(1));
-      if (agent.ticket) detail.child(data(t, agent.ticket.id).tooltip(agent.ticket.title));
-    } else {
-      title.child(div().flex_1().min_w(0).truncate().font_semibold().text_size(t.type.control).child(base(this.mainPath)));
-      detail.child(badge(t, w.path === this.mainPath ? "Main checkout" : "Worktree").py(1));
-    }
-    return block.child(title.children(actions)).child(detail);
-  }
-
-  tabs(t, agent) {
-    const count = this.tickets?.error ? "!" : this.tickets?.open?.length ?? "…";
-    const tabs = h_flex().flex_none().px(8).items_center().border_b_1().border_color(t.divider)
-      .child(navTab(t, this, "director-files-files", "Files", !this.showTickets, (_, cx) => this.switchTab(false, cx))
-        .flex_1().px(4).tooltip("Browse files"))
-      .child(navTab(t, this, "director-files-tickets", "Tickets", this.showTickets, (_, cx) => this.switchTab(true, cx), count)
-        .flex_1().px(4).tooltip(this.tickets?.error || "Open project tickets across all worktrees"));
-    const slug = agent?.slug, root = this.tickets?.root;
-    if (root && slug && /^[a-z0-9_-]+$/.test(slug)) {
-      const label = agent.number ? `Dev ${String(agent.number).padStart(2, "0")} · ${slug}` : slug;
-      tabs.child(button(t, this, "director-files-notes", "Notes", () => {
-        openOverlay({ mod: "director", kind: "dialog", width: 580, height: 0.68,
-          props: { part: "inbox", space: this.view.space()?.id, folder: root, slug, label } });
-      }, "ghost").flex_1().px(4).text_color(t.secondary).tooltip(`View or leave notes for ${label}`));
-    }
-    return tabs;
+  header(t, editing) {
+    const count = this.tickets?.error ? null : this.tickets?.open?.length;
+    return line(8).id("director-files-header").w_full().h(size.paneHeader).flex_none().overflow_hidden().px(8).border_b_1().border_color(t.divider)
+      .child(segmented(t, this, "director-files-tab", { label: "Side panel", value: this.tab, onChange: (tab, cx) => this.switchTab(tab, cx),
+        options: [{ value: "files", label: "Files" }, { value: "tickets", label: count == null ? "Tickets" : `Tickets ${count}`, tip: this.tickets?.error || null }, { value: "notes", label: "Notes" }] }))
+      .child(div().flex_1())
+      .when(!props()?.overlay && !editing && !this.newFile, el => el.child(iconButton(t, this, "director-files-collapse", uiIcon(t, "close"),
+        "Hide the side panel. The top bar shows it again", () => this.collapse(), { quiet: true })));
   }
 
   // The branch and list share one transition. Never pair a new checkout with stale rows.
-  render(t = directorTheme()) {
-    const w = this.worktrees.find(x => x.path === this.sel);
-    const tags = w ? this.worktreeTags(t) : new Map();
-    const agent = w && this.inspectorAgent(w, tags.get(w.path) || []);
+  render(t = directorTheme(), cx) {
     const editing = this.showTickets && (this.tickets?.form || this.tickets?.saving);
-    const root = v_flex().id("director-files").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text)
-      .font_family(t.type.ui).text_size(12.5);
-    const header = this.header(t, w, agent, editing);
-    if (!this.ready) return root.child(header);
-    const pending = w && !this.showTickets && !this.stats && this.loading;
-    const body = v_flex().id("director-files-inspection").flex_1().min_h(0).overflow_hidden()
-      .opacity(pending && !t.reducedMotion ? 0.65 : 1);
-    body.child(header).child(this.tabs(t, agent));
-    if (this.showTickets && this.tickets) {
-      const live = TicketsPart.liveDevs(this.tickets.root, this.devs(), d => this.view.statusOf?.(d.address));
-      body.child(this.tickets.render(t, this.seg.bind(this), live));
-    } else {
-      this.renderFiles(body, t, w, tags);
-      const ticket = agent?.ticket;
-      if (ticket) {
-        const busy = this.tickets.form || this.tickets.saving;
-        body.child(div().flex_none().px(16).py(8).child(button(t, this, "director-files-ticket", `Open ticket ${ticket.id}`,
-          busy ? null : (_, cx) => this.openTicket(ticket, w.path, cx), "secondary", "→").w_full().justify_start()
-          .tooltip(busy ? "Finish editing the current ticket first" : ticket.title)));
-      }
-    }
-    root.child(transition(t, body, "opacity", "view"));
-    return editing ? root : root.child(this.usageCard(t));
+    const root = v_flex().id("director-files").size_full().min_h(0).overflow_hidden().bg(t.panel).text_color(t.text).font_family(t.type.ui);
+    if (!this.ready) return root;
+    const w = this.worktrees.find(x => x.path === this.sel);
+    const pending = w && this.tab === "files" && !this.stats && this.loading;
+    const body = v_flex().id("director-files-inspection").flex_1().min_h(0).overflow_hidden().opacity(pending && !t.reducedMotion ? 0.65 : 1).child(this.header(t, editing));
+    if (this.showTickets && this.tickets) this.renderTickets(body, t, editing);
+    else if (this.tab === "notes") this.renderNotes(body, t, w);
+    else this.renderFiles(body, t, w);
+    root.child(transition(t, body, "opacity", "view")).when(!editing, el => el.child(this.usageCard(t)));
+    syncControls(this, cx);
+    return root;
   }
 
-  usageBar(t, limit, tint, id) {
-    const used = Math.max(0, Math.min(100, Number(limit.percent))), level = usageLevel(limit);
-    return h_flex().id(id).flex_1().min_w(0).gap(8).items_center().tooltip(usageLine(limit))
-      .child(div().flex_none().text_color(t.muted)
-        .child((limit.label === "week" ? "wk" : limitName(limit.label)) + (limit.model ? ` ${cut(limit.model, 7)}` : "")))
-      .child(div().flex_1().min_w(0).child(progressBar(t, used, usageColor(t, level, tint))))
-      .child(data(t, `${Math.round(used)}%`, 12).flex_none().text_color(usageColor(t, level, t.text)));
+  // ── Tickets ──
+  owner(t, ticket, live) {
+    const member = teammate(this.tickets.root, ticket.member), dev = TicketsPart.matchDev(ticket, live);
+    if (member) return avatar(t, member, 20);
+    if (dev?.engine) return engineIcon(t, dev.engine, 14, t.secondary);
+    return ticket.assignee === "lead" ? uiIcon(t, "lead", 14, t.muted) : null;
+  }
+  ticketItems(shown) {
+    const waiting = ticket => ticket.status !== "done" && ticket.status !== "canceled" && this.tickets.pendingDecision(ticket)?.status === "open";
+    const groups = [["decision", "Needs you", shown.filter(waiting)],
+      ...LIST_STATUSES.map(status => [status, statusName(status), shown.filter(ticket => ticket.status === status && !waiting(ticket))])].filter(([, , list]) => list.length);
+    return groups.flatMap(([group, label, list]) => {
+      const open = !this.folded.has(group);
+      return [{ group, label, count: list.length, open, icon: t => statusIcon(t, group) }, ...open ? list.map(ticket => ({ id: ticket.id, ticket, place: group })) : []];
+    });
+  }
+  renderTickets(body, t, editing) {
+    const { tickets } = this, live = TicketsPart.liveDevs(tickets.root, this.devs(), d => this.view.statusOf?.(d.address));
+    if (editing) return body.child(tickets.render(t, this.seg.bind(this), live));
+    const note = (words, color = t.muted) => body.child(text(t, words, "control", color).px(12).py(8).whitespace_normal());
+    const told = (field, color) => tickets[field] && body.child(line(8).flex_none().pl(12).pr(8).py(4).child(text(t, tickets[field], "small", color).flex_1().min_w(0).whitespace_normal())
+      .child(iconButton(t, this, "director-files-dismiss-" + field, uiIcon(t, "close", 14), "Dismiss", (_, cx) => { tickets[field] = null; cx.notify(); }, { small: true, quiet: true })));
+    const add = tickets.locked ? null : (_, cx) => tickets.startForm(null, cx), { showDone } = tickets.view;
+    body.child(line(4).flex_none().w_full().h(size.filterBar + 4).pl(12).pr(8)
+      .child(text(t, tickets.open ? `${tickets.open.length} open` : "", "small", t.muted).flex_1().min_w(0).truncate())
+      .child(menu(t, this, "director-files-display", { quiet: true, label: "Display", anchor: "right", items: [
+        { id: "done", label: "Show done and canceled", checked: showDone, run: cx => tickets.setView({ showDone: !showDone }, cx) },
+        ...this.view.openBoard ? [{ id: "board", label: "Open the Board", icon: "board", run: () => this.view.openBoard("board") }] : []],
+      trigger: (toggle, open) => iconButton(t, this, "director-files-display", uiIcon(t, "display"), "Display", toggle, { quiet: true, active: open }) }))
+      .child(iconButton(t, this, "director-tickets-new", uiIcon(t, "plus"), tickets.locked || "New ticket", add, { quiet: true })));
+    told("closeNotice", t.attention);
+    told("saveError", t.danger);
+    if (tickets.error) note(tickets.error, t.danger);
+    if (!tickets.items) return tickets.error ? body : note("Loading tickets…");
+    const shown = listTickets(tickets.items, showDone);
+    if (!shown.length) return body.child(emptyState(t, { icon: "board", title: "No open ticket", text: "Add one, or describe a goal to the lead." }));
+    return body.child(rowList(t, this, TICKETS, { items: this.ticketItems(shown), height: size.compactRow, label: "Tickets",
+      onToggle: (group, cx) => { if (!this.folded.delete(group)) this.folded.add(group); cx.notify(); },
+      onOpen: (id, cx) => {
+        const ticket = !tickets.form && !tickets.saving && tickets.items.find(item => item.id === id);
+        if (ticket) { this.fromFiles = false; tickets.startForm(ticket, cx); cx.notify(); }
+      },
+      row: ({ ticket, place }) => [
+        cell(16, "center").child(statusIcon(t, place === "decision" ? "decision" : ticket.status, { pct: ticket.progress, paused: Boolean(ticket.paused_at) && ticket.status === "doing" })),
+        rowTitle(t, ticket.title, ticket.paused_at || place === "done" || place === "canceled" ? t.muted : t.text).font_normal()
+          .tooltip([`${ticket.id} · ${ticket.title}`, ticket.paused_at && "Paused", ticket.waiting_on?.length && "Waiting for " + ticket.waiting_on.join(", ")].filter(Boolean).join("\n")),
+        ["now", "high"].includes(ticket.priority) && cell(16, "center").child(priorityIcon(t, ticket.priority, 14)),
+        cell(20, "center").children([this.owner(t, ticket, live)].filter(Boolean))] }));
   }
 
+  // ── Notes ──
+  renderNotes(body, t, w) {
+    if (!w) return body.child(text(t, this.error || (this.local ? "Notes need a Git project with a dev." : "Loading…"), "control", this.error ? t.danger : t.muted).px(12).py(8).whitespace_normal());
+    const tags = this.worktreeTags(), agent = this.inspectorAgent(w, tags.get(w.path));
+    body.child(this.worktreeLine(t, w, tags));
+    if (agent) body.child(this.devLine(t, w, agent));
+    return body.child(this.notesPart && this.notesTarget() ? this.notesPart.render(t)
+      : emptyState(t, { icon: "note", title: "No dev in this worktree", text: "Choose the worktree of a dev to leave them a note." }));
+  }
+
+  // ── Plan usage: one line, and the windows of each account once unfolded ──
+  usageBar(t, limit, id) {
+    const used = Math.max(0, Math.min(100, Number(limit.percent))), tone = usageTone(used);
+    return line(8).id(id).flex_1().tooltip(usageLine(limit))
+      .child(rowText(t, (limit.label === "week" ? "Week" : limitName(limit.label)) + (limit.model ? ` ${cut(limit.model, 7)}` : "")).flex_none())
+      .child(div().flex_1().min_w(0).child(progressBar(t, used, tone ? t[tone] : t.secondary)))
+      .child(cell(32, "right").child(rowText(t, `${Math.round(used)}%`, tone ? t[tone] : t.secondary)));
+  }
   usageRow(t, row, index) {
-    const status = usageStatus(row.limits), tint = engineTint(row.engine, t);
+    const status = usageStatus(row.limits), id = `director-files-usage-${row.engine}-${index}`;
     const account = row.account ? `${row.account.label}${row.account.default ? " (default account)" : ""}` : "Default account";
     const who = row.roles.length > 1 ? "Lead and devs" : row.roles[0] === "lead" ? "Lead" : "Devs";
     const tip = [`${row.name} · ${who}`, `Account: ${account}`, ...row.limits.map(l => usageLine(l)), status?.text].filter(Boolean).join("\n");
-    const id = `director-files-usage-${row.engine}-${index}`;
-    return v_flex().id(id).gap(4).py(4).tooltip(tip)
-      .child(h_flex().gap(8).items_center()
-        .child(engineIcon(t, row.engine, 18))
-        .child(div().flex_none().text_size(13).font_semibold().child(row.name))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(cut(row.account?.label ?? "default", 28)))
-        .child(div().flex_none().text_color(usageColor(t, status?.level, t.secondary)).child(status?.label ?? "")))
-      .child(h_flex().gap(16).items_center().children(usageBars(row.limits).map((l, i) => this.usageBar(t, l, tint, `${id}-${i}`))));
+    return v_flex().id(id).flex_none().px(12).py(6).gap(4).tooltip(tip)
+      .child(line(8).child(engineIcon(t, row.engine, 14, t.secondary)).child(text(t, row.name, "small", t.text).font_medium().flex_none())
+        .child(rowText(t, row.account?.label ?? "default").flex_1().min_w(0))
+        .child(rowText(t, status?.label ?? "", status && status.level !== "ok" ? t.attention : t.muted).flex_none()))
+      .child(line(16).pl(22).children(usageBars(row.limits).map((l, i) => this.usageBar(t, l, `${id}-${i}`))));
   }
-
   usageCard(t) {
-    const hidden = this.usageHidden;
-    const card = v_flex().id("director-files-usage").flex_none().border_t_1().border_color(t.divider).px(16).py(4).text_size(11.5)
-      .child(button(t, this, hidden ? "director-files-usage-show" : "director-files-usage-hide", "Plan usage",
-        (_, cx) => this.showUsage(hidden, cx), "ghost").px(0)
-        .tooltip(hidden ? "Show the Plan usage card" : "Hide the Plan usage card")
-        .child(div().flex_1()).child(div().text_color(t.secondary).child(hidden ? "▸" : "▾")));
-    if (hidden) return card;
-    const rows = this.view.planUsage?.();
-    if (!rows?.length) return card.child(div().pb(8).text_color(t.muted)
-      .child(rows == null ? "Waiting for the first usage report…" : "No usage reported yet: it shows after each agent's first session"));
-    return card.child(v_flex().id("director-files-usage-rows").max_h(this.newFile ? 96 : 156).overflow_y_scrollbar()
-      .children(rows.map((row, i) => this.usageRow(t, row, i))));
+    const rows = this.view.planUsage?.(), open = this.usageOpen, engines = new Map();
+    for (const { engine, name, limits } of rows || []) {
+      const most = Math.max(...usageLimits(limits).map(l => l.percent));
+      if (!(engines.get(engine)?.most >= most)) engines.set(engine, { name, most });
+    }
+    // The fullest first: a narrow panel cuts the others.
+    const sums = [...engines.values()].sort((a, b) => b.most - a.most).map(({ name, most }) => {
+      const tone = usageTone(most);
+      return line(4).flex_none().child(rowText(t, name)).child(rowText(t, `${Math.round(most)}%`, tone ? t[tone] : t.text));
+    });
+    const said = rows?.length ? [...engines.values()].map(({ name, most }) => `${name} ${Math.round(most)}%`).join(", ") : "not reported yet";
+    const head = row(t, this, "director-files-usage-line", { height: size.compactRow, onOpen: (_, cx) => this.showUsage(!open, cx), label: `Plan usage: ${said}` })
+      .tooltip(rows?.length ? "The highest limit of each agent. Click for every limit" : "It shows after the first session of an agent")
+      .child(line(12).flex_1().min_w(0).overflow_hidden().children(sums.length ? sums : [rowText(t, "Plan usage: not reported yet")]))
+      .child(uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted));
+    return v_flex().id("director-files-usage").flex_none().border_t_1().border_color(t.divider).child(head)
+      .when(open && rows?.length, el => el.child(v_flex().id("director-files-usage-rows").max_h(this.newFile ? 96 : 176).overflow_y_scrollbar().pb(4)
+        .children(rows.map((row, i) => this.usageRow(t, row, i)))));
   }
 
-  renderFiles(root, t, w, tags) {
+  // ── Files ──
+  renderFiles(body, t, w) {
     const S = this.stats?.root === this.sel ? this.stats : null;
-    const list = v_flex().id("director-files-list").flex_1().min_h(0).overflow_hidden().px(8).py(4);
-    const note = (text, color) => div().p(8).text_size(12).text_color(color || t.dim).child(text);
-    if (!w && this.error) return root.child(list.child(note(this.error, t.ansi1)));
-    if (!this.local && !w) return root.child(list.child(note("Loading…")));
-    if (this.local) return this.renderTree(root, list, note, t);
-    const warnings = (tags.get(this.sel) || []).map(tag => `${tag.name} is working in this worktree`);
-    const tip = [`New file in ${this.worktreeName(w)}`, ...warnings].join("\n");
-    root.child(this.selector(t, tags));
-    const isMain = this.sel && this.sel === this.mainPath;
-    const mainName = this.worktrees.find((x) => x.path === this.mainPath)?.branch || "main";
-    root.child(h_flex().flex_none().flex_wrap().gap(4).px(12).pb(4).items_center()
-      .when(Boolean(this.sel) && !isMain && Boolean(w), (el) => el
-        .child(this.choice(t, "director-files-base-branch", `Since ${cut(mainName, 18)}`, this.baseMode === "branch",
-          `This worktree's commits and uncommitted work, from where it left ${mainName}`, (cx) => this.setBase("branch", cx)))
-        .child(this.choice(t, "director-files-base-head", "Uncommitted", this.baseMode === "head", "Only the changes not committed yet (vs HEAD)", (cx) => this.setBase("head", cx))))
-      .child(div().flex_1())
-      .child(h_flex().flex_none().gap(4)
-        .child(this.choice(t, "director-files-filter-changed", "Changed", this.filter === "changed", "Changed files only", (cx) => this.setFilter("changed", cx)))
-        .child(this.choice(t, "director-files-filter-all", "All", this.filter === "all", "Every file, with the counts of the changed ones", (cx) => this.setFilter("all", cx)))
-        .child(this.choice(t, "director-files-new", "+", Boolean(this.newFile), tip, cx => this.beginFile(cx)).text_size(15).text_color(t.foreground))));
-    if (this.newFile) list.child(this.newFileRow(t, this.newFile, warnings));
-    if (S && !S.error) {
-      root.child(h_flex().id("director-files-totals").flex_none().px(16).h(32).gap(16).items_center()
-        .text_size(t.type.control).text_color(t.secondary).tooltip(S.label)
-        .child(div().flex_1().min_w(0).truncate().child(plural(S.sum.files, "changed file")))
-        .child(data(t, `+${thousands(S.sum.a)}`).text_color(t.working))
-        .child(data(t, `−${thousands(S.sum.d)}`).text_color(t.danger)));
-      if (/^(No commits|No common)/.test(S.label)) root.child(note(S.label, t.attention));
+    const list = v_flex().id("director-files-list").flex_1().min_h(0).overflow_hidden();
+    const note = (words, color) => text(t, words, "control", color || t.muted).flex_none().px(12).py(8).whitespace_normal();
+    if (!w && this.error) return body.child(list.child(note(this.error, t.danger)));
+    if (!this.local && !w) return body.child(list.child(note("Loading…")));
+    if (this.local) {
+      body.child(line(8).flex_none().h(size.filterBar + 4).px(12).tooltip(this.sel).child(uiIcon(t, "folder", 14, t.secondary))
+        .child(text(t, base(this.sel), "control", t.text).min_w(0).truncate()).child(rowText(t, "Outside Git").flex_none()));
+      return this.renderTree(body, list, note, t);
     }
-    if (!S) return root.child(list.child(this.error ? note(this.error, t.ansi1) : note("Loading…")));
-    if (S.error) return root.child(list.child(note(S.error, t.ansi1)));
-    if (this.filter === "all") return this.renderTree(root, list, note, t);
-    if (S.items.length) list.child(this.fileList(t, false, S, S.items, Math.min(MAX_ROWS, S.items.length)));
-    else list.child(note("No changes"));
-    return root.child(list
+    const byWt = this.worktreeTags(), tags = byWt.get(w.path) || [], agent = this.inspectorAgent(w, tags);
+    const warnings = tags.map(tag => `${tag.name} is working in this worktree`);
+    body.child(this.worktreeLine(t, w, byWt,
+      segmented(t, this, "director-files-filter", { label: "Show", value: this.filter, onChange: (filter, cx) => this.setFilter(filter, cx),
+        options: [{ value: "changed", label: "Changed", tip: "Changed files only" }, { value: "all", label: "All", tip: "Every file, with the counts of the changed ones" }] }),
+      iconButton(t, this, "director-files-new", uiIcon(t, "plus"), [`New file in ${this.worktreeName(w)}`, ...warnings].join("\n"), (_, cx) => this.beginFile(cx), { quiet: true, active: Boolean(this.newFile) })));
+    if (agent) body.child(this.devLine(t, w, agent));
+    if (this.newFile) list.child(this.newFileRow(t, this.newFile, warnings));
+    if (!S) return body.child(list.child(note(this.error || "Loading…", this.error && t.danger)));
+    if (S.error) return body.child(list.child(note(S.error, t.danger)));
+    if (S.items.length) body.child(line(6).id("director-files-totals").flex_none().h(28).pl(12).pr(16).tooltip(S.label)
+      .child(rowText(t, plural(S.sum.files, "changed file")).flex_1().min_w(0))
+      .child(rowText(t, `+${thousands(S.sum.a)}`, t.working).flex_none()).child(rowText(t, `−${thousands(S.sum.d)}`, t.danger).flex_none()));
+    if (/^(No commits|No common)/.test(S.label || "")) body.child(note(S.label, t.attention));
+    if (this.filter === "all") return this.renderTree(body, list, note, t);
+    if (S.items.length) list.child(this.fileList(t, false, S, S.items.slice(0, MAX_ROWS).map(it => ({ id: (it.code === "D" || it.dir ? "x" : "f") + it.rel, it }))));
+    else list.child(emptyState(t, { icon: "check", title: "No changes", text: S.isMain || this.baseMode === "head" ? "Everything is committed." : S.label?.startsWith("Since") ? `Nothing changed since ${cut(this.worktrees[0]?.branch || "main", 24)}.` : "" }));
+    return body.child(list
       .when(Boolean(S.partial), (el) => el.child(note("Too many files for Git to list here: some are missing", t.attention)))
       .when(S.items.length > MAX_ROWS, (el) => el.child(note(`Showing ${thousands(MAX_ROWS)} of ${thousands(S.items.length)} files`)))
       .when(S.uncounted > 0, (el) => el.child(note(`Lines not counted for ${plural(S.uncounted, "untracked file")} (over ${MAX_UNTRACKED})`))));
   }
 
-  renderTree(root, list, note, t) {
+  renderTree(body, list, note, t) {
     const rows = this.treeRoot === this.sel ? (this.treeRowsCache ??= this.treeRows("", 0, [])) : [];
-    if (rows.length) list.child(this.fileList(t, true, this.stats?.root === this.sel ? this.stats : null, rows, rows.length));
+    if (rows.length) list.child(this.fileList(t, true, this.stats?.root === this.sel ? this.stats : null, rows));
     else list.child(note(this.loading ? "Loading files…" : "No files"));
-    return root.child(list
+    return body.child(list
       .when(Boolean(this.limited), (el) => el.child(note("List limited to 500 entries per folder and 5,000 in all"))));
   }
 }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { moduleSource } from "./director-host.js";
 import vm from "node:vm";
-import { boardPages, lostJob, shareWork } from "../mods/director/director.js";
+import { boardPages, buttonSize, lostJob, shareWork } from "../mods/director/director.js";
 
 const source = moduleSource("main");
 const space = { space: "s", folder: "/project" };
@@ -60,7 +60,7 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const { Director } = vm.runInNewContext(source + "\n({ Director })", {
-    boardPages, lostJob, shareWork, wakeBridge() {}, View: class {}, checking: () => false, props: () => h.props,
+    boardPages, buttonSize, lostJob, shareWork, wakeBridge() {}, View: class {}, checking: () => false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => [], panes: () => h.panes, focused: () => h.focus,
     window: () => ({ visible: true }), Date: { now: () => h.now }, redraw() {},
     home: () => "/home/test", appHome: () => "/app",

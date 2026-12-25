@@ -17,40 +17,41 @@ const main = "worktree /repo\nbranch refs/heads/main\n\n";
 const linked = "worktree " + path + "\nbranch refs/heads/" + branch + "\n";
 
 function host() {
-  const labels = [], clicks = new Map(), storage = new Map(), tasks = [], timers = [], shared = new Map();
-  const tips = [], fills = [], images = [];
+  const labels = [], names = [], clicks = new Map(), storage = new Map(), tasks = [], timers = [], shared = new Map();
+  const tips = [], images = [];
   function element(path) {
     if (typeof path === "string" && path.endsWith(".svg")) images.push(path);
-    let id, width;
+    let id;
     const el = new Proxy({}, { get: (_, method) => (...args) => {
       if (method === "id") id = args[0];
       if (method === "tooltip") tips.push(args[0]);
-      if (method === "w") width = args[0];
-      if (method === "bg" && String(width).endsWith("%")) fills.push(width);
+      if (method === "accessibility_label") names.push(String(args[0]));
       if (method === "when" && args[0]) args[1](el);
-      if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
+      if (method === "child" && ["string", "number"].includes(typeof args[0])) labels.push(String(args[0]));
       if (method === "on_click") clicks.set(id, args[0]);
       return el;
     } });
     return el;
   }
   const cx = {
-    focus_handle: () => ({ release() {} }), spawn(fn) { tasks.push(fn(cx)); }, notify() {}, stop_propagation() {},
+    focus_handle: () => ({ release() {} }), spawn(fn) { tasks.push(fn(cx)); }, sleep: async () => {}, notify() {}, stop_propagation() {},
     timer: { every(ms, fn) { timers.push({ ms, fn }); } },
   };
   const h = {
-    terms: [], tickets: [{ ...ticket }], git: main + linked, commands: [], storage, shared, tips, fills, labels, images,
+    terms: [], tickets: [{ ...ticket }], git: main + linked, commands: [], storage, shared, tips, names, labels, images,
     async drain() { while (tasks.length) await tasks.shift(); },
     async tick(ms) {
       for (const timer of timers) if (timer.ms === ms) timer.fn(cx);
       await h.drain();
     },
     render() {
-      labels.length = tips.length = fills.length = 0;
+      labels.length = tips.length = names.length = 0;
       clicks.clear();
       h.feed.renderHead(palette("dark"));
       return labels.slice();
     },
+    // What an icon says: a row in review has no word, its icon names the state.
+    shows(name) { h.render(); return names.some(said => said === name || said.startsWith(name + ",")); },
     click(id = "director-review-T-1") { assert.ok(clicks.has(id), id); clicks.get(id)({}, cx); },
     async openFiles() {
       const files = new FilesPart(newView());
@@ -85,8 +86,9 @@ function host() {
       return { code: 1, stderr: "unreadable" };
     },
   };
-  const tickets = load("tickets", "({ TicketsPart, ticketCommand, readBoard })", imports);
-  const FilesPart = load("files", "FilesPart", { ...imports, ...tickets, ...git });
+  const tickets = load("tickets", "({ TicketsPart, ticketCommand, readBoard, listTickets })", imports);
+  const notes = load("notes", "({ NotesPart, notesDialog })", { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees });
+  const FilesPart = load("files", "FilesPart", { ...imports, ...tickets, ...git, ...notes });
   const { Director, live, devCounts, ticketMessage, pageState } = load("main", "({ Director, live, devCounts, ticketMessage, pageState })",
     { ...imports, ...tickets, READ: git.READ, parseWorktrees: git.parseWorktrees, FilesPart });
   const newView = () => Object.assign(new Director(), { spaceId: "s", project: "/repo", settingsError: true });
@@ -95,11 +97,11 @@ function host() {
   // What the sidebar and the bar say about a page.
   h.pageState = id => pageState(h.main, { id, tip: "Calm" });
   h.cx = cx;
-  h.dialog = (input) => {
+  h.dialog = input => {
     const view = newView();
-    view.noteInput = input;
-    view.notes = h.notes;
-    view.renderInbox({});
+    view.notesPart = new notes.NotesPart(view, h.dialogProps);
+    Object.assign(view.notesPart, { input, notes: h.notes });
+    view.renderInbox(palette("dark"));
     return view;
   };
   h.pollInboxes = () => h.main.pollInboxes(cx);
@@ -118,17 +120,18 @@ test("a live card takes precedence until exit, then only live teammates count", 
   const dev = liveDev(ticket.dev);
   h.terms.push(dev, { ...dev, address: "t2", status: "blocked", labels: { ...dev.labels, "director.slug": "other" } });
   await h.tick(2000);
-  assert.ok(!h.render().includes("In review"));
+  h.render();
+  assert.throws(() => h.click());
   h.click("director-dev-t1");
   assert.equal(h.shared.get("director.pick").terminal, "t1");
   dev.state = "exited";
   const labels = h.render();
-  for (const text of [ticket.id, ticket.title, branch, "In review", "1 · 1 waiting", "Needs lead"])
+  for (const text of [`${ticket.id} · ${ticket.dev}`, ticket.title, "In review", "1 dev · 1 waiting", "Needs lead", "Needs attention"])
     assert.ok(labels.includes(text), text);
-  assert.ok(!labels.includes(ticket.dev));
+  h.click();
   assert.equal(h.counts(), "1 dev · 0 working · 1 waiting");
   h.terms = [];
-  assert.ok(!h.render().includes("No dev running."));
+  assert.ok(!h.render().includes("No dev running"));
   assert.equal(h.counts(), "0 devs · 0 working · 0 waiting");
 });
 
@@ -139,26 +142,28 @@ test("dev numbers lead live, opened and review cards without changing counts or 
   h.terms = [dev];
   h.tickets = [{ ...ticket, dev_number: 7 }];
   await h.tick(2000);
-  assert.ok(h.render().includes("Dev 02"));
-  assert.ok(h.labels.includes("1 · 1 working"));
-  assert.ok(h.tips.some(tip => tip.startsWith("Dev #2 · Update README")));
+  const who = start => h.render().some(text => text.startsWith(start));
+  assert.ok(who("Dev 2 · T-1 · readme-overview"));
+  assert.ok(h.labels.includes("1 dev · 1 working"));
+  assert.ok(h.names.some(name => name.startsWith("Dev #2 · Add overview. Working")));
   h.feed.shownDev = () => dev.address;
-  assert.ok(h.render().includes("Dev 02"));
-  assert.ok(h.labels.includes("← Devs"));
+  assert.ok(who("Dev 2 · T-1"));
+  h.click("director-back");
+  assert.equal(h.shared.get("director.pick").terminal, null);
   h.feed.shownDev = () => null;
   delete dev.labels["director.number"];
-  assert.ok(h.render().includes("Dev 07"));
+  assert.ok(who("Dev 7 · T-1"));
   dev.state = "exited";
-  assert.ok(h.render().includes("Last Dev 07"));
-  assert.ok(h.tips.includes("last: Dev #7 · readme-overview"));
+  assert.ok(who("T-1 · readme-overview"));
+  assert.ok(h.tips.includes("Last: Dev 7 · readme-overview"));
   assert.ok(h.labels.includes(ticket.title));
-  assert.ok(h.labels.includes("0"));
+  assert.ok(h.labels.includes("0 devs"));
   h.click();
   assert.equal(h.main.live.review.branch, branch);
 
   h.tickets[0].dev_number = -1;
   await h.tick(2000);
-  assert.ok(h.render().includes(ticket.id));
+  assert.ok(who("T-1 · readme-overview"));
   dev.state = "live";
   dev.labels["director.number"] = "2x";
   assert.ok(h.render().includes(ticket.title));
@@ -194,7 +199,7 @@ test("hidden Files opens on the Git path, even if Tickets was saved and the feed
   h.main.setFilesWanted(false);
   h.storage.set("director.files.tab.s", "tickets");
   await h.tick(2000);
-  assert.ok(h.render().includes("In review"));
+  assert.ok(h.shows("In review"));
   assert.deepEqual(h.commands[0].slice(2), ["board", "--root", "/repo/sub", "--done", "0"]);
   h.click();
   assert.equal(h.main.chosen([]), undefined);
@@ -214,8 +219,8 @@ test("open Files supplies the board without duplicate reads and switches from Ti
   h.commands.length = 0;
   await h.tick(2000);
   assert.deepEqual(h.commands, []);
-  assert.ok(h.render().includes("In review"));
-  files.showTickets = true;
+  assert.ok(h.shows("In review"));
+  files.tab = "tickets";
   h.click();
   await h.tick(500);
   assert.equal(files.sel, path);
@@ -225,7 +230,7 @@ test("open Files supplies the board without duplicate reads and switches from Ti
   assert.equal(files.sel, "/repo");
   files.tickets.open = [];
   await h.tick(2000);
-  assert.ok(h.render().includes("No dev running."));
+  assert.ok(h.render().includes("No dev running"));
 });
 
 test("a click in the Files view checks the branch again and never selects a reused path", async () => {
@@ -237,35 +242,36 @@ test("a click in the Files view checks the branch again and never selects a reus
   await h.tick(500);
   assert.equal(files.sel, "/repo");
   await h.tick(2000);
-  assert.ok(h.render().includes("No dev running."));
+  assert.ok(h.render().includes("No dev running"));
   await files.close();
   h.git = main + linked;
   await h.tick(2000);
-  assert.ok(h.render().includes("In review"));
+  assert.ok(h.shows("In review"));
 });
 
 test("only review tickets with a checked-out dev branch survive refresh", async () => {
   const h = host();
   h.tickets.push({ ...ticket, id: "T-2", dev: null }, { ...ticket, id: "T-3", dev: "missing" });
   await h.tick(2000);
-  assert.equal(h.render().filter(x => x === "In review").length, 1);
+  h.render();
+  assert.equal(h.names.filter(x => x === "In review").length, 1);
   for (const git of [main, main + linked + "prunable missing\n", main + linked.replace(branch, ticket.dev), linked]) {
     h.git = git;
     await h.tick(2000);
-    assert.ok(h.render().includes("No dev running."));
+    assert.ok(h.render().includes("No dev running"));
   }
   h.git = main + linked;
   for (const status of ["todo", "done"]) {
     h.tickets = [{ ...ticket, status }];
     await h.tick(2000);
-    assert.ok(h.render().includes("No dev running."));
+    assert.ok(h.render().includes("No dev running"));
   }
   h.tickets = [ticket];
   await h.tick(2000);
-  assert.ok(h.render().includes("In review"));
+  assert.ok(h.shows("In review"));
   h.error = true;
   await h.tick(2000);
-  assert.ok(h.render().includes("No dev running."));
+  assert.ok(h.render().includes("No dev running"));
 });
 
 function liveDev(slug, project = "/repo") {
@@ -284,10 +290,9 @@ test("the Devs board poll shows the latest report for a live project slug, inclu
   await h.tick(2000);
   assert.deepEqual(h.commands.map(args => args[2]), ["board"]);
   const labels = h.render();
-  // Stopped assignments retain their reports below the live card, never on a reused terminal.
-  assert.deepEqual(labels.slice(0, labels.indexOf("Stopped")).filter(x => x.endsWith("%")), ["40%"]);
-  assert.ok(labels.includes("T-1") && !labels.includes("T-4"));
-  assert.deepEqual(h.fills, ["40%", "98%", "50%"]);
+  // Stopped assignments keep their reports in rows of their own, never on a reused terminal.
+  assert.deepEqual(labels.filter(x => x.endsWith("%")), ["40%", "98%", "50%"]);
+  assert.ok(labels.some(x => x.startsWith("T-1 · readme-overview")) && !labels.some(x => x.includes("T-4")));
   assert.ok(h.tips.includes("Reported 5 min ago"));
   h.click("director-dev-t1");
   assert.equal(h.shared.get("director.pick").terminal, "t1");
@@ -307,7 +312,6 @@ test("progress uses the open Files cache, supports zero and clears stale or inel
   h.commands.length = 0;
   await h.tick(2000);
   assert.ok(h.render().includes("0%"));
-  assert.deepEqual(h.fills, ["0%"]);
   assert.ok(!h.tips.some(x => x.startsWith("Reported")));
   const active = files.tickets.open[0];
   // The ticket view supplies blocked tickets in the same open list as doing.
@@ -316,23 +320,20 @@ test("progress uses the open Files cache, supports zero and clears stale or inel
   active.progress_at = new Date().toISOString();
   await h.tick(2000);
   assert.ok(h.render().includes("1%"));
-  assert.deepEqual(h.fills, ["1%"]);
-  assert.ok(h.tips.includes("Reported <1 min ago"));
+  assert.ok(h.tips.includes("Reported less than 1 min ago"));
   active.progress = 100;
   await h.tick(2000);
   assert.ok(h.render().includes("100%"));
-  assert.deepEqual(h.fills, ["100%"]);
   files.tickets.open = [{ ...active, status: "review" }];
-  assert.ok(!h.render().includes("In review"));
+  assert.ok(!h.shows("In review"));
   h.terms[0].status = "idle";
   await h.tick(2000);
-  assert.ok(h.render().includes("In review") && h.labels.includes("100%"));
+  assert.ok(h.shows("In review") && h.labels.includes("100%"));
   for (const change of [{ progress: null }, { progress: "40" }, { progress: -1 }, { progress: 101 },
     { status: "todo" }, { status: "canceled" }, { status: "done" }]) {
     files.tickets.open = [{ ...active, ...change }];
     await h.tick(2000);
     assert.ok(!h.render().some(x => x.endsWith("%")));
-    assert.deepEqual(h.fills, []);
   }
   files.tickets.open = [active];
   files.tickets.error = "read failed";
@@ -376,7 +377,8 @@ test("report actions survive live devs, absent branches and hidden Files without
   h.git = main + linked;
   await h.openFiles();
   await h.tick(2000);
-  assert.equal(h.render().filter(x => x === "In review").length, 1);
+  h.render();
+  assert.equal(h.names.filter(x => x === "In review").length, 1);
   assert.ok(!h.labels.includes(branch));
   h.click("director-tickets-T-1-implement");
   await h.drain();
@@ -393,8 +395,8 @@ test("the inbox count opens a private list, separate from the terminal click, an
   h.notes = ["done", "cancelled", "read", "pending", "pending"].map((state, index) =>
     ({ id: index + 1, state, text: "instruction " + index, at: Date.now() }));
   h.main.live.inboxes = { root: "/repo", notes: new Map([[ticket.dev, h.notes]]) };
-  assert.ok(h.render().includes("2 notes pending / 1 read"));
-  h.click("director-notes-t1");
+  assert.ok(h.render().includes("2") && h.tips.includes("2 notes pending / 1 read"));
+  h.click("director-dev-t1-notes");
   assert.equal(h.shared.get("director.pick"), undefined);
   assert.equal(h.overlay.props.slug, ticket.dev);
   assert.equal(h.overlay.props.folder, "/repo");
@@ -426,7 +428,7 @@ test("the inbox count opens a private list, separate from the terminal click, an
   h.click("director-note-add");
   await h.drain();
   assert.equal(value, "keep this");
-  assert.equal(dialog.noteError, "write failed");
+  assert.equal(dialog.notesPart.error, "write failed");
 });
 
 test("inbox poll requires continuous idle on one local launch and turn, independently of lead wakes", async t => {
@@ -499,8 +501,8 @@ test("CI stays visible on review cards after worktree cleanup and links directly
   h.tickets[0].ci = { state: "failed", revision: "a".repeat(40), failures: [{ name: "Unit tests", link }] };
   await h.tick(2000);
   assert.ok(h.render().includes("CI failed"));
-  assert.ok(h.tips.some(tip => tip.includes("Target aaaaaaa") && tip.includes("In review")));
-  assert.ok(h.tips.includes("last: Dev #2 · readme-overview"));
+  assert.ok(h.tips.some(tip => tip.includes("Target aaaaaaa")) && h.shows("In review"));
+  assert.ok(h.tips.includes("Last: Dev 2 · readme-overview"));
   h.click("director-tickets-T-1-ci-dev");
   await h.drain();
   assert.equal(h.commands.at(-1).at(-1), link);
@@ -527,7 +529,7 @@ test("Board, List and Files share the verified live number and task and reject a
   h.terms = [dev];
   h.tickets = [{ ...ticket, dev_number: 2, dev_instance: "first" }];
   const files = await h.openFiles();
-  files.showTickets = true;
+  files.tab = "tickets";
   const board = h.main.board = h.main.createBoard("/repo");
   h.main.part = "board";
   h.main.boardNeedsProject = () => false;
@@ -542,19 +544,20 @@ test("Board, List and Files share the verified live number and task and reject a
       assert.equal(h.images.filter(path => path === "mods/director/brand/Director.svg").length, 1);
     }
     assert.equal(h.labels.filter(label => label === "sub").length, 2, "the sidebar names the project");
-    files.render();
+    files.render(palette("dark"), h.cx);
+    assert.ok(h.labels.includes(ticket.title));
   };
   render();
-  assert.equal(h.labels.filter(s => s === "Dev 07").length, 3);
-  assert.equal(h.tips.filter(tip => tip.includes("Dev #7 · readme-overview · working\nFix login")).length, 3);
+  assert.equal(h.labels.filter(s => s === "Dev 07").length, 2);
+  assert.equal(h.tips.filter(tip => tip.includes("Dev #7 · readme-overview · working\nFix login")).length, 2);
   const sig = files.devSig();
   dev.labels["director.instance"] = "replacement";
   assert.notEqual(files.devSig(), sig);
   render();
-  assert.equal(h.labels.filter(s => s === "Last Dev #2").length, 3);
+  assert.equal(h.labels.filter(s => s === "Last Dev #2").length, 2);
   assert.ok(!h.labels.includes("Dev 07") && !h.tips.some(t => t.includes("Fix login")));
   await h.tick(2000);
-  assert.ok(h.render().includes("In review"));
+  assert.ok(h.shows("In review"));
 });
 
 test("the team separates ticket waits, queued requests, startup and stopped work from live counts", async () => {
@@ -566,13 +569,13 @@ test("the team separates ticket waits, queued requests, startup and stopped work
     { ...ticket, id: "T-4", status: "blocked", waiting_on: ["T-5"] },
   ];
   await h.tick(2000);
-  for (const label of ["Queued", "Starting", "Stopped", "Last Dev 04", "35%", "Waiting external"])
+  for (const label of ["Waiting for the lead to pick it up", "Starting", "Stopped", "35%", "Waiting for T-5", "Needs attention", "Waiting to start"])
     assert.ok(h.render().includes(label), label);
-  assert.ok(h.tips.includes("Waiting for T-5"));
+  assert.ok(h.tips.includes("Last: Dev 4 · gone"));
   assert.equal(h.counts(), "0 devs · 0 working · 0 waiting");
   h.terms = [liveDev("start"), { ...liveDev(ticket.dev), address: "t2", status: "blocked" }];
   await h.tick(2000);
-  assert.ok(!h.render().includes("Starting") && h.labels.includes("Waiting external"));
+  assert.ok(!h.render().includes("Starting") && h.labels.includes("Waiting for T-5"));
   h.terms = [];
   await h.tick(2000);
   assert.equal(h.render().filter(x => x === "Stopped").length, 2);
@@ -607,10 +610,10 @@ test("a dev running as a teammate shows their name and picture on its card", asy
     avatar: { kind: "preset", id: "owl", color: "#5B8DEF" } }] }) };
   await h.tick(2000);
   h.images.length = 0;
-  assert.ok(h.render().includes("Mia · Dev 02"), h.labels.join("|"));
+  assert.ok(h.render().some(text => text.startsWith("Mia · T-1")), h.labels.join("|"));
   assert.ok(h.images.some(path => path.endsWith("avatars/owl.svg")));
   delete dev.labels["director.member"];
   h.images.length = 0;
-  assert.ok(h.render().includes("Dev 02"));
+  assert.ok(h.render().some(text => text.startsWith("Dev 2 · T-1")));
   assert.ok(!h.images.some(path => path.includes("avatars/")));
 });

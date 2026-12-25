@@ -2,7 +2,7 @@
 import { settings } from "herdr";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agentIdentity, buttonSize, motionMs, paneHeader, radius, type } from "./director.js";
+import { agentIdentity, buttonSize, motionMs, radius, type } from "./director.js";
 import { directorIcon, gaugeIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
 import { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, switchMark, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport } from "./controls.js";
 import { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select } from "./menu.js";
@@ -171,19 +171,7 @@ export function agentTile(t, number, size = 36, { engine, caption, history, memb
     .child(label(t, caption, 12).truncate().text_color(t.secondary)));
 }
 
-// All three panes reserve the same header height, even while status is loading.
-export function paneBanner(t, id, stacked) {
-  return v_flex().id(id).w_full().h(paneHeader.height).max_h("100%").flex_none().overflow_hidden()
-    .px(paneHeader.inset).pt(stacked ? paneHeader.gap : 0).gap(paneHeader.gap)
-    .bg(t.panel).text_color(t.text).text_size(11.5).border_b_1().border_color(t.stroke);
-}
-export function panelHeader(t, title, { icon, subtitle, actions = [], compact = false, branded = false } = {}) {
-  // A single row for native pane headers with a separate line of metrics.
-  if (compact) return line().h(paneHeader.title).gap(buttonSize.gap).flex_none().text_color(t.text).font_family(t.type.ui)
-    .when(icon, el => el.child(icon))
-    .child(label(t, title, type.body).flex_none().font_semibold())
-    .when(subtitle, el => el.child(label(t, subtitle, type.code).min_w(0).truncate().text_color(t.secondary)))
-    .children(actions);
+export function panelHeader(t, title, { icon, subtitle, actions = [], branded = false } = {}) {
   return line().flex_none().px(16).py(12).border_b_1().border_color(t.divider).text_color(t.text)
     .when(branded, el => el.child(directorMark(t)))
     .when(icon, el => el.child(icon))

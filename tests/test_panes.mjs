@@ -856,9 +856,9 @@ test("only the owned lead switches the bar, headers, devs, Files, board and sett
     main.renderBar(ui);
     assert.ok(h.labels.includes(dev(root).address));
     main.live.batch = { lead: pane.terminal, status: { [pane.terminal]: { place: { cwd: home } } } };
-    h.labels.length = 0;
+    h.tooltips.length = 0;
     head.renderHead(palette("dark"));
-    assert.ok(h.labels.includes(dev(root).address));
+    assert.ok(h.tooltips.some(tip => tip.includes(`Folder: ${dev(root).address}`)));
   }
   assert.deepEqual(boards, [home, one, two, one]);
   assert.deepEqual(h.keys, []);
@@ -1271,11 +1271,15 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
   // Deliberate exceptions. A Select handles Enter on its trigger, and the arrow keys on its list reach the rows.
   // An effort slider takes the arrow keys itself, so its ticks are pointer targets.
   const pointer = el => el.role === "list_box_option" || /^s-(lead|dev)-effort-\d+$/.test(el.id);
+  // The choices of a segmented control: its group has the only handle, and the arrow keys choose.
+  const option = el => el.role === "radio_button" && [...h.interactive].some(key => key.id === el.id?.replace(/-\d+$/, "") + "-key");
+  // A field takes the keyboard itself. Its frame and the shortcut around it only listen.
+  const field = el => !el.on_click && (!el.id || el.id === "director-note");
   const composite = el => ["list_box", "slider"].includes(el.role) || /^s-(lead|dev)-[a-z]+-trigger$/.test(el.id);
-  const pointerOnly = { bar: [/^director-notice$/], head: [/^director-gear-/],
+  const pointerOnly = { bar: [/^director-notice$/], head: [],
     settings: [/^s-lead-e-claude$/, /^s-lead-o-safe$/, /^s-lead-integration-ask$/, /^s-dev-agent-codex$/] };
   const check = async (name, owner, draw) => {
-    const all = () => { h.interactive = new Set(); draw(); return [...h.interactive].filter(el => !pointer(el)); };
+    const all = () => { h.interactive = new Set(); draw(); return [...h.interactive].filter(el => !pointer(el) && !option(el) && !field(el)); };
     all();
     await h.drain(); // handles are created right after the first draw, never during it
     const drawn = all();
@@ -1301,7 +1305,7 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
       const where = `${name}: ${el.id}`;
       assert.ok(el.track_focus, where + " has no focus handle");
       if (composite(el)) continue;
-      assert.equal(el.track_focus, owner.directorFocus.get(el.id), where);
+      assert.equal(el.track_focus, owner.directorFocus.get(el.id.replace(/-key$/, "")), where);
       assert.ok(el.tab_index === 0 || el.tab_stop, where + " is not a tab stop");
       assert.ok(el.on_key_down, where + " ignores Enter and Space");
       assert.ok(el.role, where + " has no role");
@@ -1327,9 +1331,9 @@ test("every control a Director view draws has a focus handle, a tab stop and a n
     h.props = props;
     head.headW = 700;
     const find = await check("head " + slot, head, () => head.render(h.cx));
-    assert.equal(find("director-gear-" + slot).accessibility_label, "Settings");
-    if (slot !== "feed") continue;
-    for (const id of ["director-filter-codex", "director-review-T-2", "director-dev-d1"]) assert.equal(find(id).id, id + "-key");
+    if (slot !== "feed") { assert.equal(find("director-lead-more").accessibility_label, "More"); continue; }
+    assert.equal(find("director-gear-feed").accessibility_label, "Dev team settings");
+    for (const id of ["director-team-filter", "director-review-T-2", "director-dev-d1"]) assert.equal(find(id).id, id + "-key");
     assert.match(find("director-dev-d1").accessibility_label, /Task/);
     let stopped = 0;
     const cx = { ...h.cx, stop_propagation() { stopped++; } };

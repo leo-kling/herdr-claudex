@@ -337,8 +337,7 @@ test("Settings migrates legacy permission, selects and saves a basic default and
   assert.equal(view.accessOf({ engine: "gemini", mode: "yolo" }), null);
   const files = h.init({ ...space, part: "files" });
   await h.drain();
-  files.sub.devTag({}, { address: "t5", labels: { "director.engine": "gemini" } }, "/project");
-  assert.match(h.tips["director-files-dev-t5"], /Gemini/);
+  assert.match(files.sub.devTag({ address: "t5", labels: { "director.engine": "gemini" } }).tip, /Gemini/);
   await h.drain();
 });
 
@@ -1285,7 +1284,7 @@ test("the first save records the CLI's inherited default and effective legacy pe
       agents: { gemini: { mode: "yolo", command: "" } } }, extra: 7 });
   h.labels.length = 0;
   popup.devBanner(palette("dark"), { address: "t5", status: "working" }, { engine: "other", engine_name: "Other CLI", mode: "yolo" });
-  assert.ok(h.labels.includes("Other CLI · Auto-approve"));
+  assert.ok(h.labels.some(label => label.endsWith("Other CLI")) && h.tooltips.some(tip => tip.includes("Mode: Auto-approve\nReported mode")));
   assert.ok(!h.labels.includes("Bypass permissions") && !h.labels.includes("default model"));
 });
 
