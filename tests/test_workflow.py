@@ -1,4 +1,4 @@
-"""director-workflow against a small n8n on loopback, with stand-ins for Docker, director-connect and director-dev."""
+"""director-workflow against a small n8n on loopback, with stand-ins for Docker and director-dev."""
 import contextlib
 import copy
 import http.client
@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import py_compile
 import re
 import shutil
 import signal
@@ -200,36 +201,6 @@ class FakeN8n:
         return 200, run
 
 
-CONNECT = '''
-import json, sys, urllib.request, urllib.error, pathlib, fcntl
-argv = [a for a in sys.argv[1:] if a != "--json"]
-data = pathlib.Path(argv[1]); argv = argv[2:]; path = data / "connections.json"
-rows = json.loads(path.read_text()) if path.exists() else {}
-def opt(k): return argv[argv.index(k) + 1]
-def out(row): print(json.dumps({k: v for k, v in row.items() if k != "secrets"}))
-if argv[0] in ("add", "set"):
-    secrets = pathlib.Path(opt("--secrets-file")); assert secrets.parent == data / "drafts" and secrets.stat().st_mode & 0o77 == 0
-    ident = argv[1] if argv[0] == "set" else "n8n"
-    rows[ident] = {"id": ident, "provider": "n8n", "enabled": True, "config": json.loads(opt("--config")), "secrets": json.loads(secrets.read_text())}
-    secrets.unlink(); path.write_text(json.dumps(rows)); out(rows[ident]); sys.exit()
-if argv[1] not in rows: print("director-connect: Unknown connection", file=sys.stderr); sys.exit(3)
-row = rows[argv[1]]
-if argv[0] == "show": out(row); sys.exit()
-if argv[0] == "rm": del rows[argv[1]]; path.write_text(json.dumps(rows)); print("{}"); sys.exit()
-assert argv[0] == "call"
-asked = json.loads(pathlib.Path(opt("--file")).read_text())
-head = {"Authorization": "Bearer " + row["secrets"]["mcp_token"]} if asked["path"].startswith("/mcp-server/") else {}
-if asked["path"].startswith("/api/"): head = {"X-N8N-API-KEY": row["secrets"]["api_key"]}
-body = json.dumps(asked["body"]).encode() if "body" in asked else None
-request = urllib.request.Request(row["config"]["url"] + asked["path"], body, {"Content-Type": "application/json", **head}, method=asked["method"])
-try:
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=asked["timeout"]) as r: status, text = r.status, r.read().decode()
-except urllib.error.HTTPError as e: status, text = e.code, e.read().decode()
-except OSError as e: print(json.dumps({"ok": False, "status": None, "headers": {}, "text": "", "json": None, "error": str(e)})); sys.exit(5)
-print(json.dumps({"ok": status < 400, "status": status, "headers": {}, "text": text, "json": json.loads(text or "null"), "error": None}))
-sys.exit(0 if status < 400 else 1)
-'''
-
 # What it does comes from dev.json: a list of steps for `run`, one per call.
 DEV = '''
 import json, os, sys, time, pathlib
@@ -265,15 +236,19 @@ if argv[:2] == ["container", "inspect"]:
 
 @pytest.fixture(scope="session")
 def tree(tmp_path_factory):
-    """Director's commands beside stand-ins for the two that reach outside."""
+    """Director's commands beside a stand-in for the one that starts agents."""
     out = tmp_path_factory.mktemp("mod") / "director"
     (out / "bin").mkdir(parents=True)
-    for name in ("director-workflow", "director-ticket", "director-team", "director-issue", "director-watch"):
+    for name in ("director-workflow", "director-ticket", "director-team", "director-issue", "director-watch", "director-connect"):
         shutil.copy2(MOD / "bin" / name, out / "bin" / name)
     for path in MOD.glob("*.py"):
         shutil.copy2(path, out)
     shutil.copytree(MOD / "workflow", out / "workflow", ignore=shutil.ignore_patterns("__pycache__"))
-    (out / "bin/director-connect").write_text(CONNECT)
+    shutil.copytree(MOD / "connect", out / "connect", ignore=shutil.ignore_patterns("__pycache__"))
+    # Called hundreds of times: compiled once here, where the real command is compiled at each call.
+    real = shutil.move(out / "bin/director-connect", out / "bin/connect_command.py")
+    py_compile.compile(str(real))
+    (out / "bin/director-connect").write_text("import sys\nimport connect_command\nsys.exit(connect_command.main(sys.argv[1:]))\n")
     (out / "bin/director-dev").write_text(DEV)
     return out
 
@@ -340,8 +315,7 @@ class World:
 
     def connect(self):
         """An n8n that the user already has."""
-        (self.data / "connections.json").write_text(json.dumps({"n8n": {
-            "id": "n8n", "provider": "n8n", "enabled": True, "config": {"url": self.n8n.url}, "secrets": {"api_key": "api-key-1", "mcp_token": "mcp-key-1"}}}))
+        assert n8n.save_connection(self.data, None, self.n8n.url, {"api_key": "api-key-1", "mcp_token": "mcp-key-1"}) == "n8n"
         return self.run("use", "n8n", "--bridge-host", "127.0.0.1")
 
     # ---- the bridge, called as n8n does
