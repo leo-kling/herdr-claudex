@@ -92,6 +92,7 @@ export const passes = (ticket, filters, ctx = {}) => filters.every(({ field, not
   VALUE[field](ticket, ctx).some(value => values.includes(value)) !== not);
 
 export function found(ticket, search) {
+  if (!search?.trim()) return true;
   const text = fold([ticket.id, ticket.title, ...labelsOf(ticket).map(label => label.name), ticket.external?.key].filter(Boolean).join("\n"));
   return words(search).every(word => text.includes(word));
 }

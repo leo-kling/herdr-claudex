@@ -129,8 +129,9 @@ export function boardHeader(view, t) {
 
 // One line, only while something is filtered: "Owner │ is │ Sam, Mia │ ×".
 export function filterBar(view, t) {
-  const { filters } = view.view, fields = fieldsOf(view);
+  const { filters } = view.view;
   if (!filters.length) return null;
+  const fields = fieldsOf(view);
   const divider = () => line(0).flex_none().w(1).h(24).bg(t.panel);
   return line(8).id("tickets-filters").flex_1().min_w(0).py(6)
     .child(line(6).flex_1().flex_wrap().children(filters.map(filter => {

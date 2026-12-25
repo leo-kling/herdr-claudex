@@ -21,7 +21,7 @@ import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, decisionCoun
 import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
-import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
+import { boardPage, boardShows, cancelDrag, followDrag, placeOf, readyColumns } from "./ticket-board.js";
 import { closePage, commitEdit, currentTicket, editTicket, leaveTexts, openPage, pageDirty, pageKeys, pageTexts, readCurrent, ticketSheet } from "./ticket-page.js";
 import { checkOffer, closeDraft, draftDirty, draftForm, draftKeys, draftText, keepDraft, openDraft } from "./new-ticket.js";
 import { dateTime } from "./terms.js";
@@ -272,6 +272,7 @@ export class TicketsPart {
           }
           this.byId = new Map(Object.entries(board.omitted_dependencies ?? {}));
           for (const ticket of items) this.byId.set(ticket.id, ticket);
+          if (this.layout === "board") for (const ticket of items) placeOf(this, ticket); // before the draw that needs it
           for (const [id, reason] of this.reasons) {
             const ticket = this.byId.get(id);
             if (ticket?.status !== "blocked" || reason.updated !== ticket.updated_at) this.reasons.delete(id);

@@ -40,6 +40,24 @@ test("a column wider than the window keeps its size and scrolls into view with t
   assert.equal(h.jumps.at(-1), 2);
 });
 
+// Herdr stops a draw after about 50 ms and shows its error over the page.
+test("a draw of the Board works on the cards on screen, not on every ticket", async () => {
+  const reads = async count => {
+    const h = await board(Array.from({ length: count }, (_, i) => ticket(i + 1, ["todo", "backlog", "review"][i % 3], { title: `Check the export of order batch ${i} on the staging shop`, estimate_min: 20 })));
+    h.onScreen = 5;
+    let read = 0;
+    for (const item of h.part.file) for (const key of ["title", "labels", "estimate_min"]) {
+      const value = item[key];
+      Object.defineProperty(item, key, { get() { read++; return value; } });
+    }
+    await h.render();
+    return read;
+  };
+  const few = await reads(60);
+  assert.ok(few > 0);
+  assert.equal(await reads(1000), few);
+});
+
 test("the view, the layout, the order and the shown properties last until changed", async () => {
   const h = await board(some);
   await h.key("mod-b");

@@ -108,7 +108,7 @@ export function host({ width = 1300, height = 690 } = {}) {
     Radio: { new: id => element().id(id) }, Popup: { new: element }, Select: { new: element },
     ...Object.fromEntries(["ScrollHandle", "VirtualListScrollHandle"].map(name => [name, { new: () => ({ offset: () => ({ x: 0, y: 0 }), set_offset() {}, viewport_size: () => ({ width: 1200, height: 660 }), scroll_to_item: i => jumps.push(i), release() {} }) }])),
     // Rows of a lazy list are drawn at once here.
-    v_virtual_list: (id, count, sizes, key, render) => element().id(id).children(render({ start: 0, end: count })), Scrollbar: { vertical: () => element() },
+    v_virtual_list: (id, count, sizes, key, render) => element().id(id).children(render({ start: 0, end: Math.min(count, h.onScreen ?? count) })), Scrollbar: { vertical: () => element() },
     settings: () => ({ zoom: h.zoom }), terminals: () => h.terminals, createHash,
     window: { is_window_active: () => h.active },
     readTextFile: async path => {

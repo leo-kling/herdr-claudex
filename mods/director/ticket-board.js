@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar } from "gpui-base";
 import { settings } from "herdr";
 import { buttonSize, motionMs, radius, size } from "./director.js";
-import { avatar, card, cell, checkMark, emptyState, engineIcon, focusKey, iconButton, labelChip, labelDot, line, menu, pressable, priorityIcon, rowList, rowText, rowTitle, smallButton, statusIcon, text, titleLines, transition, uiIcon } from "./components.js";
+import { avatar, card, cell, checkMark, emptyState, engineIcon, focusKey, iconButton, labelChip, labelDot, line, menu, pressable, priorityIcon, rowList, rowText, rowTitle, smallButton, statusIcon, text, titleLines, titleWidth, transition, uiIcon } from "./components.js";
 import { pageFrame } from "./shell.js";
 import { VIEWS, groupTickets, orderTickets, shownTickets } from "./ticket-filters.js";
 import { changed, closed, expectsDev, investigationReview, needsReason, notSent, overEstimate, queuedRequest, reasonText, savingKeys, shownTicket, ticketDev, ticketProgress } from "./ticket-model.js";
@@ -41,7 +41,8 @@ function groupIcon(t, view, group) {
 
 // What is worth a line, the most urgent first: { key, text, color, tip }. color is a name of the theme.
 export function ticketNotes(t, view, ticket, live) {
-  const dev = ticketDev(t, ticket, live, view), notes = [], add = (words, color, tip, key) => notes.push({ key, text: words, color, tip: tip || words });
+  // Without a dev and without a word of the lead on its work, there is nothing to say of a dev.
+  const dev = ticket.dev || ticket.activity ? ticketDev(t, ticket, live, view) : {}, notes = [], add = (words, color, tip, key) => notes.push({ key, text: words, color, tip: tip || words });
   const decision = view.pendingDecision(ticket), reason = needsReason(ticket.status) && reasonText(ticket, view);
   if (decision?.status === "open") add("Needs your answer", "action", decision.question, "decision");
   if (ticket.ci?.state === "failed") add("CI failed", "danger", (ticket.ci.failures || []).map(check => check?.name).filter(Boolean).join("\n"), "ci");
@@ -112,18 +113,29 @@ function factsOf(t, view, ticket) {
 
 // ── A card ──
 const LINE = 18, META = 20, NOTE = 16, CARD_PAD = 10, CARD_LINE = 6;
+// A draw places every card, also those that nobody sees. What that needs is worked out once for each ticket read, and again
+// when the shown properties change: { view, wide, facts }. wide is its title on one line, whatever the width of a card.
+const places = new WeakMap();
+export function placeOf(view, ticket) {
+  let place = places.get(ticket);
+  if (place?.view !== view.view) places.set(ticket, place = { view: view.view, wide: place?.wide ?? titleWidth(ticket.title), facts: factsOf({}, view, ticket).length > 0 });
+  return place;
+}
+const titleRoom = width => width - 46;
 function cardOf(t, view, ticket, live, width) {
-  const facts = factsOf(t, view, ticket), room = width - 26, hidden = view.view.shown.includes("labels") ? Math.max(0, (ticket.labels || []).length - 2) : 0, note = ticketNote(t, view, ticket, live);
-  // What does not fit gives way to "+N".
+  const { wide, facts } = placeOf(view, ticket), note = ticketNote(t, view, ticket, live);
+  return { ticket, width, note, height: 2 + CARD_PAD * 2 + LINE + CARD_LINE + (wide * 13 > titleRoom(width) ? 2 : 1) * LINE + (note ? CARD_LINE + NOTE : 0) + (facts ? CARD_LINE + META : 0) };
+}
+// The facts that fit. What does not gives way to "+N".
+function shownFacts(t, view, ticket, width) {
+  const facts = factsOf(t, view, ticket), room = width - 26, hidden = view.view.shown.includes("labels") ? Math.max(0, (ticket.labels || []).length - 2) : 0;
   let used = 0, fit = facts.findIndex((fact, i) => { used += fact.width + (i ? 10 : 0); return used > room - (hidden || i < facts.length - 1 ? 30 : 0); });
   if (fit < 0) fit = facts.length;
-  const lines = titleLines(ticket.title, room - 20, 13);
-  return { ticket, lines, note, facts: facts.slice(0, fit), more: facts.length - fit + hidden,
-    height: 2 + CARD_PAD * 2 + LINE + CARD_LINE + lines.length * LINE + (note ? CARD_LINE + NOTE : 0) + (facts.length ? CARD_LINE + META : 0) };
+  return { facts: facts.slice(0, fit), more: facts.length - fit + hidden };
 }
 // state: { active, ring, checked, checking, over }. A lifted card has none.
 function cardFace(t, view, face, live, state = {}) {
-  const { ticket, lines, note, facts, more, height } = face, saving = savingKeys(view, ticket.id), quiet = ticket.paused_at || closed(ticket.status), color = quiet ? t.muted : t.text;
+  const { ticket, width, note, height } = face, { facts, more } = shownFacts(t, view, ticket, width), lines = titleLines(ticket.title, titleRoom(width), 13), saving = savingKeys(view, ticket.id), quiet = ticket.paused_at || closed(ticket.status), color = quiet ? t.muted : t.text;
   const el = card(t, null, "tickets-card-" + ticket.id, state).h(height).overflow_hidden()
     .child(line(6).h(LINE).flex_none().when(state.checking, el => el.child(checkMark(t, state.checked)))
       .when(view.view.shown.includes("id") || state.checking, el => el.child(text(t, ticket.id, "small", t.muted).flex_none())).child(line(0).flex_1())

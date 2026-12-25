@@ -26,13 +26,25 @@ const label = (t, text, size = type.control) => div().font_family(t.type.ui).tex
 export const data = (t, text, size = type.code) => label(t, text, size).font_family(t.type.data);
 // GPUI only ellipsizes single lines. Estimate the first break in ems, then let
 // native text layout ellipsize the remainder. The tooltip keeps the exact title.
+// How wide a letter is, for one of the size of the text. Read for every ticket at every draw of the Board.
+const LETTERS = Array.from({ length: 128 }, (_, code) => {
+  const ch = String.fromCharCode(code);
+  return /[ ilI.,'!:|]/.test(ch) ? 0.3 : /[MWmw@]/.test(ch) ? 0.9 : /[A-Z]/.test(ch) ? 0.73 : 0.57;
+});
+const letterWidth = ch => { const code = ch.codePointAt(0); return LETTERS[code] ?? (code >= 0x2e80 ? 1 : 0.57); };
+const oneLine = title => title.trim().replace(/\s+/g, " ");
+// The whole title on one line, for a text of size 1: titleLines makes two of it when this is wider than the place.
+export function titleWidth(title) {
+  let used = 0;
+  for (const ch of oneLine(title)) used += letterWidth(ch);
+  return used;
+}
 export function titleLines(title, width, size) {
-  const text = title.trim().replace(/\s+/g, " ");
+  const text = oneLine(title);
   let used = 0, index = 0, space = 0;
   for (const ch of text) {
     if (ch === " ") space = index;
-    used += /[ ilI.,'!:|]/.test(ch) ? 0.3 : /[MWmw@]/.test(ch) ? 0.9 : /[A-Z]/.test(ch) ? 0.73
-      : ch.codePointAt(0) >= 0x2e80 ? 1 : 0.57;
+    used += letterWidth(ch);
     if (used * size > width && index) {
       const split = space || index;
       return [text.slice(0, split), text.slice(split).trimStart()];
