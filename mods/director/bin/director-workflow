@@ -79,7 +79,7 @@ class Flows:
 
     @property
     def bridge_url(self) -> str | None:
-        return bridge.address(self.settings)
+        return bridge.address(self.settings) if self.settings["connection"] else None
 
     @property
     def project(self) -> dict:
@@ -619,6 +619,10 @@ def lines_of(cmd: str, out: object) -> str:
         return "Password copied" if out.get("copied") else out["url"]
     if "run" in out:
         return out["run"]
+    if cmd == "commands":
+        return f"Commands are {'on' if out['commands'] else 'off'} in this project"
+    if cmd == "rm":
+        return f"{out['id']} is archived"
     if "active" in out:
         return f"{out['id']} is {'on' if out['active'] else 'off'}"
     return " ".join(str(v) for v in out.values() if v is not None)

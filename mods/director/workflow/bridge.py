@@ -79,24 +79,29 @@ def clean_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "CLAUDECODE")}
 
 
-def answers(port: int) -> bool:
+def answers(store: Store, port: int) -> bool:
+    """Whether the bridge of this data folder is there, not another program or another home's."""
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/health", timeout=1) as r:
-            return json.loads(r.read(1000)).get("service") == "director-bridge"
+            return json.loads(r.read(1000)) == health(store)
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def health(store: Store) -> dict:
+    return {"service": "director-bridge", "home": digest(str(store.data))[:12]}
 
 
 def ensure(store: Store, settings: dict) -> None:
     """Start it unless it runs already."""
     port = settings["bridge"]["port"]
-    if store.bridge_running() and answers(port):
+    if store.bridge_running() and answers(store, port):
         return
     process = detach(["bridge", "--serve", "--data", str(store.data)], store, "bridge.log")
     end = time.monotonic() + 8
     while time.monotonic() < end:
-        if answers(port):
+        if answers(store, port):
             return
         if process.poll() not in (None, 0):
             break
@@ -175,7 +180,7 @@ def handler(bridge: Bridge) -> type:
                 return
             path = urlsplit(self.path).path.rstrip("/")
             if path == "/health" and method == "GET":
-                self.reply(200, {"service": "director-bridge"})
+                self.reply(200, health(bridge.store))
                 return
             root = bridge.project(self.headers.get("Authorization") or "")
             if not root:
@@ -516,7 +521,7 @@ class Bridge:
         if not call.get("decision"):
             old = next((d for d in (self.find(call) or {}).get("decisions") or [] if d.get("question") == call["question"]), None)
             # The question comes from the user's own workflow, so the lead cannot answer it in their place.
-            made = old or self.ticket(call["root"], "decide", "add", call["ticket"], call["question"], "--by", "user", "--recommend", call["recommend"],
+            made = old or self.ticket(call["root"], "decide", "add", call["ticket"], call["question"], "--by", "user", "--wait", "--recommend", call["recommend"],
                                       "--why", call["why"], *(x for label, cost in call["options"] for x in ("--option", label, cost)))
             self.note(call, decision=made["id"])
         while not self.stop.is_set():
@@ -601,7 +606,7 @@ class Bridge:
         args = ["run", call["slug"], "--cwd", str(tree), "--file", str(runs / "brief.md"), "--task", call["title"], "--expect", str(runs / "report.json"),
                 "--log", str(runs / "log.txt"), *(["--as", call["member"]] if call["member"] else []), *(["--engine", call["engine"]] if call["engine"] else [])]
         code, said = self.wait_for(args, tree, runs)
-        if code == 75 or (code == 1 and "Dispatch on hold" in said):  # nothing started
+        if code == 75 or "Dispatch on hold" in said:  # nothing started
             self.note(call, step="ready")
             self.change(call, "--status", "todo", "--if-status", "doing", "--if-dev", call["slug"])
         return code, said
@@ -618,8 +623,7 @@ class Bridge:
         while process.poll() is None:
             if self.stop.wait(min(self.poll, 1)):
                 return None, ""
-        lines = [x for x in path.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
-        return process.returncode, graph.one_line(lines[-1], 500) if lines else ""
+        return process.returncode, last_word(path.read_text(encoding="utf-8", errors="replace"))
 
     @staticmethod
     def live(root: Path, slug: str) -> bool:
@@ -726,6 +730,15 @@ class Bridge:
                 except graph.Failure as exc:  # stopped for now: what was needed still is
                     log.info("n8n: %s", exc)
         return not self.needed
+
+
+def last_word(text: str) -> str:
+    """Why director-dev stopped. What follows its sentence is the dev's screen."""
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    mine = [m[1] for m in (re.search(r"\(Dev #\d+ · [^)]*\) (?:\([^)]*\) )?(.+)", x) for x in lines) if m]
+    if mine and "ended without writing" in mine[-1]:
+        return "The dev ended without writing its report."
+    return graph.one_line(mine[-1] if mine else lines[-1], 500) if lines else ""
 
 
 def kill_group(process: subprocess.Popen) -> None:

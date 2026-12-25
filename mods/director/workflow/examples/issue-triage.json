@@ -18,12 +18,12 @@
       "typeVersion": 1,
       "position": [
         -40,
-        -260
+        -280
       ],
       "parameters": {
-        "content": "## Issue triage\nSet your repository in “Which repository”.\nAn issue is written by anybody: the lead only reads it, and nothing starts before you answer.",
+        "content": "## Issue triage\nSet your repository in “Which repository”.\nAn issue is written by anybody: the lead only reads it, and nothing starts before you answer.\nEach issue is looked at once, even if you cancel the run.",
         "width": 520,
-        "height": 170
+        "height": 190
       }
     },
     {

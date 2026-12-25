@@ -777,7 +777,8 @@ def error_text(error: object) -> str | None:
     parts = [str(error.get("message") or error.get("name") or "It failed")]
     detail = error.get("description")
     if isinstance(detail, str) and detail.strip() and detail.strip() != parts[0]:
-        parts.append(detail.strip())
+        # n8n's sentence for any refused request says less than the answer it got.
+        parts = [detail.strip()] if parts[0].startswith("Your request is invalid") else [*parts, detail.strip()]
     return "\n".join(parts)[:4000]
 
 
