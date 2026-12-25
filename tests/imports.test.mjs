@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { registerHooks } from "node:module";
 
 const LANGUAGE = new Set(("as async await break case catch class const continue default delete do else export extends false finally for from function get if "
   + "import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while yield").split(" "));
@@ -126,4 +127,33 @@ test("each file of the mod imports the names it uses, from a file that exports t
   const { missing, unused } = faults(Object.fromEntries(readdirSync(mod).filter(name => name.endsWith(".js")).map(name => [name, readFileSync(new URL(name, mod), "utf8")])));
   if (unused.length) t.diagnostic("Imported and never used: " + unused.join(", ")); // harmless, so only said
   assert.deepEqual(missing, []);
+});
+
+// Files that import each other run in an order that depends on the first one asked for: a constant read at the top of
+// one may not exist yet, and nothing opens. Herdr asks for main.js. Herdr's own modules are stand-ins that answer anything.
+// These three cannot come first: dialogs.js reads a constant of common.js, which imports it through tickets.js.
+const NEVER_FIRST = ["common.js", "decisions.js", "notes.js"];
+test("each file of the mod loads, whichever comes first", async () => {
+  const mod = new URL("../mods/director/", import.meta.url), names = readdirSync(mod).filter(name => name.endsWith(".js"));
+  const asked = new Map();
+  for (const name of names) for (const { from, name: item } of read(readFileSync(new URL(name, mod), "utf8")).imports)
+    if (!from.startsWith("./")) asked.set(from, (asked.get(from) ?? new Set()).add(item));
+  const standIn = items => "data:text/javascript," + encodeURIComponent("const any = new Proxy(function () {}, { get: (own, key) => key === 'prototype' ? own.prototype : any, apply: () => any });\n"
+    + [...items].map(item => `export const ${item} = any;`).join("\n"));
+  const { localStorage } = globalThis;
+  Object.defineProperty(globalThis, "localStorage", { value: { getItem: () => null, setItem() {} }, configurable: true, writable: true });
+  // The mark after ? follows the imports of a file, so each first file gets its own copy of all the others.
+  const hooks = registerHooks({ resolve(spec, context, next) {
+    if (/^(herdr|gpui-)/.test(spec)) return { url: standIn(asked.get(spec) ?? []), shortCircuit: true };
+    const found = next(spec, context), mark = context.parentURL?.match(/\?first=.*/)?.[0];
+    return mark && spec.startsWith("./") ? { ...found, url: found.url + mark } : found;
+  } });
+  const faults = [];
+  try {
+    for (const name of names.filter(name => !NEVER_FIRST.includes(name))) await import(new URL(`${name}?first=${name}`, mod)).catch(error => faults.push(`${name} first: ${error.stack.split("\n").slice(0, 2).join(" ")}`));
+  } finally {
+    hooks.deregister();
+    Object.defineProperty(globalThis, "localStorage", { value: localStorage, configurable: true, writable: true });
+  }
+  assert.deepEqual(faults, []);
 });

@@ -7,7 +7,6 @@ import { createHash } from "crypto";
 import { exec, appHome, props, readTextFile, terminals } from "herdr";
 import { agentIdentity, buttonSize, devEngine, devTerminalName, radius, shareWork, validDevSlug } from "./director.js";
 import { acpName, isAcp, smallButton } from "./components.js";
-import { teammate } from "./team.js";
 import { openEditor } from "./editor.js";
 
 export const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
@@ -221,7 +220,7 @@ export function changeRefused(ticket, patch) {
 }
 
 const ownerName = (view, { assignee, member }) => assignee === "dev" && member
-  ? teammate(view.teamRoot, member)?.name || member : OWNERS.find(([key]) => key === assignee)?.[1] ?? "someone";
+  ? view.teammate(member)?.name || member : OWNERS.find(([key]) => key === assignee)?.[1] ?? "someone";
 const valueWords = (view, ticket, key) => key === "status" ? STATUS_LABEL[ticket.status]
   : key === "priority" ? PRIORITY_LABEL[ticket.priority ?? "none"] : ["assignee", "member"].includes(key) ? ownerName(view, ticket) : null;
 const PROPERTY = { assignee: "owner", member: "owner", estimate_min: "estimate", depends_on: "dependencies", ci: "CI target", detail: "description" };
@@ -454,7 +453,7 @@ export function ticketDev(t, ticket, live, view) {
   const working = state === "working", task = terminal?.task;
   const last = slug ? `${label || "Dev"} · ${slug} · ${state}` + (task && task !== slug ? `\n${task}` : "")
     : ticket?.status === "review" && ticket.assignee === "dev" ? `${label || "Dev"} · stopped` : label;
-  const member = teammate(view.teamRoot, terminal ? terminal.member : ticket?.assignee === "dev" && ticket.member);
+  const member = view.teammate(terminal ? terminal.member : ticket?.assignee === "dev" && ticket.member);
   const activity = ticket?.activity;
   let lead, stale, minutes;
   if (!working && activity?.by === "lead" && ["preparing", "reviewing", "integrating", "fixing"].includes(activity.phase)) {

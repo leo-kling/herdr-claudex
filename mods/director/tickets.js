@@ -14,7 +14,7 @@ import { div } from "gpui-kit";
 import { v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { terminals } from "herdr";
 import { commandMenu, createList, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
-import { readTeam } from "./team.js";
+import { readTeam, teammate } from "./team.js";
 import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, day, decisionCount, devNumber, expectsDev, forgetChanges, investigationReview, listTickets, liveDevs, matchDev, message, readBoard, reportActions, savedChanges, sortTickets, termState, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { readView, viewOf } from "./ticket-filters.js";
 import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
@@ -47,6 +47,8 @@ export class TicketsPart {
       d.labels?.["director.instance"], d.labels?.["director.engine"], d.labels?.["director.number"], d.labels?.["director.task"], d.labels?.["director.member"]]));
   }
   static devNumber(value) { return devNumber(value); }
+  // ticket-model.js asks the view: the page of the team imports the shell, which imports ticket-model.js.
+  teammate(id) { return teammate(this.teamRoot, id); }
 
   // owner: the Herdr view this part is drawn in.
   constructor(root, { layout = "panel", owner } = {}) {
