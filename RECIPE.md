@@ -554,11 +554,16 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   dev exiting brings the list back. A dev already open in a pane of its own is not clickable.
 - **Swap lead and devs** in the project menu opens a second step, **Swap and restart the lead**, that says who leads next.
   It exchanges the lead and dev roles (engine, account, model, effort, mode) and restarts the lead.
-- **Exit Director** opens a confirmation even with no agents running. It lists the lead and live devs
-  (number, slug, state) and marks uncommitted and unmerged worktrees under **Worktrees kept**.
-  **Cancel** leaves everything running. **Exit Director** (`ansi3`) stops this project's devs and lead,
+- **Exit Director** opens a confirmation even with no agents running. One line says what stops and what
+  stays, and an attention line names the worktrees with uncommitted work or that could not be checked. **Details**, folded, lists the lead
+  and live devs (number, slug, state), then **Worktrees kept** with uncommitted and unmerged ones.
+  **Cancel** leaves everything running. **Exit Director** (filled in the danger color) stops this project's devs and lead,
   ends polling and closes its panes. A warning toast lists failures. After reopening the same space
   and folder, **Start lead** tries the saved session with the same engine and account.
+- **I'm away** and **Exit** (`dialogs.js`) share `dialogFrame`: a 44 px title, a body as tall as its content up to most of the window, and a
+  52 px foot with one line and the buttons. They are 480 and 440 px wide: open them without a `height`, so Herdr fits the dialog to them.
+  Away has the end time, the ready tickets as 32 px check rows with **Select all**, **Devs at once**, a note, and the integration level with
+  a way to Settings → Autonomy. A running mandate lists its tickets, the back page the return summary. An error stays above the foot and keeps the form.
 - **Settings**: a change never restarts the lead. **Restart lead** restarts it once it has been idle for 1.5 s, resuming its
   conversation (`claude --resume` / `codex resume`) when the engine and account folder are unchanged, else starting a new one.
   Devs take new settings at their next start.
@@ -746,6 +751,8 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
 - **Team** creates a ready team in one click. Saving a teammate, moving one and dropping a picture on theirs all show
   at once. Empty choices read **Same as Settings** with today's value, and agents not allowed in Settings cannot be chosen.
   Without a team, dev cards, headers and tickets look as before.
+- **I'm away** and **Exit**: `scripts/ui-sandbox open away --state new|active|back|empty` and `open exit [--devs N] [--clean] [--details]` show each
+  state with demo data. They start and stop nothing.
 - **Workflows**: `scripts/ui-sandbox open workflows` shows every state against a stand-in (`--n8n STATE`, `--flow ID`, `--run`,
   `--clash`), and `--real` the page in Director with the project's own `director-workflow`. `--flow wBig --drag` measures a drag on 60 steps.
   The drawing is its own view (`canvas.js`): a drag redraws only it. It never calls the page directly, because a notify only wakes

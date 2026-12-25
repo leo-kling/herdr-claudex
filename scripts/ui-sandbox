@@ -15,6 +15,8 @@ Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-d
        scripts/ui-sandbox open form T-n|new | open tickets|board [--board|--list] [--done] [--set JSON]
        scripts/ui-sandbox open team [--teammate ID|new|lead [--picture FILE] [--popover ID] [--bottom] | --menu ID | --import]
        scripts/ui-sandbox open chat [--chat C-n] [--mode new|invite|close] [--type TEXT [--send]]
+       scripts/ui-sandbox open away [--state new|active|back|empty] [--custom "YYYY-MM-DD HH:MM"] [--history]
+       scripts/ui-sandbox open exit [--devs N] [--clean] [--details]
        scripts/ui-sandbox open workflows [--n8n none|no-docker|starting|stopped|failed|ready] [--examples]
                               [--flow ID [--step ID] [--runs] [--run] [--edit JSON [--clash]] [--leave] [--drag]] [--real]
        scripts/ui-sandbox open decisions [--decision D-n|T-n] [--mode new|ask|later|drop|revert]
@@ -449,9 +451,9 @@ open_harness() { # settings [--agent KEY] [--changelog] | form T-n|new | tickets
   python3 - "$home/data/director-uitest/next.json" "$(cat "$sb/space.id")" "$project" "$lib/fake-workflow" "$@" <<'PY'
 import json, sys
 path, space, folder, cli, what, *rest = sys.argv[1:]
-if what not in ("settings", "form", "tickets", "board", "decisions", "team", "chat", "workflows", "gallery"):
-    sys.exit("open: settings, form, tickets, board, decisions, team, chat, workflows or gallery")
-spec = {"space": space, "folder": folder, "view": what if what in ("settings", "board", "decisions", "team", "chat", "workflows", "gallery") else "files"}
+if what not in ("settings", "form", "tickets", "board", "decisions", "team", "chat", "workflows", "gallery", "away", "exit"):
+    sys.exit("open: settings, form, tickets, board, decisions, team, chat, workflows, away, exit or gallery")
+spec = {"space": space, "folder": folder, "view": what if what in ("settings", "board", "decisions", "team", "chat", "workflows", "gallery", "away", "exit") else "files"}
 if what == "workflows":
     spec["cli"] = cli
 if what == "form":
@@ -477,6 +479,9 @@ while rest:
     elif flag == "--decision": spec["decision"] = rest.pop(0)
     elif flag == "--form": spec["form"] = rest.pop(0)  # board: a ticket open in the editor
     elif flag == "--teammate": spec["teammate"] = rest.pop(0)
+    elif flag in ("--state", "--custom"): spec[flag[2:]] = rest.pop(0)
+    elif flag == "--devs": spec["devs"] = int(rest.pop(0))
+    elif flag in ("--history", "--details", "--clean"): spec[flag[2:]] = True
     elif flag == "--import": spec["import"] = True
     elif flag == "--picture": spec["picture"] = rest.pop(0)
     elif flag == "--menu": spec["menu"] = rest.pop(0)

@@ -35,6 +35,8 @@ export default class UiTest extends Director {
         } else if (next.view === "files") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
             props: { ...base, part: "files" } });
+        } else if (next.view === "away" || next.view === "exit") {
+          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || (next.view === "away" ? 480 : 440), props: { ...base, part: next.view } });
         } else {
           const section = next.section || (next.agent || next.agents ? "agents" : next.connections ? "connections" : next.changelog ? "changelog" : next.models === "lead" ? "lead" : undefined);
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 960, height: next.height || 680, props: { ...base, part: "settings", section, target: next.agent } });
@@ -48,6 +50,7 @@ export default class UiTest extends Director {
       return;
     }
     if (P.part === "workflows") return this.initWorkflows(P, cx);
+    if (P.part === "exit") return this.initExitDemo(P, cx);
     super.init(p, cx);
     this.uitest = P.uitest || {};
     cx.timer.every(300, (cx) => this.drive(cx));
@@ -130,8 +133,39 @@ export default class UiTest extends Director {
     part.redraw({ notify() {} });
   }
 
+  // Exit asks Director's own bar, which lives in another mod: this stands in for it.
+  initExitDemo(P, cx) {
+    const u = P.uitest, dev = (slug, state, i) => ({ address: "t-" + slug, state: "live", status: state, labels: { "director.slug": slug, "director.number": String(i + 1) } });
+    const devs = [["refund-export", "working"], ["search-filters", "blocked"], ["invoice-dates", "idle"], ["cart-total", "working"]].slice(0, u.devs ?? 4);
+    this.part = "exit";
+    initControls(this, cx, [], true);
+    this.exitRequest = { root: P.folder, main: { ready: true, live: {}, exitCurrent: () => true, exitDevs: () => devs.map(([slug, state], i) => dev(slug, state, i)),
+      paneShell: () => false, leadOf() {}, inTab() {} } };
+    this.exitTrees = u.clean ? [] : [{ name: "main", changes: ["uncommitted"] }, { name: "director/refund-export", changes: ["uncommitted", "unmerged"] },
+      { name: "director/search-filters", changes: ["unmerged"] }, { name: "director/invoice-dates", changes: ["uncommitted"] }];
+    this.exitDetails = u.details;
+    this.keys = keyRouter(this, cx, {});
+    cx.timer.after(0, () => this.keys.focus());
+  }
+
+  // --state new|active|back: a mandate that never reaches the project's own queue.
+  showAway(u, cx) {
+    this.awaySet = true;
+    const now = Math.floor(Date.now() / 1000), scope = Object.fromEntries(this.awayReady.map(ticket => [ticket.id, ticket]));
+    const tickets = Object.keys(scope).slice(0, 4), done = { id: "M-1", revision: 2, until: now - 7200, returned_at: now - 3600, max_concurrent: 2, tickets, scope, summary: {
+      verified: "T-12 The export keeps the filters. 214 tests pass.\nT-15 Refund amounts are rounded once.", integrated: "T-12 and T-15 merged into main, not pushed.",
+      failed: "T-18 The payment sandbox did not answer.", decisions: "D-4 Keep the old CSV columns?", flagged: "T-15 changed a shared helper." } };
+    if (u.state === "active") this.mandates = [done, { id: "M-2", revision: 1, until: now + 12600, max_concurrent: 3, tickets, scope, changed: tickets.slice(1, 2), note: "Finish the refunds first. Leave the design tickets alone." }];
+    else if (u.state === "back") this.mandates = [{ ...done, id: "M-0" }, { ...done, returned_at: null }];
+    else if (u.state === "empty") { this.awayReady = []; this.selectedTickets = new Set(); }
+    if (u.custom != null) { this.preset = "custom"; this.awayFields.custom.set_value(u.custom); }
+    if (u.history) this.awayHistory = true;
+    cx.notify();
+  }
+
   drive(cx) {
     const u = this.uitest;
+    if (this.part === "away" && this.awayFields && !this.awaySet) this.showAway(u, cx);
     if (this.part === "settings") {
       if (u.accent != null && this.accentInput && !this.accentSet) {
         this.accentSet = true;

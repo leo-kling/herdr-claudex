@@ -1,19 +1,40 @@
 // The I'm away and Exit dialogs, with the card shown when you return.
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState } from "gpui-base";
+import { v_flex } from "gpui-base";
 import { exec, hc, appHome, readTextFile, terminals, run, props, openOverlay, closeOverlay, notify } from "herdr";
-import { card, directorIcon, directorMarkPath, panelHeader } from "./components.js";
-import { buttonSize, devTerminalName, radius, validDevSlug } from "./director.js";
+import { button, checkMark, createInput, data, directorIcon, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
+import { buttonSize, devTerminalName, radius, type, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
-import { DECISIONS_HINT, INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, commitDate, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
-import { devCheckbox } from "./settings.js";
+import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, commitDate, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
 
 const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
 export const awayTime = seconds => {
   const ms = seconds * 1000;
   return new Date(ms).toDateString() === new Date(Date.now()).toDateString() ? clock(ms) : commitDate(ms);
 };
+
+// ── The frame of a small dialog: a 44 px title, what it says, and a 52 px foot. It is as tall as its content, up to most of the window. ──
+const AWAY = 480, EXIT = 440;
+const fitWidth = (view, most) => {
+  view.measureWindow();
+  return view.viewport?.width * 0.92 < most ? 0.92 : most;
+};
+function dialogFrame(view, t, id, { title, icon, about, close, body, note, error, actions }) {
+  const root = v_flex().id(id).w_full().overflow_hidden().bg(t.raised).text_color(t.text).text_size(t.type.control)
+    .child(line(8).flex_none().h(44).pl(16).pr(8).border_b_1().border_color(t.divider)
+      .when(icon, el => el.child(icon)).child(text(t, title, "control", t.text).font_medium().flex_none().role("heading"))
+      .child(text(t, about, "control", t.muted).flex_1().min_w(0).truncate())
+      .when(close, el => el.child(iconButton(t, view, id + "-close", uiIcon(t, "close"), "Close (Esc)", () => closeOverlay(props().overlay), { small: true }))))
+    .child(v_flex().id(id + "-scroll").w_full().max_h(Math.max(120, viewport().height * 0.88 - 96)).overflow_y_scrollbar().child(v_flex().w_full().flex_none().py(8).children(body.filter(Boolean))))
+    .when(error, el => el.child(line().id(id + "-error").flex_none().px(16).pb(12).items_start().role("alert")
+      .child(text(t, error, "control", t.danger).min_w(0).whitespace_normal())))
+    .child(line(8).flex_none().h(52).px(16).border_t_1().border_color(t.divider)
+      .child(text(t, note || "", "small", t.muted).flex_1().min_w(0).truncate().when(note, el => el.tooltip(note))).children(actions.filter(Boolean)));
+  return view.keys ? view.keys.root(root) : root;
+}
+const block = (...children) => v_flex().w_full().px(16).py(8).gap(8).children(children.filter(Boolean));
+
 function awayDeadline(preset, custom) {
   const now = Date.now();
   if (preset === "1h" || preset === "4h") return Math.floor(now / 1000) + (preset === "1h" ? 3600 : 14400);
@@ -32,18 +53,16 @@ function awayDeadline(preset, custom) {
   return date.getTime() / 1000;
 }
 
-export function awayButton(view, t, compact) {
-  const m = view.live?.away, active = awayActive(m), count = m?.tickets.length;
-  const label = active ? `Away until ${awayTime(m.until)} · ${count} ticket${count === 1 ? "" : "s"}`
-    : m && !m.returned_at ? "Return summary" : "I'm away";
-  const color = active ? t.attention : m && !m.returned_at ? t.action : t.secondary;
-  const hint = active ? `${m.id} · Review or stop this mandate` : "Choose tickets and a deadline, or view the last return summary";
-  return view.actionButton(t, "director-away", compact ? "" : label, `${label} · ${hint}`, () => {
-    view.measureWindow();
-    openOverlay({ mod: MOD, kind: "dialog", width: view.viewport?.width * 0.9 > 620 ? 620 : 0.9,
-      height: active ? 0.62 : 0.72, props: { part: "away", space: view.spaceId, folder: view.folder() } });
-  }, "ghost", directorIcon(t, "moon", color)).text_color(color).accessibility_label(label)
-    .when(compact, el => el.w(buttonSize.height).gap(0).px(0)).when(active, el => el.border_color(color));
+export function awayDialog(view) {
+  openOverlay({ mod: MOD, kind: "dialog", width: fitWidth(view, AWAY), props: { part: "away", space: view.spaceId, folder: view.folder() } });
+}
+export function initAway(view, cx) {
+  view.keys = keyRouter(view, cx, { page: { "mod-enter": cx => {
+    const m = view.mandates?.at(-1);
+    if (!view.awayFields || awayActive(m) || (m && !m.returned_at && !view.newAway)) return false;
+    changeAway(view, "start", m, cx);
+  } } });
+  cx.timer.after(0, () => { if (!view.closed) view.keys.focus(); });
 }
 
 async function awayCall(view, ...args) {
@@ -80,16 +99,13 @@ export async function loadAway(view) {
     view.awayError = data.error || view.settingsError;
     if (!view.awayFields) {
       view.preset = "1h";
+      const field = (id, value, placeholder, onChange) => createInput(view, "away-" + id, { value, placeholder,
+        onChange: words => { onChange?.(words); view.awayError = null; } });
       view.awayFields = {
-        limit: InputState.new({ placeholder: "1", value: defaultAwayLimit(view) }),
-        custom: InputState.new({ placeholder: "YYYY-MM-DD HH:MM", value: "" }),
-        note: InputState.new({ placeholder: "Optional instructions for the lead", value: "" }),
+        limit: field("limit", defaultAwayLimit(view), "1", words => { if (words !== defaultAwayLimit(view)) view.awayLimitEdited = true; }),
+        custom: field("custom", "", "YYYY-MM-DD HH:MM"),
+        note: field("note", "", "Optional instructions for the lead"),
       };
-      for (const field of Object.values(view.awayFields)) field.on("change", (_, cx) => {
-        if (field === view.awayFields.limit && field.value() !== defaultAwayLimit(view)) view.awayLimitEdited = true;
-        view.awayError = null;
-        cx.notify();
-      });
     }
   } catch (e) { view.awayError = String(e.message || e); }
   finally { view.loadingAway = false; }
@@ -125,116 +141,124 @@ function changeAway(view, action, m, cx) {
   });
 }
 
-function awayLinks(view, t, m) {
-  const ids = new Set([...m.tickets, ...(Object.values(m.summary || {}).join(" ").match(/\bD-\d+\b/g) || [])]);
-  const active = awayActive(m);
-  const links = (active ? v_flex() : h_flex().flex_wrap()).gap(6);
-  for (const id of ids) {
-    const link = view.btn(t, `away-${m.id}-${id}`, id, `Open ${id} on the Board`, cx => {
-      const data = live.get(view.spaceId);
-      if (!data || view.folder() !== data.folder) {
-        view.awayError = "Return to this project before opening its Board.";
-        cx.notify();
-        return;
-      }
-      view.openItem({ id, folder: data.folder });
-      if (view.part === "away") closeOverlay(props().overlay);
-    }, id.startsWith("D-") ? t.ansi3 : t.accent);
-    const title = active && m.scope?.[id]?.title;
-    links.child(title ? h_flex().gap(10).items_center().child(link).child(div().min_w(0).child(title)) : link);
+// Opens a ticket or a decision of this mandate on the Board.
+function openLink(view, id, cx) {
+  const at = live.get(view.spaceId);
+  if (!at || view.folder() !== at.folder) {
+    view.awayError = "Return to this project before opening its Board.";
+    cx.notify();
+    return;
   }
-  return links;
+  view.openItem({ id, folder: at.folder });
+  if (view.part === "away") closeOverlay(props().overlay);
 }
+const SUMMARY = [["verified", "Done and verified"], ["integrated", "Merged / pushed"], ["failed", "Failed or unfinished"],
+  ["decisions", "Open decisions"], ["flagged", "Flagged for review"]];
+function returnSummary(view, t, m) {
+  const ids = new Set([...m.tickets, ...(Object.values(m.summary || {}).join(" ").match(/\bD-\d+\b/g) || [])]);
+  const color = { failed: t.danger, decisions: t.action }, quiet = view.part !== "away";
+  return v_flex().w_full().gap(12)
+    .child(line(8).w_full().child(text(t, "Return summary", "control", t.text).font_medium().flex_none())
+      .child(text(t, `${m.id} · ${m.stopped_at ? "Stopped" : "Ended"} ${commitDate((m.stopped_at || m.until) * 1000)}`, "small", t.muted).min_w(0).truncate()))
+    .when(!m.summary, el => el.child(text(t, "The lead still has to report what it verified.", "control", t.secondary).whitespace_normal()))
+    .children(SUMMARY.filter(([key]) => m.summary?.[key]).map(([key, title]) => v_flex().w_full().gap(2)
+      .child(text(t, title, "small", color[key] || t.muted)).child(text(t, m.summary[key], "control", t.text).whitespace_normal())))
+    .child(line(4).w_full().flex_wrap().ml(-8).children([...ids].map(id =>
+      smallButton(t, view, `away-${m.id}-${id}`, id, (_, cx) => openLink(view, id, cx), "ghost", null, { quiet, tip: `Open ${id} on the Board` }))));
+}
+// The same summary above the devs of Overview.
+export const returnCard = (view, t, m) => v_flex().flex_none().p(12).rounded(radius.card).border_1().border_color(t.divider).bg(t.raised)
+  .child(returnSummary(view, t, m));
 
-export function returnCard(view, t, m) {
-  const summary = card(t).flex_none()
-    .child(div().font_semibold().child(`Return summary · ${m.id} · ${m.stopped_at ? "Stopped" : "Expired"} ${commitDate((m.stopped_at || m.until) * 1000)}`));
-  if (!m.summary) summary.child(div().text_color(t.dim).child("Waiting for the lead to report verified results."));
-  else for (const [key, title] of [["verified", "Done and verified"], ["integrated", "Merged / pushed"],
-    ["failed", "Failed or unfinished"], ["decisions", "Open decisions"], ["flagged", "Flagged for review"]]) {
-    if (!m.summary[key]) continue;
-    summary.child(v_flex().gap(2).child(div().text_size(13).text_color(key === "failed" ? t.danger : key === "decisions" ? t.action : t.secondary).child(title))
-      .child(div().child(m.summary[key])));
-  }
-  return summary.child(awayLinks(view, t, m));
+const PRESETS = [["1h", "1 hour"], ["4h", "4 hours"], ["tomorrow", "Tomorrow 09:00"], ["custom", "Custom"]]
+  .map(([value, label]) => ({ value, label }));
+function ticketRows(view, t) {
+  const all = view.awayReady, chosen = view.selectedTickets, full = chosen.size === all.length;
+  const change = (cx, act) => { act(); syncAwayLimit(view); view.awayError = null; cx.notify(); };
+  if (!all.length) return block(text(t, "Tickets", "control", t.text).font_medium(),
+    text(t, "No ticket is ready for the lead or a dev. Check the Board for waits and pauses.", "control", t.secondary).whitespace_normal());
+  return v_flex().w_full().py(8)
+    .child(line(8).h(buttonSize.height).pl(16).pr(8).child(text(t, "Tickets", "control", t.text).font_medium())
+      .child(text(t, `${chosen.size} of ${all.length}`, "small", t.muted)).child(div().flex_1())
+      .child(smallButton(t, view, "away-all", full ? "Select none" : "Select all", (_, cx) => change(cx, () => {
+        for (const { id } of all) if (full) chosen.delete(id); else chosen.add(id);
+      }), "ghost")))
+    .child(v_flex().w_full().pl(4).children(all.map(({ id, title, assignee, kind }) => {
+      const on = chosen.has(id);
+      return row(t, view, "away-" + id, { height: 32, label: `${id} ${title}, ${on ? "selected" : "not selected"}`,
+        onOpen: (_, cx) => change(cx, () => on ? chosen.delete(id) : chosen.add(id)) })
+        .child(checkMark(t, on)).child(data(t, id, type.small).text_color(t.muted).flex_none())
+        .child(text(t, title, "control", on ? t.text : t.secondary).flex_1().min_w(0).truncate().tooltip(title))
+        .child(text(t, (assignee === "dev" ? "Dev" : "Lead") + (kind === "investigation" ? " · Investigation" : ""), "small", t.muted).flex_none());
+    })));
 }
 
 export function renderAway(view, t) {
-  const m = view.mandates?.[view.mandates.length - 1], active = awayActive(m);
-  const row = () => h_flex().flex_none().items_center().flex_wrap().gap(8);
-  const hint = text => div().text_color(t.dim).text_size(12).child(text);
-  const heading = active ? `Away until ${awayTime(m.until)} · ${m.id}`
-    : m && !m.returned_at && !view.newAway ? "Welcome back" : "I'm away";
-  const root = v_flex().size_full().min_h(0).bg(t.panel).text_color(t.text).text_size(14)
-    .child(panelHeader(t, heading, { branded: true, icon: directorIcon(t, "moon", active ? t.attention : t.action, 24),
-      subtitle: base(view.folder()), actions: [view.actionButton(t, "away-close", "Close", "Close the dialog",
-        () => closeOverlay(props().overlay), "ghost")] }));
-  const body = v_flex().id("away-scroll").flex_1().min_h(0).overflow_y_scrollbar();
-  const content = v_flex().flex_none().p(16).gap(16);
-  const footer = row().px(16).py(12).border_t_1().border_color(t.divider);
-  const action = (key, label, tip) => footer.child(view.actionButton(t, "away-" + key, label, tip,
-    view.awaySaving || (key === "start" && view.settingsError) ? null : cx => changeAway(view, key, m, cx),
-    key === "stop" ? "danger" : "primary"));
-  if (view.awayError) root.child(div().px(16).py(8).text_color(t.danger).child(view.awayError));
-  if (!view.awayFields) return view.awayError ? root : root.child(hint("Loading tickets…"));
-  const { lead, dev } = view.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
-  const policy = card(t).gap(8)
-    .child(div().font_semibold().child(`Integration · ${integrationName(integration, lead)}`))
-    .child(hint(integrationTip(integration, lead)))
-    .child(hint(DECISIONS_HINT))
-    .when(lead.watch === false, el => el.child(div().text_color(t.ansi3)
-      .child("Wake on events is off. Only the return reminder will wake the lead automatically.")));
-  if (active) {
-    content.child(policy).child(div().font_semibold().child(`Authorized tickets · ${m.tickets.length}`))
-      .child(awayLinks(view, t, m)).child(hint(`Max concurrent devs · ${awayLimit(dev.max_concurrent, m)}`))
-      .when(Boolean(m.changed?.length), el => el.child(div().text_color(t.ansi3)
-        .child(`On hold after changes · ${m.changed.join(", ")}`)))
-      .when(Boolean(m.note), el => el.child(div().child(m.note)));
-    footer.child(hint("Stopping prevents new starts. Current turns can finish.")).child(div().flex_1());
-    action("stop", "Stop", "End this mandate now");
-  } else {
-    const summaries = () => {
-      for (const record of [...view.mandates].reverse()) content.child(returnCard(view, t, record));
-    };
-    if (m && !m.returned_at && !view.newAway) {
-      summaries();
-      content.child(hint("New dispatches are on hold. Resume to allow ordinary requests again."));
-      footer.child(view.actionButton(t, "away-new", "New mandate", "Choose another set of tickets", cx => {
-        view.newAway = true; cx.notify();
-      })).child(div().flex_1());
-      action("resume", "Resume normal dispatch", "End the hold without authorizing any new tickets");
-    } else {
-      const { limit, custom, note } = view.awayFields;
-      const field = (state, width) => div().h(36).px(8).rounded(radius.action).border_1().border_color(t.input).bg(t.background)
-        .when(Boolean(width), el => el.w(width)).cursor_text().on_mouse_down("left", (_, cx) => cx.stop_propagation())
-        .child(Input.new(state).h_full().w_full().text_size(13).text_color(t.foreground));
-      const presets = row();
-      for (const [key, label] of [["1h", "1h"], ["4h", "4h"], ["tomorrow", "Tomorrow 09:00"], ["custom", "Custom"]])
-        presets.child(view.actionButton(t, "away-" + key, label, label, cx => {
-          view.preset = key; view.awayError = null; cx.notify();
-        }).when(view.preset === key, el => el.text_color(t.action).border_color(t.action)));
-      const end = awayDeadline(view.preset, custom.value().trim());
-      content.child(policy).child(v_flex().gap(8).child(div().font_semibold().child("End time")).child(presets)
-        .when(view.preset === "custom", el => el.child(field(custom)))
-        .child(hint(end ? `${commitDate(end * 1000)} · Local time` : "Local time · YYYY-MM-DD HH:MM")))
-        .child(row().child("Max concurrent devs").child(field(limit, 72))
-          .child(hint(dev.max_concurrent ? `Project limit · ${dev.max_concurrent}` : "Across the project")))
-        .child(field(note));
-      const list = v_flex().gap(10).child(div().font_semibold().child(`Ready tickets · ${view.selectedTickets.size} selected`));
-      for (const ticket of view.awayReady) list.child(devCheckbox(view, t, "away-" + ticket.id,
-        `${ticket.id}  ${ticket.title} · ${ticket.assignee === "dev" ? "Dev" : "Lead"}${ticket.kind === "investigation" ? " · Investigation" : ""}`,
-        view.selectedTickets.has(ticket.id), checked => {
-          if (checked) view.selectedTickets.add(ticket.id); else view.selectedTickets.delete(ticket.id);
-          syncAwayLimit(view);
-        }));
-      if (!view.awayReady.length) list.child(hint("No ready Lead or Dev tickets in todo. Check the Board for waits and pauses."));
-      content.child(list);
-      summaries();
-      footer.child(hint("Only selected tickets. Keep the Director tab open.")).child(div().flex_1());
-      action("start", "Start", "Authorize this mandate");
-    }
+  const m = view.mandates?.at(-1), active = awayActive(m), back = !active && m && !m.returned_at && !view.newAway;
+  const frame = parts => dialogFrame(view, t, "away", { close: true, about: base(view.folder()), error: view.awayError,
+    title: active ? `Away until ${awayTime(m.until)}` : back ? "Welcome back" : "I'm away",
+    icon: uiIcon(t, "moon", 16, active ? t.attention : t.secondary), ...parts });
+  if (!view.awayFields) {
+    const again = view.awayError && !view.loadingAway && button(t, view, "away-retry", "Retry", (_, cx) => {
+      view.awayError = null;
+      view.loadingAway = true;
+      cx.notify();
+      cx.spawn(async cx => { await loadAway(view); cx.notify(); });
+    });
+    return frame({ body: [!view.awayError && block(text(t, "Loading tickets…", "control", t.muted))], actions: [again] });
   }
-  return root.child(body.child(content)).child(footer);
+  const act = (key, label, variant, tip) => button(t, view, "away-" + key, label, view.settingsError && key === "start" ? null
+    : (_, cx) => changeAway(view, key, m, cx), variant, null, { loading: Boolean(view.awaySaving), tip });
+  const { lead, dev } = view.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
+  const policy = block(settingRow(t, { label: `Integration · ${integrationName(integration, lead)}`,
+    hint: integrationTip(integration, lead),
+    control: smallButton(t, view, "away-autonomy", "Autonomy", () => view.openSettings("autonomy"), "secondary", null, { tip: "Change what the lead pushes and decides alone, in Settings" }) }),
+  lead.watch === false && line(8).items_start().child(line(0).h(18).flex_none().child(statusIcon(t, "warning")))
+    .child(text(t, "Wake on events is off. Only the return reminder will wake the lead automatically.", "small", t.attention).min_w(0).whitespace_normal()));
+  if (active) return frame({
+    body: [
+      v_flex().w_full().py(8).child(line(8).h(buttonSize.height).px(16).child(text(t, "Tickets", "control", t.text).font_medium())
+        .child(text(t, m.tickets.length, "small", t.muted)))
+        .child(v_flex().w_full().pl(4).children(m.tickets.map(id => {
+          const title = m.scope?.[id]?.title, held = m.changed?.includes(id);
+          return row(t, view, `away-${m.id}-${id}`, { height: 32, label: `Open ${id}${title ? " " + title : ""}`, onOpen: (_, cx) => openLink(view, id, cx) })
+            .child(data(t, id, type.small).text_color(t.muted).flex_none()).child(text(t, title || "", "control", t.text).flex_1().min_w(0).truncate().when(title, el => el.tooltip(title)))
+            .when(held, el => el.child(text(t, "On hold: it changed", "small", t.attention).flex_none()));
+        }))),
+      block(settingRow(t, { label: "Devs at once", control: text(t, awayLimit(dev.max_concurrent, m), "control", t.secondary) }),
+        m.note && v_flex().gap(2).child(text(t, "Your note", "control", t.text).font_medium()).child(text(t, m.note, "control", t.secondary).whitespace_normal())),
+      policy,
+    ],
+    note: "Stopping prevents new starts. Current turns can finish.", actions: [act("stop", "Stop", "danger", "End this mandate now")],
+  });
+  const records = [...view.mandates].reverse(), older = back ? records.slice(1) : records, open = view.awayHistory;
+  const history = older.length && [
+    block(line(0).child(smallButton(t, view, "away-history", older.length > 1 ? `${older.length} ${back ? "earlier" : "return"} summaries` : back ? "Earlier summary" : "Last return summary",
+      (_, cx) => { view.awayHistory = !open; cx.notify(); }, "ghost", uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted)).ml(-8))),
+    ...(open ? older.map(record => block(returnSummary(view, t, record))) : [])];
+  if (back) return frame({
+    body: [block(returnSummary(view, t, m)), ...(history || [])],
+    note: "No new dev starts until you resume.",
+    actions: [button(t, view, "away-new", "New mandate", (_, cx) => { view.newAway = true; view.awayError = null; cx.notify(); }, "secondary", null, { tip: "Choose another set of tickets" }),
+      act("resume", "Resume", "primary", "Allow new devs again. No ticket is authorized by itself.")],
+  });
+  const end = awayDeadline(view.preset, view.awayFields.custom.value().trim());
+  const when = end ? `Until ${commitDate(end * 1000)}, local time` : "A future local time, such as 2030-01-31 18:00";
+  return frame({
+    body: [
+      block(text(t, "End time", "control", t.text).font_medium(),
+        line(0).child(segmented(t, view, "away-end", { label: "End time", value: view.preset, options: PRESETS, onChange: value => { view.preset = value; view.awayError = null; } })),
+        view.preset === "custom" && input(t, view, "away-custom", { label: "End time, as YYYY-MM-DD HH:MM", mono: true }),
+        text(t, when, "small", t.muted)),
+      ticketRows(view, t),
+      block(settingRow(t, { label: "Devs at once", hint: dev.max_concurrent ? `Up to ${dev.max_concurrent}, the project limit` : "Across the project",
+        control: line(0).w(56).child(input(t, view, "away-limit", { label: "Devs at once" })) }),
+      v_flex().gap(8).child(text(t, "Note", "control", t.text).font_medium()).child(input(t, view, "away-note", { label: "Note for the lead" }))),
+      policy, ...(history || []),
+    ],
+    note: "Only selected tickets. Keep the Director tab open.",
+    actions: [act("start", "Start", "primary", `Authorize this mandate  ${keyText("mod-enter")}`)],
+  });
 }
 
 // ── Exit: the dialog owns the preview, the pinned main copy owns shutdown ──
@@ -243,14 +267,17 @@ export function openExit(view) {
   if (!bar || view.exiting) return;
   view.live.exit = { main: view, tab: bar.tab, pane: bar.pane, root: view.project, folder: view.folder(),
     target: view.leadOf(view.inTab()) && view.owned.lead };
-  openOverlay({ mod: MOD, kind: "dialog", width: view.viewport?.width < 620 ? 0.9 : 560, height: 0.6,
+  openOverlay({ mod: MOD, kind: "dialog", width: fitWidth(view, EXIT),
     props: { part: "exit", space: view.spaceId, pane: bar.pane } });
 }
 
+const UNCOMMITTED = "uncommitted", UNCHECKED = "could not check changes";
 export function initExit(view, cx, P) {
   const request = live.get(view.spaceId)?.exit;
   if (!request || request.pane !== P.pane) return;
   view.exitRequest = request;
+  view.keys = keyRouter(view, cx, {});
+  cx.timer.after(0, () => { if (!view.closed) view.keys.focus(); });
   cx.spawn(async cx => {
     try {
       const trees = await projectWorktrees(request.root);
@@ -260,17 +287,17 @@ export function initExit(view, cx, P) {
         try {
           const status = await git("status", "--porcelain", "--untracked-files=normal");
           if (status.code !== 0) throw new Error();
-          if (status.stdout) changes.push("uncommitted");
+          if (status.stdout) changes.push(UNCOMMITTED);
           if (w !== trees[0] && w.head !== trees[0].head) {
             const merged = await git("merge-base", "--is-ancestor", w.head, trees[0].head);
             if (merged.code === 1) changes.push("unmerged");
             else if (merged.code !== 0) throw new Error();
           }
-        } catch { changes.push("could not check changes"); }
-        return changes.length ? `${w.branch || w.path} · ${changes.join(" and ")}` : null;
+        } catch { changes.push(UNCHECKED); }
+        return changes.length ? { name: w.branch || base(w.path), changes } : null;
       }));
       view.exitTrees = view.exitTrees.filter(Boolean);
-    } catch { view.exitTrees = ["Could not check worktrees"]; }
+    } catch { view.exitTrees = [{ name: "The worktrees", changes: [UNCHECKED] }]; }
     cx.notify();
   });
 }
@@ -290,34 +317,34 @@ export function exitCurrent(view, req) {
   return req.target === view.owned.lead && term?.labels?.[ROLE] !== "dev" && view.leadFolder(term) === req.folder;
 }
 
+const names = list => list.length < 3 ? list.join(" and ") : `${list[0]}, ${list[1]} and ${list.length - 2} more`;
 export function renderExit(view, t) {
-  const req = view.exitRequest, main = req?.main, current = main?.exitCurrent(req);
-  const overlay = props().overlay;
-  const root = v_flex().size_full().min_h(0).bg(t.panel).text_color(t.text).text_size(14);
-  const body = v_flex().id("exit-scroll").flex_1().min_h(0).overflow_y_scrollbar();
-  const list = v_flex().flex_none().p(16).gap(8);
-  const heading = (label, color = t.secondary) => list.child(div().font_semibold().text_color(color).child(label));
-  const line = label => list.child(div().whitespace_normal().child(label));
-  root.child(panelHeader(t, "Exit Director?", { branded: true,
-    subtitle: req?.root || "" }));
+  const req = view.exitRequest, main = req?.main, current = main?.exitCurrent(req), overlay = props().overlay;
   const busy = () => !main.ready || main.launching || main.restarting || main.recovering || main.building;
-  if (!current) line("Project or panes changed. Cancel and open Exit again.");
+  const body = [], say = (words, color = t.text) => body.push(block(text(t, words, "control", color).whitespace_normal()));
+  if (!current) say("Project or panes changed. Cancel and open Exit again.");
   else {
-    const term = terminals().find(t => t.address === req.target?.terminal);
-    const devs = main.exitDevs(req.root);
-    const running = term && !main.paneShell(main.leadOf(main.inTab()));
-    // First, or a long list pushes it out of view.
-    line("Close this project’s panes? Worktrees, tickets and settings stay.");
-    if (running || devs.length) heading("Will stop", t.danger);
-    if (running) line(`Lead · ${stateOf(term) || "unknown"}`);
-    for (const dev of devs) line(numberedTitle(devNumber(dev, main.live.review?.cards),
-      `${devSlug(dev) || dev.address} · ${stateOf(dev) || "starting"}`));
-    if (!view.exitTrees) line("Checking worktrees…");
-    else if (view.exitTrees.length) {
-      heading("Worktrees kept");
-      for (const label of view.exitTrees) line(label);
+    const term = terminals().find(item => item.address === req.target?.terminal), devs = main.exitDevs(req.root), trees = view.exitTrees;
+    const lead = term && !main.paneShell(main.leadOf(main.inTab())), count = devs.length && `${devs.length} dev${devs.length === 1 ? "" : "s"}`;
+    const who = lead ? "the lead" + (count ? ` and ${count}` : "") : count;
+    say(`${who ? `Stops ${who}` : "Closes this project’s panes"}. Worktrees, tickets and settings stay.`);
+    const kept = change => (trees || []).filter(tree => tree.changes.includes(change)).map(tree => tree.name);
+    const dirty = kept(UNCOMMITTED), unknown = kept(UNCHECKED);
+    const warning = [dirty.length && `Uncommitted work in ${names(dirty)}. It stays on disk.`, unknown.length && `Could not check ${names(unknown)}.`].filter(Boolean).join(" ");
+    if (warning) body.push(block(line(8).items_start().child(line(0).h(20).flex_none().child(statusIcon(t, "warning")))
+      .child(text(t, warning, "control", t.attention).min_w(0).whitespace_normal())));
+    if (!trees) say("Checking worktrees…", t.muted);
+    if (busy()) say("Waiting for the lead or layout to finish starting…", t.muted);
+    if (who || trees?.length) {
+      const open = view.exitDetails, detail = (name, state) => line(8).w_full().h(24).child(text(t, name, "control", t.secondary).flex_1().min_w(0).truncate().tooltip(name))
+        .child(text(t, state, "small", t.muted).flex_none());
+      body.push(block(line(0).child(smallButton(t, view, "exit-details", "Details", (_, cx) => { view.exitDetails = !open; cx.notify(); }, "ghost",
+        uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted)).ml(-8).accessibility_label(`Details, ${open ? "open" : "closed"}`)),
+      open && v_flex().w_full()
+        .when(who, el => el.child(text(t, "Will stop", "small", t.muted).pb(4))).when(lead, el => el.child(detail("Lead", stateOf(term) || "unknown")))
+        .children(devs.map(dev => detail(numberedTitle(devNumber(dev, main.live.review?.cards), devSlug(dev) || dev.address), stateOf(dev) || "starting")))
+        .when(trees?.length, el => el.child(text(t, "Worktrees kept", "small", t.muted).pt(who ? 12 : 0).pb(4)).children(trees.map(tree => detail(tree.name, tree.changes.join(" and ")))))));
     }
-    if (busy()) line("Waiting for the lead or layout to finish starting…");
   }
   const confirm = () => {
     if (busy() || !main.exitCurrent(req)) return;
@@ -327,11 +354,10 @@ export function renderExit(view, t) {
     main.exitPending = req;
     closeOverlay(overlay);
   };
-  return root.child(body.child(list)).child(h_flex().flex_none().items_center().gap(8).px(16).py(12)
-    .border_t_1().border_color(t.border).child(div().flex_1())
-    .child(view.actionButton(t, "exit-cancel", "Cancel", "Keep Director open", () => closeOverlay(overlay)))
-    .child(view.actionButton(t, "exit-confirm", "Exit Director", "Stop this project and close its panes",
-      current && !busy() && view.exitTrees ? confirm : null, "danger")));
+  return dialogFrame(view, t, "exit", { title: "Exit Director?", about: base(req?.root || ""), body, actions: [
+    button(t, view, "exit-cancel", "Cancel", () => closeOverlay(overlay), "secondary", null, { tip: "Keep Director open" }),
+    button(t, view, "exit-confirm", "Exit Director", current && !busy() && view.exitTrees ? confirm : null, "danger-solid", null, { tip: "Stop this project and close its panes" }),
+  ] });
 }
 
 async function rememberExit(view, req, engine) {

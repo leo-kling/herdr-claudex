@@ -3,21 +3,35 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { host, noGit, ui, space, engine, shell, editor, state, deliverEvent, watchHost, publishBoard } from "./helpers/panes.mjs";
 
-test("Exit starts with what stays, before the list of what stops", async () => {
+test("Exit says in one line what stops and what stays, and folds the list", async () => {
   const h = host(), { view } = await h.main();
   h.git = () => noGit;
-  h.terms.push(...["one", "two", "three", "four"].map((slug, i) => ({ ...exitDev(slug, "/project", String(i + 1)) })));
-  await exitDialog(h, view);
-  const stays = h.labels.findIndex(label => /^Close this project’s panes\?/.test(label));
-  assert.ok(stays >= 0 && stays < h.labels.indexOf("Will stop"));
-  assert.equal(h.labels.filter(label => /^Close this project/.test(label)).length, 1);
+  for (const [i, slug] of ["one", "two", "three", "four"].entries()) h.terms.push(exitDev(slug, "/project", String(i + 1)));
+  const dialog = await exitDialog(h, view, false);
+  assert.ok(h.labels.includes("Stops the lead and 4 devs. Worktrees, tickets and settings stay."), h.labels.join("|"));
+  assert.ok(!h.labels.includes("Will stop") && !h.labels.includes("Dev #1 · one"));
+  assert.equal(h.overlay.height, undefined, "as tall as what it says");
+  h.clicks["exit-details"]({}, h.cx);
+  h.labels.length = 0;
+  dialog.renderExit(ui);
+  assert.ok(h.labels.indexOf("Will stop") < h.labels.indexOf("Dev #1 · one"));
 });
 
-async function exitDialog(h, view) {
+test("Exit warns only about work that is not committed or could not be checked", async () => {
+  for (const [status, said] of [[{ code: 0, stdout: "" }, null], [{ code: 0, stdout: " M a\n" }, "Uncommitted work in main. It stays on disk."], [{ code: 1 }, "Could not check main."]]) {
+    const h = host(), { view } = await h.main();
+    h.git = args => args.includes("worktree") ? { code: 0, stdout: "worktree /project\nHEAD 1\nbranch refs/heads/main\n" } : status;
+    await exitDialog(h, view, false);
+    assert.deepEqual(h.labels.filter(label => /Uncommitted|Could not/.test(label)), said ? [said] : []);
+  }
+});
+
+async function exitDialog(h, view, details = true) {
   h.command(view, "exit");
   assert.equal(h.overlay.props.part, "exit");
   const dialog = h.init({ ...h.overlay.props, overlay: "confirm" });
   await h.drain();
+  dialog.exitDetails = details;
   h.labels.length = 0;
   dialog.renderExit(ui);
   h.props = space;
@@ -48,12 +62,12 @@ test("Exit lists live work and changed worktrees, stops only this project once, 
     return { code: args.at(-2) === "1" ? 1 : 0 };
   };
   await exitDialog(h, view);
-  assert.ok(h.labels.includes("Lead · working"));
-  assert.ok(h.labels.includes("Dev #2 · one · working"));
-  assert.ok(h.labels.includes("one · uncommitted and unmerged"));
-  assert.doesNotMatch(h.labels.join(" "), /other|legacy|remote|merged ·/);
-  assert.equal(h.controls["exit-confirm"].text_color, ui.danger);
-  assert.deepEqual(h.labels.slice(-2), ["Cancel", "Exit Director"]);
+  const after = label => h.labels[h.labels.indexOf(label) + 1];
+  assert.deepEqual(["Lead", "Dev #2 · one", "one"].map(after), ["working", "working", "uncommitted and unmerged"]);
+  assert.ok(h.labels.includes("Stops the lead and 1 dev. Worktrees, tickets and settings stay.") && h.labels.includes("Uncommitted work in one. It stays on disk."));
+  assert.ok(!["other", "legacy", "remote", "merged"].some(label => h.labels.includes(label)));
+  assert.equal(h.controls["exit-confirm"].bg, ui.danger);
+  assert.ok(h.labels.includes("Cancel") && h.labels.indexOf("Cancel") < h.labels.indexOf("Exit Director"));
   h.exec = (cmd, args, opts) => {
     if (args[1] === "stop") calls.push([args[1], args.at(-1), opts.cwd]);
     if (args[0].endsWith("director-status")) return { code: 0, stdout: JSON.stringify({
@@ -173,11 +187,12 @@ test("I'm away selects ready tickets, respects Settings, validates local time an
   dialog.render();
   assert.ok(h.labels.includes("Integration · Auto push"));
   assert.equal(dialog.awayFields.limit.value(), "3");
-  assert.ok(h.controls["away-T-1"].checked && h.controls["away-T-2"].checked);
-  h.controls["away-T-1"].on_change(false, h.cx);
+  assert.ok(h.labels.includes("2 of 2"));
+  h.clicks["away-T-1"]({}, h.cx);
+  assert.equal(dialog.awayFields.note.value(), "", "a click on a ticket changes nothing else");
   assert.equal(dialog.awayFields.limit.value(), "3");
   const click = key => h.clicks["away-" + key]({}, h.cx);
-  click("custom");
+  h.clicks["away-end-3"]({}, h.cx);
   dialog.awayFields.custom.type("2027-02-29 12:45");
   click("start");
   assert.match(dialog.awayError, /future local/);
@@ -213,7 +228,11 @@ test("without a project cap the away limit follows selected Dev tickets until ed
   await h.drain();
   dialog.render();
   const { limit } = dialog.awayFields;
-  const select = (n, checked) => h.controls[`away-T-${n}`].on_change(checked, h.cx);
+  const select = (n, checked) => {
+    dialog.render();
+    assert.equal(dialog.selectedTickets.has(`T-${n}`), !checked);
+    h.clicks[`away-T-${n}`]({}, h.cx);
+  };
   assert.equal(limit.value(), "3");
   select(3, false);
   assert.equal(limit.value(), "3");
@@ -316,7 +335,7 @@ test("a hidden tab delivers an away start to the idle project lead, then leaves 
   assert.equal(h.keys.length, 1);
 });
 
-test("I'm away shows Push for legacy settings and points to Decisions", async () => {
+test("I'm away shows Push for legacy settings and opens Autonomy", async () => {
   const h = host();
   h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "auto" } } } });
   const { view } = await h.main();
@@ -327,6 +346,62 @@ test("I'm away shows Push for legacy settings and points to Decisions", async ()
   await h.drain();
   dialog.render();
   assert.ok(h.labels.includes("Integration · Auto push"));
-  assert.ok(h.labels.some(x => x.includes("sensitive actions") && x.includes("Decisions menu")));
+  h.clicks["away-autonomy"]({}, h.cx);
+  assert.deepEqual([h.overlay.props.part, h.overlay.props.section], ["settings", "autonomy"]);
   assert.ok(!h.labels.includes("Full auto"));
+});
+
+test("Select all, the end time and the keyboard: Start works once a ticket is chosen, and an error leaves the form as it was", async () => {
+  const h = host();
+  await h.main();
+  const ready = ["T-1", "T-2", "T-3"].map(id => ({ id, title: "Work " + id, assignee: "dev", snapshot: "hash" + id })), started = [];
+  let fail = true;
+  h.exec = (_, args) => {
+    if (args[3] !== "away") return;
+    if (args[4] === "start") { started.push([...args]); if (fail) return { code: 1, stderr: "Another mandate is active." }; }
+    return { code: 0, stdout: JSON.stringify({ ready, mandates: [] }) };
+  };
+  const dialog = h.init({ ...space, part: "away", folder: "/project" });
+  await h.drain();
+  dialog.render();
+  h.clicks["away-all"]({}, h.cx);
+  h.labels.length = 0;
+  dialog.render();
+  assert.ok(h.labels.includes("0 of 3") && h.labels.includes("Select all"));
+  const enter = () => dialog.keys.key({ keystroke: "cmd-enter", key: "enter", modifiers: { platform: true } }, { ...h.cx, stop_propagation() {} });
+  assert.ok(enter());
+  assert.match(dialog.awayError, /Choose at least one/);
+  h.clicks["away-all"]({}, h.cx);
+  dialog.awayFields.note.type("Keep it small");
+  enter();
+  await h.drain();
+  assert.equal(started.length, 1);
+  assert.equal(dialog.awayError, "Another mandate is active.");
+  assert.deepEqual([dialog.awayFields.note.value(), dialog.selectedTickets.size, h.closed], ["Keep it small", 3, undefined]);
+  fail = false;
+  enter();
+  enter();
+  await h.drain();
+  assert.equal(started.length, 2, "one start for two presses");
+  assert.ok(h.closed);
+});
+
+test("a dialog that cannot read its tickets says so and tries again", async () => {
+  const h = host();
+  await h.main();
+  let broken = true;
+  h.exec = (_, args) => args[3] !== "away" ? undefined : broken ? { code: 1, stderr: "The queue is not readable." } : { code: 0, stdout: JSON.stringify({ ready: [], mandates: [] }) };
+  const dialog = h.init({ ...space, part: "away", folder: "/project" });
+  h.labels.length = 0;
+  dialog.render();
+  await h.drain();
+  h.labels.length = 0;
+  dialog.render();
+  assert.ok(h.labels.includes("The queue is not readable.") && !h.labels.includes("Loading tickets…"));
+  broken = false;
+  h.clicks["away-retry"]({}, h.cx);
+  await h.drain();
+  h.labels.length = 0;
+  dialog.render();
+  assert.ok(h.labels.some(label => label.startsWith("No ticket is ready")) && !dialog.awayError);
 });

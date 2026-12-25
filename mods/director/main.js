@@ -57,7 +57,7 @@ import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
-import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit } from "./dialogs.js";
+import { exitCurrent, exitDevs, exitProject, initExit, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { boardFrame, branchChoices, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
@@ -546,6 +546,7 @@ export default class Director extends View {
         initExit(this, cx, P);
         return;
       }
+      if (this.part === "away") initAway(this, cx);
       if (this.part === "inbox") {
         initInbox(this, cx);
         return;
@@ -831,7 +832,6 @@ export default class Director extends View {
     this.agentsPart?.close();
     this.connections?.close();
     this.workflows?.close();
-    for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.pageScroll?.release();
     this.closeLoader();

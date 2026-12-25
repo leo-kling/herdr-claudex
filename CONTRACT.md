@@ -1979,7 +1979,7 @@ pending summaries when starting again. Example entry (times are Unix seconds)
   project, deadline and current slug's open tickets (all selected, unpaused Dev tickets
   in todo, doing or review with no waits). Apply both concurrency limits under the
   number lock on launch (exit 75 when full). An ended or superseded ID never works.
-  After Stop or expiry, ordinary dispatch waits for **Resume normal dispatch**
+  After Stop or expiry, ordinary dispatch waits for **Resume**
   (`away resume M-3`) or a new mandate. Resume grants no new work.
 - `summary M-3 --revision N --verified TEXT --integrated TEXT --failed TEXT --decisions TEXT`
   records those four fields once after the end. Use ticket and decision IDs for Board links.

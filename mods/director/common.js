@@ -49,7 +49,6 @@ export const INTEGRATIONS = [
 export const integrationTip = (level, lead) => !lead.branches ? level.tip
   : lead.merge_requests ? `${level.branchTip} ${level.prTip}` : level.branchTip;
 export const integrationName = (level, lead) => level.label + (!lead.branches ? "" : lead.merge_requests ? " + PR" : " + Branches");
-export const DECISIONS_HINT = "Use the Decisions menu to delegate choices, repository changes and sensitive actions.";
 export const DECISION_PRESETS = [
   { label: "Cautious", tip: "Turn off every decision.", enabled: () => false },
   { label: "Product", tip: "Delegate product choices only.", enabled: key => key === "product" },

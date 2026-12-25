@@ -310,12 +310,12 @@ The lead runs one pass and reports what it posted and what still needs attention
 #### I'm away
 
 Click the moon (**I'm away**) in the bar. Ready **Dev** and **Lead** tickets in `todo` start checked.
-Untick any you want to leave alone. Choose **1h**, **4h**, **Tomorrow 09:00** or **Custom**
-(local time), set the maximum number of live devs and optionally add a note. The limit starts
+Untick any you want to leave alone. Choose **1 hour**, **4 hours**, **Tomorrow 09:00** or **Custom**
+(local time), set **Devs at once** and optionally add a note. The limit starts
 at the project cap in Settings. Without a cap, it follows the number of selected **Dev** tickets
 (minimum 1) until you edit it. The project cap always applies when set.
 
-Click **Start** and keep the Director tab open. You can hide it. The bar shows the deadline
+Click **Start** (Cmd+Enter, or Ctrl+Enter) and keep the Director tab open. You can hide it. The bar shows the deadline
 and ticket count. Click it to review the mandate or **Stop** early. Director keeps the mandate
 in Herdr's private data for this project. New tickets stay outside it. Pauses and waits still apply.
 
@@ -331,7 +331,7 @@ return reminder even if **Wake on events** is off. Check **Summary** in the bar 
 card in **Dev team** for verified results, merges and pushes, failures, open decisions and
 changes flagged during the mandate.
 Click an ID to open it on the Board. If the lead is busy or offline, the card waits for its report.
-Choose **Resume normal dispatch** to lift the hold or **New mandate** to select another set of tickets.
+Choose **Resume** to lift the hold or **New mandate** to select another set of tickets.
 
 #### To decide
 
@@ -476,8 +476,8 @@ turns off its telemetry. [CONTRACT.md](CONTRACT.md) describes the calls a workfl
 
 ### Exit Director
 
-Choose **Exit Director** in the project menu. Check the lead and devs still running and the worktrees with
-uncommitted or unmerged changes. Choose **Cancel** to keep working or **Exit Director** to stop
+Choose **Exit Director** in the project menu. It says how many agents stop, and warns when a worktree holds
+uncommitted work. **Details** lists the agents and the worktrees with changes. Choose **Cancel** to keep working or **Exit Director** to stop
 this project's agents and CI polling and close the Director tab. Other projects stay open.
 A warning lists anything that could not be closed.
 

@@ -1,10 +1,11 @@
 // The pages of the app, and everything it can do by name: one list for the command menu, the project menu, the
 // shortcuts and their tooltips. view is the main class's instance, on Overview or in the Board tab. Never import main.js.
-import { openOverlay, run } from "herdr";
+import { run } from "herdr";
 import { keyRouter, openCommands, openPopover, statusIcon, terminalBack } from "./components.js";
 import { boardPages } from "./director.js";
 import { ticketProgress } from "./ticket-model.js";
-import { MOD, awayActive, base, decisionCount, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
+import { awayDialog } from "./dialogs.js";
+import { awayActive, base, decisionCount, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
 
 // A page is one line here, its name in boardPages (director.js) and its content in renderBoard() (main.js). A page that is
 // not in boardPages does not exist yet, and is listed nowhere.
@@ -52,10 +53,7 @@ export function newTicket(view, cx, preset) {
 }
 export function openAway(view) {
   const main = view.cockpit;
-  if (!main) return;
-  view.measureWindow();
-  openOverlay({ mod: MOD, kind: "dialog", width: view.viewport?.width * 0.9 > 620 ? 620 : 0.9,
-    height: awayActive(main.live?.away) ? 0.62 : 0.72, props: { part: "away", space: main.spaceId, folder: main.folder() } });
+  if (main) awayDialog(main);
 }
 export const awayState = main => {
   const m = main?.live?.away;
