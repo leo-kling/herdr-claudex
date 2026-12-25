@@ -5,11 +5,12 @@
 // scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
 // data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
 import { div, image } from "gpui-kit";
-import { props, readTextFile, appHome, openOverlay, closeOverlay, exec } from "herdr";
+import { props, readTextFile, appHome, openOverlay, closeOverlay, exec, setShared, settings } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
+import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
-import { radius, type } from "./director.js";
-import { initControls, releaseControls, button, iconButton, navTab, badge, chip, countPill, statusPill, sectionLabel, card, panelHeader, progressBar, agentTile, emptyState, toast, data } from "./components.js";
+import { radius, size, type } from "./director.js";
+import { activitySignal, agentTile, avatar, badge, button, card, cell, checkbox, chip, commandMenu, countPill, createInput, createList, data, emptyState, groupHeader, iconButton, initControls, input, keycap, keyRouter, labelChip, labelDot, line, menu, navTab, openCommands, openMenu, openPopover, panelHeader, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, sectionLabel, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, statusPill, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
 import Director from "./director-main.js";
 
 const updates = globalThis[Symbol.for("director.updates")] ??= {};
@@ -24,7 +25,7 @@ export default class UiTest extends Director {
         try { next = JSON.parse(await readTextFile(`${appHome()}/data/director-uitest/next.json`)) || {}; } catch {}
         const base = { space: next.space, folder: next.folder, uitest: next };
         if (next.view === "gallery") {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: 900, height: 0.88, props: { ...base, part: "gallery" } });
+          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "gallery" } });
         } else if (["board", "team", "chat"].includes(next.view)) {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
@@ -39,8 +40,7 @@ export default class UiTest extends Director {
       return;
     }
     if (P.part === "gallery") {
-      this.gallery = true;
-      initControls(this, cx, ["motion", "close", "overview", "board", "decisions", "primary", "secondary", "ghost", "danger"]);
+      this.gallery = new Gallery(P.uitest || {}, cx);
       return;
     }
     super.init(p, cx);
@@ -49,7 +49,7 @@ export default class UiTest extends Director {
   }
 
   async close(cx) {
-    if (this.gallery) releaseControls(this);
+    if (this.gallery) releaseControls(this.gallery);
     else if (!this.opener) await super.close(cx);
   }
 
@@ -169,27 +169,187 @@ export default class UiTest extends Director {
   }
 
   render(cx) {
-    if (!this.gallery) return this.opener ? div() : super.render(cx);
-    const t = directorTheme(cx, this.reduce);
-    const row = () => h_flex().items_center().gap(12).flex_wrap();
-    const toggle = (_, cx) => { this.reduce = !this.reduce; cx.notify(); };
-    const activate = (_, cx) => { this.saved = !this.saved; cx.notify(); };
-    const close = () => closeOverlay(props().overlay);
-    return v_flex().size_full().p(24).gap(16).rounded(radius.dialog).bg(t.backdrop).text_color(t.text).font_family(t.type.ui)
-      .child(panelHeader(t, "Director", { icon: image("mods/director/brand/Director.svg").size(40),
-        subtitle: "You direct. Your AI team delivers.", actions: [
-          button(t, this, "motion", this.reduce ? "Reduced motion" : "Motion on", toggle),
-          iconButton(t, this, "close", "×", "Close", close)] }))
-      .child(row().child(navTab(t, this, "overview", "Overview", !this.saved, activate))
-        .child(navTab(t, this, "board", "Board", this.saved, activate, 14))
+    return this.gallery ? this.gallery.render(cx) : this.opener ? div() : super.render(cx);
+  }
+}
+
+const PAGES = [["icons", "Icons"], ["controls", "Controls"], ["rows", "Rows"], ["cards", "Cards"], ["property", "Properties"], ["older", "Older"]];
+const STATUSES = ["review", "doing", "blocked", "todo", "backlog", "done", "canceled"];
+const LABELS = [{ name: "backend", color: "#5B8DEF" }, { name: "checkout", color: "#2FA084" }, { name: "design", color: "#D4568C" }];
+const TITLES = ["Refactor session handling into an auth service with refresh-token rotation", "Export invoices as CSV", "Paginate the orders page",
+  "Sweep the docs for outdated API examples", "Rate-limit the public API", "Upgrade to Node 24", "Translate checkout into French and German"];
+// 1,000 tickets, the same ones each time.
+const TICKETS = Array.from({ length: 1000 }, (_, i) => ({ id: "T-" + (1000 - i), title: TITLES[i % TITLES.length], status: STATUSES[Math.floor(i / 9) % 7],
+  pct: i * 15 % 105, priority: ["now", "high", null, "medium", "low", null, null][i % 7], label: LABELS[i % 5], who: ["Sam", "Mia", "Noa"][i % 3],
+  estimate: [45, 30, 0, 15, 60][i % 5], age: ["5 min ago", "2 h ago", "Dec 8"][i % 3], waits: i === 4 }));
+
+// Every component of the design system in every state: scripts/ui-sandbox open gallery [--accent HEX] [--width PX] [--set JSON].
+// The JSON: { page, open, commands, popover, toast, scroll, keys: ["down", ...], reduce }.
+class Gallery {
+  constructor(start, cx) {
+    Object.assign(this, { start, page: start.set?.page || "icons", reduce: Boolean(start.set?.reduce), folded: new Set(), view: "open", status: "doing",
+      priority: "high", labels: new Set(["backend"]), autonomy: "ask", on: true, checks: true, draws: 0 });
+    if (start.accent != null) setShared(accentKey, start.accent);
+    initControls(this, cx, [], true);
+    createInput(this, "name", { value: "acme-shop", placeholder: "Name" });
+    createInput(this, "find", { placeholder: "Search tickets" });
+    createInput(this, "bad", { value: "0", placeholder: "Limit" });
+    createInput(this, "about", { value: "Move the cookie and session code into one service.\nKeep the public API.", rows: [3, 8] });
+    this.list = createList(this, "tickets");
+    createList(this, "short");
+    this.log = [];
+    this.keys = keyRouter(this, cx, { list: () => this.page === "rows" ? this.list : null, page: () => ({
+      s: cx => openMenu(this, "status-at", cx, { back: this.keys.handle }), c: cx => showToast(this, cx, { text: "T-27 created", action: { label: "Open", run() {} } }) }),
+      global: () => ({ "mod-k": cx => openCommands(this, cx, { back: this.keys.handle }), ...Object.fromEntries(PAGES.map(([id, name], i) => ["g " + (i + 1), cx => this.go(id, cx)])) }) });
+    cx.timer.after(300, cx => { this.keys.focus(); this.begin(cx); });
+  }
+  go(page, cx) { this.page = page; cx.notify(); }
+  // States that only a click or a key reaches.
+  begin(cx) {
+    const set = this.start.set || {};
+    for (const key of set.keys || []) this.keys.key({ key, keystroke: key, modifiers: {} }, { stop_propagation() {}, notify() {}, timer: cx.timer, focus_handle: () => cx.focus_handle() });
+    if (set.scroll) this.list.scroll.scroll_to_item(set.scroll);
+    if (set.open) openMenu(this, set.open, cx);
+    if (set.popover) openPopover(this, set.popover, cx);
+    if (set.commands) openCommands(this, cx);
+    if (set.toast) showToast(this, cx, { text: "T-6 moved to Review", action: { label: "Undo", run() {} } });
+    if (set.focus) this.directorFocus.get(set.focus)?.focus();
+    cx.notify();
+  }
+  render(cx) {
+    const t = directorTheme(cx, this.reduce), width = window.viewport_size().width / (settings().zoom || 1) * (this.start.width ? 0 : 0.96) + (this.start.width || 0);
+    this.narrow = width < 640;
+    const body = { icons: this.icons, controls: this.controls, rows: this.rows, cards: this.cards, property: this.properties, older: this.older }[this.page].call(this, t);
+    const root = this.keys.root(v_flex().id("gallery").relative().size_full().bg(t.panel).text_color(t.text).font_family(t.type.ui).overflow_hidden())
+      .child(line(4).flex_none().h(size.viewHeader).px(12).border_b_1().border_color(t.divider)
+        .child(segmented(t, this, "pages", { label: "Page", value: this.page, options: PAGES.map(([value, label]) => ({ value, label })), onChange: (page, cx) => this.go(page, cx) }))
+        .child(div().flex_1())
+        .when(!this.narrow, el => el.child(button(t, this, "motion", this.reduce ? "Reduced motion" : "Motion on", (_, cx) => { this.reduce = !this.reduce; cx.notify(); }, "ghost")))
+        .child(iconButton(t, this, "close", uiIcon(t, "close", 14), "Close", () => closeOverlay(props().overlay))))
+      .child(this.page === "rows" ? body : v_flex().id("gallery-scroll").flex_1().min_h(0).overflow_y_scroll().p(this.narrow ? 16 : 24).gap(20).child(body))
+      .child(toastLayer(t, this)).child(this.keys.hint(t))
+      .child(commandMenu(t, this, { commands: () => this.commands() }));
+    syncControls(this, cx);
+    return root;
+  }
+  commands() {
+    const run = () => {};
+    return [{ id: "status", label: "Set status", icon: "board", section: "This ticket", keys: "s", items: () => this.statuses() }, { id: "new", label: "New ticket", icon: "plus", section: "Create", keys: "c", run },
+      ...[["overview", "Overview", "g o"], ["board", "Board", "g b"], ["team", "Team", "g t"], ["settings", "Settings", "g s"]].map(([icon, label, keys]) => ({ id: "go-" + icon, label, icon, section: "Go to", keys, run })),
+      { id: "restart", label: "Restart lead", icon: "lead", section: "Lead", run }, { id: "away", label: "I'm away", icon: "moon", section: "Lead", run },
+      ...TICKETS.slice(0, 30).map(ticket => ({ id: ticket.id, label: `${ticket.id} ${ticket.title}`, icon: t => statusIcon(t, ticket.status, { pct: ticket.pct }), section: "Tickets", typed: true, run }))];
+  }
+  statuses() {
+    return STATUSES.map(id => ({ id, label: statusName(id), icon: t => statusIcon(t, id, { pct: 60 }), checked: this.status === id }));
+  }
+  part(t, title, ...children) {
+    return v_flex().gap(12).child(text(t, title, "section", t.text).font_semibold()).children(children);
+  }
+  wrap(...children) { return h_flex().flex_wrap().items_center().gap(12).children(children); }
+  icons(t) {
+    const named = (icon, name) => line(8).w(this.narrow ? 150 : 170).h(24).child(icon).child(text(t, name, "small", t.secondary));
+    const big = name => line(12).child(statusIcon(t, name, { pct: 60, size: 28 })).child(statusIcon(t, name, { pct: 60 }));
+    return v_flex().gap(24)
+      .child(this.part(t, "Status", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled"].map(id => named(statusIcon(t, id, { pct: 60 }), statusName(id))),
+        named(statusIcon(t, "doing", { paused: true }), "Paused"))))
+      .child(this.part(t, "Progress", this.wrap(...[null, 5, 25, 40, 50, 60, 75, 90, 100].map(pct => line(4).w(56).child(statusIcon(t, "doing", { pct })).child(text(t, pct == null ? "none" : pct + "%", "small", t.muted))))))
+      .child(this.part(t, "Sessions", this.wrap(...["working", "starting", "waiting", "external", "review", "idle", "queued", "stopped", "disconnected", "error", "quota"].map(id => named(statusIcon(t, id), statusName(id))))))
+      .child(this.part(t, "Priority", this.wrap(...["now", "high", "medium", "low", null].map(id => named(priorityIcon(t, id), priorityName(id))))))
+      .child(this.part(t, "Large", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled", "disconnected", "error"].map(big)),
+        this.wrap(...["now", "high", "medium", "low", null].map(id => priorityIcon(t, id, 32)))))
+      .child(this.part(t, "Interface", this.wrap(...["overview", "board", "list", "chat", "team", "workflow", "settings", "search", "filter", "display", "comment", "link", "chevron-right", "chevron-down",
+        "check", "more", "label", "bell", "back", "external", "play", "pause", "note", "plus", "close", "clock", "branch", "folder", "file", "lead", "shield", "moon", "panel"].map(name => named(uiIcon(t, name), name)))));
+  }
+  controls(t) {
+    const go = (_, cx) => cx.notify(), field = el => div().w(200).child(el);
+    const autonomy = value => segmented(t, this, "autonomy", { label: "Integration", value: this.autonomy, options: [{ value: "local", label: "Local" }, { value: "ask", label: "Ask" }, { value: "auto", label: "Auto push" }],
+      onChange: value => { this.autonomy = value; } });
+    return v_flex().gap(24)
+      .child(this.part(t, "Buttons", this.wrap(button(t, this, "b1", "New ticket", go, "primary", uiIcon(t, "plus", 14, t.ink)), button(t, this, "b2", "Open ticket", go), button(t, this, "b3", "Cancel", go, "ghost"),
+        button(t, this, "b4", "Remove", go, "danger"), button(t, this, "b5", "Remove Mia", go, "danger-solid"), button(t, this, "b6", "Disabled", null), button(t, this, "b7", "Send answer", go, "primary", null, { loading: true }),
+        button(t, this, "b8", "Import", go, "secondary", uiIcon(t, "external", 14), { loading: true })),
+        this.wrap(smallButton(t, this, "b9", "Retry", go), smallButton(t, this, "b10", "Undo", go, "ghost"), iconButton(t, this, "b11", uiIcon(t, "filter"), "Filter", go), iconButton(t, this, "b12", uiIcon(t, "display"), "Display", go, { active: true }),
+          iconButton(t, this, "b13", uiIcon(t, "more", 14), "More", go, { small: true }), keycap(t, "mod-k"), keycap(t, "g b"), keycap(t, "shift-f"), keycap(t, "escape"))))
+      .child(this.part(t, "Choices", this.wrap(autonomy(), segmented(t, this, "layout", { label: "Layout", value: this.view, options: [{ value: "open", label: "List", icon: "list" }, { value: "board", label: "Board", icon: "board" }],
+        onChange: value => { this.view = value; } }), segmented(t, this, "off", { label: "Files", value: "a", disabled: true, options: [{ value: "a", label: "Changed" }, { value: "b", label: "All" }], onChange() {} })),
+        this.wrap(checkbox(t, this, "c1", { label: "Show empty groups", checked: this.checks, onChange: value => { this.checks = value; } }), checkbox(t, this, "c2", { label: "Estimate", checked: false, onChange() {} }),
+          toggle(t, "t1", "Wake on events", this.on, value => { this.on = value; }), toggle(t, "t2", "Follow GitHub CI", false, () => {}), toggle(t, "t3", "Not available", true, () => {}, true))))
+      .child(this.part(t, "Fields", this.wrap(field(input(t, this, "name", { label: "Name" })), field(input(t, this, "find", { label: "Search", icon: "search" })), field(input(t, this, "bad", { label: "Limit", error: true })),
+        select(t, this, "model", { label: "Model", value: "opus", items: [{ id: "opus", label: "Opus 5.5", hint: "Default" }, { id: "sonnet", label: "Sonnet 5.5" }], onPick() {} })),
+        div().w_full().max_w(420).child(textarea(t, this, "about", { label: "Description" }))))
+      .child(this.part(t, "Menus", this.wrap(
+        menu(t, this, "status-menu", { label: "Status", trigger: (toggle, open) => button(t, this, "status-menu", "Status", toggle, "secondary", statusIcon(t, this.status, { pct: 60 })).when(open, el => el.bg(t.selected)), items: () => this.statuses(), onPick: item => { this.status = item.id; } }),
+        menu(t, this, "more-menu", { label: "Ticket actions", trigger: toggle => iconButton(t, this, "more-menu", uiIcon(t, "more"), "Ticket actions", toggle), items: [{ id: "open", label: "Open", icon: "external", keys: "enter", run() {} },
+          { id: "status", label: "Set status", icon: "board", keys: "s", items: () => this.statuses() }, { id: "copy", label: "Copy ID", icon: "link", hint: "T-6", run() {} }, { id: "term", label: "Open dev terminal", icon: "panel", disabled: true, tip: "The dev has stopped" }, "-",
+          { id: "cancel", label: "Cancel ticket", icon: "close", danger: true, run() {} }] }),
+        menu(t, this, "depends", { label: "Depends on", multi: true, trigger: toggle => button(t, this, "depends", "Depends on", toggle), items: () => TICKETS.slice(0, 150).map(ticket => ({ id: ticket.id, label: ticket.title, hint: ticket.id,
+          icon: t => statusIcon(t, ticket.status, { pct: ticket.pct }), checked: this.labels.has(ticket.id) })), onPick: item => { this.labels.delete(item.id) || this.labels.add(item.id); } }),
+        menu(t, this, "loading", { label: "Models", loading: true, trigger: toggle => button(t, this, "loading", "Loading", toggle), items: [] }),
+        menu(t, this, "failed", { label: "Models", error: "Cannot read the models.", onRetry() {}, trigger: toggle => button(t, this, "failed", "Error", toggle), items: [] }),
+        popover(t, this, "display", { label: "Display options", trigger: toggle => button(t, this, "display", "Display", toggle), content: () => v_flex().gap(12)
+          .child(line().justify_between().child(text(t, "Group by", "control", t.secondary)).child(select(t, this, "group", { label: "Group by", width: 140, value: "status", items: [{ id: "status", label: "Status" }, { id: "owner", label: "Owner" }], onPick() {} })))
+          .child(line().justify_between().child(text(t, "Show empty groups", "control", t.secondary)).child(toggle(t, "empty", "Show empty groups", this.checks, value => { this.checks = value; }, false, true))) }),
+        button(t, this, "commands", "Command menu", (_, cx) => openCommands(this, cx)), button(t, this, "toast", "Toast", (_, cx) => showToast(this, cx, { text: "T-6 moved to Review", action: { label: "Undo", run() {} } })))));
+  }
+  cells(t, ticket) {
+    const waits = ticket.waits && !["done", "canceled"].includes(ticket.status);
+    return [cell(16, "center").when(ticket.priority, el => el.child(priorityIcon(t, ticket.priority))), cell(48).child(rowText(t, ticket.id)),
+      cell(16, "center").child(statusIcon(t, waits ? "decision" : ticket.status, { pct: ticket.pct })), rowTitle(t, ticket.title),
+      !this.narrow && ticket.label && labelChip(t, ticket.label), !this.narrow && cell(64, "right").child(rowText(t, ticket.estimate ? ticket.estimate + " min" : "")),
+      !this.narrow && cell(72, "right").child(rowText(t, ticket.age)), cell(24, "right").child(avatar(t, { name: ticket.who }, 20))];
+  }
+  rows(t) {
+    const items = STATUSES.flatMap(status => {
+      const mine = TICKETS.filter(ticket => ticket.status === status), open = !this.folded.has(status);
+      return [{ group: status, label: statusName(status), icon: t => statusIcon(t, status, { pct: 60 }), count: mine.length, open }, ...open ? mine : []];
+    });
+    return v_flex().flex_1().min_h(0).pt(8).child(rowList(t, this, "tickets", { items, label: "Tickets", checks: true, onOpen: id => { this.opened = id; },
+      row: ticket => { this.draws++; return this.cells(t, ticket); }, onToggle: (group, cx) => { this.folded.delete(group) || this.folded.add(group); cx.notify(); }, onAdd() {},
+      menus: [menu(t, this, "status-at", { label: "Status", items: () => this.statuses(), onPick: item => { this.status = item.id; } })] }));
+  }
+  cards(t) {
+    const ticketCard = (ticket, state = {}) => {
+      const [first, second] = titleLines(ticket.title, 210, type.control);
+      return card(t, this, "card-" + ticket.id, { ...state, label: ticket.title, onOpen() {} }).w(272)
+        .child(line().child(rowText(t, ticket.id).flex_1()).child(avatar(t, { name: ticket.who }, 18)))
+        .child(line().items_start().child(div().flex_none().pt(2).child(statusIcon(t, state.waits ? "decision" : ticket.status, { pct: 60, paused: state.paused })))
+          .child(v_flex().flex_1().min_w(0).child(rowTitle(t, first, state.paused ? t.muted : t.text)).when(second, el => el.child(rowTitle(t, second, state.paused ? t.muted : t.text)))))
+        .when(state.waits, el => el.child(rowText(t, "Needs your answer", t.action))).when(ticket.status === "blocked", el => el.child(rowText(t, "Needs the CI image update", t.attention)))
+        .child(line().h(20).when(ticket.priority, el => el.child(priorityIcon(t, ticket.priority))).when(ticket.label, el => el.child(labelChip(t, ticket.label)))
+          .child(line(4).child(uiIcon(t, "comment", 14, t.muted)).child(rowText(t, "3"))).child(rowText(t, "45 min")));
+    };
+    const pick = (i, status) => ({ ...TICKETS[i], status });
+    return h_flex().flex_wrap().items_start().gap(8).child(v_flex().p(4).gap(8).rounded(radius.card).bg(t.backdrop)
+      .child(line().h(size.filterBar).px(8).child(statusIcon(t, "doing", { pct: 60 })).child(text(t, "Doing", "control").font_medium()).child(text(t, "5", "small", t.muted)))
+      .child(ticketCard(pick(0, "doing"))).child(ticketCard(pick(1, "review"), { waits: true })).child(ticketCard(pick(2, "todo"))))
+      .child(v_flex().p(4).gap(8).rounded(radius.card).bg(t.backdrop).child(ticketCard(pick(5, "blocked"))).child(ticketCard(pick(3, "todo"), { active: true }))
+        .child(ticketCard(pick(4, "backlog"), { checked: true })).child(ticketCard(pick(6, "doing"), { paused: true })));
+  }
+  properties(t) {
+    const prop = (id, options) => propertyRow(t, this, "p-" + id, options);
+    return h_flex().flex_wrap().items_start().gap(32)
+      .child(v_flex().w(size.properties).gap(2)
+        .child(prop("status", { label: "Status", icon: t => statusIcon(t, this.status, { pct: 60 }), value: statusName(this.status), keys: "s", items: () => this.statuses(), onPick: item => { this.status = item.id; } }))
+        .child(prop("priority", { label: "Priority", icon: t => priorityIcon(t, this.priority), value: priorityName(this.priority), keys: "p", onPick: item => { this.priority = item.id; },
+          items: ["now", "high", "medium", "low", null].map(id => ({ id, label: priorityName(id), icon: t => priorityIcon(t, id), checked: id === this.priority })) }))
+        .child(prop("owner", { label: "Owner", icon: t => avatar(t, { name: "Sam" }, 18), value: "Sam", onOpen() {} }))
+        .child(prop("labels", { label: "Labels", value: line(6).flex_wrap().children(LABELS.map(label => labelChip(t, label))), onOpen() {} }))
+        .child(prop("estimate", { label: "Estimate", icon: "clock", empty: "Set estimate", onOpen() {} }))
+        .child(prop("depends", { label: "Depends on", icon: "link", empty: "Add ticket", onOpen() {} })))
+      .child(v_flex().w_full().max_w(560).gap(24)
+        .child(settingGroup(t, "Tech lead", [
+          settingRow(t, { label: "Integration", hint: "Ask before each push to the main branch.", narrow: this.narrow, saved: true, control: segmented(t, this, "s-int", { label: "Integration", value: this.autonomy, options: [{ value: "local", label: "Local" }, { value: "ask", label: "Ask" }, { value: "auto", label: "Auto push" }], onChange: value => { this.autonomy = value; } }) }),
+          settingRow(t, { label: "Model", narrow: this.narrow, control: select(t, this, "s-model", { label: "Model", value: "opus", items: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], onPick() {} }) }),
+          settingRow(t, { label: "Wake on events", hint: "The lead reads new events by itself.", error: "Cannot save. The file changed elsewhere.", control: toggle(t, "s-wake", "Wake on events", this.on, value => { this.on = value; }, false, true) })]))
+        .child(emptyState(t, { icon: "board", title: "No tickets yet", text: "Tell your lead what to build, or create one.", action: button(t, this, "e-new", "New ticket", () => {}, "primary"), keys: "c" })));
+  }
+  older(t) {
+    const row = () => h_flex().items_center().gap(12).flex_wrap(), activate = (_, cx) => { this.saved = !this.saved; cx.notify(); };
+    return v_flex().gap(16)
+      .child(panelHeader(t, "Director", { icon: image("mods/director/brand/Director.svg").size(40), subtitle: "You direct. Your AI team delivers." }))
+      .child(row().child(navTab(t, this, "overview", "Overview", !this.saved, activate)).child(navTab(t, this, "board", "Board", this.saved, activate, 14))
         .child(navTab(t, this, "decisions", "Decisions", false, activate, null, { waiting: true })))
-      .child(card(t).child(sectionLabel(t, "Actions")).child(row()
-        .child(button(t, this, "primary", "New ticket", activate, "primary", "+"))
-        .child(button(t, this, "secondary", "Open ticket", activate))
-        .child(button(t, this, "ghost", "Cancel", close, "ghost"))
-        .child(button(t, this, "danger", "Delete", activate, "danger"))
-        .child(chip(t, "main", true)).child(badge(t, "Default")).child(countPill(t, 12))))
-      .child(sectionLabel(t, "Dev team"))
+      .child(card(t).child(sectionLabel(t, "Actions")).child(row().child(chip(t, "main", true)).child(badge(t, "Default")).child(countPill(t, 12)).child(activitySignal(t, "working"))))
       .child(row().children([1, 2, 3, 4, 5].map(n => agentTile(t, n))))
       .child(row().children(["working", "doing", "blocked", "review", "error", "decision"].map(state => statusPill(t, state))))
       .child(card(t, true).child(row().child(data(t, "T-11")).child(div().flex_1().text_size(type.body).child("Export invoices as CSV"))

@@ -112,15 +112,79 @@ metrics row and one bottom rule. Start its title with `paneIcon(t, name)` at 18 
 Keep the rule in both Brief and Terminal. In Brief, both native terminal titles use the same lift
 from minimum height. Resize the existing split in two steps to keep the lead attached.
 
-### Shared builders
+### Components
 
-Import from `./components.js`. Each builder returns a GPUI element. Give interactive controls
-a stable, unique ID and the owning view to track hover. Callbacks take `(event, cx)`.
-For keyboard activation, call `initControls(this, cx, ["ticket-save"])` once in the view's
-`init` with all its button and tab IDs, then `releaseControls(this)` in `close`. GPUI needs
-a stable focus handle for Enter and Space. Create handles outside render. When the controls depend on
-data, such as one per dev, pass `true` as the fourth argument and call `syncControls(this, cx)` at the
-end of `render`. It gives a handle to each control drawn without one and releases those no longer drawn.
+Import everything from `./components.js`. The code is in `icons.js`, `controls.js`, `menu.js`, `rows.js` and `keys.js`, and
+`scripts/ui-sandbox open gallery` shows each one in each state. A component takes `(t, view, id, …)`: `t` from `directorTheme(cx)`,
+the view that owns its focus and hover, and an ID unique in that view. Callbacks of a control take `(event, cx)`, those of a choice
+`(value, cx)`.
+
+A view that uses them does four things. Focus handles, fields, lists and the router are made in `init` or in an event, because
+Herdr refuses to make them during a render. `syncControls` gives a handle to each control just drawn. `releaseControls` frees all.
+
+```js
+init(cx) {
+  initControls(this, cx, [], true);
+  this.title = createInput(this, "title", { placeholder: "Title", onSubmit: (words, cx) => this.save(words, cx) });
+  this.list = createList(this, "tickets");
+  this.keys = keyRouter(this, cx, { list: () => this.list, page: { c: cx => this.create(cx), s: cx => openMenu(this, "status", cx, { back: this.keys.handle }) },
+    global: { "mod-k": cx => openCommands(this, cx, { back: this.keys.handle }), "g b": cx => this.go("board", cx) } });
+}
+render(cx) {
+  const t = directorTheme(cx);
+  const page = this.keys.root(v_flex().id("page").relative().size_full())
+    .child(rowList(t, this, "tickets", { … })).child(toastLayer(t, this)).child(this.keys.hint(t)).child(commandMenu(t, this, { commands }));
+  syncControls(this, cx);
+  return page;
+}
+close() { releaseControls(this); }
+```
+
+| To show | Use | Example |
+| --- | --- | --- |
+| A status | `statusIcon`, `statusName` | `statusIcon(t, "doing", { pct: 60 })` |
+| A priority | `priorityIcon`, `priorityName` | `priorityIcon(t, "high")` |
+| Any other icon | `uiIcon` | `uiIcon(t, "filter", 14, t.muted)` |
+| Text of the scale | `text` | `text(t, "Saved", "small", t.muted)` |
+| Children on one line | `line` | `line(6).child(icon).child(words)` |
+| A button | `button`, `smallButton` | `button(t, this, "save", "Save", click, "primary", icon, { loading })` |
+| An icon button | `iconButton` | `iconButton(t, this, "more", uiIcon(t, "more"), "More", click)` |
+| 2 or 3 choices | `segmented` | `segmented(t, this, "layout", { label: "Layout", value, options: [{ value, label, icon }], onChange })` |
+| More choices | `select` | `select(t, this, "model", { label: "Model", value, items, onPick })` |
+| On or off | `toggle`, `checkbox` | `toggle(t, "wake", "Wake on events", on, change)`, `checkbox(t, this, "all", { label, checked, onChange })` |
+| A field | `createInput`, `input`, `textarea` | `input(t, this, "title", { label: "Title", icon: "search", error })` |
+| A line of settings | `settingGroup`, `settingRow` | `settingGroup(t, "Lead", [settingRow(t, { label, hint, control, saved, error, narrow })])` |
+| A menu | `menu` | `menu(t, this, "status", { label: "Status", items, onPick, trigger: toggle => button(t, this, "status", "Status", toggle) })` |
+| A small panel | `popover` | `popover(t, this, "display", { label, trigger, content: close => … })` |
+| A property | `propertyRow` | `propertyRow(t, this, "priority", { label: "Priority", icon, value, empty: "Set priority", items, onPick })` |
+| Every command | `commandMenu`, `openCommands` | `commandMenu(t, this, { commands: () => [{ id, label, section, keys, run }] })` |
+| A long list | `createList`, `rowList` | `rowList(t, this, "tickets", { items, checks: true, onOpen, row: ticket => [cell(48).child(…), rowTitle(t, ticket.title)] })` |
+| A few rows | `row`, `cell`, `rowTitle`, `rowText` | `row(t, this, "dev-1", { onOpen, label: "Mia" }).child(rowTitle(t, "Mia"))` |
+| A group title | `groupHeader` | `groupHeader(t, this, "doing", { icon, label: "Doing", count: 4, open, onToggle, onAdd })` |
+| A board card | `card` | `card(t, this, "T-6", { active, checked, onOpen, label })` |
+| A label | `labelChip`, `labelDot` | `labelChip(t, { name: "backend", color: "#5B8DEF" })` |
+| A shortcut | `keycap`, `keyText` | `keycap(t, "mod-k")` |
+| Nothing yet | `emptyState` | `emptyState(t, { icon: "board", title, text, action, keys: "c" })` |
+| What just happened | `showToast`, `toastLayer` | `showToast(this, cx, { text: "T-6 moved", action: { label: "Undo", run } })` |
+
+- **Buttons.** One `primary` a view, else `secondary` (default) or `ghost`. `danger` is outlined, and `danger-solid` is for the step that
+  confirms. No click means disabled: say why in `tip`.
+- **Menus.** The `trigger` has the ID of the menu. Without a `trigger`, the menu opens where it is drawn, from `openMenu`. An item is
+  `{ id, label, icon, hint, checked, keys, danger, disabled, tip, keywords, run, items }` or `"-"` for a line, and `items` opens a second level.
+  More than seven items get a search field, `multi` keeps the menu open, and `loading`, `error` with `onRetry` and `empty` have their own look.
+  One menu is open at a time, over one popover at most. The keyboard goes back to the trigger, or to `back`.
+- **Lists.** `items` is flat: rows `{ id, … }`, and group headers `{ group, label, icon, count, open }`, with the rows of open groups only.
+  Only the rows on screen are drawn, and Herdr refuses a handler or a focus handle inside them: `row()` returns plain cells, and the
+  list reports `onOpen`, `onPeek`, `onMenu`, `onToggle` and `onAdd`. Draw menus for the row under the cursor with `menus: [menu(…)]`.
+  `list.targets()` gives what a letter acts on: the checked rows, else the one under the cursor. `fit: true` is for a short list in a page that scrolls.
+  A board feeds the same list with `list.set([[ids of a column], …])` and sets `list.on = { open, peek, move }` itself.
+- **Keys.** A key goes to an open menu, the focused control, the list, the page, then `global`. A chord is `c`, `shift-f`, `mod-k`
+  (Cmd on macOS, Ctrl elsewhere), `escape`, `?` or `g b`. Letters do nothing while typing. A dialog in the page passes `dialog: () => map or null`
+  and mutes the rest. Call `this.keys.focus()` from an event or a timer when the page appears. `quiet: true` is for a bar beside a terminal.
+- **Fields.** A field drawn by hand goes in `typing(view, element)`, or its letters run the shortcuts of the page.
+
+The builders below came first. They still work and take the new colors: prefer the table for a new screen.
+`card(t, selected)`, `emptyState(t, title, hint, action)` and `toast(t, message, failed)` keep their older form.
 
 ```js
 const save = button(t, this, "ticket-save", "Save", (_event, cx) => this.submit(cx), "primary");
@@ -128,13 +192,8 @@ const heading = panelHeader(t, "Ticket", { subtitle: "Changes awaiting review", 
 return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "review"));
 ```
 
-- Use `button(t, view, id, label, click, variant, icon)` for a primary action, secondary
-  alternative (default), ghost action or danger action. Omit the handler to disable.
-  `smallButton` takes the same arguments for dense rows and narrow decision cards.
-  `iconButton(t, view, id, icon, tip, click)` needs a descriptive tooltip.
-  `navTab(t, view, id, label, active, click, count)` underlines the active destination.
-  Its optional final argument accepts `{ icon, compact, waiting }` for icon-only tabs and highlighted counts.
-  Use `directorIcon(t, name, color, size)` for the local masks in `brand/`.
+- `navTab(t, view, id, label, active, click, count)` underlines the active destination. Its optional final argument accepts `{ icon, compact, waiting }` for icon-only tabs and highlighted counts.
+  `directorIcon(t, name, color, size)` is `uiIcon` with an older order of arguments.
 - Use `pressable(t, view, element, id, click, name, rounding)` to make any other element with an ID a button:
   a card, a row or a chip. It adds the click, tab stop, focus ring, Enter, Space and the spoken `name`. A
   click on it never takes the keyboard from a terminal: the focus handle is on a child without a size.
@@ -142,7 +201,6 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   Director view draws a control without a focus handle.
 - Use `popoverTrigger(t, view, id, tip, toggle, icon, text)` inside a controlled Popover.
   The host handles pointer presses and dismissal. The trigger handles Enter and Space.
-  Use `toggle(t, id, label, checked, change, disabled)` for native switches with a visible label.
 - Use `chip(t, text, selected)` for choices, `badge(t, text, color)` for metadata,
   `countPill(t, n)` for counts, `data(t, value, size)` for metrics, and `sectionLabel(t, text)`
   for short headings. A chip is passive until `pressable` makes it a choice.
@@ -181,7 +239,7 @@ Set `"reduced_motion": true` in Herdr's `data/director/config.json` and reload D
 immediate end states and static signals. This GPUI version exposes no motion preference.
 Always keep labels and contrast. Test both appearances with `scripts/ui-sandbox open gallery`
 after starting the sandbox, then toggle **Motion on** to preview reduced motion.
-Run `node --test tests/director.test.mjs` to check contrast, symbols, typography and native policies.
+Run `node --test tests/director.test.mjs tests/ui.test.mjs` to check contrast, symbols, typography, native policies, menus, lists and keys.
 
 ## What you see
 
