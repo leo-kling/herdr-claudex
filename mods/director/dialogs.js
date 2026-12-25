@@ -124,7 +124,7 @@ export function leadRunning(view) {
   return !main || Boolean(lead && !main.paneShell(lead));
 }
 // Why Start cannot work now, in the words of the foot.
-const awayBlock = view => !leadRunning(view) ? "The lead is not running. Start it first."
+const awayBlock = view => view.settingsError ? view.settingsError : !leadRunning(view) ? "The lead is not running. Start it first."
   : !view.awayReady.length ? "Nothing to start: no ticket is ready." : !view.selectedTickets.size ? "Choose at least one ticket." : null;
 
 function changeAway(view, action, m, cx) {
@@ -224,7 +224,7 @@ export function renderAway(view, t) {
   }
   view.awayLead = leadRunning(view); // the timer draws again when it changes
   const blocked = awayBlock(view);
-  const act = (key, label, variant, tip) => button(t, view, "away-" + key, label, key === "start" && (view.settingsError || blocked) ? null
+  const act = (key, label, variant, tip) => button(t, view, "away-" + key, label, key === "start" && blocked ? null
     : (_, cx) => changeAway(view, key, m, cx), variant, null, { loading: Boolean(view.awaySaving), tip });
   const { lead, dev } = view.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
   const policy = block(settingRow(t, { label: `Integration · ${integrationName(integration, lead)}`,

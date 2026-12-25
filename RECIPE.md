@@ -348,7 +348,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    - **Tickets** shows the open count, **Display** (Show done) and **+** above a list in groups: **Needs you**, **In review**, **Doing**,
      **Blocked**, **To do** and **Backlog**. A row has the icon of its status with its progress, the title, the priority when it is high or
      **NOW**, and who does it. Hover over it for the ID, the full title, a pause and what it waits for. Click it to open the ticket here.
-   - **Notes** shows the inbox of the dev of the selected worktree, and a field to leave an instruction. Without a dev it says so.
+   - **Notes** shows the inbox of the dev of the selected worktree, and a field to leave an instruction. What is typed there stays, for each dev, until it is sent. Without a dev it says so.
      The same notes open in a dialog from the row of a dev.
    - **Plan usage** is one line at the bottom: each agent with its highest share used, the fullest first. Click it to unfold every account
      (the choice is remembered per project, and the line steps aside while a ticket is open in the panel). The figures come from the
@@ -569,7 +569,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   to `42` or `42:7`, Esc closes the bar. Tab inserts a tab character in Makefiles, Go files and files already
   indented only with tabs, and spaces elsewhere. A file changed on disk reloads silently, or shows **Reload (discard my
   changes)** / **Overwrite with my version** when you have edits. If the file is deleted on disk, a line says so
-  and **Save** creates it again. Saving an unmodified file writes nothing.
+  and **Save** creates it again. Saving an unmodified file writes nothing. When another file waits
+  behind unsaved changes, any save opens it.
   Save writes through a symbolic link and keeps the file's mode, extended attributes and CRLF line endings. It
   warns before replacing a read-only file or separating hard links. Text that is not UTF-8 is refused. Files over 1 MB and binary files are refused.
 - **Tickets**. A click or **Enter** opens a ticket in place of the Board, **Space** as a 440 px sheet over it. In the side panel

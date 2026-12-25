@@ -9,21 +9,30 @@ import { ago } from "./terms.js";
 const NOTES_MS = 2000;
 const STATES = { pending: ["todo", "Not read yet"], read: ["doing", "Read"], done: ["done", "Done"], cancelled: ["canceled", "Canceled"] };
 
+// What was typed and not sent, by folder and dev. The panel can move to another worktree, and the dialog can close.
+const drafts = new Map();
+
 // owner: the view that holds the focus handles and the field. Make it in init or in an event, never in a render.
 export class NotesPart {
   constructor(owner, { folder, slug }) {
     Object.assign(this, { owner, folder, slug, notes: null, error: null, readError: null, saving: false, turn: 0, at: 0 });
-    this.input = createInput(owner, "director-note", { placeholder: "Leave an instruction for this dev…", rows: [2, 6] });
+    this.input = createInput(owner, "director-note", { placeholder: "Leave an instruction for this dev…", rows: [2, 6], value: drafts.get(this.key) });
   }
+  get key() { return this.folder + "\0" + this.slug; }
   is(target) { return this.folder === target?.folder && this.slug === target?.slug; }
   close() {
+    if (this.closed) return;
     this.closed = true;
+    const words = this.input.value();
+    if (words.trim() && words !== this.sending) drafts.set(this.key, words);
+    else drafts.delete(this.key);
     removeInput(this.owner, "director-note");
   }
   // action: the arguments of director-dev, such as ["inbox", "--read", "3"].
   refresh(cx, action) {
     if (this.saving || (this.loading && !action)) return;
     if (action) { this.saving = true; this.error = null; }
+    this.sending = action?.[1] === "--" ? action[2] : null;
     this.loading = true;
     this.at = Date.now();
     const turn = ++this.turn, { folder, slug, sig: before } = this;
@@ -31,18 +40,21 @@ export class NotesPart {
       try {
         if (action) {
           await noteCommand(folder, action[0], slug, ...action.slice(1));
-          if (!this.closed && action[1] === "--" && this.input.value() === action[2]) this.input.set_value("");
+          if (!this.closed && this.sending && this.input.value() === this.sending) this.input.set_value("");
+          this.sending = null;
         }
         this.directory ||= await noteCommand(folder, "inbox", "--path");
         const notes = await readNotes(this.directory, folder, slug);
         if (turn === this.turn) { this.notes = notes; this.readError = null; }
       } catch (e) {
         modFault(folder, "inbox", e);
+        if (this.closed && this.sending) drafts.set(this.key, this.sending); // it was not sent after all
         if (action) this.error = e.message;
         else this.readError = e.message;
       } finally {
         if (turn === this.turn) {
           this.loading = this.saving = false;
+          this.sending = null;
           this.sig = JSON.stringify([this.notes, this.error, this.readError]);
           if (!this.closed && (action || this.sig !== before)) cx.notify();
         }

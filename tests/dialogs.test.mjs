@@ -460,3 +460,52 @@ test("Start is off and says why without a lead, without a ready ticket and witho
   ready = [];
   refused(await open(), "Nothing to start: no ticket is ready.");
 });
+
+test("Start is off from the keyboard too when the settings cannot be read", async () => {
+  const h = host();
+  await h.main();
+  let started = 0;
+  h.exec = (_, args) => {
+    if (args[3] !== "away") return;
+    if (args[4] === "start") started++;
+    return { code: 0, stdout: JSON.stringify({ ready: [{ id: "T-1", title: "Work", assignee: "dev", snapshot: "h" }], mandates: [] }) };
+  };
+  h.files["/app/data/director/state.json"] = "{broken";
+  const dialog = h.init({ ...space, part: "away" });
+  await h.drain();
+  for (const id of Object.keys(h.clicks)) delete h.clicks[id];
+  dialog.render();
+  assert.ok(!h.clicks["away-start"]);
+  dialog.keys.key({ keystroke: "cmd-enter", key: "enter", modifiers: { platform: true } }, h.cx);
+  await h.drain();
+  assert.equal(started, 0);
+});
+
+test("a note typed and not sent is still there when its field comes back, and gone once sent", async () => {
+  const h = host();
+  let fail = false;
+  h.exec = (_, args) => fail && args.includes("note") ? { code: 1, stderr: "No room" } : { code: 0, stdout: "/notes" };
+  const open = async (slug = "auth") => { const view = h.init({ ...space, part: "inbox", slug, label: slug }); await h.drain(); return view; };
+  const field = view => view.directorInputs.get("director-note");
+  let view = await open();
+  field(view).type("Keep the API");
+  await view.close(h.cx);
+  const other = await open("docs");
+  assert.equal(field(other).value(), "", "each dev has its own");
+  await other.close(h.cx);
+  view = await open();
+  assert.equal(field(view).value(), "Keep the API");
+  // It fails after its field went.
+  fail = true;
+  view.notesPart.add(h.cx);
+  view.notesPart.close();
+  await h.drain();
+  view = await open();
+  assert.equal(field(view).value(), "Keep the API");
+  fail = false;
+  view.notesPart.add(h.cx);
+  await h.drain();
+  assert.equal(field(view).value(), "");
+  await view.close(h.cx);
+  assert.equal(field(await open()).value(), "");
+});
