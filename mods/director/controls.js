@@ -37,6 +37,13 @@ export function own(view, item) {
   (view.directorOwned ??= new Set()).add(item);
   return item;
 }
+// What a render left out while it was open: its trigger is gone, such as the last value of a filter. Nobody sees it, and it would
+// keep every key.
+function lostMenus(view) {
+  const states = [view.directorMenu, view.directorPopover].filter(Boolean), lost = states.filter(state => state.open && !state.drawn).map(state => ({ state, id: state.open }));
+  for (const state of states) state.drawn = false;
+  return lost;
+}
 // Render cannot create a handle, and Herdr runs the body of cx.spawn at once, still inside the render. Wait for the
 // render to end, then give a handle to each control last drawn without one and release those no longer drawn.
 export function syncControls(view, cx) {
@@ -44,12 +51,19 @@ export function syncControls(view, cx) {
   if (!drawn || !cx?.spawn) return;
   view.directorDrawn = new Set();
   view.directorShown = drawn;
+  const lost = lostMenus(view);
   const added = () => [...view.directorShown].filter(id => !focus.has(id));
   const gone = () => [...focus.keys()].filter(id => !view.directorShown.has(id) && !view.directorFixed.has(id));
-  if (!added().length && !gone().length) return;
+  if (!lost.length && !added().length && !gone().length) return;
   cx.spawn(async cx => {
     await cx.sleep(0);
     if (!view.directorDrawn) return; // released meanwhile
+    for (const { state, id } of lost) if (state.open === id && !state.drawn) {
+      const { back } = state, own = back === focus.get(id);
+      Object.assign(state, { open: null, back: null, enter: null });
+      (own ? view.directorKeys ?? view.owner?.keys : back)?.focus();
+      cx.notify();
+    }
     // Another render can have come meanwhile. Only the latest one counts.
     for (const id of gone()) {
       focus.get(id).release();

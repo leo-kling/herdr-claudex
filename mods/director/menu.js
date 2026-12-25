@@ -81,6 +81,7 @@ function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, s
   const popup = Popup.new(id + "-popup", trigger ? holder.child(trigger(toggle, open)) : holder.size(0))
     .when(fill, el => el.w_full()).when(shrink, el => el.min_w(0)).anchor(`${above ? "bottom" : "top"}_${anchor === "right" ? "right" : "left"}`);
   if (!open) return popup;
+  state.drawn = true; // see syncControls
   const out = (_, cx) => {
     const menu = view.directorMenu;
     if (state !== menu && (menu?.open || menu?.closing)) return; // a menu over this popover
@@ -291,6 +292,7 @@ export const commandsOpen = view => menuOpen(view) === COMMANDS;
 export function commandMenu(t, view, { commands, placeholder = "Search or run a command", popup = false }) {
   const state = menus(view);
   if (state.open !== COMMANDS) return div();
+  state.drawn = true;
   const close = (cx, refocus) => hide(view, state, cx, refocus), parent = state.path.at(-1);
   const query = state.input.value().trim(), scored = [];
   const all = listOf(parent ? parent.items : commands).filter(item => item !== "-" && (!item.when || item.when()));

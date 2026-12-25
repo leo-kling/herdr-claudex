@@ -455,3 +455,17 @@ test("the ages of the List move on once a minute, and an idle Board is not drawn
     assert.ok(draws >= least && draws <= most, `${layout}: ${draws} in 3 minutes`);
   }
 });
+
+test("taking the last value out of a filter closes its menu, which has no place left, and the keys answer", async () => {
+  const h = await board(some);
+  h.part.setView({ filters: [{ field: "owner", values: ["dev"] }] }, h.cx);
+  await h.render();
+  await h.tap("tickets-by-owner");
+  await h.pick("tickets-by-owner", "Dev");
+  await h.render();
+  assert.equal(h.cards().length, 5);
+  assert.equal(h.part.directorMenu.open, null);
+  assert.equal(h.focused, h.part.keys.handle);
+  await h.key("down", "s");
+  assert.equal(h.part.directorMenu.open, "tickets-set-status");
+});
