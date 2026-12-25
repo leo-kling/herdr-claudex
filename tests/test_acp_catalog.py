@@ -102,6 +102,7 @@ class Agents:
         self.data = self.app / "data/director"
         self.tools = tmp / "tools"
         shutil.copytree(BIN, self.tools, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(BIN.parent / "net.py", tmp)
         self.path.mkdir()
         self.web = Web()
         self.entries = {}

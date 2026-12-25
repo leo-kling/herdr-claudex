@@ -180,7 +180,15 @@ test("a custom command keeps its exact words and never goes through a shell", as
 test("offline shows the last list with its age, and without one offers to retry", async () => {
   const h = host();
   h.registry = { fetched_at: new Date(Date.now() - 3 * 3600e3).toISOString(), stale: true, error: "The registry did not answer." };
-  assert.ok(texts(await h.open()).includes("Showing the list from 3 h ago. The registry did not answer."));
+  const saved = await h.open();
+  assert.ok(texts(saved).includes("Showing the list from 3 h ago. The registry did not answer."));
+  h.fail = () => "It cannot start.";
+  await h.press(saved, "agents-again");
+  assert.ok(texts(h.draw()).includes("OpenCode") && texts(h.draw()).includes("Showing the list from 3 h ago. It cannot start."), "a failed retry keeps the list");
+  h.fail = () => null;
+  h.registry = { fetched_at: new Date().toISOString(), stale: false, error: null };
+  await h.press(h.draw(), "agents-again");
+  assert.ok(texts(h.draw()).includes("OpenCode") && !byId(h.draw(), "agents-again"));
   const none = host([]);
   none.registry = { fetched_at: null, stale: true, error: "The registry did not answer." };
   const root = await none.open();

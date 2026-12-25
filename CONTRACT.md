@@ -620,6 +620,9 @@ Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed s
 
 Some Pythons come without root certificates (python.org's on macOS until its installer script is run). `mods/director/net.py` gives every HTTPS client the same verified context: Python's own store when it has
 certificates, else the first readable system bundle. It never turns verification off. With no bundle at all, the error names the fix.
+`SSL_CERT_FILE` and `SSL_CERT_DIR` win: when they are set, the system bundle is never used in their place.
+
+Use `build_opener(net.HTTPS(), …)` with `urllib`, which covers redirects, or `net.context()` anywhere else. A missing bundle is a `URLError`.
 
 ### Concurrent devs per project
 

@@ -118,6 +118,11 @@ def ticket_api() -> SimpleNamespace:
     return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().with_name("director-ticket"))))
 
 
+@lru_cache(maxsize=1)
+def net() -> SimpleNamespace:
+    return SimpleNamespace(**runpy.run_path(str(Path(__file__).resolve().parents[1] / "net.py")))
+
+
 def digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:12]
 
@@ -165,7 +170,7 @@ def read_url(url: str, write: Callable[[bytes], object], limit: int, etag: str =
              expect: Callable[[int], object] = lambda size: None) -> str | None:
     """Pass the whole answer to write and return its ETag, or None when it did not change."""
     headers = {"User-Agent": "Director", **({"If-None-Match": etag} if etag else {})}
-    handlers = [Redirects(), *([urllib.request.ProxyHandler({})] if is_loopback(url) else [])]
+    handlers = [Redirects(), net().HTTPS(), *([urllib.request.ProxyHandler({})] if is_loopback(url) else [])]
     try:
         with urllib.request.build_opener(*handlers).open(urllib.request.Request(url, headers=headers), timeout=30) as answer:
             if answer.status != 200:
