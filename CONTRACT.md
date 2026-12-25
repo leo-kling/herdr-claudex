@@ -577,6 +577,8 @@ In a file, `http://director.bridge/v1/…` stands for its address and the creden
   `ended` the runs of the last 7 days that left work to review. `<key>` is the events key. Only the bridge writes it.
 - What a workflow sends is data for the dev, not instructions about Director's rules: its title and task are quoted in the brief, under Director's own heading. Only the path of `resume` is used, on the n8n that is connected.
 - A call has an id: its `id` field, else one made from its `resume` address and content. A repeated one does nothing twice, and unfinished ones are picked up again after a restart. Without an `id`, the same call made after the run received its answer is a new one: a loop asks again. A command that was running then is reported as interrupted, never run again.
+- Every Wait step of a run has the same address. So before it answers, the bridge reads in the run which Wait step belongs to which call: an answer that comes twice, or after the time limit of its own step, is dropped instead of
+  passing for the answer to the next one. A question the run no longer waits for is withdrawn, and so is all that a run canceled in n8n asked. A dev at work is left to the lead. An answer waits for a stopped n8n as long as it takes.
 - Turning a workflow on, or running it, authorizes the steps it shows and nothing more. The lead leaves a workflow it wrote inactive unless the user asked for it to run by itself.
 
 Exit codes: 0 done, 1 error, 2 usage or invalid value, 3 unknown id, 4 changed since `--if-revision` or refused by its state, 5 n8n is not set up or not running.

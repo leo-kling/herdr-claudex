@@ -855,6 +855,29 @@ def run_view(execution: dict, waits: list[dict] = ()) -> dict:
     return {**row, "error": error_text(result.get("error")), "nodes": nodes}
 
 
+def past_calls(execution: dict, results: dict[str, dict | None], bridge: str | None) -> set[str]:
+    """The bridge calls whose Wait step is over: answered, or past its time limit. Every Wait step of a run has the same
+    address, so an answer that comes late or twice would wake the next one, and pass for its answer."""
+    nodes = {n["name"]: n for n in nodes_of(execution.get("workflowData") or {}) if isinstance(n.get("name"), str)}
+    ran = ((execution.get("data") or {}).get("resultData") or {}).get("runData") or {}
+    turns = [(run.get("startTime") or 0, run.get("executionIndex") or 0, name, run) for name, runs in ran.items() if name in nodes for run in runs or []]
+    waited, past = [], set()  # one group of calls for each time a step called: they share one Wait step
+    for _, _, name, run in sorted(turns, key=lambda t: t[:2]):
+        out = ((run.get("data") or {}).get("main") or [[]])[0] or []
+        rows = [i["json"] for i in out if isinstance(i, dict) and isinstance(i.get("json"), dict)]
+        bodies = [r.get("body") for r in rows]
+        if bridge_call(nodes[name], bridge):
+            ids = {r.get("id") for r in [*rows, *(b for b in bodies if isinstance(b, dict))] if isinstance(r.get("id"), str)} & results.keys()
+            if ids:
+                waited, past = [*(g for g in waited if not g & ids), ids], past - ids
+        elif (nodes[name].get("type") == BASE + "wait" and params(nodes[name]).get("resume") == "webhook" and run.get("executionStatus") != "waiting"
+              and waited):
+            over = next((g for g in waited if any(results[i] is not None and results[i] in bodies for i in g)), waited[0])
+            waited.remove(over)
+            past |= over
+    return past
+
+
 def waiting_for(node: dict, execution: dict, waits: list[dict]) -> dict:
     blank = {"for": "call", "ticket": None, "dev": None, "decision": None, "until": None, "detail": None}
     if waits:

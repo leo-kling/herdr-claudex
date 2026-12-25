@@ -514,7 +514,7 @@ class Flows:
         self.api.api("POST", f"/executions/{run}/stop")
         calls = [c for c in self.store.open_calls() if c.get("run") == run]
         for call in calls:
-            self.store.cancel(call["id"])
+            self.store.cancel(call["id"], store.CANCELED)
         if calls:
             self.wake_bridge()
         return {"run": run}

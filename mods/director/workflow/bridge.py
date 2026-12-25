@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import graph, n8n
-from .store import KEEP, Store, project_key
+from .store import CANCELED, KEEP, Store, project_key
 
 log = logging.getLogger("director-workflow")
 
@@ -259,7 +259,7 @@ class Bridge:
         self.left = {c["id"]: c for c in store.left_calls()}  # their run is not over yet, as far as we know
         self.telling, self.listing, self.listed = threading.Lock(), threading.Lock(), {}
         self.poll = float(os.environ.get("DIRECTOR_WORKFLOW_POLL") or 5)
-        self.needed, self.looked = True, 0.0
+        self.needed, self.looked, self.dropped = True, 0.0, []
 
     def project(self, authorization: str) -> str | None:
         scheme, _, token = authorization.partition(" ")
@@ -268,6 +268,9 @@ class Bridge:
         given = digest(token.strip())
         rows = self.store.read()["projects"].values()
         return next((p.get("root") for p in rows if hmac.compare_digest(p.get("token_sha256") or "", given)), None)
+
+    def token(self, root: str) -> str:
+        return (self.store.read()["projects"].get(project_key(root)) or {}).get("token_sha256") or ""
 
     def call(self, root: str, method: str, path: str, body: dict) -> tuple[int, dict]:
         self.last = time.monotonic()
@@ -296,15 +299,15 @@ class Bridge:
         """Check a call and write it down once."""
         values = self.checked(root, kind, body)
         given = text_of(body, "id", 200, need=False)
-        if given:
-            seed = [root, kind, given]
+        if given:  # often the number of a run, and a new n8n counts from 1 again: its token is new too
+            seed = [root, kind, given, self.token(root)]
         elif values.get("resume"):
             seed = [root, kind, values]
         else:
             seed = [secrets.token_hex(16)]
         call_id, old = self.known(seed, bool(given))
         thread = self.threads.get(call_id)
-        if old and old.get("result") is not None and thread and not given:  # its answer is on its way: did the run get it?
+        if old and (old.get("result") is not None or self.store.canceled(call_id)) and thread and not given:  # did the run get its answer?
             thread.join(10)
         with self.lock:
             call_id, old = self.known(seed, bool(given))
@@ -411,7 +414,10 @@ class Bridge:
     def resume(self) -> None:
         for call in self.store.open_calls():
             if call["kind"] == "ticket":  # stopped between its record and its ticket
-                self.add_ticket(call)
+                try:
+                    self.add_ticket(call)
+                except graph.Failure as exc:  # n8n got no answer either: it asks again, or its run says so
+                    log.warning("call %s: %s", call["id"], exc)
             elif call["kind"] == "command" and not call.get("resume"):
                 self.finish(call, {"ok": False, "code": None, "output": "Interrupted: Director restarted while it ran."})
             else:
@@ -441,7 +447,8 @@ class Bridge:
                 self.note(call, result=result, hold=None)
             self.answer(call)
         except Exception:  # pylint: disable=broad-exception-caught
-            log.exception("call %s stopped", call["id"])
+            log.exception("call %s stopped", call["id"])  # its file could not be written, as on a full disk
+            self.dropped.append(call["id"])
         finally:
             self.threads.pop(call["id"], None)
             self.carried.pop(call["id"], None)
@@ -466,17 +473,22 @@ class Bridge:
         (self.store.calls / f"{call['id']}.cancel").unlink(missing_ok=True)
 
     def answer(self, call: dict) -> None:
-        """Wake the Wait step. n8n may still be on its way to it, or be stopped for now."""
+        """Wake the Wait step. n8n may still be on its way to it, or be stopped for now, for days if need be."""
         if not call.get("resume") or self.store.canceled(call["id"]):
+            call["answered"] = True  # nothing waits for it: the same words are a new question
             self.finish(call)
             return
         end, pause = time.time() + ANSWER_LIMIT, 1.0
-        while time.time() < end:
+        while True:
             try:
                 connection = self.store.read()["connection"]
                 if not connection:
                     break
-                got = n8n.N8n(self.store.data, connection).send("POST", call["resume"], call["result"], timeout=20)
+                api = n8n.N8n(self.store.data, connection)
+                if call["id"] in self.past(api, call["run"]):  # it got this answer already, or it did not wait that long
+                    call["answered"] = True
+                    break
+                got = api.send("POST", call["resume"], call["result"], timeout=20)
             except graph.Failure as exc:
                 got = {"ok": False, "status": None, "error": str(exc)}
             text = str(got.get("text") or got.get("error") or "")
@@ -485,10 +497,22 @@ class Bridge:
                 if not got["ok"]:
                     log.warning("run %s no longer waits: %s", call.get("run"), graph.one_line(graph.hide(text), 200))
                 break
+            if got.get("status") and time.time() > end:
+                break
             if self.stop.wait(min(pause, 60)):
                 return
             pause *= 1.6
         self.finish(call)
+
+    def past(self, api: n8n.N8n, run: str) -> set[str]:
+        """The calls of a run that it no longer waits for."""
+        try:
+            found = api.api("GET", f"/executions/{run}", includeData="true")
+            results = {c["id"]: c.get("result") for c in self.store.all_calls() if c.get("run") == run}
+            return graph.past_calls(found, results, address(self.store.read()))
+        except (graph.Failure, AttributeError, KeyError, TypeError) as exc:  # what n8n says of the answer decides
+            log.info("run %s: %s", run, exc)
+            return set()
 
     # ---- what the lead is woken for
 
@@ -498,23 +522,46 @@ class Bridge:
             self.store.tell_lead(root, waiting, ended)
 
     def follow_runs(self) -> None:
-        """The lead leaves a dev's branch alone until the run is over: say when it is, if work waits for a review."""
-        looks: dict[str, tuple[float, float]] = {}
+        """The lead leaves a dev's branch alone until the run is over: say when it is, if work waits for a review.
+        A run can also be canceled in n8n: what it asked is then withdrawn."""
+        looks: dict[tuple, tuple[float, float]] = {}
         while not self.stop.wait(self.poll):
             runs: dict[str, list[dict]] = {}
             for call in list(self.left.values()):
                 runs.setdefault(call["run"], []).append(call)
-            busy = {c.get("run") for c in list(self.carried.values())}
-            for run, calls in runs.items():
-                at, pause = looks.get(run, (0, self.poll))
-                if run in busy:
-                    looks.pop(run, None)
-                elif time.monotonic() >= at:
-                    looks[run] = time.monotonic() + pause, min(pause * 1.5, 60)
+            busy: dict[str, list[dict]] = {}
+            for call in list(self.carried.values()):
+                if call.get("run") and call.get("result") is None:
+                    busy.setdefault(call["run"], []).append(call)
+            looks = {k: v for k, v in looks.items() if k[0] in (busy if k[1] else runs)}
+            for run in {**runs, **busy}:
+                key = run, run in busy
+                at, pause = looks.setdefault(key, (time.monotonic() + self.poll * 4, self.poll * 4) if run in busy else (0, self.poll))
+                if time.monotonic() >= at:
+                    looks[key] = time.monotonic() + pause, min(pause * 1.5, 60)
                     try:
-                        self.end_run(run, calls)
+                        if run in busy:
+                            self.withdraw(run, busy[run])
+                        else:
+                            self.end_run(run, runs[run])
                     except Exception:  # pylint: disable=broad-exception-caught
                         log.exception("run %s: cannot tell whether it is over", run)
+
+    def withdraw(self, run: str, calls: list[dict]) -> None:
+        connection = self.store.read()["connection"]
+        if not connection:
+            return
+        api = n8n.N8n(self.store.data, connection)
+        try:
+            found = api.api("GET", f"/executions/{run}", includeData="false")
+        except graph.Failure as exc:
+            log.info("n8n: %s", exc)
+            return
+        status = graph.STATES.get(found.get("status"))
+        asks = [c for c in calls if c["kind"] == "ask"]
+        past = self.past(api, run) if status == "waiting" and asks else set()
+        for call in calls if status == "canceled" else [c for c in asks if c["id"] in past]:
+            self.store.cancel(call["id"], CANCELED if status == "canceled" else "The workflow went on without this answer.")
 
     def end_run(self, run: str, calls: list[dict]) -> None:
         connection, name = self.store.read()["connection"], ""
@@ -542,8 +589,8 @@ class Bridge:
             self.store.save_call(call)
             self.left.pop(call["id"], None)
 
-    def pause(self, call: dict, seconds: float | None = None) -> bool:
-        """Sleep between two looks. True when the run was canceled."""
+    def pause(self, call: dict, seconds: float | None = None) -> str:
+        """Sleep between two looks. Why the run no longer wants an answer, else empty."""
         self.stop.wait(self.poll if seconds is None else seconds)
         return self.store.canceled(call["id"])
 
@@ -661,7 +708,7 @@ class Bridge:
                     except graph.Failure as exc:
                         log.info("%s: %s", asked["id"], exc)
                 if found and found["status"] not in CLOSED:
-                    self.change(call, "--status", "canceled", "--comment", "The workflow run was canceled." if canceled else "The question was dropped.")
+                    self.change(call, "--status", "canceled", "--comment", canceled or "The question was dropped.")
                 return {"ok": False, "status": "canceled" if canceled else "dropped", "answer": None, "text": None, "decision": call["decision"],
                         "ticket": call["ticket"]}
             self.pause(call)
@@ -688,7 +735,7 @@ class Bridge:
             runs.mkdir(parents=True, exist_ok=True)
             (runs / "brief.md").write_text(brief(call, root, tree, branch, runs), encoding="utf-8")
             self.note(call, step="ready")
-        end = call["at"] + DEV_LIMIT
+        end, sure = call["at"] + DEV_LIMIT, False
         while not self.stop.is_set():
             if self.store.canceled(call["id"]):
                 return self.leave(call, result)
@@ -707,6 +754,13 @@ class Bridge:
                     self.pause(call)
                     continue
                 self.note(call, step="sent", hold=None)
+            if call["step"] == "sent" and not sure and not (runs / "report.json").is_file() and not self.live(root, slug):
+                if launching(runs):  # by the bridge before this one
+                    self.pause(call)
+                    continue
+                if not found.get("dev_number"):  # no dev ever started
+                    self.note(call, step="ready")
+            sure = True
             if call["step"] == "ready":
                 code, said = self.launch(call, found, tree, runs)
             else:  # it was already sent: only its end is awaited, it is never sent twice
@@ -719,7 +773,7 @@ class Bridge:
                 self.note(call, hold={75: "Waiting for a dev slot", 5: "The ticket is paused"}.get(code, "Waiting for the end of your absence"))
                 self.pause(call, max(self.poll, 0 if self.poll < 1 else 20))
                 continue
-            if code in (2, 3) and self.live(root, slug):  # still working, or it asks the lead something
+            if code in (1, 2, 3) and self.live(root, slug):  # still working, it asks the lead something, or Herdr did not answer
                 self.note(call, step="sent", hold=ASKS if code == 3 else None)
                 self.pause(call)
                 continue
@@ -753,6 +807,8 @@ class Bridge:
         """director-dev in its own session: it goes on when the bridge stops or the run is canceled. None means the bridge stops."""
         path = runs / "bridge.log"
         with open(path, "wb") as out:
+            if args[0] == "run":
+                fcntl.flock(out, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the command keeps it for as long as it runs: see launching()
             process = subprocess.Popen([sys.executable, str(n8n.BIN / "director-dev"), *args], cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                                        start_new_session=True, env=clean_env())
         while process.poll() is None:
@@ -860,11 +916,17 @@ class Bridge:
                 thread.join(15)
 
     def sweep(self) -> None:
-        """Old finished calls, and what a killed writer or a late cancellation left beside them."""
+        """Take up the calls that stopped on an error. Drop the old finished ones, and what a killed writer or a late
+        cancellation left beside them."""
+        while self.dropped:
+            call = self.store.read_call(self.dropped.pop())
+            if call and call["state"] != "done":
+                self.carry(call)
         old = time.time() - KEEP
         for path in self.store.calls.glob("*"):
-            if path.stat().st_mtime < old and (path.suffix != ".json" or (self.store.read_call(path.stem) or {}).get("state") == "done"):
-                path.unlink(missing_ok=True)
+            with suppress(FileNotFoundError):  # replaced meanwhile
+                if path.stat().st_mtime < old and (path.suffix != ".json" or (self.store.read_call(path.stem) or {}).get("state") == "done"):
+                    path.unlink()
 
     def unused(self) -> bool:
         if self.carried or self.left:
@@ -893,6 +955,18 @@ def file_stamp(path: Path) -> list[int] | None:
     except OSError:
         return None
     return [info.st_ino, info.st_mtime_ns]
+
+
+def launching(runs: Path) -> bool:
+    """Whether the director-dev that an earlier bridge started is still at it."""
+    try:
+        with open(runs / "bridge.log", "rb") as log_file:
+            fcntl.flock(log_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
 
 
 def last_word(text: str) -> str:

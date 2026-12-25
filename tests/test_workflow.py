@@ -211,9 +211,13 @@ def finish():
     while (home / "hold").exists(): time.sleep(0.02)
     pathlib.Path(argv[argv.index("--expect") + 1]).write_text(json.dumps({"status": "done", "summary": "Fixed the cart"}))
 if argv[0] == "ls": print("dr-" + (home / "live").read_text() if (home / "live").exists() else ""); sys.exit()
-if argv[0] == "wait": finish(); sys.exit()
+if argv[0] == "wait":
+    if (home / "deaf").exists(): (home / "deaf").unlink(); print("hc: timed out"); sys.exit(1)
+    if not (home / "live").exists() and not os.path.exists(argv[argv.index("--expect") + 1]): print("dr-x is not running"); sys.exit(4)
+    finish(); sys.exit()
 steps = json.loads((home / "dev.json").read_text()); step = steps.pop(0); (home / "dev.json").write_text(json.dumps(steps))
-if step == "busy": print("no free slot"); sys.exit(75)
+if step == "slow": time.sleep(1.5)
+if step in ("busy", "slow"): print("no free slot"); sys.exit(75)
 if step == "crash": print("(Dev #1 · x) (codex) exited at startup. codex was not found from here\\nsome screen line"); sys.exit(1)
 if step == "ask":
     pathlib.Path(argv[argv.index("--expect") + 1]).write_text(json.dumps({"status": "blocked", "summary": "Which fee?"})); sys.exit()
@@ -714,6 +718,10 @@ def test_a_ticket_is_added_once(team):
     [ticket] = team.tickets().values()
     assert (ticket["status"], ticket["assignee"]) == ("backlog", "lead") and '{"p95": 4}' in ticket["detail"] and "follows it" not in ticket["detail"]
     assert team.call("ticket", {"title": "Another", "status": "todo", "assignee": "user"})[1]["ticket"] == "T-2"
+    # A new n8n counts its runs from 1 again, and gets a new token.
+    team.n8n.credentials.clear()
+    team.save(EXAMPLES["webhook-ticket"])
+    assert team.call("ticket", body)[1]["ticket"] == "T-3"
 
 
 def test_the_user_answers_a_question(team):
@@ -730,6 +738,102 @@ def test_the_user_answers_a_question(team):
     assert target == "/webhook-waiting/7?signature=abc123"
     assert (answer["ok"], answer["answer"], answer["decision"]) == (True, "Yes", asked["id"])
     assert team.until(lambda: team.tickets()["T-1"]["status"] == "done") and len(team.tickets()) == 1
+
+
+ASK = {"url": "http://director.bridge/v1/ask"}
+TWO = flow(node("Ask A", "httpRequest", parameters=ASK), node("Wait A", "wait", parameters={"resume": "webhook", "limitWaitTime": True}),
+           node("Ask B", "httpRequest", parameters=ASK), node("Wait B", "wait", parameters={"resume": "webhook"}))
+
+
+def steps(*rows):
+    """The data of a run of TWO: (step, what it gave out), in order. None is a step that waits."""
+    data = {}
+    for at, (name, out) in enumerate(rows, 1):
+        data.setdefault(name, []).append({"startTime": at, "executionIndex": at, "executionStatus": "success" if out else "waiting",
+                                          "data": {"main": [[{"json": row} for row in (out if isinstance(out, list) else [out or {}])]]}})
+    return {"id": "7", "workflowId": "flow0", "status": "waiting", "workflowData": TWO, "data": {"resultData": {"runData": data}}}
+
+
+def test_which_calls_a_run_no_longer_waits_for():
+    a, b, yes = {"id": "a", "status": "accepted"}, {"id": "b", "status": "accepted"}, {"ok": True, "answer": "Yes"}
+
+    def past(*rows, **results):
+        return graph.past_calls(steps(*rows), {"a": None, "b": None, **results}, None)
+
+    assert past(("Ask A", a), ("Wait A", None)) == set()
+    assert past(("Ask A", a), ("Wait A", a), ("Ask B", b), ("Wait B", None)) == {"a"}  # its time limit passed
+    assert past(("Ask A", a), ("Wait A", {"body": yes}), ("Ask B", b), ("Wait B", None), a=yes) == {"a"}  # it got the answer
+    assert past(("Ask A", a), ("Ask B", b), ("Wait A", {"body": yes}), ("Wait B", None), b=yes) == {"b"}  # the second one ended first
+    assert past(("Ask A", a), ("Wait A", a), ("Ask A", a), ("Wait A", None)) == set()  # a loop asks again
+    assert past(("Ask A", [a, b]), ("Wait A", {"body": yes}), ("Ask B", {"id": "c"}), ("Wait B", None), a=yes) == {"a", "b"}  # one Wait for both
+    assert graph.past_calls({}, {"a": None}, None) == set()
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_an_answer_never_reaches_another_step(team, late):
+    """Every Wait step of a run has the same address. The run went on without A, and now waits for B."""
+    first = team.call("ask", {"question": "Send the mail?", "options": "Yes, No", "resume": team.resume()})[1]["id"]
+    asked = team.until(lambda: (team.tickets().get("T-1") or {}).get("decisions"))[0]
+    second = team.call("ask", {"question": "Delete the data?", "options": "Yes, No", "resume": team.resume()})[1]["id"]
+    other = team.until(lambda: (team.tickets().get("T-2") or {}).get("decisions"))[0]
+    a, b = {"id": first, "status": "accepted"}, {"id": second, "status": "accepted"}
+    if late:  # answered before the bridge had a look
+        os.kill(team.pids[-1], signal.SIGKILL)
+        team.ticket("decide", "answer", asked["id"], "--option", "Yes", "--revision", asked["revision"])
+    team.n8n.runs["7"] = steps(("Ask A", a), ("Wait A", a), ("Ask B", b), ("Wait B", None))
+    if late:
+        team.bridge()
+    call = team.data / f"workflows/calls/{first}.json"
+    team.until(lambda: json.loads(call.read_text())["state"] == "done")
+    ticket = team.tickets()["T-1"]
+    assert not team.n8n.resumed and ticket["status"] == ("done" if late else "canceled")
+    assert late or ticket["comments"][-1]["text"] == "The workflow went on without this answer."
+    team.ticket("decide", "answer", other["id"], "--option", "No", "--revision", other["revision"])
+    assert team.answer()[1]["answer"] == "No" and len(team.n8n.resumed) == 1
+
+
+def test_a_run_canceled_in_n8n_withdraws_what_it_asked(team):
+    team.call("ask", {"question": "Ship it?", "options": "Yes, No", "resume": team.resume()})
+    team.until(lambda: (team.tickets().get("T-1") or {}).get("decisions"))
+    team.n8n.runs["7"] = {**steps(), "status": "canceled"}
+    team.until(lambda: team.tickets()["T-1"]["status"] == "canceled")
+
+
+def test_an_answer_waits_for_n8n_as_long_as_it_takes(team, monkeypatch):
+    """Docker stopped over a long weekend."""
+    carrier, clock, sent = bridge.Bridge(store.Store(team.data)), [time.time()], []
+    monkeypatch.setattr(bridge.time, "time", lambda: clock[0])
+    monkeypatch.setattr(carrier.stop, "wait", lambda *_: False)
+
+    def send(*_, **__):
+        sent.append(clock[0])
+        clock[0] += 3 * 86400
+        return {"ok": len(sent) > 1, "status": 200 if len(sent) > 1 else None, "error": "refused"}
+
+    monkeypatch.setattr(n8n.N8n, "send", send)
+    monkeypatch.setattr(carrier, "past", lambda *_: set())
+    call = {"id": "a" * 24, "root": str(team.root), "kind": "ask", "at": clock[0], "run": "7", "resume": "/webhook-waiting/7", "result": {"ok": True}}
+    carrier.answer(call)
+    assert len(sent) == 2 and call["answered"] and call["state"] == "done"
+
+
+def test_a_call_outlives_a_full_disk(team, monkeypatch):
+    carrier, full, save = bridge.Bridge(store.Store(team.data)), [], store.Store.save_call
+
+    def refuse(self, call):
+        if call.get("result") and not full:
+            full.append(call["id"])
+            raise OSError(28, "No space left on device")
+        save(self, call)
+
+    monkeypatch.setattr(store.Store, "save_call", refuse)
+    call, _ = carrier.accept(str(team.root), "lead", {"title": "Look", "task": "x", "resume": team.resume()})
+    team.until(lambda: "T-1" in team.tickets())
+    team.ticket("set", "T-1", "--status", "done")
+    team.until(lambda: full and not carrier.threads)
+    carrier.sweep()
+    assert team.answer()[1]["status"] == "done" and len(team.tickets()) == 1
+    team.until(lambda: carrier.store.read_call(call["id"])["state"] == "done")
 
 
 def test_canceling_a_run_withdraws_what_it_asked(team):
@@ -910,6 +1014,31 @@ def test_a_dev_is_never_sent_twice(team):
     (team.home / "hold").unlink()
     assert team.answer()[1]["ok"]
     assert len([c for c in dev_calls(team) if c[0] == "run"]) == 1 and len(team.tickets()) == 1
+
+
+def test_a_bridge_that_stops_while_a_dev_is_launched_sends_it_later(team):
+    """An update of Director restarts the bridge, also in the second when director-dev looks for a free slot."""
+    (team.home / "dev.json").write_text('["slow", "work"]')
+    team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
+    team.until(lambda: any(c[0] == "run" for c in dev_calls(team)))
+    os.kill(team.pids[-1], signal.SIGKILL)
+    team.bridge()
+    assert team.answer()[1]["ok"] and len(team.tickets()) == 1
+    assert [c[0] for c in dev_calls(team) if c[0] != "ls"] == ["run", "run"]
+
+
+def test_a_dev_that_works_is_not_failed_by_a_silent_herdr(team):
+    (team.home / "dev.json").write_text('["work"]')
+    (team.home / "hold").touch()
+    team.call("dev", {"title": "Fix", "task": "x", "resume": team.resume()})
+    team.until(lambda: (team.home / "live").exists())
+    (team.home / "deaf").touch()
+    os.kill(team.pids[-1], signal.SIGKILL)
+    team.bridge()
+    team.until(lambda: len([c for c in dev_calls(team) if c[0] == "wait"]) == 2)
+    assert not team.n8n.resumed
+    (team.home / "hold").unlink()
+    assert team.answer()[1]["ok"]
 
 
 def test_a_command_cut_by_a_crash_is_not_run_again(team):

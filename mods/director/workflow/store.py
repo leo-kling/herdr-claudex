@@ -20,6 +20,7 @@ from .n8n import BIN
 CALL_ID = re.compile(r"[0-9a-f]{24}")
 SETUP = 2400  # the longest step of a setup, the download, is given up after 30 minutes
 KEEP = 7 * 86400  # finished calls stay this long, so a late repeat is still recognised
+CANCELED = "The workflow run was canceled."
 
 
 @lru_cache(maxsize=1)
@@ -118,11 +119,15 @@ class Store:
         self.calls.mkdir(mode=0o700, exist_ok=True)
         tmp = self.calls / f".{call['id']}.{secrets.token_hex(6)}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(call, f, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.calls / f"{call['id']}.json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(call, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.calls / f"{call['id']}.json")
+        except OSError:  # a full disk
+            tmp.unlink(missing_ok=True)
+            raise
 
     def read_call(self, call_id: str) -> dict | None:
         try:
@@ -165,12 +170,18 @@ class Store:
             json.dump(new, f, ensure_ascii=False)
         os.replace(tmp, path)
 
-    def cancel(self, call_id: str) -> None:
+    def cancel(self, call_id: str, why: str) -> None:
         """The bridge owns a call's file, so a cancellation is a file beside it."""
-        (self.calls / f"{call_id}.cancel").touch(mode=0o600)
+        fd = os.open(self.calls / f"{call_id}.cancel", os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(why)
 
-    def canceled(self, call_id: str) -> bool:
-        return (self.calls / f"{call_id}.cancel").exists()
+    def canceled(self, call_id: str) -> str:
+        """Why the run no longer wants an answer, else empty."""
+        try:
+            return (self.calls / f"{call_id}.cancel").read_text(encoding="utf-8") or CANCELED
+        except OSError:
+            return ""
 
     def bridge_running(self) -> bool:
         """The bridge holds its lock for as long as it lives, so this is never wrong about a dead one."""
