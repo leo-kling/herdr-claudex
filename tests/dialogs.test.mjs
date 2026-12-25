@@ -54,7 +54,7 @@ test("Exit lists live work and changed worktrees, stops only this project once, 
   assert.ok(h.labels.includes("Dev #2 · one · working"));
   assert.ok(h.labels.includes("one · uncommitted and unmerged"));
   assert.doesNotMatch(h.labels.join(" "), /other|legacy|remote|merged ·/);
-  assert.equal(h.controls["exit-confirm"].border_color, ui.danger);
+  assert.equal(h.controls["exit-confirm"].text_color, ui.danger);
   assert.deepEqual(h.labels.slice(-2), ["Cancel", "Exit Director"]);
   h.exec = (cmd, args, opts) => {
     if (args[1] === "stop") calls.push([args[1], args.at(-1), opts.cwd]);

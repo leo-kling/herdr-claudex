@@ -1703,7 +1703,7 @@ const CHAIN = "const chain = () => new Proxy(function () {}, { get: () => chain(
 const gpui = (names) => CHAIN + names.map((n) => n === "View" || /State$/.test(n)
   ? `export class ${n} { static new() { return chain(); } }` : `export const ${n} = chain();`).join("\n");
 const names = (spec) => [...new Set([...process.env.SOURCES.matchAll(
-  new RegExp(`import \\{([^}]*)\\} from "${spec}"`, "g"))].flatMap((m) => m[1].split(",").map((s) => s.trim()).filter(Boolean)))];
+  new RegExp(`import \\{([^}]*)\\} from "${spec}"`, "g"))].flatMap((m) => m[1].split(",").map((s) => s.trim().split(" as ")[0]).filter(Boolean)))];
 const herdr = names("herdr").map((n) => `export const ${n} = (...a) => globalThis.H.${n}(...a);`).join("\n");
 const url = (src) => "data:text/javascript," + encodeURIComponent(src);
 const stubs = { herdr: url(herdr), "gpui-kit": url(gpui(names("gpui-kit"))), "gpui-base": url(gpui(names("gpui-base"))) };

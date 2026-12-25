@@ -7,7 +7,8 @@ export const type = Object.freeze({
   ui: "Helvetica Neue,Helvetica,Arial,sans-serif", data: "Menlo,Consolas,monospace",
   title: 20, section: 15, body: 14, control: 13, small: 12, micro: 11, code: 13,
 });
-export const lineHeight = Object.freeze({ title: 28, section: 22, body: 22, control: 18, small: 16, micro: 14 });
+// With their unit: GPUI reads a bare number as a multiple of the text size.
+export const lineHeight = Object.freeze({ title: "28px", section: "22px", body: "22px", control: "18px", small: "16px", micro: "14px" });
 export const buttonSize = Object.freeze({ height: 28, small: 24, padding: 10, smallPadding: 6, gap: 6, icon: 16, smallIcon: 14 });
 export const size = Object.freeze({
   row: 36, compactRow: 32, group: 32, menuItem: 28, property: 28, input: 28,
