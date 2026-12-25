@@ -81,7 +81,12 @@ function host({ files = true, detail = false, zoom, sized } = {}) {
     for (let i = 0; i < 100 && view.building; i++) await step();
     assert.ok(!view.building);
   }
-  return { view, viewport, win, tab, panes, calls, storage, measured, bar, sample, step, finish, cx,
+  // The check that runs every 1.5 s.
+  function check(ms = 6000) {
+    now += ms;
+    timers.filter(t => t.ms === 1500 && !t.done).forEach(t => t.fn(cx));
+  }
+  return { view, viewport, win, tab, panes, calls, storage, measured, bar, sample, step, finish, cx, check,
     layout() { view.ensure(true, cx); } };
 }
 
@@ -106,6 +111,24 @@ test("a move between screens debounces, sizes existing panes and balances the co
   assert.ok(!h.view.building);
 });
 
+test("a tab laid out by an older version gets the height of the new bar, once, and keeps its terminals", async () => {
+  const h = host();
+  h.storage["director.layout"] = "director-8";
+  h.panes.find(p => p.pane === "a").name = "Tech lead";
+  h.panes.find(p => p.pane === "b").name = "Dev team";
+  h.panes.find(p => p.pane === "files").name = "Inspector";
+  h.check();
+  await h.finish();
+  assert.equal(h.storage["director.layout"], "director-9");
+  const sizes = h.calls.filter(([cmd]) => cmd === "pane.resize").map(([, ...args]) => args);
+  assert.deepEqual(sizes.slice(0, 4), [["bar", "up", 3000], ["bar", "down", 54], ["lead", "up", 3000], ["lead", "down", 46]]);
+  assert.ok(!sizes.some(([pane, way, px]) => pane === "lead" && way === "down" && px > 46), "the lead's terminal is never pushed away");
+  assert.ok(!h.calls.some(([cmd]) => /^(pane\.(split|close|swap)|terminal\.(close|new|send|kill|restart))/.test(cmd)));
+  h.calls.length = 0;
+  h.check();
+  assert.ok(!h.view.building && !h.calls.some(([cmd]) => cmd === "pane.resize"), "once");
+});
+
 test("a layout pass in Brief mode gives both attached terminals identical title strips", async () => {
   const h = host();
   h.view.live.brief = { root: "/p" };
@@ -118,7 +141,7 @@ test("a layout pass in Brief mode gives both attached terminals identical title 
   assert.ok(!h.calls.some(([cmd, pane]) => pane === "lead" && cmd.startsWith("terminal.")));
 });
 
-test("zoom alone resizes the two-row bar without rebuilding the terminal panes", async () => {
+test("zoom alone resizes the bar without rebuilding the terminal panes", async () => {
   const h = host();
   h.win.zoom = 0.56;
   h.sample();
