@@ -1048,6 +1048,7 @@ def test_a_report_written_before_a_question_is_kept(fake, tmp_path):
     out.write_text("of an earlier turn")
     hc.states = [("idle", 2), ("idle", 2), ("blocked", 3)]  # hc counts a stop to ask
     assert cd.ask("x", _brief(tmp_path), expect=str(out)) == 3
+    time.sleep(0.02)  # Linux dates a file with the clock of its last tick, a little behind
     out.write_text("fresh")
     hc.states = [("blocked", 3), ("blocked", 4)]
     assert cd.reply("x", "yes", expect=str(out)) == 3

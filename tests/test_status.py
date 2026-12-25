@@ -1490,7 +1490,7 @@ def test_profile_codex_global_mtime_and_cached_limits(env, monkeypatch):
             older.mkdir()
             path.rename(older / path.name)
     for i in range(25):
-        _rollout(env["home"], f"rollout-empty-{i}.jsonl", "/work", _iso(now), [_turn()])
+        _rollout(env["home"], f"rollout-empty-{i}.jsonl", "/work", _iso(now), [_turn()], mtime=now - 50 + i)
     assert _run_status("--profile", "codex")["limits"][0]["percent"] == 83
     monkeypatch.setattr(cs, "read_rollout_tail", lambda p: pytest.fail("unchanged rollout parsed again"))
     assert _run_status("--profile", "codex")["limits"][0]["percent"] == 83
