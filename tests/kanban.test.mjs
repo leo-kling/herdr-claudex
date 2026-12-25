@@ -97,18 +97,18 @@ test("the open ticket prefers the live dev number and keeps the ticket number af
   const terminal = h.live.get("fix");
   Object.assign(terminal, { number: "7", task: "Fix login" });
   await h.open("panel", "T-1");
-  assert.ok(!h.labels.includes("Dev 02") && !h.labels.includes("Fix login"));
-  assert.equal(h.labels.filter(s => s === "Dev 07").length, 1);
+  assert.ok(!h.labels.includes("Dev #2") && !h.labels.includes("Fix login"));
+  assert.equal(h.labels.filter(s => s === "Dev #7").length, 1);
   assert.equal(h.icons.filter(path => path.endsWith("/slashes.svg")).length, 1);
   assert.equal(h.tips.filter(s => s === "Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Codex").length, 1);
   terminal.number = "0";
   await h.render();
-  assert.equal(h.labels.filter(s => s === "Dev 02").length, 1);
+  assert.equal(h.labels.filter(s => s === "Dev #2").length, 1);
   assert.equal(h.icons.filter(path => path.endsWith("/slashes.svg")).length, 1);
   h.live.clear();
   await h.render();
   assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nlast: Dev #2 · fix · stopped"));
-  assert.ok(h.has("Dev 02", "stopped"));
+  assert.ok(h.has("Dev #2", "stopped"));
 
 });
 

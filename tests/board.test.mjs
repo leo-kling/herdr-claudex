@@ -14,12 +14,15 @@ const board = async (items, view, options) => {
 const some = [ticket(1, "backlog"), ticket(2, "todo", { priority: "high" }), ticket(3, "todo"), ticket(5, "doing", { assignee: "dev", dev: "fix" }), ticket(6, "review"), ticket(7, "done")];
 const heads = h => h.part.drawn && [...h.elements.keys()].filter(k => /^tickets-column-\w+-head$/.test(k)).map(k => k.slice(15, -5));
 
-test("the Board shows the open tickets in five columns that fit a 1300 px window", async () => {
+test("the Board shows the open tickets in five columns that fit a 1300 px window, and a 1280 px one beside the navigation", async () => {
   const h = await board(some);
   assert.deepEqual(heads(h), ["backlog", "todo", "doing", "blocked", "review"]);
   assert.deepEqual(h.cards(), ["T-1", "T-2", "T-3", "T-5", "T-6"]);
   const last = h.column("review");
   assert.ok(last.left + last.width <= 1300 - 12);
+  await h.resize({ width: 1055, height: 600 }, "tickets-viewport"); // beside the navigation of a 1280 px window
+  const slim = h.column("review");
+  assert.ok(slim.left + slim.width <= 1055 - 12, String(slim.left + slim.width));
   await h.tap("tickets-view-all");
   assert.ok(h.cards().includes("T-7"));
   await h.tap("tickets-view-active");

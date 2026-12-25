@@ -18,6 +18,10 @@ export function directorMark(t, { compact = false, size = 28, tint = t.mark } = 
   const mark = tint ? svg("mods/director/brand/Director-mono.svg").text_color(tint) : image(directorMarkPath);
   return mark.size(compact ? 16 : size).flex_none();
 }
+// The title of a page inside another one: "Board › T-11". from: the page that back(cx) returns to.
+export const crumbs = (t, view, id, from, title, back) => line(2).min_w(0)
+  .child(smallButton(t, view, id, from, (_, cx) => back(cx), "ghost").flex_none().px(6).ml(-6).font_normal().text_color(t.secondary).accessibility_label("Back to " + from))
+  .child(uiIcon(t, "chevron-right", 12, t.muted)).child(text(t, title, "control", t.text).id(id + "-title").font_medium().ml(6).min_w(0).truncate().tooltip(title).role("heading"));
 const label = (t, text, size = type.control) => div().font_family(t.type.ui).text_size(size).child(String(text));
 export const data = (t, text, size = type.code) => label(t, text, size).font_family(t.type.data);
 // GPUI only ellipsizes single lines. Estimate the first break in ems, then let

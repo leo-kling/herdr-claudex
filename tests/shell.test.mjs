@@ -74,25 +74,20 @@ test("Director selects the current destination and New ticket preserves an open 
   click("overview");
   assert.equal(h.calls.at(-1)[0], "tab.select");
   assert.equal(h.calls.at(-1)[1].id, "tab");
-  click("new-ticket");
-  tab.syncBoard(h.cx);
+  tab.board.newTicket(h.cx);
   assert.equal(tab.board.view.boardView, "board");
   const title = tab.board.directorInputs.get("ticket-new-title");
   assert.equal(tab.board.form, null, "nothing typed yet, so nothing to lose");
   title.set_value("Keep this draft");
   assert.equal(tab.board.form.ticket, null);
+  const calls = h.calls.length;
   click("new-ticket");
   tab.syncBoard(h.cx);
+  assert.equal(h.calls.length, calls, "no tab is selected");
+  assert.deepEqual({ ...h.overlay.props }, { part: "new-ticket", space: "s", folder: "/project" }, "over the Overview");
   assert.equal(title.value(), "Keep this draft");
   tab.board.pageDialog().escape(h.cx);
-  tab.syncBoard(h.cx);
-  assert.equal(tab.board.draft, null, "a duplicate request is not deferred");
-  click("new-ticket");
-  view.live.folder = "/another-project";
-  tab.syncBoard(h.cx);
-  await h.drain();
-  tab.syncBoard(h.cx);
-  assert.ok(!tab.board.draft, "a request cannot transfer to another project");
+  assert.equal(tab.board.draft, null);
 });
 
 // The first frame after a click, as Herdr draws it: the tab is selected and drawn before any timer runs.
@@ -215,8 +210,9 @@ test("the keys of the app work on every page: G and a letter, C, ? and Cmd K", a
     assert.equal(key("c"), false, "an open menu keeps the letters");
     tab.directorMenu = null;
     key("c");
-    assert.ok(tab.board.draft, page);
-    assert.equal(n.frame().on, "board");
+    assert.equal(Boolean(tab.board.draft), page === "board", page);
+    if (page !== "board") assert.equal(n.overlay?.props.part, "new-ticket", `over ${page}`);
+    assert.equal(n.frame().on, page);
   }
 });
 
@@ -307,15 +303,10 @@ test("a ticket draft survives a trip to another page", async () => {
   assert.ok(n.tab.board.draft && title.value() === "Keep this draft");
 });
 
-test("New ticket and a link from the Brief show their page in the first frame", async () => {
+test("a link from the Brief shows its page in the first frame", async () => {
   for (const page of Object.keys(NAV)) {
     const n = await navHost({ page });
     n.overview();
-    n.clickIn(n.view, "director-new-ticket");
-    assert.deepEqual(n.frame(), { on: "board", drawn: "board" });
-    await n.settle();
-    assert.ok(n.tab.board.draft && !n.tab.board.current);
-    n.tab.board.pageDialog().escape(n.cx);
     for (const [id, shown] of [["D-1", "decisions"], ["T-1", "board"]]) {
       n.overview();
       n.view.openItem({ id, folder: "/project" });
@@ -369,20 +360,18 @@ test("Open ticket behind an unfinished Board edit is dropped with a notice, not 
 const unreadable = "Wait until tickets can be read again";
 
 test("a Board request made while tickets cannot be read says why and opens at the next good read", async () => {
-  for (const first of [false, true]) for (const [ask, opened] of [
-    [b => b.ask("T-2"), b => b.board.current?.id === "T-2"],
-    [b => b.add(), b => b.board.draft]]) {
+  for (const first of [false, true]) {
     const b = await unreadableBoard({ first });
-    ask(b);
+    b.ask("T-2");
     assert.equal(b.board.closeNotice, unreadable);
     await b.poll();
-    assert.ok(!b.board.current && !b.board.draft);
+    assert.ok(!b.board.current);
     await b.repair();
-    assert.ok(opened(b));
+    assert.equal(b.board.current?.id, "T-2");
     assert.equal(b.board.closeNotice, null);
-    if (b.board.draft) b.tab.board.pageDialog().escape(b.h.cx); else b.tab.board.pageKeys().escape(b.h.cx);
+    b.tab.board.pageKeys().escape(b.h.cx);
     await b.poll();
-    assert.ok(!b.board.current && !b.board.draft, "it opens once");
+    assert.ok(!b.board.current, "it opens once");
   }
 });
 
@@ -390,15 +379,8 @@ test("only the newest Board request opens once tickets can be read", async () =>
   const b = await unreadableBoard();
   b.ask("T-1");
   b.ask("T-2");
-  b.add();
-  b.ask("T-2");
   await b.repair();
   assert.equal(b.board.current.id, "T-2");
-  const late = await unreadableBoard();
-  late.ask("T-1");
-  late.add();
-  await late.repair();
-  assert.ok(late.board.draft && !late.board.current);
   const decisions = await unreadableBoard();
   decisions.ask("T-1");
   decisions.view.live.page = "decisions";
@@ -408,8 +390,36 @@ test("only the newest Board request opens once tickets can be read", async () =>
   assert.equal(decisions.board.closeNotice, null);
 });
 
+test("New ticket opens over a page without tickets, tells what it created and keeps an unfinished one", async () => {
+  const h = host();
+  h.git = () => noGit;
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : args[1] === "add" ? { code: 0, stdout: JSON.stringify({ id: "T-9" }) } : undefined;
+  const open = async () => {
+    const view = h.init({ ...space, part: "new-ticket", overlay: "o" });
+    await h.drain();
+    h.tick(0);
+    view.render(h.cx);
+    return view;
+  };
+  const first = await open();
+  first.sub.directorInputs.get("ticket-new-title").set_value("Half written");
+  await first.close(h.cx);
+  const again = await open();
+  assert.ok(h.labels.some(label => label.includes("Not created yet: Half written")));
+  h.clicks["ticket-new-continue"]({}, h.cx);
+  again.render(h.cx);
+  assert.ok(!h.closed);
+  h.clicks["ticket-new-create"]({}, h.cx);
+  await h.drain();
+  assert.equal(again.sub.draft, null);
+  assert.ok(h.notices.some(({ title }) => title === "T-9 created"));
+  assert.ok(h.closed);
+  await again.close(h.cx);
+});
+
 test("a waiting Board request ends when the user leaves the Board or changes project", async () => {
-  for (const ask of [b => b.ask("T-1"), b => b.add()]) {
+  {
+    const ask = b => b.ask("T-1");
     const left = await unreadableBoard();
     ask(left);
     left.show(false);

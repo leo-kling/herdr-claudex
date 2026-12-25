@@ -2584,14 +2584,14 @@ function gated(answer) {
 const verified = { code: 0, stdout: JSON.stringify({ root: "/main", git: true }) };
 
 test("every pane waits out an installation, says so, then shows its normal view", async () => {
-  for (const part of ["main", "files", "board", "editor", "inbox", "settings", "away", "head"]) {
+  for (const part of ["main", "files", "board", "editor", "inbox", "new-ticket", "settings", "away", "head"]) {
     const waiting = [];
     const h = gated((n) => n < 4 ? { code: 1, stderr: installing + "\n" } : verified);
     let view;
     h.cx.sleep = async (ms) => { h.now += ms; waiting.push(view.waiting); };
     view = h.init({ ...space, part, slot: "feed" });
     // Only the panes' first load matters here: the views' own dependencies are not all faked.
-    const stubbed = ["files", "editor", "inbox"].includes(part);
+    const stubbed = ["files", "editor", "inbox", "new-ticket"].includes(part);
     if (stubbed) view.initPart = () => { view.opened = true; };
     await h.drain();
     assert.equal(h.gates, 4, part);

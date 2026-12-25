@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, ScrollHandle } from "gpui-base";
 import { size } from "./director.js";
-import { avatar, button, closePopover, createInput, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
+import { avatar, button, closePopover, createInput, crumbs, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
 import { teammate } from "./team.js";
 import { viewHeader } from "./shell.js";
 import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, decisionText, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue } from "./ticket-model.js";
@@ -203,7 +203,7 @@ const external = ticket => ticket.external?.key && /^https:\/\/[^\s]+$/.test(tic
 const fact = (t, label, value) => line(0).w_full().min_h(size.property).child(text(t, label, "small", t.muted).flex_none().w(88)).child(line(6).flex_1().min_w(0).pl(8).child(value));
 // Who works on it now, or who did last.
 function devName(t, dev) {
-  const engine = dev.terminal?.engine, name = [dev.member?.name, dev.number ? "Dev " + String(dev.number).padStart(2, "0") : !dev.member && "Dev"].filter(Boolean).join(" · ");
+  const engine = dev.terminal?.engine, name = [dev.member?.name, dev.number ? "Dev #" + dev.number : !dev.member && "Dev"].filter(Boolean).join(" · ");
   return line(6).min_w(0).tooltip(dev.tip).when(dev.member || engine, el => el.child(dev.member ? avatar(t, dev.member, 16) : engineIcon(t, engine, 14)))
     .child(text(t, name, "control", dev.terminal ? t.text : t.muted).min_w(0).truncate())
     .child(dev.working ? div().flex_none().size(8).rounded_full().bg(t.working).when(!t.reducedMotion, el => el.loop("opacity", { from: 0.4, to: 1, period: 1200 }))
@@ -383,7 +383,7 @@ const waiting = (t, view) => v_flex().size_full().items_center().justify_center(
 function headerActions(t, view, ticket) {
   const { current } = view, { order, id, peek } = current, at = order.indexOf(id), step = (by, icon, words) => iconButton(t, view, "ticket-" + icon, uiIcon(t, icon), words, at + by >= 0 && at + by < order.length ? (_, cx) => stepPage(view, by, cx) : null);
   return [!peek && at >= 0 && order.length > 1 && line(2).flex_none().child(text(t, `${at + 1} / ${order.length}`, "small", t.muted).px(4)).child(step(-1, "chevron-up", "Previous ticket (K)")).child(step(1, "chevron-down", "Next ticket (J)")),
-    peek && iconButton(t, view, "ticket-expand", uiIcon(t, "panel"), "Open the page, Enter", (_, cx) => openPage(view, id, cx)),
+    peek && iconButton(t, view, "ticket-expand", uiIcon(t, "panel"), "Open the page (Enter)", (_, cx) => openPage(view, id, cx)),
     ticket && menu(t, view, MORE, { label: "Actions", search: false, width: 240, anchor: "right", items: () => ticketActions(view, [id]),
       trigger: (click, open) => iconButton(t, view, MORE, uiIcon(t, "more"), "More actions", click, { active: open }) })].filter(Boolean);
 }
@@ -391,8 +391,7 @@ const reasonHere = (t, view) => div().absolute().top(size.viewHeader).right(24).
 /* In place of the Board. Returns what pageFrame() takes. width: the room of the page. */
 export function ticketPage(t, view, live, width) {
   const ticket = currentTicket(view), narrow = width < TWO_COLUMNS;
-  const title = line(2).flex_none().child(smallButton(t, view, "ticket-board", "Board", (_, cx) => closePage(view, cx), "ghost").px(6).ml(-6).font_normal().text_color(t.secondary)).child(uiIcon(t, "chevron-right", 12, t.muted))
-    .child(text(t, view.current.id, "control", t.text).font_medium().ml(6).role("heading"));
+  const title = crumbs(t, view, "ticket-board", "Board", view.current.id, cx => closePage(view, cx));
   return { header: viewHeader(t, view, { title, back: cx => closePage(view, cx), right: headerActions(t, view, ticket) }),
     body: v_flex().relative().size_full().min_h(0).child(ticket ? pageContent(t, view, ticket, live, narrow, narrow ? 20 : 32) : waiting(t, view)).child(reasonHere(t, view)),
     side: ticket && !narrow ? propertyColumn(t, view, ticket, live) : null };
@@ -402,9 +401,9 @@ export function ticketSheet(t, view, live, { back } = {}) {
   const ticket = currentTicket(view), { id, peek } = view.current;
   return v_flex().relative().size_full().min_h(0).bg(t.panel)
     .child(line(6).flex_none().w_full().h(peek ? size.viewHeader : size.paneHeader).pl(peek ? 16 : 8).pr(8).border_b_1().border_color(t.divider)
-      .when(!peek, el => el.child(iconButton(t, view, "ticket-back", uiIcon(t, "back"), `Back to ${back}, Esc`, (_, cx) => closePage(view, cx))))
+      .when(!peek, el => el.child(iconButton(t, view, "ticket-back", uiIcon(t, "back"), `Back to ${back} (Esc)`, (_, cx) => closePage(view, cx))))
       .child(text(t, id, "control", t.text).font_medium().role("heading")).child(div().flex_1()).children(headerActions(t, view, ticket))
-      .when(peek, el => el.child(iconButton(t, view, "ticket-close", uiIcon(t, "close"), "Close, Space", (_, cx) => closePage(view, cx)))))
+      .when(peek, el => el.child(iconButton(t, view, "ticket-close", uiIcon(t, "close"), "Close (Space)", (_, cx) => closePage(view, cx)))))
     .child(div().flex_1().min_h(0).child(ticket ? pageContent(t, view, ticket, live, true, peek ? 20 : 12) : waiting(t, view))).child(reasonHere(t, view));
 }
 

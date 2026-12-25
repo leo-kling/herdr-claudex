@@ -4,7 +4,7 @@ import { run } from "herdr";
 import { keyRouter, openCommands, openPopover, statusIcon, terminalBack } from "./components.js";
 import { boardPages } from "./director.js";
 import { ticketProgress } from "./ticket-model.js";
-import { awayDialog } from "./dialogs.js";
+import { awayDialog, newTicketDialog } from "./dialogs.js";
 import { awayActive, base, decisionCount, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
 
 // A page is one line here, its name in boardPages (director.js) and its content in renderBoard() (main.js). A page that is
@@ -45,9 +45,8 @@ export function goPage(view, id, cx) {
 }
 // preset: a patch for the new ticket, such as { status: "todo" }.
 export function newTicket(view, cx, preset) {
-  const board = view.part === "board" && !view.boardNeedsProject() ? view.board : null;
-  if (!board || board.error) return view.openBoard("board", { newTicket: true });
-  view.showPage("board", cx);
+  const board = view.part === "board" && view.page === "board" && !view.boardNeedsProject() ? view.board : null;
+  if (!board || board.error) return newTicketDialog(view);
   if (board.newTicket) board.newTicket(cx, preset);
   else if (!board.locked) board.startForm(null, cx, preset?.status);
 }

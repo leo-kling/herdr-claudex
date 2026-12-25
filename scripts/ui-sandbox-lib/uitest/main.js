@@ -4,13 +4,13 @@
 // the Director Board (its own tab in Director, shown here in a dialog so no tab is opened).
 // scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
 // data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
-import { div, image } from "gpui-kit";
+import { div } from "gpui-kit";
 import { props, readTextFile, writeTextFile, appHome, openOverlay, closeOverlay, setShared, settings } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { radius, size, type } from "./director.js";
-import { avatar, badge, button, card, cell, checkbox, commandMenu, createInput, createList, data, emptyState, gaugeIcon, iconButton, initControls, input, keycap, keyRouter, labelChip, line, menu, openCommands, openMenu, openPopover, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
+import { avatar, badge, button, card, cell, checkbox, commandMenu, createInput, createList, data, emptyState, gaugeIcon, iconButton, initControls, input, keycap, keyRouter, labelChip, line, menu, openCommands, openMenu, openPopover, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, syncControls, text, textarea, titleLines, toastLayer, toggle, uiIcon } from "./components.js";
 import Director from "./director-main.js";
 import { WorkflowsPart, cli, workflowCommand } from "./workflows.js";
 

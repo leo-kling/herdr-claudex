@@ -29,13 +29,17 @@ export function openDraft(view, cx, preset = {}) {
 }
 export function closeDraft(view, cx) {
   if (!view.draft || view.draft.saving) return;
-  if (draftDirty(view)) keep(view, { ...typed(view), values: view.draft.values });
+  keepDraft(view);
   endDraft(view, cx);
 }
-function endDraft(view, cx) {
+// The view closes with the dialog still open, such as on Herdr's own Esc.
+export const keepDraft = view => { if (draftDirty(view)) keep(view, { ...typed(view), values: view.draft.values }); };
+// id: the ticket that was created, if one was.
+function endDraft(view, cx, id) {
   view.draft = null;
   for (const id of [NEW_TITLE, NEW_DETAIL]) removeInput(view, id);
   keysOf(view)?.focus();
+  view.onDraftEnd?.(id);
   cx.notify();
 }
 function takeKept(view, cx) {
@@ -82,7 +86,7 @@ function createTicket(view, cx) {
       await saveTicket(view.root, null, changes, null, { onSaved: out => { view.created = out.id; } });
       keep(view, null);
       draft.saving = false;
-      if (view.draft === draft && !draft.more) endDraft(view, cx);
+      if (view.draft === draft && !draft.more) endDraft(view, cx, view.created);
       else if (view.draft === draft) {
         for (const id of [NEW_TITLE, NEW_DETAIL]) view.directorInputs.get(id).set_value("");
         draft.offer = null;
@@ -115,10 +119,10 @@ export function draftForm(t, view, { back, project } = {}) {
   const create = button(t, view, "ticket-new-create", "Create", blocked || view.error ? null : (_, cx) => createTicket(view, cx), "primary", null, { loading: saving, tip: blocked || `Create (${keyText("mod-enter")})` });
   const field = (id, label, step) => textarea(t, view, id, { label, step, bare: true });
   const head = line(6).flex_none().w_full().h(back ? size.paneHeader : size.viewHeader).pl(back ? 8 : pad).pr(8)
-    .when(back, el => el.border_b_1().border_color(t.divider).child(iconButton(t, view, "ticket-new-back", uiIcon(t, "back"), `Back to ${back}, Esc`, (_, cx) => closeDraft(view, cx))))
+    .when(back, el => el.border_b_1().border_color(t.divider).child(iconButton(t, view, "ticket-new-back", uiIcon(t, "back"), `Back to ${back} (Esc)`, (_, cx) => closeDraft(view, cx))))
     .when(!back && project, el => el.child(text(t, project, "control", t.secondary).min_w(0).truncate()).child(uiIcon(t, "chevron-right", 12, t.muted)))
     .child(text(t, "New ticket", "control", t.text).font_medium().role("heading")).child(div().flex_1())
-    .when(!back, el => el.child(iconButton(t, view, "ticket-new-close", uiIcon(t, "close"), "Close, Esc. What you typed is kept.", (_, cx) => closeDraft(view, cx))));
+    .when(!back, el => el.child(iconButton(t, view, "ticket-new-close", uiIcon(t, "close"), "Close (Esc). What you typed is kept.", (_, cx) => closeDraft(view, cx))));
   const form = v_flex().w_full().min_h(0).child(head)
     .when(offer, el => el.child(line(8).id("ticket-new-kept").flex_none().mx(pad).mt(back ? 12 : 0).mb(8).min_h(36).pl(12).pr(6).rounded(radius.card).bg(t.tile).child(uiIcon(t, "note", 14, t.muted))
       .child(text(t, `Not created yet: ${offer.title || offer.detail}`, "control", t.secondary).flex_1().min_w(0).truncate())

@@ -10,7 +10,7 @@ import { v_flex, ScrollHandle } from "gpui-base";
 import { createHash } from "crypto";
 import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
 import { buttonSize, radius, size } from "./director.js";
-import { avatar, avatarColor, avatarColors, avatarFile, avatarIds, button, cell, checkMark, createInput, createList, emptyState, engineIcon, iconButton, initControls, input, keyText, line, menu, openMenu, popover, pressable, releaseControls, removeInput, row, rowText, rowTitle, showToast, statusIcon, smallButton, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
+import { avatar, avatarColor, avatarColors, avatarFile, avatarIds, button, cell, checkMark, createInput, crumbs, createList, emptyState, engineIcon, iconButton, initControls, input, keyText, line, menu, openMenu, popover, pressable, releaseControls, removeInput, row, rowText, rowTitle, showToast, statusIcon, smallButton, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
 import { pageFrame, viewHeader } from "./shell.js";
 
 const POLL_MS = 2000;
@@ -696,7 +696,7 @@ export class TeamPart {
     if (form.hold) say("team-hold", form.hold);
     if (form.conflicts.size) say("team-conflict", `Changed elsewhere meanwhile: ${[...form.conflicts].map(key => FIELD_LABEL[key]).join(", ")}. Save again to keep your version.`);
     if (this.failed) say("team-failed", this.failed, t.danger);
-    const header = viewHeader(t, this, { title: form.lead ? form.base.name || "Tech lead" : form.name || "New teammate", back: cx => this.escape(cx), right: [
+    const header = viewHeader(t, this, { title: crumbs(t, this, "team-back", "Team", form.lead ? form.base.name || "Tech lead" : form.name || "New teammate", cx => this.escape(cx)), back: cx => this.escape(cx), right: [
       who && this.more(t, "team-form-menu", `More for ${form.name}`, this.copyItems(who)),
       (fresh || dirty) && button(t, this, "team-cancel", "Cancel", this.saving ? null : (_, cx) => this.leave(cx), "ghost"),
       button(t, this, "team-save", fresh ? "Add" : "Save", fresh || dirty ? (_, cx) => this.submit(cx) : null, "primary", null, { loading: this.saving, tip: `${fresh ? "Add" : "Save"} (${keyText("mod-enter")})` })] });
@@ -797,7 +797,7 @@ export class TeamPart {
 
   importer(t) {
     const { source, members, picked, error } = this.importing, name = root => root.replace(/\/+$/, "").split("/").pop() || root;
-    const header = viewHeader(t, this, { title: "Import teammates", count: source && `from ${name(source.root)}`, right: [
+    const header = viewHeader(t, this, { title: crumbs(t, this, "team-import-leave", "Team", "Import teammates", cx => this.escape(cx)), back: cx => this.escape(cx), count: source && `from ${name(source.root)}`, right: [
       source && this.others?.length > 1 && button(t, this, "team-import-back", "Other project", (_, cx) => { this.importing = {}; cx.notify(); }, "ghost"),
       source && button(t, this, "team-import-go", picked.size ? `Import ${picked.size}` : "Import", picked.size ? (_, cx) => this.importPicked(cx) : null, "primary", null, { loading: this.saving, tip: keyText("mod-enter") })],
     back: cx => this.leave(cx) });

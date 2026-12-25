@@ -10,7 +10,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
 import { buttonSize, lineHeight, radius, size, type } from "./director.js";
-import { button, card, cell, createInput, createList, emptyState, iconButton, initControls, input, keyRouter, keyText, line, menu, openMenu, popover, propertyRow, releaseControls, removeInput, row, rowList, rowText, rowTitle, settingGroup, settingRow, smallButton, switchMark, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
+import { button, card, cell, createInput, crumbs, createList, emptyState, iconButton, initControls, input, keyRouter, keyText, line, menu, openMenu, popover, propertyRow, releaseControls, removeInput, row, rowList, rowText, rowTitle, settingGroup, settingRow, smallButton, switchMark, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
 import { ago } from "./terms.js";
 import { saveArgs, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { History, nodeById, ports, renameError, sameEdge, isMain } from "./flow.js";
@@ -667,7 +667,7 @@ export class WorkflowsPart {
   examplesPage(t, width, root) {
     const { list, error } = this.examples, narrow = width < 560;
     root.child(this.header(t, "flow-examples-header").pl(8)
-      .child(this.icon(t, "flow-examples-back", "back", "Back to Workflows (Esc)", (_, cx) => { this.examples = null; cx.notify(); })).child(text(t, "Start from an example", "control", t.text).font_medium()));
+      .child(this.icon(t, "flow-examples-back", "back", "Back to Workflows (Esc)", (_, cx) => { this.examples = null; cx.notify(); })).child(crumbs(t, this, "flow-examples-from", "Workflows", "Start from an example", cx => { this.examples = null; cx.notify(); }).ml(4)));
     if (this.failed) root.child(this.strips(t, [this.failure(t, "flows-failed")]));
     const rows = (list || []).map(item => settingRow(t, { label: item.title, hint: `${item.description}${/[.!?]$/.test(item.description) ? "" : "."} ${item.needs?.length ? `Needs: ${item.needs.join(", ")}.` : "Works right away."}`.replace(/\.\.$/, "."), narrow,
       control: button(t, this, "flow-example-use-" + item.name, "Use this", this.saving ? null : (_, cx) => this.write(cx, "example", async () => this.added(await this.command(["example", item.name, "--save"])))) }));
@@ -702,10 +702,8 @@ export class WorkflowsPart {
     const o = this.open, { history } = o, dirty = history?.dirty, count = history?.ops.length || 0, small = width < 1000, tiny = width < NARROW, busy = Boolean(this.saving), name = history?.graph.name || row?.name || "…";
     const undo = history?.past.length && !busy ? (_, cx) => this.undo(cx) : null, redo = history?.future.length && !busy ? (_, cx) => this.undo(cx, false) : null;
     const el = this.header(t, "flow-toolbar").pl(8).child(line(4).flex_1().min_w(0)
-      .child(tiny ? this.icon(t, "flow-back", "back", "Back to Workflows", (_, cx) => this.leave(cx))
-        : button(t, this, "flow-back", "Workflows", (_, cx) => this.leave(cx), "ghost").text_color(t.secondary).font_normal().accessibility_label("Back to Workflows"))
-      .when(!tiny, el => el.child(uiIcon(t, "chevron-right", 12, t.muted)))
-      .child(text(t, name, "control", t.text).id("flow-name").font_medium().min_w(0).truncate().px(4).tooltip(name))
+      .child(this.icon(t, "flow-back", "back", "Back to Workflows (Esc)", (_, cx) => this.leave(cx)))
+      .child(tiny ? text(t, name, "control", t.text).font_medium().min_w(0).truncate().px(4).tooltip(name) : crumbs(t, this, "flow-from", "Workflows", name, cx => this.leave(cx)).ml(4))
       .when(!small && row?.trigger, el => el.child(text(t, row.trigger, "small", t.muted).min_w(0).truncate())));
     if (!history) return el;
     const run = this.canRun ? (_, cx) => this.run(o.id, cx) : null, starting = Boolean(this.saving?.startsWith?.("run")), here = this.main === "run", ink = here ? t.ink : t.text;

@@ -74,7 +74,8 @@ function read(code) {
         if (token === "import") declared.add(as);
       }
       i = end;
-    } else if (["const", "let", "var"].includes(token)) {
+    } else if (token === "import" && isWord(all[i + 1])) declared.add(all[i + 1]); // the default of a file
+    else if (["const", "let", "var"].includes(token)) {
       let end = past(i + 1), value = false; // past the first name, which can be "of"
       while (end < all.length && !/^[;)\]}]$/.test(all[end]) && (value || !["of", "in"].includes(all[end]))) { value ||= all[end] === "="; end = past(end); }
       declare(i + 1, end, exported ? file.exports : declared);
@@ -124,7 +125,10 @@ test("the reader tells a use from a comment, a string, a property and a name dec
 
 test("each file of the mod imports the names it uses, from a file that exports them, and no other", () => {
   const mod = new URL("../mods/director/", import.meta.url);
-  const { missing, unused } = faults(Object.fromEntries(readdirSync(mod).filter(name => name.endsWith(".js")).map(name => [name, readFileSync(new URL(name, mod), "utf8")])));
+  const sources = Object.fromEntries(readdirSync(mod).filter(name => name.endsWith(".js")).map(name => [name, readFileSync(new URL(name, mod), "utf8")]));
+  // The dialogs of the sandbox run beside a copy of the mod.
+  sources["sandbox.js"] = readFileSync(new URL("../scripts/ui-sandbox-lib/uitest/main.js", import.meta.url), "utf8");
+  const { missing, unused } = faults(sources);
   assert.deepEqual(missing, []);
   assert.deepEqual(unused, []);
 });

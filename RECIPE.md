@@ -165,6 +165,7 @@ close() { releaseControls(this); }
 | A board card | `card` | `card(t, this, "T-6", { active, checked, onOpen, label })` |
 | A label | `labelChip`, `labelDot` | `labelChip(t, { name: "backend", color: "#5B8DEF" })` |
 | A shortcut | `keycap`, `keyText` | `keycap(t, "mod-k")` |
+| The title of a page inside another one | `crumbs` | `crumbs(t, view, id, "Board", "T-11", back)` |
 | Nothing yet | `emptyState` | `emptyState(t, { icon: "board", title, text, action, keys: "c" })` |
 | What just happened | `showToast`, `toastLayer` | `showToast(this, cx, { text: "T-6 moved", action: { label: "Undo", run } })` |
 
@@ -283,7 +284,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    Enabling categories or raising Integration in the bar or Settings sends one reminder to the
    idle lead to revisit open choices with `decide take`. Rapid clicks count as one change.
    Skip the reminder if only user questions, quoted limits, deferred or external waits remain.
-   Then **I'm away**, **New ticket**, which opens the Board's window for it and keeps an existing draft, and the side panel, selected
+   Then **I'm away**, **New ticket**, a dialog over the page, and the side panel, selected
    while open. The bar sits above terminals: its controls are `quiet`, so a
    click leaves the keyboard where it was, and a menu gives it back when it closes.
    During setup the bar shows a loader with
@@ -364,7 +365,7 @@ The separate **Director Board** tab starts with one 44 px line: the title, **Ope
 display options and **+**. Below 640 px the four views become a menu. Hover over the title for the open count, the dev
 slots in use and the wake status. Filters in use add a second line. Each project remembers its last view.
 
-- **Board** (default) places the columns side by side: 300 px wide, down to 200 px when that shows them all, else they
+- **Board** (default) places the columns side by side: 300 px wide, down to 190 px when that shows them all, else they
   scroll. A column holds only the cards on screen, so Herdr accepts no handler inside a card: the column reports the pointer, and the
   height of a card is computed from what it holds (`cardOf` in ticket-board.js). A card has its ID and owner, the status icon and up to
   two lines of title, one line in color for what needs attention, then its small facts. What does not fit becomes **+N**.
@@ -585,7 +586,7 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   - **Activity** merges the history and the comments, the oldest first. The same property changed again by the same person within
     5 minutes is one line, and none if it is back where it was. The last 20 lines show, **Show N earlier** adds the rest.
   - Above it, one line per thing that needs attention: a question, a report, failed checks, why it is blocked, a dead dependency.
-  - **New ticket** (`new-ticket.js`) is a dialog on the Board and the whole view in the side panel. It starts with **Dev** and
+  - **New ticket** (`new-ticket.js`) is a dialog on the Board, an overlay with the same dialog over every other page (`initNewTicket`), and the whole view in the side panel. It starts with **Dev** and
     `backlog` (no lead notification), then what the filters and the column say. **Now** moves it to `todo`. A `blocked` or `canceled`
     ticket takes its description as the reason. **Esc** keeps the text in `localStorage` for the project, and the next one offers it.
   - While something is typed there, `form` is set: the project cannot change under it and another request is refused with a notice.

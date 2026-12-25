@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { exec, hc, appHome, readTextFile, terminals, run, props, openOverlay, closeOverlay, notify } from "herdr";
 import { button, checkMark, createInput, data, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
-import { buttonSize, devTerminalName, radius, type, validDevSlug } from "./director.js";
+import { buttonSize, devTerminalName, radius, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
 import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit } from "./common.js";
 import { dateTime } from "./terms.js";
@@ -16,7 +16,7 @@ export const awayTime = seconds => {
 };
 
 // ── The frame of a small dialog: a 44 px title, what it says, and a 52 px foot. It is as tall as its content, up to most of the window. ──
-const AWAY = 480, EXIT = 440;
+const AWAY = 480, NEW_TICKET = 640, EXIT = 440;
 // Herdr's own frame is rounder than a page inside it, whose corners then stick out. Open with frame: "none" and draw it here.
 export const dialogBox = (t, el) => el.rounded(radius.dialog).border_1().border_color(t.stroke).shadow_2xl();
 const fitWidth = (view, most) => {
@@ -58,6 +58,10 @@ function awayDeadline(preset, custom) {
 
 export function awayDialog(view) {
   openOverlay({ mod: MOD, kind: "dialog", frame: "none", width: fitWidth(view, AWAY), props: { part: "away", space: view.spaceId, folder: view.folder() } });
+}
+// The same dialog as on the Board, over any other page. See initNewTicket in overview.js.
+export function newTicketDialog(view) {
+  openOverlay({ mod: MOD, kind: "dialog", frame: "none", width: fitWidth(view, NEW_TICKET), props: { part: "new-ticket", space: view.spaceId, folder: view.folder() } });
 }
 export function initAway(view, cx) {
   view.keys = keyRouter(view, cx, { page: { "mod-enter": cx => {
@@ -198,7 +202,7 @@ function ticketRows(view, t) {
       const on = chosen.has(id);
       return row(t, view, "away-" + id, { height: 32, label: `${id} ${title}, ${on ? "selected" : "not selected"}`,
         onOpen: (_, cx) => change(cx, () => on ? chosen.delete(id) : chosen.add(id)) })
-        .child(checkMark(t, on)).child(data(t, id, type.small).text_color(t.muted).flex_none())
+        .child(checkMark(t, on)).child(text(t, id, "small", t.muted).flex_none())
         .child(text(t, title, "control", on ? t.text : t.secondary).flex_1().min_w(0).truncate().tooltip(title))
         .child(text(t, (assignee === "dev" ? "Dev" : "Lead") + (kind === "investigation" ? " · Investigation" : ""), "small", t.muted).flex_none());
     })));
@@ -235,7 +239,7 @@ export function renderAway(view, t) {
         .child(v_flex().w_full().pl(4).children(m.tickets.map(id => {
           const title = m.scope?.[id]?.title, held = m.changed?.includes(id);
           return row(t, view, `away-${m.id}-${id}`, { height: 32, label: `Open ${id}${title ? " " + title : ""}`, onOpen: (_, cx) => openLink(view, id, cx) })
-            .child(data(t, id, type.small).text_color(t.muted).flex_none()).child(text(t, title || "", "control", t.text).flex_1().min_w(0).truncate().when(title, el => el.tooltip(title)))
+            .child(text(t, id, "small", t.muted).flex_none()).child(text(t, title || "", "control", t.text).flex_1().min_w(0).truncate().when(title, el => el.tooltip(title)))
             .when(held, el => el.child(text(t, "On hold: it changed", "small", t.attention).flex_none()));
         }))),
       block(settingRow(t, { label: "Devs at once", control: text(t, awayLimit(dev.max_concurrent, m), "control", t.secondary) }),

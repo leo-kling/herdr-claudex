@@ -4,6 +4,7 @@
  * in ticket-page.js. Reading, sorting and saving are in ticket-model.js.
  * Keep one new TicketsPart(root, { layout: "board" }) per Board tab. Files uses
  * layout: "panel" (default): it draws the list, this the open ticket. root is the project's absolute main checkout or local folder.
+ * layout: "dialog" is New ticket alone, in an overlay.
  * render(t, live, cx) returns the full tab, or a flex child for Files while its form is set. Pass the Director palette and
  * a Map of live devs keyed by full slug from TicketsPart.liveDevs().
  * Call poll(cx) on mount and every 500 ms while visible (checks the files every 2 s, see readBoard in ticket-model.js).
@@ -14,6 +15,7 @@ import { div } from "gpui-kit";
 import { v_flex, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { terminals } from "herdr";
 import { commandMenu, createList, initControls, keyRouter, openCommands, openMenu, releaseControls, syncControls, toastLayer } from "./components.js";
+import { radius } from "./director.js";
 import { readTeam, teammate } from "./team.js";
 import { OWNERS, STATUSES, blockedReason, canUndo, ciBadge, closed, decisionCount, devNumber, expectsDev, forgetChanges, investigationReview, listTickets, liveDevs, matchDev, message, readBoard, reportActions, savedChanges, sortTickets, termState, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { readView, viewOf } from "./ticket-filters.js";
@@ -21,7 +23,7 @@ import { askingNow, confirmChange, tellUser } from "./ticket-actions.js";
 import { boardCommands, boardDialog, boardKeys, presets, setupSearch } from "./ticket-toolbar.js";
 import { boardPage, boardShows, cancelDrag, followDrag, readyColumns } from "./ticket-board.js";
 import { closePage, commitEdit, currentTicket, editTicket, openPage, pageDirty, pageKeys, readCurrent, ticketSheet } from "./ticket-page.js";
-import { closeDraft, draftDirty, draftForm, draftKeys, openDraft } from "./new-ticket.js";
+import { closeDraft, draftDirty, draftForm, draftKeys, keepDraft, openDraft } from "./new-ticket.js";
 import { dateTime } from "./terms.js";
 const POLL_MS = 2000;
 const REASON_RETRY_MS = 10000;
@@ -190,6 +192,7 @@ export class TicketsPart {
   }
 
   close() {
+    keepDraft(this);
     this.drag = this.move = null;
     this.current = this.draft = this.pageScroll = null;
     if (this.directorFocus) releaseControls(this);
@@ -350,6 +353,11 @@ export class TicketsPart {
     return page;
   }
 
+  // New ticket alone, in an overlay of Herdr. See initNewTicket in overview.js.
+  dialog(t) {
+    const root = v_flex().id("ticket-new").w_full().overflow_hidden().rounded(radius.dialog).bg(t.raised).text_color(t.text).font_family(t.type.ui);
+    return this.keys.root(this.draft ? root.child(draftForm(t, this, { project: this.project })) : root);
+  }
   // The ticket open in the side panel, or the one being written. The list is drawn in files.js.
   panel(t, live) {
     const back = "the tickets";

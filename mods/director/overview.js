@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { ago, tok, usageLimits, usageLine, usageTone, usageVerdict, dateTime } from "./terms.js";
-import { panes, terminals, props, settings, setShared, openOverlay, closeOverlay } from "herdr";
+import { panes, terminals, props, settings, setShared, openOverlay, closeOverlay, notify } from "herdr";
 import { acpAgents, avatar, cell, emptyState, engineIcon, gaugeIcon, groupHeader, iconButton, line, menu, menuOpen, row, rowTitle, segmented, smallButton, statusIcon, statusName, text, uiIcon } from "./components.js";
 import { buttonSize, devEngine, size, validDevSlug } from "./director.js";
 import { renderBrief } from "./brief.js";
@@ -12,7 +12,7 @@ import { NotesPart, notesDialog } from "./notes.js";
 import { TicketsPart } from "./tickets.js";
 import { readBoard } from "./ticket-model.js";
 import { readTeam, teamOf, teammate } from "./team.js";
-import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText } from "./common.js";
+import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText } from "./common.js";
 import { returnCard } from "./dialogs.js";
 import { devAccountBlocked } from "./settings.js";
 
@@ -64,6 +64,19 @@ export function initInbox(view, cx) {
   cx.timer.every(500, cx => view.notesPart.poll(cx));
 }
 export const renderInbox = (view, t) => notesDialog(t, view, view.notesPart, props().label, () => closeOverlay(props().overlay));
+
+// New ticket, over a page that does not show the tickets. It leaves with its draft: created, or kept for the next time.
+export function initNewTicket(view, cx) {
+  const part = view.sub = new TicketsPart(view.folder(), { layout: "dialog", owner: view });
+  part.project = base(view.folder());
+  part.onDraftEnd = id => {
+    if (id) notify({ title: `${id} created`, timeout: 4000 });
+    closeOverlay(props().overlay);
+  };
+  part.poll(cx);
+  cx.timer.after(0, cx => { if (!view.closed) part.newTicket(cx); }); // the title takes the keyboard once the dialog is on screen
+  cx.timer.every(500, cx => part.poll(cx));
+}
 
 export function pollDevCards(view, cx) {
   if (view.readingCards || !view.onScreen()) return;

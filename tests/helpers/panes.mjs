@@ -253,7 +253,6 @@ export async function unreadableBoard({ first = false } = {}) {
   assert.match(tab.board.error, /Cannot read tickets/);
   return { h, view, tab, tickets, poll, board: tab.board,
     ask(id, mode) { view.live.awayTarget = { id, mode, revision: 1, folder: "/project" }; tab.syncBoard(h.cx); },
-    add() { view.live.newTicketFolder = "/project"; tab.syncBoard(h.cx); },
     show(on) { boardTab.active = on; h.spaces[0].tabs[0].active = !on; tab.syncBoard(h.cx); },
     async repair() { broken = false; await poll(); assert.equal(tab.board.error, null); } };
 }

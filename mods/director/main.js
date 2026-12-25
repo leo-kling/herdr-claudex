@@ -59,7 +59,7 @@ import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, programs, projectTag, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
-import { devBanner, initInbox, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
+import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { boardFrame, canFold, foldSidebar, pageFrame, pagesButton, renderBar, viewHeader } from "./shell.js";
 import { CHECK_SHOWN_MS, appKeys, appPages, releaseNotes, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
@@ -515,7 +515,7 @@ export default class Director extends View {
       if (!space) { this.unavailable = localOnly; return; }
       this.spaceId = space.id;
       if (this.part === "board") boardTabs.set(this.spaceId, this);
-      if (["files", "editor", "board", "inbox"].includes(this.part)) {
+      if (["files", "editor", "board", "inbox", "new-ticket"].includes(this.part)) {
         if (this.part !== "board") this.unavailable = "Checking project…"; // the Board shows its page, still empty
         cx.spawn(cx => this.openPart(P, cx));
         return;
@@ -549,6 +549,10 @@ export default class Director extends View {
       if (this.part === "away") initAway(this, cx);
       if (this.part === "inbox") {
         initInbox(this, cx);
+        return;
+      }
+      if (this.part === "new-ticket") {
+        initNewTicket(this, cx);
         return;
       }
       if (this.part === "board") {
@@ -1718,7 +1722,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   folder() {
     // Keep an open dialog, editor or in-flight Files refresh bound to its original target.
-    if (this.part === "settings" || this.part === "away" || this.part === "editor") return norm(props().folder);
+    if (this.part === "settings" || this.part === "away" || this.part === "editor" || this.part === "new-ticket") return norm(props().folder);
     return this.filesFolder || this.panelFolder();
   }
   needsConsent() { return this.nonGit && this.allowedFolder !== this.folder(); }
@@ -1740,7 +1744,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (this.restarting) this.restarting.cancelled = true;
       this.notice = "Restart cancelled. The lead changed projects.";
     }
-    this.live.page = this.live.newTicketFolder = null;
+    this.live.page = null;
     this.live.away = this.live.awayTarget = this.awayStamp = null;
     this.awayPending = this.returnPending = false;
     this.nextAway = 0;
@@ -3344,15 +3348,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   // ── Board is its own tab. Only the cockpit owns the layout and the lead. ──
-  // The live data holds what was asked for until the Board tab takes it: a page, and a new ticket or an item to open on it.
-  openBoard(page = "board", { newTicket = false, target = null } = {}) {
+  // The live data holds what was asked for until the Board tab takes it: a page, and an item to open on it.
+  openBoard(page = "board", { target = null } = {}) {
     const space = this.space();
     if (!space || this.closed) return;
     const data = live.get(this.spaceId);
     if (!data) return;
     data.page = page;
     data.awayTarget = target;
-    data.newTicketFolder = newTicket ? this.folder() : null;
     const pane = boardIn(space);
     if (pane) {
       data.openingBoard = null;
@@ -3406,14 +3409,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (page === "decisions") this.decisions.poll(cx); // it opens on the question that waits
     if (this.page === "team" && this.teamRules?.error) this.teamRulesRev = null; // try again
   }
-  // Shows the page asked for in Overview. A new ticket or a link never turns the page under an unfinished edit.
+  // Shows the page asked for in Overview. A link never turns the page under an unfinished edit.
   takePage(cx) {
     const data = live.get(this.spaceId), page = data?.page;
     if (!page || this.boardNeedsProject()) return;
     data.page = null;
     this.dropRequest(cx);
     const { form, prompt, saving } = this.board;
-    const editing = (data.newTicketFolder || data.awayTarget) && (form || prompt || saving);
+    const editing = data.awayTarget && (form || prompt || saving);
     this.showPage(editing && page === "board" ? "board" : page, cx);
   }
   // One decision, or the page alone without an ID.
@@ -3602,9 +3605,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     this.takePage(cx);
     const board = this.board, waiting = this.boardRequest;
-    // Asking for a ticket clears New ticket, so New ticket is newer than a ticket not opened yet.
-    if (data?.newTicketFolder) data.awayTarget = null;
-    if (data?.awayTarget || data?.newTicketFolder) this.dropRequest(cx);
+    if (data?.awayTarget) this.dropRequest(cx);
     else if (waiting && data && !board.error) {
       this.dropRequest(cx);
       Object.assign(data, waiting.asked);
@@ -3637,16 +3638,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     } else if (board.closeNotice === BOARD_EDITING && !board.form && !board.prompt) {
       board.closeNotice = null;
       cx.notify();
-    }
-    // Consume this once, even when switching to an existing draft. Never queue a second edit behind it.
-    if (data?.newTicketFolder) {
-      const folder = data.newTicketFolder;
-      data.newTicketFolder = null;
-      if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.saving) {
-        this.showPage("board", cx);
-        if (board.error) wait({ newTicketFolder: folder });
-        else board.startForm(null, cx);
-      }
     }
     // The page that just came on screen gets the keyboard, unless the user is already typing in it.
     if (pane && this.keysOn !== this.page && focused()?.pane === pane.pane) {
@@ -3787,6 +3778,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.part === "head") return this.renderHead(t, cx);
     if (this.part === "inbox") return this.renderInbox(t);
     if (this.part === "exit") return this.renderExit(t);
+    if (this.part === "new-ticket") return this.sub ? this.sub.dialog(t) : div();
     if (this.part === "away") return this.renderAway(t);
     if (this.part === "board") return this.renderBoard(t, cx);
     if (this.filesFolder && this.filesFolder !== this.panelFolder() && this.sub.tickets?.form) {

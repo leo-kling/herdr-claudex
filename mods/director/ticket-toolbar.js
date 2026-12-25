@@ -158,7 +158,7 @@ export function selectionBar(view, t) {
     .border_color(t.stroke).shadow_lg().role("toolbar").accessibility_label(`${ids.length} selected`)
     .child(text(t, `${ids.length} selected`, "control", t.text).flex_none().pr(8))
     .children([act("status", "Status"), act("priority", "Priority"), act("owner", "Owner"), act("labels", "Labels")])
-    .child(iconButton(t, view, "tickets-checked-clear", uiIcon(t, "close", 14), "Clear the selection, Esc", (_, cx) => view.list.clear(cx), { small: true })));
+    .child(iconButton(t, view, "tickets-checked-clear", uiIcon(t, "close", 14), "Clear the selection (Esc)", (_, cx) => view.list.clear(cx), { small: true })));
 }
 
 // Under a menu or a dialog of the page, only its own keys work.
