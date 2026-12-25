@@ -47,6 +47,7 @@ class FakeN8n:
 
     def __init__(self):
         self.flows, self.tags, self.credentials, self.runs, self.resumed, self.started = {}, [], {}, {}, [], []
+        self.stuck = False
         self.owner, self.keys, self.lock, self.seen, self.refuse_resume = None, {"api": "api-key-1", "mcp": "mcp-key-1"}, threading.RLock(), [], 0
         fake = self
 
@@ -80,7 +81,7 @@ class FakeN8n:
         path, query = parts.path, {k: v[0] for k, v in parse_qs(parts.query).items()}
         self.seen.append((method, path))
         if path == "/healthz/readiness":
-            return 200, {"status": "ok"}, {}
+            return (200, {"status": "ok"}, {}) if not self.stuck else (503, {"status": "error"}, {})
         if path == "/api/v1/openapi.yml":
             return 200, b"openapi: 3.0.0\ninfo:\n  x-n8n-version: 3.7.6\n", {}
         if path.startswith("/rest/"):
@@ -232,7 +233,7 @@ if argv[0] in ("start", "stop"): box.write_text(json.dumps({{**state, "status": 
 if argv[0] == "rm" and state: box.unlink()
 if argv[:2] == ["container", "inspect"]:
     if not state: print("Error: No such container", file=sys.stderr); sys.exit(1)
-    print(state["image"] if "Image" in argv[3] else state["status"] + " " + state["label"])
+    print(state["image"] if "Image" in argv[3] else state.get("started", "2026-12-08T10:00:00.123456789Z") if "StartedAt" in argv[3] else state["status"] + " " + state["label"])
 '''
 
 
@@ -628,6 +629,22 @@ def test_setup_is_one_command_and_can_run_again(bare):
     bare.run("remove", "--data-too")
     assert ["volume", "rm", "director-n8n-test-1"] in [json.loads(x) for x in (bare.home / "docker.log").read_text().splitlines()]
     assert not list((bare.data / "secrets").glob("*"))
+
+
+def test_an_n8n_that_never_gets_ready_is_said(bare):
+    bare.run("setup", "--local", "--container", "director-n8n-test-1", "--port", bare.n8n.port)
+    box = json.loads((bare.home / "container.json").read_text())
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.123456789Z", time.gmtime())
+    bare.n8n.stuck = True
+    (bare.home / "container.json").write_text(json.dumps({**box, "started": now}))
+    assert bare.run("status")["state"] == "starting"
+    (bare.home / "container.json").write_text(json.dumps(box))
+    status = bare.run("status")
+    assert status["state"] == "failed" and "does not answer" in status["problem"]
+    timer = threading.Timer(0.5, setattr, (bare.n8n, "stuck", False))
+    timer.start()
+    assert bare.run("start")["state"] == "ready"
+    assert ["restart", "director-n8n-test-1"] in [json.loads(x) for x in (bare.home / "docker.log").read_text().splitlines()]
 
 
 def test_setup_in_the_background_reports_its_failure(bare):

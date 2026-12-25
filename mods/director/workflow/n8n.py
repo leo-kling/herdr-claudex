@@ -12,11 +12,13 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 from .graph import Down, Failure, Invalid, Refused, Unknown, one_line
 
+STARTS = 180  # seconds until it has to answer
 VERSION = "3.7.6"
 # The digest pins the exact image: a tag can be pushed again.
 IMAGE = f"n8nio/n8n:{VERSION}@sha256:159f0a34add1ebc16dfc788997f2c2d7efafc505527ce735564245520df7d7b4"
@@ -226,6 +228,15 @@ def container_state(name: str) -> str | None:
     return status
 
 
+def up_for(name: str) -> float:
+    """How long a running container has been up, in seconds."""
+    said = docker("container", "inspect", "--format", "{{.State.StartedAt}}", name).stdout.strip()
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(said[:19] + "+00:00")).total_seconds()
+    except ValueError:
+        return 0
+
+
 def host_network() -> bool:
     """Docker's own engine on Linux gives a container no way to this machine's loopback, except by sharing its network."""
     if not sys.platform.startswith("linux"):
@@ -326,7 +337,7 @@ class Local:
         if done.returncode:
             raise Failure(f"Docker: {reason(done)}")
 
-    def wait(self, port: int, seconds: float = 180) -> str:
+    def wait(self, port: int, seconds: float = STARTS) -> str:
         url, end = f"http://127.0.0.1:{port}", time.monotonic() + seconds
         self.say("Starting n8n")
         while not healthy(url):

@@ -271,6 +271,20 @@ test("what is typed while something is saved is kept", async t => {
   assert.deepEqual(p.part.open.history.ops, [{ op: "set", node: "n2", path: "run", value: "npm run all" }]);
 });
 
+test("a run that waits for someone is read less often than one that works", async t => {
+  const p = open(t);
+  await p.view("wNightly");
+  await p.read();
+  const o = p.part.open, now = Date.now(), next = (status, ago) => {
+    Object.assign(o, { shown: "9", run: { id: "9", status, nodes: [] } });
+    p.part.due = { status: now, list: now, flow: now, runs: now, run: now - ago };
+    return p.part.nextRead();
+  };
+  assert.equal(next("running", 1100), "run");
+  assert.equal(next("waiting", 1100), null);
+  assert.equal(next("waiting", 3100), "run");
+});
+
 test("a run that cannot be read says why, and is not asked for every second", async t => {
   let broken = true;
   const p = open(t, { fail: ([verb]) => broken && ["run-show", "runs"].includes(verb) && [verb === "runs" ? "n8n refused the API key" : "Unknown run: 99", 3] });

@@ -163,7 +163,7 @@ export class WorkflowsPart {
     return late("status", this.ready ? 15000 : this.status?.state === "starting" || this.working ? 1500 : 5000) ? "status"
       : !this.ready ? null
         : o && !o.history ? late("flow", 5000) && "flow"
-          : o?.shown && (!o.run || liveRun(o.run)) && late("run", 1000) ? "run"
+          : o?.shown && (!o.run || liveRun(o.run)) && late("run", o.run?.status === "waiting" ? 3000 : 1000) ? "run"
             : late("list", 4000) ? "list"
               : o?.panel === "runs" && late("runs", 5000) ? "runs" : null;
   }

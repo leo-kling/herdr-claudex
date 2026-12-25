@@ -407,7 +407,10 @@ class Store:
         except OSError as exc:
             raise ValueError(f"{self.path} is a link: refusing to read it" if exc.errno == errno.ELOOP else str(exc)) from exc
         with open(fd, encoding="utf-8") as file:
-            saved = load("director-ticket").load(file.read(4 << 20), self.path)
+            try:
+                saved = json.loads(file.read(4 << 20))
+            except ValueError as exc:
+                raise ValueError(f"cannot read {self.path}: {exc}") from exc
         if (not isinstance(saved, dict) or saved.get("version") != 1 or type(saved.get("revision")) is not int
                 or not isinstance(saved.get("connections"), list) or not all(
                     isinstance(c, dict) and isinstance(c.get("id"), str) and ID.fullmatch(c["id"]) and c.get("provider") in FIELDS
