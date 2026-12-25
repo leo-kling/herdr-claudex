@@ -41,8 +41,8 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus, dateTime } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, closeMenu, closePopover, directorMark, hover, initControls, line, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
-import { boardPages, buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
+import { acpAgents, acpName, badge, button, closeMenu, closePopover, directorMark, initControls, line, menuOpen, popoverOpen, programIcons, releaseControls, syncControls, text } from "./components.js";
+import { boardPages, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { layoutAction, registerBar } from "./layout.js";
@@ -3785,15 +3785,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   // ── Drawing ──
-  buttonFrame(t, id, tip, enabled, color) {
-    return h_flex().id(id).h(buttonSize.small).px(buttonSize.smallPadding).flex_none().items_center().rounded(6).text_size(12)
-      .border_1().border_color(color || t.border).text_color(color || (enabled ? t.foreground : t.dim)).tooltip(tip)
-      .when(enabled, el => hover(t, el.cursor_pointer(), this, id, t.hover, 6));
-  }
-  btn(t, id, label, tip, action, color) {
-    return this.buttonFrame(t, id, tip, Boolean(action), color)
-      .when(Boolean(action), el => pressable(t, this, el, id, (_e, cx) => action(cx), label, 6)).child(label);
-  }
   badgeTip(engine, acc, reported) {
     const name = this.engineName(engine, reported);
     return `${name}${acc ? ` · account ${acc.label} (${acc.dir})` : ""}`;
