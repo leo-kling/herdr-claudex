@@ -392,7 +392,8 @@ slots in use and the wake status. Filters in use add a second line. Each project
   - Nothing is chosen in advance. A click or `1`…`9` chooses, a second one takes it back, and **Send answer** or `mod Enter` sends. A note goes with
     the option, or is the answer by itself. `H` opens **Later** with days ahead. **Ask the lead…** comments on the ticket and leaves the question open.
   - A draft belongs to its decision and its revision. It outlives another decision, another page and the tab. When the question changes, the
-    page says **This question changed** and sends nothing until **Keep my answer** or a new choice.
+    page says **This question changed** and sends nothing until **Keep my answer** or a new choice. When it is settled meanwhile, the page
+    keeps the words under **Copy · Discard**.
   - A choice of the lead has its options to read, **OK** (`Enter`) and **Revert…**, which asks first and creates a ticket.
   - **New question** opens a form in the same place. Esc or another decision leaves it as it is, **Cancel** throws it away.
   - Coral is for the questions that wait, the chosen option, the one filled button and the focus. Lead choices and done ones are quiet.
@@ -594,7 +595,8 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
   - Above it, one line per thing that needs attention: a question, a report, failed checks, why it is blocked, a dead dependency.
   - **New ticket** (`new-ticket.js`) is a dialog on the Board, an overlay with the same dialog over every other page (`initNewTicket`), and the whole view in the side panel. It starts with **Dev** and
     `backlog` (no lead notification), then what the filters and the column say. **Now** moves it to `todo`. A `blocked` or `canceled`
-    ticket takes its description as the reason. **Esc** keeps the text in `localStorage` for the project, and the next one offers it.
+    ticket takes its description as the reason. **Esc** keeps the text for the project, and the next one offers it in any of the three
+    (Herdr gives each dialog a `localStorage` of its own, so it is a private file: see CONTRACT).
   - While something is typed there, `form` is set: the project cannot change under it and another request is refused with a notice.
   - **Pause** rechecks the dev's address and identity after saving before attempting an interrupt.
     **Resume** asks the lead to continue. **Force now** asks the lead to do the ticket first and is

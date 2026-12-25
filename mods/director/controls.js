@@ -247,6 +247,8 @@ export function createInput(view, id, { value = "", placeholder = "", rows, onCh
   if (onSubmit) field.on("submit", (_, cx) => onSubmit(field.value(), cx));
   return field;
 }
+// What was typed in a field after sent left it, while the command ran.
+export const typedSince = (now, sent) => now.startsWith(sent) ? now.slice(sent.length) : now;
 export function removeInput(view, id) {
   const field = view.directorInputs?.get(id);
   if (!field) return;
@@ -316,6 +318,8 @@ function waitToast(view, cx, shown) {
   const turn = ++shown.turn;
   cx.timer.after(TOAST_MS, cx => {
     if (view.directorToast !== shown || shown.turn !== turn || shown.over) return;
+    // What went wrong while another page was open waits until it is seen, then for its whole time.
+    if (shown.failed && !(shown.seen === 1 || shown.seen < turn)) return waitToast(view, cx, shown);
     view.directorToast = null;
     cx.notify();
   });
@@ -337,6 +341,7 @@ export function runToast(view, cx) {
 export function toastLayer(t, view) {
   const shown = view.directorToast;
   if (!shown) return div();
+  shown.seen ??= shown.turn;
   return line(12).id("director-toast").absolute().bottom(16).right(16).max_w(320).min_h(40).pl(12).pr(shown.action ? 6 : 12).py(6)
     .rounded(radius.card).bg(t.raised).border_1().border_color(t.stroke).shadow_lg().role(shown.failed ? "alert" : "status")
     .on_hover((over, cx) => {

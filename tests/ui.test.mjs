@@ -516,6 +516,20 @@ test("a toast goes after five seconds, waits under the pointer, and runs its act
   assert.equal(find(w.tree, "director-toast").attrs.role, "alert");
 });
 
+test("a failure told while another page is open waits until it is seen, then for five seconds more", async () => {
+  const w = world(), { t, view, cx } = w;
+  w.showToast(view, cx, { text: "Cannot save", failed: true });
+  w.tick(5000); w.tick(5000);
+  assert.ok(view.directorToast);
+  await w.draw(() => w.line().child(w.toastLayer(t, view)));
+  w.tick(5000);
+  assert.ok(view.directorToast);
+  w.tick(5000);
+  assert.equal(view.directorToast, null);
+  w.showToast(view, cx, { text: "Saved" }); w.tick(5000);
+  assert.equal(view.directorToast, null, "what went well does not wait");
+});
+
 test("fields mark the focus without moving, and are freed with the view", async () => {
   const w = world(), { t, view } = w, changes = [], field = w.createInput(view, "name", { value: "a", onChange: value => changes.push(value) });
   const edge = () => { const { px, border_2, border_color } = w.input(t, view, "name", { label: "Name" }).attrs; return [px + (border_2 ? 2 : 1), border_color]; };

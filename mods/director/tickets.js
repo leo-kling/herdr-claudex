@@ -292,7 +292,7 @@ export class TicketsPart {
           if (this.current) readCurrent(this, cx);
           checkOffer(this);
           cx.notify();
-        }
+        } else if (this.current?.error) readCurrent(this, cx);
         // Names and pictures on cards. One small file, no process.
         const team = await readTeam(this.teamRoot);
         if (team !== this.team) { this.team = team; this.readyColumns(); cx.notify(); }

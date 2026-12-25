@@ -412,3 +412,47 @@ test("a question left empty is not kept: the next one starts from the decision o
   await p.click("decision-new");
   assert.equal(p.part.form.tickets.value(), "T-77");
 });
+
+test("OK to all in a search keeps the choices it shows, not the others", async () => {
+  const p = await page([choice(1, { question: "Cart color" }), choice(2, { question: "Cart size" }), choice(3, { question: "Bank" })]);
+  p.part.search(p.cx);
+  p.part.query.type("cart");
+  p.draw();
+  p.controls["decision-rows-list"].on_size_change({ width: 340, height: 600 }, p.cx);
+  p.draw();
+  p.part.rows.press = { x: 320, modifiers: {} }; // on the words of the group
+  p.controls["decision-rows"].on_item_click("glead", p.cx);
+  await p.drain();
+  assert.deepEqual(p.commands.map(args => args[2]), ["D-2", "D-1"]);
+});
+
+test("words for the lead stay with their decision, over another one and a closed page", async () => {
+  const p = await page([question(1), question(2)]), ask = id => { p.part.show(id, p.cx); p.command("decision-ask").run(p.cx); return p.part.ask; };
+  ask("D-1").type("What about dates?");
+  assert.equal(ask("D-2").value(), "");
+  assert.equal(ask("D-1").value(), "What about dates?");
+  p.part.close();
+  await p.settle();
+  assert.equal(ask("D-1").value(), "What about dates?");
+});
+
+test("words typed for a question that is settled meanwhile can be copied, then discarded", async () => {
+  const p = await page([question(1), question(2)]);
+  p.part.note.type("A long answer");
+  p.store.decisions = [question(1, { status: "dropped", revision: 2 }), question(2)];
+  await p.reread();
+  p.part.show("D-1", p.cx);
+  assert.ok(p.has("You typed this and it was not sent") && p.has("A long answer"));
+  await p.click("decision-unsent-discard");
+  assert.ok(!p.has("A long answer"));
+});
+
+test("what is typed while the answer leaves is not dropped with it", async () => {
+  const p = await page([question(1), question(2)]);
+  p.part.note.type("Yes");
+  p.part.submit(p.cx);
+  p.part.note.type("Yes, and tell the bank");
+  await p.drain();
+  assert.equal(p.part.selected, "D-1");
+  assert.ok(p.has("Yes, and tell the bank"));
+});

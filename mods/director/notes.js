@@ -1,7 +1,7 @@
 // The notes of one dev: the list and the field to add one. The side panel shows them in a tab, a dev's row in a dialog.
 // Never import main.js.
 import { v_flex } from "gpui-base";
-import { createInput, emptyState, iconButton, line, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
+import { createInput, emptyState, iconButton, line, removeInput, smallButton, statusIcon, text, textarea, typedSince, uiIcon } from "./components.js";
 import { size } from "./director.js";
 import { modFault, noteCommand, readNotes } from "./common.js";
 import { ago } from "./terms.js";
@@ -26,8 +26,8 @@ export class NotesPart {
   close() {
     if (this.closed) return;
     this.closed = true;
-    const words = this.input.value();
-    if (words.trim() && words !== this.sending) drafts.set(this.key, words);
+    const words = typedSince(this.input.value(), this.sending ?? "");
+    if (words.trim()) drafts.set(this.key, words);
     else drafts.delete(this.key);
     removeInput(this.owner, "director-note");
   }
@@ -43,7 +43,7 @@ export class NotesPart {
       try {
         if (action) {
           await noteCommand(folder, action[0], slug, ...action.slice(1));
-          if (!this.closed && this.sending && this.input.value() === this.sending) this.input.set_value("");
+          if (!this.closed && this.sending) this.input.set_value(typedSince(this.input.value(), this.sending));
           this.sending = null;
         }
         this.directory ||= await noteCommand(folder, "inbox", "--path");
@@ -51,7 +51,7 @@ export class NotesPart {
         if (turn === this.turn) { this.notes = notes; this.readError = null; }
       } catch (e) {
         modFault(folder, "inbox", e);
-        if (this.closed && this.sending) drafts.set(this.key, this.sending); // it was not sent after all
+        if (this.closed && this.sending) drafts.set(this.key, this.sending + (drafts.get(this.key) ?? "")); // it was not sent after all
         if (action) this.error = e.message;
         else this.readError = e.message;
       } finally {

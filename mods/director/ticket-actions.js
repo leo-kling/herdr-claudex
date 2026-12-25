@@ -92,8 +92,8 @@ export function requestChange(view, ids, patch, cx) {
 }
 
 function askFirst(view, ids, patch, { reason, running }, cx) {
-  const last = view.asking, same = last?.reason && last.patch.status === patch.status && String(last.ids) === String(ids);
-  const typed = same ? view.directorInputs?.get(REASON)?.value() : "";
+  const last = view.asking, same = last?.reason && last.patch.status === patch.status && String(last.ids) === String(ids), refused = view.unsaid?.get(ids[0]);
+  const typed = same ? view.directorInputs?.get(REASON)?.value() : refused?.status === patch.status ? refused.comment : "";
   view.asking = { ids, patch, reason, running };
   if (!ids.includes(view.list?.cursor)) view.list?.focus(ids[0], cx, { ring: false });
   const field = reason && createInput(view, REASON, { value: typed || "", placeholder: patch.status === "blocked" ? "What does it wait for?" : "Why?",
@@ -107,6 +107,7 @@ export const confirmChange = (view, ids, patch, cx) => askFirst(view, ids, patch
 function answerReason(view, cx) {
   const { ids, patch, reason, running } = view.asking, comment = reason ? view.directorInputs.get(REASON).value().trim() : "";
   if (reason && commentError(comment, null, patch.status)) return;
+  if (view.error) return view.tell({ text: view.locked, failed: true }, cx);
   view.asking = null;
   closePopover(view, cx);
   changeTickets(view, ids, { ...patch, ...(comment && { comment }), ...(running && { confirmed: true }) }, cx);

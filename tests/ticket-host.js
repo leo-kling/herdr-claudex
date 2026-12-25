@@ -29,7 +29,7 @@ export const eventsFile = `${privateDir}/events/${createHash("sha256").update("/
 
 // options.width: the width of the screen, in the pixels of the layout.
 export function host({ width = 1300, height = 690 } = {}) {
-  const storage = new Map(), clicks = new Map(), labels = [], colors = [], scroll = [], commands = [], tasks = [];
+  const storage = new Map(), disk = new Map(), clicks = new Map(), labels = [], colors = [], scroll = [], commands = [], tasks = [];
   const icons = [], pulses = [], tips = [], styles = [], widths = [], sizes = new Map(), fields = new Map(), jumps = [];
   const timers = [], keys = new Map(), elements = new Map(), nodes = new WeakMap(), nodeList = [];
   function element(state, direction) {
@@ -112,12 +112,17 @@ export function host({ width = 1300, height = 690 } = {}) {
     settings: () => ({ zoom: h.zoom }), terminals: () => h.terminals, createHash,
     window: { is_window_active: () => h.active },
     readTextFile: async path => {
-      if (h.files[path] instanceof Error) throw h.files[path];
-      return h.files[path] ?? null;
+      if (h.files?.[path] instanceof Error) throw h.files[path];
+      return h.files?.[path] ?? disk.get(path) ?? null;
+    },
+    async writeTextFile(path, text, expected) {
+      if ((disk.get(path) ?? null) !== expected) throw new Error("stale");
+      disk.set(path, text);
     },
     Date: class extends Date { static now() { return h.now; } }, ago: (at, now = h.now) => ago(at, now),
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     async exec(cmd, args) {
+      if (cmd === "mkdir") return { code: 0 };
       if (args[1] === "show") {
         h.reads.push(args);
         const item = h.items.find(t => t.id === args[2]);
@@ -149,7 +154,7 @@ export function host({ width = 1300, height = 690 } = {}) {
   const newPart = () => new TicketsPart("/repo", { layout: "board" });
   const live = new Map([["fix", { engine: "codex", state: "idle", tint: "#4E8DEB" }]]);
   const h = { imports,
-    newPart, imports, teamPath: imports.teamPath, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, items: tickets,
+    newPart, imports, teamPath: imports.teamPath, icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, active: true, commands, clicks, storage, disk, items: tickets,
     elements, live, cx, pulses, keys, copied: [], opened: [], focused: null, timers, reads: [], revision: "opaque-1", now: Date.parse(today) + 300000,
     async show(id) { h.part.openTicket(id, cx); await h.render(); },
     // In the side panel Files draws the list: this part has something to show only once a ticket is open.

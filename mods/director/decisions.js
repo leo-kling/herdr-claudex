@@ -8,7 +8,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { settings } from "herdr";
 import { radius, size } from "./director.js";
-import { button, checkbox, closeMenu, createInput, createList, emptyState, focusKey, iconButton, initControls, input, keyText, line, menu, openMenu, own, releaseControls, removeInput, rowList, rowText, rowTitle, segmented, showToast, statusIcon, syncControls, text, textarea, toastLayer, uiIcon } from "./components.js";
+import { button, checkbox, closeMenu, createInput, createList, emptyState, focusKey, iconButton, initControls, input, keyText, line, menu, openMenu, own, releaseControls, removeInput, rowList, rowText, rowTitle, segmented, showToast, statusIcon, syncControls, text, textarea, toastLayer, typedSince, uiIcon } from "./components.js";
 import { LEAD_DECISIONS } from "./common.js";
 import { message, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { TicketsPart } from "./tickets.js";
@@ -18,10 +18,10 @@ import { ago, shortDate } from "./terms.js";
 const INBOX = { wide: 900, list: 340, row: 56 }; // under wide, one part at a time
 const LATER = "decision-later", MORE = "decision-more"; // the menus
 // What the user chose or typed and did not send, by project and decision. It outlives the page.
-const answers = new Map(), questions = new Map(); // questions: the one being written when its page closed, by project
+const answers = new Map(), asks = new Map(), questions = new Map(); // asks: words for the lead. questions: the one being written when its page closed, by project
 const toReview = d => d.status === "decided_by_lead" && !d.acknowledged_at;
 const worded = ({ question, why, options }) => [question, why, ...options.flat()].join("").trim();
-export const leftAnswers = () => [...[...answers].map(([key, { words }]) => [key, words]), ...[...questions].map(([root, left]) => [root + "\nnew", worded(left)])];
+export const leftAnswers = () => [...[...answers].map(([key, { words }]) => [key, words]), ...asks, ...[...questions].map(([root, left]) => [root + "\nnew", worded(left)])];
 const pending = d => d.status === "open" || d.status === "deferred";
 const number = d => Number(d.id.slice(2));
 
@@ -61,7 +61,7 @@ export class DecisionsPart {
     this.scroll = own(this, ScrollHandle.new());
     this.query = createInput(this, "decision-search", { placeholder: "Search decisions" });
     this.note = createInput(this, "decision-note", { placeholder: "Add a note, or answer in your own words", rows: [2, 10], onChange: words => this.typed(words) });
-    this.ask = createInput(this, "decision-ask", { placeholder: "What do you want to know?", rows: [2, 10] });
+    this.ask = createInput(this, "decision-ask", { placeholder: "What do you want to know?", rows: [2, 10], onChange: words => { words.trim() ? asks.set(this.key(this.selected), words) : asks.delete(this.key(this.selected)); } });
     this.until = createInput(this, "decision-until", { placeholder: "YYYY-MM-DD", onSubmit: (_, cx) => this.submit(cx) });
   }
   close() {
@@ -77,11 +77,8 @@ export class DecisionsPart {
   get decisions() { return this.board.decisions || []; }
   get decision() { return this.decisions.find(d => d.id === this.selected) ?? null; }
   get root() { return this.board.root; }
-  // An answer is kept as it is typed: only these two live in their fields.
-  get texts() {
-    const ask = this.step && this.ask?.value().trim();
-    return [...(this.draft ? [[this.key("new"), worded(this.written())]] : []), ...(ask ? [[this.key(this.selected), ask]] : [])];
-  }
+  // The others are kept as they are typed: only this one lives in its fields.
+  get texts() { return this.draft ? [[this.key("new"), worded(this.written())]] : []; }
   nameOf(id) { return this.decisions.find(d => d.id === id)?.question; }
   get locked() { return Boolean(this.board.saving || this.board.error); }
   // A confirmation belongs to the revision it was opened on.
@@ -104,7 +101,7 @@ export class DecisionsPart {
     const { decisions } = this.board, minute = Math.floor(Date.now() / 60000);
     if (this.minute !== minute) { this.minute = minute; cx.notify(); } // "5 min ago"
     if (!decisions) return;
-    for (const d of decisions) if (!pending(d)) answers.delete(this.key(d.id));
+    for (const d of decisions) if (!pending(d) && !answers.get(this.key(d.id))?.words.trim()) answers.delete(this.key(d.id)); // words stay: see unsent
     if (this.selected && !this.decision) this.selected = this.mode = null;
     if (!this.selected && !this.form && this.wide) {
       this.next(cx);
@@ -157,8 +154,7 @@ export class DecisionsPart {
     this.mode = { name, id: decision.id, revision: decision.revision };
     if (name === "later") { this.until.set_value(laterDays()[0].date); this.until.focus(); }
     if (name === "ask") {
-      if (this.asked !== decision.id) this.ask.set_value(""); // a new revision closes the step, not the words
-      this.asked = decision.id;
+      this.ask.set_value(asks.get(this.key(decision.id)) ?? "");
       this.ask.focus();
     }
     cx.notify();
@@ -210,16 +206,17 @@ export class DecisionsPart {
     if (this.form) return this.create(cx);
     const d = this.decision, { step } = this;
     if (!d || this.locked) return false;
-    if (step === "drop") return this.decide(d, "drop", [], cx, here => { if (here) this.next(cx); showToast(this, cx, { text: `${d.id} dropped` }); });
+    if (step === "drop") return this.decide(d, "drop", [], cx, here => { this.discard(d); if (here) this.next(cx); showToast(this, cx, { text: `${d.id} dropped` }); });
     if (step === "revert") return this.decide(d, "revert", [], cx, () => showToast(this, cx, { text: "The lead will undo it" }));
     if (step === "later") return this.later(d, this.until.value().trim(), cx);
     if (step === "ask") return this.askLead(d, cx);
     if (!pending(d) || !this.ready) return false;
-    const { option, words } = this.answer;
+    const sent = this.answer, { option, words } = sent;
     this.decide(d, "answer", [...words.trim() ? [`--text=${words}`] : [], ...option != null ? [`--option=${option}`] : []], cx, here => {
-      answers.delete(this.key(d.id));
-      if (here) this.next(cx);
-      showToast(this, cx, { text: "Answer sent" });
+      const done = answers.get(this.key(d.id)) === sent;
+      if (done) answers.delete(this.key(d.id));
+      if (here && done) this.next(cx);
+      showToast(this, cx, { text: done ? "Answer sent" : "Answer sent, without what you typed after it" });
     });
   }
   run(id, action, cx, done) {
@@ -250,6 +247,9 @@ export class DecisionsPart {
     this.run(d.id, async () => this.put(await ticketCommand(["decide", action, "--root", this.board.root, "--json", d.id, "--revision", String(d.revision),
       "--queue", ticketQueue(), ...args])), cx, done);
   }
+  // Typed for a question that was settled meanwhile: it can only be copied or discarded.
+  unsent(d) { return pending(d) ? "" : [answers.get(this.key(d.id))?.words, asks.get(this.key(d.id))].filter(Boolean).join("\n\n"); }
+  discard(d) { answers.delete(this.key(d.id)); asks.delete(this.key(d.id)); }
   // The answer of the command is what is stored now. Show it without waiting for the next read.
   put(out) {
     let d;
@@ -263,8 +263,7 @@ export class DecisionsPart {
   }
   acknowledge(d, cx) { this.decide(d, "ack", [], cx, here => { if (here) this.next(cx, "lead"); }); }
   // One command a choice, each with the revision on screen: one that changed meanwhile is refused and stays listed.
-  acknowledgeAll(cx) {
-    const choices = this.decisions.filter(toReview);
+  acknowledgeAll(cx, choices = this.decisions.filter(toReview)) {
     this.run("decision", async () => {
       const refused = [];
       for (const d of choices) {
@@ -279,10 +278,14 @@ export class DecisionsPart {
   }
   // A question about the question goes to its ticket as a comment, which wakes the lead. The decision stays open.
   askLead(d, cx) {
-    const words = this.ask.value().trim();
+    const typed = this.ask.value(), words = typed.trim(), key = this.key(d.id);
     if (!words) return false;
     this.run(d.id, () => ticketCommand(["comment", d.linked_tickets[0], "--root", this.board.root, "--by", "user", "--json", "--queue", ticketQueue(),
-      "--", `About ${d.id}: ${words}`]), cx, () => { this.asked = null; showToast(this, cx, { text: "Sent to the lead" }); });
+      "--", `About ${d.id}: ${words}`]), cx, () => {
+      const rest = typedSince(asks.get(key) ?? "", typed);
+      rest.trim() ? asks.set(key, rest) : asks.delete(key);
+      showToast(this, cx, { text: "Sent to the lead" });
+    });
   }
 
   // ── A question of the user ──
@@ -395,7 +398,7 @@ export class DecisionsPart {
     if (!items.length) return box.child(this.middle(emptyState(t, query ? { title: "No match", text: "Try a ticket, a word of the question or an answer." }
       : { icon: "choice", title: "No questions yet", text: "When your lead needs you to choose, the question shows here." })));
     return box.child(rowList(t, this, "decision-rows", { items, height: INBOX.row, label: "Decisions", selected: this.form ? null : this.selected,
-      row: d => this.row(t, d), onToggle: (key, cx) => { this.folds.set(key, !this.folds.get(key)); cx.notify(); }, onAdd: (_, cx) => this.acknowledgeAll(cx),
+      row: d => this.row(t, d), onToggle: (key, cx) => { this.folds.set(key, !this.folds.get(key)); cx.notify(); }, onAdd: (key, cx) => this.acknowledgeAll(cx, groups.find(group => group.key === key).items),
       onOpen: (id, cx, click) => {
         const d = this.decision;
         // Enter on the choice already shown keeps it.
@@ -412,7 +415,7 @@ export class DecisionsPart {
     return dev && `Dev #${dev}`;
   }
   row(t, d) {
-    const waits = d.status === "open", draft = pending(d) && answers.has(this.key(d.id)), at = d.answered_at || d.created_at;
+    const waits = d.status === "open", draft = pending(d) ? answers.has(this.key(d.id)) : this.unsent(d), at = d.answered_at || d.created_at;
     const meta = [d.linked_tickets.slice(0, 3).join(", "), this.who(this.board.byId?.get(d.linked_tickets[0])),
       d.status === "deferred" ? localDay(d.defer_until) : d.status === "dropped" ? "Dropped" : d.status === "reverted" ? "Reverted" : d.status === "answered" ? d.answer : ago(at) || ""];
     return [line(0).flex_none().size(16).justify_center().child(uiIcon(t, "choice", 14, waits ? t.action : t.muted)),
@@ -449,6 +452,10 @@ export class DecisionsPart {
       .child(v_flex().w_full().gap(8).role(asks ? "radio_group" : "list").accessibility_label("Options").children(d.options.map((option, i) => this.option(t, d, option, i, asks))));
     if (d.status === "answered" && !d.options.some(option => option.label === d.answer)) body.child(this.quote(t, "Your answer", d.answer));
     if (d.status === "answered" && d.answer_text) body.child(this.quote(t, "Your note", d.answer_text));
+    const unsent = this.unsent(d);
+    if (unsent) body.child(this.quote(t, "You typed this and it was not sent", unsent)
+      .child(line(4).child(button(t, this, "decision-unsent-copy", "Copy", (_, cx) => { cx.write_to_clipboard(unsent); showToast(this, cx, { text: "Copied" }); }, "ghost", null, { small: true }))
+        .child(button(t, this, "decision-unsent-discard", "Discard", (_, cx) => { this.discard(d); cx.notify(); }, "ghost", null, { small: true }))));
     if (this.changed) body.child(this.problem(t, "decision-changed", "This question changed while you were answering. Read it again.", t.attention)
       .child(button(t, this, "decision-keep", "Keep my answer", (_, cx) => {
         this.keep({ option: d.options.some(option => option.label === this.answer.option) ? this.answer.option : null });

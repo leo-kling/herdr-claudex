@@ -508,3 +508,23 @@ test("a note typed and not sent is still there when its field comes back, and go
   await view.close(h.cx);
   assert.equal(field(await open()).value(), "");
 });
+
+test("words typed while a note leaves are the next note, not sent twice nor lost", async () => {
+  const h = host();
+  let fail = false;
+  h.exec = (_, args) => fail && args.includes("note") ? { code: 1, stderr: "No room" } : { code: 0, stdout: "/notes" };
+  const open = async () => { const view = h.init({ ...space, part: "inbox", slug: "auth", label: "auth" }); await h.drain(); return view; };
+  const field = view => view.directorInputs.get("director-note");
+  let view = await open();
+  field(view).type("Keep the API");
+  view.notesPart.add(h.cx);
+  field(view).type("Keep the API and the tests");
+  await h.drain();
+  assert.equal(field(view).value(), " and the tests");
+  fail = true;
+  view.notesPart.add(h.cx);
+  field(view).type(" and the tests, please");
+  view.notesPart.close();
+  await h.drain();
+  assert.equal(field(await open()).value(), " and the tests, please");
+});

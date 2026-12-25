@@ -25,8 +25,6 @@ export const termState = (t) => (typeof t?.status === "string" ? t.status : t?.s
 
 export const overEstimate = ({ estimate_min, spent_min }) => estimate_min > 0 && spent_min > estimate_min;
 export const commentRequired = (before, after) => before !== after && needsReason(after);
-// What was typed in a field after sent left it, while the command ran.
-export const typedSince = (now, sent) => now.startsWith(sent) ? now.slice(sent.length) : now;
 // When the file has a moment in whole seconds and the view in milliseconds.
 export const writtenSince = (at, ms) => Date.parse(at) >= ms - 1000;
 export function commentError(text, before, after) {
@@ -286,6 +284,9 @@ function settle(view, change, error, cx) {
   // Its text is safe now: the page of the ticket has nothing left to offer again.
   const kept = saved && view.kept?.get(change.id)?.unsaved;
   for (const key of kept ? Object.keys(kept) : []) if (kept[key] === change.patch[key]) delete kept[key];
+  // The reason of a refused change is there when it is asked again.
+  if (saved) view.unsaid?.delete(change.id);
+  else if (change.patch.comment) (view.unsaid ??= new Map()).set(change.id, change.patch);
   if (!saved) {
     // What was asked on top of a refused value goes with it.
     const lost = view.changes.filter(c => c === change || (!c.out && c.id === change.id

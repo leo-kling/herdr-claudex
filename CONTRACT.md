@@ -1618,6 +1618,8 @@ and edited text. Herdr closing the window or reloading the mod leaves the draft 
 Recovering against a changed disk version requires Reload or explicit Overwrite. A failed save keeps the edits
 and shows the error until a successful retry. Saving, undoing all edits or explicitly discarding clears the draft.
 Checkpoints during typing and a best-effort final write on close cannot guarantee the last edits after a crash.
+The same folder has `tickets-<sha256 of the project>`: the new tickets the user typed and did not create, a JSON list, the newest first.
+Every view of the project shares it, so change one entry of the list and never write back an older copy.
 
 ## `director-ticket`
 
@@ -1811,8 +1813,8 @@ a decision. Its revision starts at 1 and increases on every change.
   that future local date. Reads count due decisions as open without a write. `decide drop D-1
   --revision N` sets `dropped` without authorizing work. Both require the current revision and an
   unresolved decision under lock (otherwise exit 4). Comments never resolve a decision.
-- The Decisions page keeps one draft per project and decision, in memory: the option, the words and the revision they were for. Only sending it,
-  or a decision that is resolved, ends it. If the revision changes, keep the draft and send nothing until the user confirms it or
+- The Decisions page keeps one draft per project and decision, in memory: the option, the words and the revision they were for. Sending it
+  ends it. A decision resolved by someone else keeps only the words, to copy or discard. If the revision changes, keep the draft and send nothing until the user confirms it or
   chooses again: typing more words does not confirm it. An answer always sends the revision on screen. Later, Drop and Revert end with the revision they were opened on.
 - **Ask the lead** adds a user comment `About D-1: <words>` to the first linked ticket. It never resolves the decision.
 - Board answers and drops pass `--queue FILE`. Their private events use the decision ID, kind

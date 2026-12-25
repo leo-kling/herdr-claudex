@@ -510,3 +510,120 @@ test("what was sent as the page closed is not offered again once it is seen on t
     assert.equal(n.has("Not created yet: Gift  cards"), !saved);
   }
 });
+
+test("two views that write a ticket each keep theirs, also when the other one is created, and after a restart", async () => {
+  const h = await start(some), board = h.part, dialog = h.newPart(), kept = () => [...h.disk.values()].join();
+  dialog.poll(h.cx);
+  board.newTicket(h.cx);
+  dialog.newTicket(h.cx);
+  board.directorInputs.get("ticket-new-title").set_value("First");
+  dialog.directorInputs.get("ticket-new-title").set_value("Second");
+  board.close();
+  dialog.close();
+  await h.render();
+  assert.ok(kept().includes("First") && kept().includes("Second"));
+  assert.ok([...h.disk.keys()].every(path => path.startsWith("/app/data/director/drafts/")), "in the private folder");
+  const next = await start(some);
+  for (const [path, text] of h.disk) next.disk.set(path, text);
+  next.added = "T-9";
+  next.part.newTicket(next.cx);
+  await next.render();
+  assert.ok(next.has("Not created yet: Second"));
+  await next.type("ticket-new-title", "Third");
+  await next.tap("ticket-new-create");
+  next.part.newTicket(next.cx);
+  await next.render();
+  await next.tap("ticket-new-continue");
+  await next.tap("ticket-new-create");
+  next.part.newTicket(next.cx);
+  await next.render();
+  assert.ok(next.has("Not created yet: First"));
+});
+
+test("tickets kept by an older version are offered, the newest first", async () => {
+  const h = await start(some);
+  h.storage.set("director.tickets.draft./repo", JSON.stringify({ title: "New", detail: "", values: {}, older: { title: "Old", detail: "", values: {} } }));
+  h.part.newTicket(h.cx);
+  await h.render();
+  assert.ok(h.has("Not created yet: New"));
+  await h.tap("ticket-new-discard");
+  assert.ok(h.has("Not created yet: Old"));
+  await h.tap("ticket-new-discard");
+  await h.key("escape");
+  h.part.newTicket(h.cx);
+  await h.render();
+  assert.ok(!h.has(/^Not created yet/));
+});
+
+test("a reason that could not be saved is there when it is asked again", async () => {
+  const h = await start(some, { open: "T-1" });
+  await h.menu("tickets-set-status", "Blocked");
+  await h.type("tickets-reason", "Waits for the bank");
+  h.part.error = "busy";
+  h.draw();
+  await h.tap("tickets-reason-send");
+  assert.ok(h.part.prompt && !h.writes().length, "it stays open while tickets cannot be read");
+  h.part.error = null;
+  h.saveError = "Disk full";
+  await h.tap("tickets-reason-send");
+  h.saveError = null;
+  await h.menu("tickets-set-status", "Blocked");
+  assert.equal(h.field("tickets-reason").value(), "Waits for the bank");
+  await h.tap("tickets-reason-send");
+  await reread(h, some);
+  await h.menu("tickets-set-status", "Blocked");
+  assert.equal(h.field("tickets-reason").value(), "", "saved");
+});
+
+test("a comment left in one view shows in another one that had the ticket open before", async () => {
+  const h = await start(some, { open: "T-1" }), board = h.part, panel = h.newPart();
+  await h.key("escape");
+  panel.poll(h.cx);
+  await h.render();
+  h.part = panel;
+  await h.show("T-1");
+  await h.type("ticket-comment", "Half a thought");
+  panel.close();
+  h.part = board;
+  await h.show("T-1");
+  assert.equal(h.field("ticket-comment").value(), "Half a thought");
+  // Both views close with words on the same ticket.
+  const other = h.newPart();
+  other.poll(h.cx);
+  await h.render();
+  h.part = other;
+  await h.show("T-1");
+  await h.type("ticket-comment", "Another one");
+  board.close();
+  other.close();
+  await h.open("board", "T-1");
+  assert.equal(h.field("ticket-comment").value(), "Half a thought\n\nAnother one");
+});
+
+test("a ticket whose history could not be read is read again", async () => {
+  const h = await start(some), read = h.part.readTicket.bind(h.part);
+  h.part.readTicket = () => Promise.reject(new Error("timed out"));
+  await h.show("T-1");
+  assert.ok(h.has(/cannot be read/));
+  h.part.readTicket = read;
+  h.now += 5000;
+  h.part.poll(h.cx);
+  await h.render();
+  assert.ok(!h.has(/cannot be read/));
+});
+
+test("Esc after Edit again leaves the text that was not saved where it was", async () => {
+  const h = await start(some, { open: "T-1" });
+  h.saveError = "Disk full";
+  await h.key("e");
+  await h.type("ticket-title", "A better title");
+  await h.key("mod-enter");
+  await h.tap("ticket-unsaved-title-edit");
+  assert.ok(!h.has("Your title was not saved"), "it is in the field");
+  await h.key("escape");
+  assert.ok(h.has("Your title was not saved"));
+  await h.tap("ticket-unsaved-title-edit");
+  await h.type("ticket-title", "Task 1");
+  await h.key("mod-enter");
+  assert.ok(!h.has("Your title was not saved"), "the user put the old one back");
+});

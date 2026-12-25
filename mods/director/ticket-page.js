@@ -3,10 +3,10 @@
 import { div } from "gpui-kit";
 import { v_flex, ScrollHandle } from "gpui-base";
 import { size } from "./director.js";
-import { avatar, button, closePopover, createInput, crumbs, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, uiIcon } from "./components.js";
+import { avatar, button, closePopover, createInput, crumbs, engineIcon, iconButton, input, labelDot, line, menu, openPopover, own, popover, popoverOpen, pressable, priorityIcon, propertyRow, removeInput, smallButton, statusIcon, text, textarea, typedSince, uiIcon } from "./components.js";
 import { teammate } from "./team.js";
 import { viewHeader } from "./shell.js";
-import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, typedSince, writtenSince } from "./ticket-model.js";
+import { OWNERS, PRIORITY_LABEL, STATUS_LABEL, blockedReason, changeTickets, ciBadge, ciLink, closed, commentError, fieldLabel, investigationReview, message, overEstimate, reasonText, reportActions, savingKeys, shownTicket, ticketCommand, ticketDev, ticketProgress, ticketQueue, writtenSince } from "./ticket-model.js";
 import { PROPERTY_KEY, PROPERTY_LABEL, SET, MORE, countWords, keysOf, ownerIcon, propertyMenu, reasonPopover, requestChange, ticketActions } from "./ticket-actions.js";
 import { ownerKey } from "./ticket-filters.js";
 import { boardOrder, boardStrips, ticketNotes } from "./ticket-board.js";
@@ -29,7 +29,8 @@ export function openPage(view, id, cx, { peek = false, comment = false } = {}) {
     if (popoverOpen(view) === CI) closePopover(view, cx);
     view.pageScroll ??= own(view, ScrollHandle.new());
     view.pageScroll.scroll_to_item(0);
-    // What was typed is kept for each ticket until it is sent.
+    // What was typed is kept for each ticket until it is sent. Another view may have left words since.
+    if (!worded(view.kept?.get(id))) view.kept?.delete(id);
     const kept = keptOf(view, id), field = createInput(view, COMMENT, { value: kept.comment || "", placeholder: "Write a comment…", rows: [1, 8], onChange: words => { kept.comment = words; } });
     field.on("submit", (e, cx) => { if (e?.secondary) postComment(view, cx); });
     readCurrent(view, cx);
@@ -50,6 +51,7 @@ export function closePage(view, cx) {
 }
 // The texts of a view that closed, by project and ticket, until another view opens that ticket.
 const leftTexts = new Map(), leftKey = (view, id) => view.root + "\n" + id;
+const worded = kept => Boolean(kept?.comment || Object.keys(kept?.unsaved ?? {}).length);
 function keptOf(view, id) {
   view.kept ??= new Map();
   if (!view.kept.has(id)) {
@@ -65,7 +67,10 @@ export function leaveTexts(view) {
     const typed = view.directorInputs.get(FIELD[key]).value();
     if (typed.trim() && typed !== (current.seen[key] ?? "")) keptOf(view, current.id).unsaved[key] = typed;
   }
-  for (const [id, kept] of view.kept ?? []) if (kept.comment || Object.keys(kept.unsaved).length) leftTexts.set(leftKey(view, id), kept);
+  for (const [id, kept] of view.kept ?? []) if (worded(kept)) {
+    const key = leftKey(view, id), other = leftTexts.get(key); // from another view of the ticket
+    leftTexts.set(key, other ? { ...other, ...kept, comment: [other.comment, kept.comment].filter(Boolean).join("\n\n"), unsaved: { ...other.unsaved, ...kept.unsaved } } : kept);
+  }
 }
 // The comments and the edits not saved: in closed views, then in this one, where the open edit is still in its field.
 const keptText = ({ comment, unsaved }) => [comment, ...Object.values(unsaved)].join("");
@@ -133,8 +138,7 @@ export function editTicket(view, key, cx) {
   const ticket = currentTicket(view), { current } = view;
   if (!ticket || view.error || current.editing === key) return;
   commitEdit(view, cx);
-  const { unsaved } = keptOf(view, ticket.id), value = unsaved[key] ?? ticket[key] ?? "";
-  delete unsaved[key];
+  const value = keptOf(view, ticket.id).unsaved[key] ?? ticket[key] ?? "";
   Object.assign(current, { editing: key, seen: ticket });
   const field = createInput(view, FIELD[key], { value, placeholder: key === "title" ? "Title" : "Add a description…", rows: key === "title" ? [1, 5] : [3, 24],
     onBlur: (_, cx) => { if (view.current === current && current.editing === key) commitEdit(view, cx); } });
@@ -154,7 +158,7 @@ export function commitEdit(view, cx) {
   if (!key) return;
   const typed = view.directorInputs.get(FIELD[key]).value(), value = key === "title" ? typed.replace(/\s+/g, " ").trim() : typed.trimEnd(), { seen } = current;
   endEdit(view, key, cx);
-  if (value === (seen[key] ?? "")) return;
+  if (value === (seen[key] ?? "")) { delete keptOf(view, current.id).unsaved[key]; return; }
   if (!value && key === "title") return view.tell({ text: "A ticket needs a title", failed: true }, cx);
   keptOf(view, current.id).unsaved[key] = value;
   changeTickets(view, [current.id], { [key]: value }, cx, { seen });
@@ -162,7 +166,7 @@ export function commitEdit(view, cx) {
 // A refused text is never lost: the page offers it again.
 function unsavedTexts(view, ticket) {
   const { unsaved } = keptOf(view, ticket.id), saving = savingKeys(view, ticket.id);
-  return Object.keys(unsaved).filter(key => !saving.has(key) && (ticket[key] ?? "") !== unsaved[key]);
+  return Object.keys(unsaved).filter(key => !saving.has(key) && view.current?.editing !== key && (ticket[key] ?? "") !== unsaved[key]);
 }
 
 // The comments of a ticket leave one after the other. One sent meanwhile waits for its turn, as it was then: view.posting has it by ticket.

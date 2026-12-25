@@ -1,20 +1,50 @@
 // A new ticket: a dialog over the page, or the whole side panel. view is the TicketsPart. view.draft is what is being written:
-// { values, more, offer, error, saving }. What was typed is kept for the project until it is created or discarded. offer is the one
-// kept before, and its older the one kept before that.
+// { values, more, taken, error, saving }. What was typed is kept for the project until it is created or discarded, the newest first.
+// taken is the kept one that is being written again.
 import { div } from "gpui-kit";
+import { appHome, exec, readTextFile, writeTextFile } from "herdr";
+import { createHash } from "crypto";
 import { v_flex } from "gpui-base";
 import { radius, size } from "./director.js";
-import { button, createInput, iconButton, keyText, line, menu, removeInput, smallButton, text, textarea, toggle, uiIcon } from "./components.js";
-import { commentError, message, needsReason, saveTicket, typedSince, writtenSince } from "./ticket-model.js";
+import { button, createInput, iconButton, keyText, line, menu, removeInput, smallButton, text, textarea, toggle, typedSince, uiIcon } from "./components.js";
+import { commentError, message, needsReason, saveTicket, writtenSince } from "./ticket-model.js";
 import { PROPERTY_LABEL, keysOf, propertyMenu } from "./ticket-actions.js";
 import { MENU_WIDTH, propertyValue } from "./ticket-page.js";
 
 const NEW_TITLE = "ticket-new-title", NEW_DETAIL = "ticket-new-detail", SET_NEW = "ticket-new-", MORE_NEW = "ticket-new-more";
 const START = { status: "backlog", priority: null, assignee: "dev", member: null, labels: [], estimate_min: null, kind: "change", depends_on: [] };
 const HINT = { priority: "Priority", labels: "Labels", estimate: "Estimate" };
-const keptKey = view => "director.tickets.draft." + view.root;
-const readKept = view => { try { const kept = JSON.parse(localStorage.getItem(keptKey(view))); return typeof kept?.title === "string" ? kept : null; } catch { return null; } };
-const keep = (view, kept) => localStorage.setItem(keptKey(view), JSON.stringify(kept));
+// By project, for every view: Herdr gives each dialog a localStorage of its own. The file, in a private folder, is for the next start.
+const drafts = new Map();
+function keptOn(view) {
+  let kept = drafts.get(view.root);
+  if (kept) return kept;
+  const folder = `${appHome()}/data/director/drafts`, path = `${folder}/tickets-${createHash("sha256").update(view.root).digest("hex")}`;
+  drafts.set(view.root, kept = { list: [], path });
+  exec("mkdir", ["-p", "-m", "700", folder]).catch(() => {});
+  kept.saved = readTextFile(path).then(text => {
+    kept.text = text;
+    const list = JSON.parse(text ?? "[]");
+    if (Array.isArray(list)) kept.list.push(...list.filter(draft => typeof draft?.title === "string"));
+  }).catch(() => {});
+  return kept;
+}
+const sameDraft = (a, b) => a.title === b?.title && a.detail === b.detail;
+function swapKept(view, old, ...added) {
+  const kept = keptOn(view), at = kept.list.findIndex(draft => sameDraft(draft, old));
+  kept.list = [...added, ...kept.list.filter((_, i) => i !== at)];
+  kept.saved = kept.saved.then(async () => {
+    const text = JSON.stringify(kept.list);
+    if (text !== (kept.text ?? "[]")) await writeTextFile(kept.path, text, kept.text ?? null).then(() => { kept.text = text; });
+  }).catch(() => {});
+}
+// Kept by a version before the file, in this view only.
+function takeOld(view) {
+  const key = "director.tickets.draft." + view.root, old = [];
+  try { for (let kept = JSON.parse(localStorage.getItem(key)); typeof kept?.title === "string"; kept = kept.older) if (kept.title || kept.detail) old.push(kept); } catch {}
+  if (old.length) { swapKept(view, null, ...old); localStorage.setItem(key, "null"); }
+}
+const offerOf = view => keptOn(view).list.find(kept => !sameDraft(kept, view.draft.taken));
 const typed = view => ({ title: view.directorInputs.get(NEW_TITLE).value(), detail: view.directorInputs.get(NEW_DETAIL).value() });
 export const draftText = view => (typed(view).title + typed(view).detail).trim();
 export const draftDirty = view => Boolean(view.draft && draftText(view));
@@ -22,9 +52,9 @@ export const draftDirty = view => Boolean(view.draft && draftText(view));
 // preset: values to start with, such as { status: "todo" }.
 export function openDraft(view, cx, preset = {}) {
   if (view.draft || view.error) return;
-  const kept = readKept(view);
-  view.draft = { values: { ...START, ...preset }, more: false, offer: kept && (kept.title || kept.detail) ? kept : null };
-  checkOffer(view);
+  view.draft = { values: { ...START, ...preset }, more: false };
+  takeOld(view);
+  cx.spawn(async cx => { await keptOn(view).saved; checkOffer(view); cx.notify(); });
   createInput(view, NEW_TITLE, { placeholder: "Title", rows: [1, 4], onChange: () => { view.draft.error = null; } }).on("submit", (_, cx) => createTicket(view, cx));
   createInput(view, NEW_DETAIL, { placeholder: "What to do, and how you will know it is done", rows: [4, 12] }).on("submit", (e, cx) => { if (e?.secondary) createTicket(view, cx); });
   view.directorInputs.get(NEW_TITLE).focus();
@@ -36,14 +66,12 @@ export function closeDraft(view, cx) {
   endDraft(view, cx);
 }
 // The view closes with the dialog still open, such as on Herdr's own Esc.
-export const keepDraft = view => { if (draftDirty(view)) keep(view, keptNow(view, view.draft.offer)); };
-const keptNow = (view, older) => ({ ...typed(view), values: view.draft.values, ...(view.draft.saving && { sent: view.draft.saving }), ...(older && { older }) });
+export const keepDraft = view => { if (draftDirty(view)) swapKept(view, view.draft.taken, { ...typed(view), values: view.draft.values, ...(view.draft.saving && { sent: view.draft.saving }) }); };
 const oneLine = title => title.replace(/\s+/g, " ").trim();
 // Sent as its page closed, the answer never came: it is not offered once the Board has it.
 export function checkOffer(view) {
-  const offer = view.draft?.offer;
-  if (offer?.sent && view.file?.some(ticket => ticket.created_by === "user" && ticket.title === oneLine(offer.title) && writtenSince(ticket.created_at, offer.sent)))
-    keep(view, view.draft.offer = offer.older ?? null);
+  const offer = view.draft && offerOf(view);
+  if (offer?.sent && view.file?.some(ticket => ticket.created_by === "user" && ticket.title === oneLine(offer.title) && writtenSince(ticket.created_at, offer.sent))) swapKept(view, offer);
 }
 // id: the ticket that was created, if one was.
 function endDraft(view, cx, id) {
@@ -54,16 +82,17 @@ function endDraft(view, cx, id) {
   cx.notify();
 }
 function takeKept(view, cx) {
-  const { offer } = view.draft, older = offer.older ?? null;
+  const offer = offerOf(view);
   // What is already typed changes places with it.
-  Object.assign(view.draft, { offer: draftDirty(view) ? keptNow(view, older) : older, values: { ...START, ...offer.values } });
+  keepDraft(view);
+  Object.assign(view.draft, { taken: offer, values: { ...START, ...offer.values } });
   view.directorInputs.get(NEW_TITLE).set_value(offer.title);
   view.directorInputs.get(NEW_DETAIL).set_value(offer.detail || "");
   view.directorInputs.get(NEW_TITLE).focus();
   cx.notify();
 }
 function dropKept(view, cx) {
-  keep(view, view.draft.offer = view.draft.offer.older ?? null);
+  swapKept(view, offerOf(view));
   view.directorInputs.get(NEW_TITLE).focus();
   cx.notify();
 }
@@ -95,8 +124,8 @@ function createTicket(view, cx) {
   cx.spawn(async cx => {
     try {
       await saveTicket(view.root, null, changes, null, { onSaved: out => { view.created = out.id; } });
-      keep(view, draft.offer);
-      draft.saving = false;
+      swapKept(view, draft.taken);
+      Object.assign(draft, { saving: false, taken: null });
       if (view.draft === draft) {
         // The start of the next one can be typed already.
         for (const [id, sent] of [[NEW_TITLE, title], [NEW_DETAIL, detail]]) view.directorInputs.get(id).set_value(typedSince(view.directorInputs.get(id).value(), sent));
@@ -126,7 +155,7 @@ const shownMore = (values, name) => name === "kind" ? values.kind === "investiga
 
 // back: the words of the button that leaves it in the side panel. Without it, it is the dialog.
 export function draftForm(t, view, { back, project } = {}) {
-  const { draft } = view, { offer, values, saving } = draft, blocked = draftError(view), pad = back ? 12 : 16, error = draft.error || view.error;
+  const { draft } = view, { values, saving } = draft, offer = offerOf(view), blocked = draftError(view), pad = back ? 12 : 16, error = draft.error || view.error;
   const create = button(t, view, "ticket-new-create", "Create", blocked || view.error ? null : (_, cx) => createTicket(view, cx), "primary", null, { loading: Boolean(saving), tip: blocked || `Create (${keyText("mod-enter")})` });
   const field = (id, label, step) => textarea(t, view, id, { label, step, bare: true });
   const head = line(6).flex_none().w_full().h(back ? size.paneHeader : size.viewHeader).pl(back ? 8 : pad).pr(8)
