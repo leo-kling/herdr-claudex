@@ -1311,3 +1311,79 @@ test("every command that names a section opens Settings on it", async () => {
     h.props = space;
   }
 });
+
+// ── Changes made elsewhere while the page is open ──
+async function elsewhere(s, dev) {
+  const { h } = s;
+  h.files[state] = JSON.stringify({ projects: { "/project": { dev } } });
+  h.shared["director.settings.rev"] = h.now += 1000;
+  for (const timer of h.timers.filter(timer => timer.ms === 500 && !timer.done)) timer.fn(h.cx);
+  await h.drain();
+  s.render();
+}
+const own = { ...gemini, key: "custom", name: "Custom", support: "basic", settings: { mode: "safe" } };
+
+test("leaving a field nobody typed in never writes its old value over a change made elsewhere", async () => {
+  let s = await settingsHost({ project: { dev: { max_concurrent: 3 } }, section: "dev" }), field = s.field("s-dev-max");
+  field.focus();
+  await elsewhere(s, { max_concurrent: 5 });
+  assert.equal(field.value(), "5");
+  field.blur();
+  assert.equal((await s.done()).dev.max_concurrent, 5);
+  // What is typed stays, and is saved.
+  field.focus();
+  field.type("8");
+  await elsewhere(s, { max_concurrent: 6 });
+  assert.equal(field.value(), "8");
+  field.blur();
+  assert.equal((await s.done()).dev.max_concurrent, 8);
+
+  s = await settingsHost({ project: { dev: { agents: { custom: { command: "one", mode: "safe" } } } }, section: "agents", target: "custom", engines: [CODEX, own] });
+  field = s.field("s-dev-command");
+  field.focus();
+  await elsewhere(s, { agents: { custom: { command: "two", mode: "safe" } } });
+  field.blur();
+  assert.equal((await s.done()).dev.agents.custom.command, "two");
+});
+
+test("a command being typed stays when the allowed agents change elsewhere", async () => {
+  const agents = { custom: { command: "one", mode: "safe" } };
+  const s = await settingsHost({ project: { dev: { engines: ["codex"], agents } }, section: "agents", target: "custom", engines: [CODEX, own] }), field = s.field("s-dev-command");
+  field.focus();
+  field.type("half typed");
+  s.h.engineCall = null;
+  await elsewhere(s, { engines: ["codex", "custom"], agents });
+  assert.ok(s.h.engineCall, "the agents were read again");
+  assert.equal(s.field("s-dev-command"), field);
+  assert.deepEqual([field.value(), s.popup.directorTyping], ["half typed", "s-dev-command"]);
+});
+
+test("Auto issue follows a change made elsewhere, and draws nothing while it stays the same", async () => {
+  const s = await settingsHost({ section: "general" }), { h } = s;
+  const poll = async () => { h.now += 3000; h.tick(3000); await h.drain(); };
+  await poll();
+  s.render();
+  assert.equal(h.controls["s-auto-issue"].checked, false);
+  h.files["/app/data/director/auto-issue.json"] = JSON.stringify({ projects: { "/project": { enabled: true, generation: "x" } }, status: "Active" });
+  await poll();
+  s.render();
+  assert.equal(h.controls["s-auto-issue"].checked, true);
+  let drawn = 0;
+  const { notify } = h.cx;
+  h.cx.notify = () => { drawn++; };
+  for (let i = 0; i < 20; i++) await poll();
+  h.cx.notify = notify;
+  assert.equal(drawn, 0);
+});
+
+test("a save refused for one agent is said on its page only, even when it fails after the page was left", async () => {
+  const s = await settingsHost({ project: { dev: {} }, section: "agents", target: "codex", engines: [CODEX, CLAUDE] });
+  const says = () => s.render().some(label => /changed/.test(label));
+  s.h.conflict = true;
+  s.pick("s-dev-mode", "Ask first");
+  s.popup.showAgent("claude", s.h.cx);
+  await s.done();
+  assert.ok(!says(), "not on the page of another agent");
+  s.popup.showAgent("codex", s.h.cx);
+  assert.ok(says());
+});

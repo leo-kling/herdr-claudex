@@ -109,16 +109,18 @@ export function refreshIssues(view, cx, check, periodic = false) {
     try {
       const prefs = await issuePrefs(root);
       if (root !== view.project) return;
-      if (view.part === "settings") {
-        view.issueSaved = prefs.enabled === true;
-        view.issueStatus = prefs.status;
+      if (view.part === "settings" && (view.issueSaved !== prefs.enabled || view.issueStatus !== prefs.status)) {
+        Object.assign(view, { issueSaved: prefs.enabled, issueStatus: prefs.status });
+        if (view.draft) showSettings(view);
         cx.notify();
       }
       if (!check || prefs.enabled !== true || ((periodic || view.part === "main") && Date.now() < nextIssueCheck)) return;
       nextIssueCheck = Date.now() + 15 * 60 * 1000;
       cx.spawn(async () => { try { await issueTool("_check", "--root", root); } catch {} }, { owner: null });
     } catch {
-      view.issueStatus = "Cannot read Auto issue settings";
+      const words = "Cannot read Auto issue settings";
+      if (view.issueStatus === words) return;
+      view.issueStatus = words;
       cx.notify();
     }
   });
@@ -131,20 +133,21 @@ const allowedEngines = (view, dev) => {
   return list.includes(dev.engine) ? list : [...list, dev.engine];
 };
 export function showSettings(view) {
-  const draft = { ...copy(view.draftBase), tag: view.tagBase, issue: view.issueSaved };
+  const draft = { ...copy(view.draftBase), tag: view.tagBase, issue: view.issueSaved }, before = view.draft;
   if (view.engines) {
     if (!view.engines.some(row => row.key === draft.dev.engine)) draft.dev.engine = view.engines.find(row => row.default).key;
     draft.dev.engines = allowedEngines(view, draft.dev);
   }
   for (const edit of view.settingEdits || []) edit.apply(draft);
   view.draft = draft;
-  // A field the user is typing in keeps what they type.
-  const show = (id, value) => {
-    const field = view.directorInputs?.get(id);
-    if (field && view.directorTyping !== id && !view.settingState?.get(id)?.error && field.value() !== value) field.set_value(value);
+  // A field the user is typing in keeps what they type. One that only has the keyboard follows: it saves when it is left.
+  const show = (id, read) => {
+    const field = view.directorInputs?.get(id), value = read(draft);
+    const typed = view.directorTyping === id && !(before && field?.value() === read(before));
+    if (field && !typed && !settingSays(view, id)?.error && field.value() !== value) field.set_value(value);
   };
-  show("s-dev-max", String(draft.dev.max_concurrent ?? ""));
-  if (view.commandKey) show("s-dev-command", draft.dev.agents[view.commandKey]?.command || "");
+  show("s-dev-max", ({ dev }) => String(dev.max_concurrent ?? ""));
+  if (view.commandKey) show("s-dev-command", ({ dev }) => dev.agents[view.commandKey]?.command || "");
 }
 // Reads what is saved now, after a change made elsewhere or a save that failed.
 export async function reloadSettings(view, cx) {
@@ -162,6 +165,12 @@ export function takeSettings(view) {
   if (!view.settingEdits?.length) view.tagDraft = view.tagBase;
 }
 
+// What a row says. An agent's page has the same rows for every agent: what one of them says is not about the next.
+const AGENT_ROWS = ["allowed", "default", "mode", "model", "effort", "account", "command"].map(row => "s-dev-" + row);
+function settingSays(view, id) {
+  const state = view.settingState?.get(id);
+  return state && AGENT_ROWS.includes(id) && state.agent !== view.selectedAgent ? null : state;
+}
 function markSetting(view, id, state) {
   view.settingState ??= new Map();
   if (state) view.settingState.set(id, state);
@@ -173,7 +182,7 @@ function markSetting(view, id, state) {
  * One at a time, in order: each one merges into what the one before has written. */
 function saveSetting(view, cx, id, apply, { lead, write } = {}) {
   const edits = view.settingEdits ??= [];
-  edits.push({ id, apply, lead, write });
+  edits.push({ id, apply, lead, write, agent: view.selectedAgent });
   markSetting(view, id, null);
   showSettings(view);
   cx.notify();
@@ -195,7 +204,7 @@ function saveSetting(view, cx, id, apply, { lead, write } = {}) {
       edits.shift();
       // Another change of the same row is on its way: it will speak for both.
       if (!edits.some(other => other.id === edit.id)) {
-        const said = markSetting(view, edit.id, problem ? { error: problem, retry: cx => saveSetting(view, cx, edit.id, edit.apply, edit) } : { saved: true });
+        const said = markSetting(view, edit.id, { agent: edit.agent, ...(problem ? { error: problem, retry: cx => saveSetting(view, cx, edit.id, edit.apply, edit) } : { saved: true }) });
         if (!problem) cx.timer.after(SAVED_MS, cx => {
           if (view.settingState.get(edit.id) !== said) return;
           view.settingState.delete(edit.id);
@@ -260,10 +269,11 @@ function openSection(view, cx, section, target) {
   cx.notify();
 }
 export function showAgent(view, cx, key) {
+  const typing = view.commandKey === key && view.directorTyping === "s-dev-command"; // the list was read again meanwhile
   view.section = "agents";
   view.selectedAgent = view.agentPage = key;
   view.commandKey = key && !fullEngine(key) && !acpEngine(key) ? key : null;
-  if (view.commandKey) {
+  if (view.commandKey && !typing) {
     const { command, settings } = view.engines?.find(row => row.key === key) || {}, preview = command || settings?.command || key;
     createInput(view, "s-dev-command", { value: view.draft?.dev.agents[key]?.command || "",
       placeholder: Array.isArray(preview) ? preview.map(arg => /^[\w./:@=+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`).join(" ") : preview,
@@ -360,7 +370,7 @@ const group = (t, title, rows, { about, color = t.text } = {}) => v_flex().w_ful
   .child(settingGroup(t, null, rows));
 // A row that saves by itself. says: a line under the hint that is not an error.
 function field(view, t, id, label, hint, control, says) {
-  const state = view.settingState?.get(id);
+  const state = settingSays(view, id);
   const problem = state?.error && line(8).id(id + "-error").role("alert").items_start().child(note(t, state.error, t.danger).flex_1().min_w(0))
     .when(state.retry, el => el.child(smallButton(t, view, id + "-retry", "Retry", (_, cx) => state.retry(cx))));
   return settingRow(t, { label, hint, control, narrow: view.pageNarrow, saved: state?.saved, error: problem && says ? v_flex().gap(4).child(says).child(problem) : problem || says });
