@@ -1041,6 +1041,33 @@ def test_a_dev_that_works_is_not_failed_by_a_silent_herdr(team):
     assert team.answer()[1]["ok"]
 
 
+def test_a_call_made_while_the_bridge_starts_is_done_once(world):
+    """It answers before it has looked for the calls an earlier one left."""
+    world.save(EXAMPLES["webhook-ticket"])
+    slow = """import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from workflow import bridge, store
+read = store.Store.open_calls
+def when_one_comes(self):
+    for _ in range(100):
+        if not list(self.calls.glob("*.json")): time.sleep(0.02)
+    return read(self)
+store.Store.open_calls = when_one_comes
+bridge.serve(store.Store(Path(sys.argv[2])))"""
+    world.pids.append(subprocess.Popen([sys.executable, "-c", slow, str(world.tree), str(world.data)], env=world.env).pid)
+    port = world.settings()["bridge"]["port"]
+    world.until(lambda: bridge.answers(store.Store(world.data), port))
+    (world.home / "dev.json").write_text('["work", "work"]')
+    (world.home / "hold").touch()
+    world.call("dev", {"title": "Fix", "task": "x", "resume": world.resume()})
+    world.until(lambda: (world.home / "live").exists())
+    time.sleep(1)
+    assert len([c for c in dev_calls(world) if c[0] == "run"]) == 1 and len(world.tickets()) == 1
+    (world.home / "hold").unlink()
+    assert world.answer()[1]["ok"]
+
+
 def test_a_command_cut_by_a_crash_is_not_run_again(team):
     team.run("commands", "on")
     mark = team.home / "ran"

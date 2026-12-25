@@ -135,10 +135,11 @@ def serve(store: Store) -> int:
     except OSError as exc:
         raise graph.Failure(f"Port {port} is in use: {exc.strerror}") from exc
     server.daemon_threads = True
+    left = store.open_calls()  # before anyone can add one: a call carried twice would do its work twice
     threading.Thread(target=server.serve_forever, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: bridge.stop.set())
     signal.signal(signal.SIGINT, lambda *_: bridge.stop.set())
-    bridge.resume()
+    bridge.resume(left)
     threading.Thread(target=bridge.follow_runs, daemon=True).start()
     code = stamp_of_code()
     while not bridge.stop.wait(30):
@@ -284,6 +285,8 @@ class Bridge:
             raise graph.Unknown("There is no such call.")
         call, known = self.accept(root, kind, body)
         if kind == "ticket":
+            if call.get("result") is None:  # taken up from an earlier bridge at this very moment
+                raise graph.Refused("This ticket is still being added.")
             return 200, call["result"]
         if kind == "command" and not call.get("resume"):
             thread = self.threads.get(call["id"])
@@ -411,8 +414,8 @@ class Bridge:
 
     # ---- carrying a call to its end
 
-    def resume(self) -> None:
-        for call in self.store.open_calls():
+    def resume(self, left: list[dict]) -> None:
+        for call in left:
             if call["kind"] == "ticket":  # stopped between its record and its ticket
                 try:
                     self.add_ticket(call)
