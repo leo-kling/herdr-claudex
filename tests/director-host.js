@@ -67,7 +67,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   const State = { new: () => ({ on() {}, value: () => "", set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }), set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
   const path = () => new Proxy({}, { get: (_, method) => (...args) => { if (method === "build") return host.path?.() ?? {}; host.draw?.(method, args); return path(); } });
   const base = { ...tokens, window: { viewport_size: () => ({ width: 1300, ...viewport }), paint_path: () => element() }, settings: () => ({ zoom: viewport.zoom }),
-    hostWindow: () => ({ platform: host.platform ?? "macos" }), PathBuilder: { fill: path, stroke: path }, v_virtual_list: lazy, Scrollbar: { vertical: () => element() },
+    hostWindow: () => ({ platform: host.platform ?? "macos" }), focused: () => host.focused?.() ?? null, panes: () => host.panes?.() ?? [], run: (...args) => host.run?.(...args), PathBuilder: { fill: path, stroke: path }, v_virtual_list: lazy, Scrollbar: { vertical: () => element() },
     ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
     VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }), release() {} }) }, InputState: State, TextareaState: State,
     ...Object.fromEntries(["Switch", "Input", "Textarea", "Popup"].map(name => [name, { new: element }])),

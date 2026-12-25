@@ -1,5 +1,6 @@
 // Menus, popovers and the command menu. At most one menu is open in a view, over at most one popover.
 // Their state is on the view (directorMenu, directorPopover): the place that opens one never holds it.
+import { focused, panes, run } from "herdr";
 import { div } from "gpui-kit";
 import { v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
 import { buttonSize, lineHeight, radius, size, type } from "./director.js";
@@ -57,14 +58,23 @@ export const closeMenu = (view, cx, refocus) => hide(view, view.directorMenu, cx
 export const openPopover = (view, id, cx, { back } = {}) => show(view, popovers(view), id, cx, back);
 export const closePopover = (view, cx, refocus) => hide(view, view.directorPopover, cx, refocus);
 
+// quiet: beside a terminal. The menu takes the keyboard while it is open, then the pane that had it gets it back,
+// unless the press that closed the menu chose another pane.
+function terminalBack() {
+  const pane = focused()?.pane;
+  if (!pane) return null;
+  const focus = () => { if (panes().some(p => p.pane === pane)) run("pane.focus", { pane }); };
+  return { focus, stay: () => { if (focused()?.pane === pane) focus(); } };
+}
+
 // The trigger, and the surface under it. A press outside closes it, and the click that ends that press on the
 // trigger must not open it again.
-function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, look }, content) {
+function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, look, quiet }, content) {
   const open = state.open === id;
   const toggle = (e, cx) => {
     if (!e?.keystroke && state.skip === id) { state.skip = null; return; }
     if (state.open === id) hide(view, state, cx);
-    else show(view, state, id, cx);
+    else show(view, state, id, cx, quiet && !e?.keystroke ? terminalBack() : null);
   };
   const holder = div().id(id + "-at").when(fill, el => el.w_full())
     .on_mouse_down("left", () => { state.skip = state.closing === id ? id : null; });
@@ -75,7 +85,8 @@ function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, l
     const menu = view.directorMenu;
     if (state !== menu && (menu?.open || menu?.closing)) return; // a menu over this popover
     state.closing = id;
-    cx.timer.after(0, () => { state.closing = null; });
+    const back = state.back;
+    cx.timer.after(0, () => { state.closing = null; if (quiet) back?.stay?.(); });
     hide(view, state, cx, false);
   };
   return popup.content(look(v_flex().id(id + "-surface")).mt(above ? -4 : 4).rounded(radius.card).bg(t.raised).border_1().border_color(t.stroke).shadow_lg()
@@ -85,9 +96,9 @@ function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, l
 }
 
 // Free content in the same surface: display options, autonomy, a form. content(close) returns the element.
-export function popover(t, view, id, { trigger, content, width = 300, anchor, label }) {
+export function popover(t, view, id, { trigger, content, width = 300, anchor, label, quiet }) {
   const state = popovers(view), close = cx => hide(view, state, cx);
-  return anchored(t, view, state, id, { trigger, anchor, look: el => el.w(Math.min(width, viewport().width - 16)).p(12).role("dialog")
+  return anchored(t, view, state, id, { trigger, anchor, quiet, look: el => el.w(Math.min(width, viewport().width - 16)).p(12).role("dialog")
     .accessibility_label(label || "Options") }, () => {
     const inside = v_flex().relative().w_full().gap(12).child(content(close));
     if (state.list) inside.child(div().id(id + "-focus").absolute().size(0).track_focus(state.list).tab_index(-1));
@@ -201,11 +212,11 @@ const searchField = (t, view, state, label, step = "control") => typing(view, li
  * Without a trigger it opens where it is drawn, from openMenu. items, or a function that makes them:
  * { id, label, icon, hint, checked, keys, danger, disabled, tip, keywords, run(cx), items } or "-" for a line.
  * An item with run does that. Otherwise onPick(item, cx) gets it. multi stays open. above: over its place, not under it. */
-export function menu(t, view, id, { trigger, items, onPick, label = "Menu", search, multi = false, anchor, above, fill, width, loading, error, onRetry, empty = "No match" }) {
+export function menu(t, view, id, { trigger, items, onPick, label = "Menu", search, multi = false, anchor, above, fill, width, loading, error, onRetry, empty = "No match", quiet }) {
   const state = menus(view), long = () => search ?? listOf(items).filter(item => item !== "-").length > LONG;
   state.wants.set(id, long);
   const look = el => (width ? el.w(width) : el.min_w(220).max_w(320)).role("menu").accessibility_label(label);
-  return anchored(t, view, state, id, { trigger, anchor, above, fill, look }, () => {
+  return anchored(t, view, state, id, { trigger, anchor, above, fill, look, quiet }, () => {
     const parent = state.path.at(-1), all = listOf(parent ? parent.items : items), field = long();
     const query = field ? state.input?.value() || "" : "", found = query ? all.filter(item => item !== "-" && matches(item, query)) : all;
     const rows = found.slice(0, SHOWN), close = (cx, refocus) => hide(view, state, cx, refocus);

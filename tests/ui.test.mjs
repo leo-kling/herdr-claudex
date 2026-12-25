@@ -33,6 +33,7 @@ function world({ zoom = 1, height = 800, width = 1300, platform, range, reduced 
   const scroll = () => ({ scroll_to_item: i => w.scrolled.push(i), offset: () => ({ x: 0, y: w.offset }), release() { this.released = true; } });
   const input = { new: state => { const el = element(); el.attrs.track_focus = state; return el; } };
   Object.assign(w, directorHost(element, undefined, w.viewport, { range, platform, draw: (method, args) => w.paths.push([method, ...args]),
+    focused: () => w.pane && { pane: w.pane }, panes: () => w.panes || [], run: (name, args) => { (w.ran ??= []).push([name, args]); },
     ui: { InputState: { new: field }, TextareaState: { new: field }, Input: input, Textarea: input, ScrollHandle: { new: scroll }, VirtualListScrollHandle: { new: scroll },
       Popup: { new: (id, trigger) => element(trigger).id(id) } } }));
   w.view = {};
@@ -430,6 +431,55 @@ test("a quiet page never takes the keyboard on a click", async () => {
   assert.ok(!find(w.tree, "page").attrs.track_focus);
   keys.focus();
   assert.ok(press(w, "c"));
+});
+
+test("a quiet button or menu leaves the keyboard to the terminal beside it", async () => {
+  const w = world(), { t, view } = w;
+  const draw = () => w.draw(() => w.line().child(w.button(t, view, "note", "Note", () => { w.noted = true; }, "ghost", null, { quiet: true }))
+    .child(w.iconButton(t, view, "close", null, "Close the panel", () => {}, { quiet: true }))
+    .child(w.menu(t, view, "more", { quiet: true, items: [{ id: "a", label: "All devs", run: () => { w.picked = true; } }],
+      trigger: toggle => w.iconButton(t, view, "more", null, "Filter", toggle, { quiet: true }) })));
+  await draw();
+  for (const [id, name] of [["note", "Note"], ["close", "Close the panel"], ["more", "Filter"]]) {
+    assert.ok(!("track_focus" in find(w.tree, id).attrs), id + " would take the keyboard on a click");
+    const key = find(w.tree, id + "-key").attrs;
+    assert.equal(key.track_focus, view.directorFocus.get(id));
+    assert.deepEqual([key.accessibility_label, key.tab_index], [name, 0]);
+  }
+  click(w, find(w.tree, "note"));
+  assert.ok(w.noted && !w.focused);
+  // The menu needs the keyboard. Its pane gets it back, unless the user pressed another one, or closed that one.
+  Object.assign(w, { pane: "lead", panes: [{ pane: "lead" }] });
+  const open = async () => { w.ran = []; click(w, find(w.tree, "more")); await draw(); };
+  await open();
+  w.pane = "head";
+  assert.ok(press(w, "enter") && w.picked);
+  assert.deepEqual(w.ran, [["pane.focus", { pane: "lead" }]]);
+  w.pane = "lead";
+  await draw(); await open();
+  find(w.tree, "more-surface").attrs.on_mouse_down_out({}, w.cx);
+  w.pane = "dev";
+  w.tick(0);
+  assert.deepEqual(w.ran, []);
+  await draw();
+  w.pane = "lead"; await open(); w.panes = [];
+  press(w, "escape");
+  assert.deepEqual(w.ran, []);
+  // Opened with the keyboard, it goes back to its trigger.
+  await draw();
+  view.directorFocus.get("more").focus();
+  press(w, "enter"); await draw(); press(w, "escape");
+  assert.equal(w.focused, view.directorFocus.get("more"));
+});
+
+test("a gauge fills with its share and says it", () => {
+  const w = world(), shapes = [3, 34, 100].map(pct => {
+    w.paths.length = 0;
+    const el = w.gaugeIcon(w.t, pct);
+    assert.equal(el.attrs.accessibility_label, pct + "%");
+    return JSON.stringify(w.paths);
+  });
+  assert.equal(new Set(shapes).size, 3);
 });
 
 test("a toast goes after five seconds, waits under the pointer, and runs its action once", async () => {

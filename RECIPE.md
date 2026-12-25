@@ -144,6 +144,7 @@ close() { releaseControls(this); }
 | --- | --- | --- |
 | A status | `statusIcon`, `statusName` | `statusIcon(t, "doing", { pct: 60 })` |
 | A priority | `priorityIcon`, `priorityName` | `priorityIcon(t, "high")` |
+| A measured share | `gaugeIcon` | `gaugeIcon(t, 34)` beside `34%` |
 | Any other icon | `uiIcon` | `uiIcon(t, "filter", 14, t.muted)` |
 | Text of the scale | `text` | `text(t, "Saved", "small", t.muted)` |
 | Children on one line | `line` | `line(6).child(icon).child(words)` |
@@ -186,6 +187,8 @@ close() { releaseControls(this); }
   (Cmd on macOS, Ctrl elsewhere), `escape`, `?` or `g b`. Letters do nothing while typing. A dialog in the page passes `dialog: () => map or null`
   and mutes the rest. Call `this.keys.focus()` from an event or a timer when the page appears. `quiet: true` is for a bar beside a terminal.
   `part: () => object` names the object that draws the page when it holds its own menus, fields and toast.
+- **Beside a terminal.** Pass `quiet: true` to `button`, `iconButton`, `menu` and `popover` in a pane of the Director tab. A click on the button leaves the
+  keyboard where it was. A menu takes it while it is open, then gives it back to the pane that had it. `segmented` and `row` are always quiet.
 - **Fields.** A field drawn by hand goes in `typing(view, element)`, or its letters run the shortcuts of the page.
 
 **A page of the Board tab** (`shell.js`, `commands.js`). The shell draws the sidebar, the keyboard, the command menu and the project menu.
@@ -234,7 +237,7 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   With a teammate in `member`, it shows their picture and **Mia · Dev 02** instead.
 - `avatar(t, { id, name, avatar }, size)` draws a teammate's picture, a shipped character or their initials.
   `image()` cannot crop, so the Team page cuts a photo to a square in `data/director/team-drafts/` before saving it.
-- Use `engineIcon(t, engine, size)` in compact rows. Claude Code uses the coral asterisk, Codex the
+- Use `engineIcon(t, engine, size, tint)` in compact rows, with `t.secondary` as the tint in a list or a header. Claude Code uses the coral asterisk, Codex the
   blue slashes, Antigravity the amber sparkle and other or unknown engines the purple grid. An added agent takes
   Herdr's own icon when it has one, else a gray grid.
   Resolve the engine from session status, then the terminal label. Never infer it from the dev

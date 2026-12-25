@@ -3,13 +3,13 @@ import { settings } from "herdr";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agentIdentity, buttonSize, motionMs, paneHeader, radius, type } from "./director.js";
-import { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
+import { directorIcon, gaugeIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
 import { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, switchMark, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport } from "./controls.js";
 import { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select } from "./menu.js";
 import { card, cell, createList, groupHeader, row, rowList, rowText, rowTitle } from "./rows.js";
 import { chords, keyRouter } from "./keys.js";
 // One place to import from: each part lives in its own file, and RECIPE.md has an example of each.
-export { directorIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon };
+export { directorIcon, gaugeIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon };
 export { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, switchMark, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport };
 export { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select };
 export { card, cell, createList, groupHeader, row, rowList, rowText, rowTitle };
@@ -114,9 +114,10 @@ export const acpName = key => acpAgents.get(key)?.name
 const identity = (t, engine) => isAcp(engine) ? { symbol: "grid", color: t.secondary,
   icon: programIcons.get(engine.slice(4)) || programIcons.get(engine.slice(4).replace(/-acp$/, "")) } : agentIdentity(t, engine);
 
-export function engineIcon(t, engine, size = 16) {
-  const { symbol, color, icon } = identity(t, engine);
-  if (icon) return (icon.tint ? svg(icon.path).text_color(t.text) : image(icon.path)).size(size).flex_none();
+// tint: one color for every engine, for a list. Without it, the engine's own, for a picker.
+export function engineIcon(t, engine, size = 16, tint) {
+  const { symbol, color: own, icon } = identity(t, engine), color = tint || own;
+  if (icon) return (icon.tint ? svg(icon.path).text_color(tint || t.text) : image(icon.path)).size(size).flex_none();
   return directorIcon(t, symbol, color, size);
 }
 

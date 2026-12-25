@@ -106,7 +106,8 @@ const spinner = (t, color) => {
 };
 
 // primary: one per view. danger: outlined, and filled ("danger-solid") only for the step that confirms.
-function control(t, view, id, click, variant, { trigger = false, small = false, square = false, loading = false } = {}) {
+// quiet: beside a terminal, where a click must leave the keyboard alone (see focusKey).
+function control(t, view, id, click, variant, { trigger = false, small = false, square = false, loading = false, quiet = false, name } = {}) {
   const primary = variant === "primary", danger = variant === "danger", solid = variant === "danger-solid";
   const high = small ? buttonSize.small : buttonSize.height, pad = small ? buttonSize.smallPadding : buttonSize.padding;
   const ink = primary ? t.ink : solid ? t.panel : danger ? t.danger : t.text;
@@ -121,6 +122,7 @@ function control(t, view, id, click, variant, { trigger = false, small = false, 
   if (variant === "secondary") el.bg(t.raised);
   if (!click) return loading ? el : el.opacity(0.6);
   if (!solid) hover(t, el, view, id, primary ? t.primaryHover : t.hover);
+  if (quiet) return pressable(t, view, el, id, click, name);
   // The ring is 1 px thicker than the border: take it off the padding, so nothing moves.
   el.tab_index(0).focus(s => (square ? s : s.px(pad - 1)).border_2().border_color(primary || solid ? t.text : t.action));
   // Popover owns pointer presses and dismissal. Only add keyboard activation to its trigger.
@@ -133,8 +135,8 @@ export function popoverTrigger(t, view, id, tip, toggle, icon, words) {
 }
 
 // No click: disabled. loading: a spinner takes the place of the icon, or of the words, and the width does not change.
-export function button(t, view, id, words, click, variant = "secondary", icon, { small = false, loading = false, tip } = {}) {
-  const el = control(t, view, id, loading ? null : click, variant, { small, loading }).when(tip, el => el.tooltip(tip));
+export function button(t, view, id, words, click, variant = "secondary", icon, { small = false, loading = false, quiet = false, tip } = {}) {
+  const el = control(t, view, id, loading ? null : click, variant, { small, loading, quiet, name: words || tip }).when(tip, el => el.tooltip(tip));
   if (!loading) return el.when(icon, el => el.child(icon)).when(words, el => el.child(words));
   const turn = spinner(t, variant === "primary" ? t.ink : t.secondary);
   el.accessibility_label(`${words}, working`);
@@ -144,8 +146,8 @@ export function button(t, view, id, words, click, variant = "secondary", icon, {
 export function smallButton(t, view, id, words, click, variant, icon, options) {
   return button(t, view, id, words, click, variant, icon, { ...options, small: true });
 }
-export function iconButton(t, view, id, icon, tip, click, { small = false, active = false } = {}) {
-  return control(t, view, id, click, "ghost", { square: true, small }).when(active, el => el.bg(t.selected))
+export function iconButton(t, view, id, icon, tip, click, { small = false, active = false, quiet = false } = {}) {
+  return control(t, view, id, click, "ghost", { square: true, small, quiet, name: tip }).when(active, el => el.bg(t.selected))
     .tooltip(tip).accessibility_label(tip).child(icon);
 }
 

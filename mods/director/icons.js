@@ -38,6 +38,16 @@ function pen(grid) {
       path.close();
       return self;
     },
+    // A part of the ring, clockwise from 12 o'clock.
+    slice(share) {
+      const outer = grid / 2 - 0.05, inner = grid / 2 - 1.55;
+      path.move_to(...point(outer, 0).map(at));
+      arc(outer, 0, share);
+      path.line_to(...point(inner, share).map(at));
+      arc(inner, share, 0);
+      path.close();
+      return self;
+    },
     dashes(count, share) {
       const outer = grid / 2 - 0.05, inner = grid / 2 - 1.55;
       for (let i = 0; i < count; i++) {
@@ -115,7 +125,7 @@ const states = {
   working: ["doing", "doing", "Working"], starting: ["doing", "doing", "Starting"], idle: ["todo", "control", "Idle"],
   queued: ["backlog", "muted", "Queued"], stopped: ["canceled", "muted", "Stopped"], waiting: ["blocked", "attention", "Needs lead"],
   external: ["blocked", "attention", "Waiting external"], disconnected: ["disconnected", "danger", "Disconnected"],
-  error: ["alert", "danger", "Error"], quota: ["alert", "danger", "Quota reached"],
+  error: ["alert", "danger", "Error"], quota: ["alert", "danger", "Quota reached"], warning: ["alert", "attention", "Warning"],
 };
 export const statusName = status => Object.hasOwn(states, status) ? states[status][2] : "Unknown";
 
@@ -147,4 +157,13 @@ export const priorityName = priority => (priorities[priority] || priorities.none
 export function priorityIcon(t, priority, size = 16) {
   const name = Object.hasOwn(priorities, priority) ? priority : "none", [role, title, draw] = priorities[name];
   return shape(drawn("priority-" + name, () => draw(pen(16)).build()), size, t[role], name === "none" ? title : `${title} priority`);
+}
+
+// A measured share as a ring that fills up, such as the context of a session. Pair it with its number.
+export function gaugeIcon(t, pct, color = t.secondary, size = 14) {
+  const step = Math.min(100, Math.max(5, Math.round(pct / 5) * 5));
+  const full = drawn("todo0", () => shapes.todo(pen(14)).build());
+  const part = step === 100 ? full : drawn("gauge" + step, () => pen(14).slice(step / 100).build());
+  return div().relative().flex_none().size(size).role("image").accessibility_label(`${Math.round(pct)}%`)
+    .child(window.paint_path(full, t.stroke).absolute().top(0).left(0).size(size)).child(window.paint_path(part, color).absolute().top(0).left(0).size(size));
 }

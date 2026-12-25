@@ -10,7 +10,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { radius, size, type } from "./director.js";
-import { activitySignal, agentTile, avatar, badge, button, card, cell, checkbox, chip, commandMenu, countPill, createInput, createList, data, emptyState, groupHeader, iconButton, initControls, input, keycap, keyRouter, labelChip, labelDot, line, menu, navTab, openCommands, openMenu, openPopover, panelHeader, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, sectionLabel, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, statusPill, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
+import { activitySignal, agentTile, avatar, badge, button, card, cell, checkbox, chip, commandMenu, countPill, createInput, createList, data, emptyState, gaugeIcon, groupHeader, iconButton, initControls, input, keycap, keyRouter, labelChip, labelDot, line, menu, navTab, openCommands, openMenu, openPopover, panelHeader, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, sectionLabel, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, statusPill, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
 import Director from "./director-main.js";
 import { WorkflowsPart, cli, workflowCommand } from "./workflows.js";
 
@@ -338,7 +338,8 @@ class Gallery {
       .child(this.part(t, "Status", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled"].map(id => named(statusIcon(t, id, { pct: 60 }), statusName(id))),
         named(statusIcon(t, "doing", { paused: true }), "Paused"))))
       .child(this.part(t, "Progress", this.wrap(...[null, 5, 25, 40, 50, 60, 75, 90, 100].map(pct => line(4).w(56).child(statusIcon(t, "doing", { pct })).child(text(t, pct == null ? "none" : pct + "%", "small", t.muted))))))
-      .child(this.part(t, "Sessions", this.wrap(...["working", "starting", "waiting", "external", "review", "idle", "queued", "stopped", "disconnected", "error", "quota"].map(id => named(statusIcon(t, id), statusName(id))))))
+      .child(this.part(t, "Sessions", this.wrap(...["working", "starting", "waiting", "external", "review", "idle", "queued", "stopped", "disconnected", "error", "quota", "warning"].map(id => named(statusIcon(t, id), statusName(id))))))
+      .child(this.part(t, "Gauge", this.wrap(...[3, 12, 34, 50, 75, 90, 100].map(pct => line(4).w(56).child(gaugeIcon(t, pct)).child(text(t, pct + "%", "small", t.muted))))))
       .child(this.part(t, "Priority", this.wrap(...["now", "high", "medium", "low", null].map(id => named(priorityIcon(t, id), priorityName(id))))))
       .child(this.part(t, "Large", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled", "disconnected", "error"].map(big)),
         this.wrap(...["now", "high", "medium", "low", null].map(id => priorityIcon(t, id, 32)))))
