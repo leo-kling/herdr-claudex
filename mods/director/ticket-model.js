@@ -371,7 +371,7 @@ function projectSlug(d, root) {
 }
 
 // Snapshot the address and launch at the click, before the asynchronous save.
-function devTerminal(dev, root, list = terminals(), instance) {
+export function devTerminal(dev, root, list = terminals(), instance) {
   if (!validDevSlug(dev)) return null;
   const match = matchDev({ dev, dev_instance: instance }, liveDevs(root, list));
   return match && match.name === devTerminalName(dev) ? match : null;

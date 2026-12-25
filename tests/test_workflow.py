@@ -737,7 +737,7 @@ def test_the_lead_hears_once_that_a_run_left_work_to_review(team):
     dev("8", "T-2", "done")
     del team.n8n.runs["8"]  # n8n forgot it: over, and nothing is left to review
     team.until(lambda: not any(json.loads(p.read_text()).get("follow") for p in (team.data / "workflows/calls").glob("*.json")))
-    assert lead_news(team)["ended"] == [told]
+    assert [run["id"] for run in lead_news(team)["ended"]] == [told["id"]]  # its time changes if the kill came before the mark
 
 
 def test_commands_wait_for_the_users_permission(team):
