@@ -44,6 +44,12 @@ function teamButton(view, t, compact) {
     .tooltip(deciding ? "Send or cancel the open decision first" : "Team · Who your lead can hand work to");
 }
 
+function workflowsButton(view, t, compact) {
+  const active = view.page === "workflows", deciding = view.deciding();
+  return navTab(t, view, "director-workflows", "Workflows", active, deciding ? null : (_event, cx) => view.goTo("workflows", cx), null, { icon: directorIcon(t, "workflow", active ? t.text : t.secondary), compact })
+    .tooltip(deciding ? "Send or cancel the open decision first" : "Workflows · What runs by itself, step by step");
+}
+
 export function navigation(view, t, roles) {
   const width = barSpace(view), compact = width < 960, small = width < 720;
   // While another project loads, the bar already names it.
@@ -70,7 +76,8 @@ export function navigation(view, t, roles) {
     .child(navTab(t, view, "director-overview", "Overview", !inBoard,
       overview ? () => run("tab.select", { id: overview.tab }) : null, null,
       { icon: directorIcon(t, "overview", inBoard ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-    .child(view.boardButton(t, compact)).child(view.decisionButton(t, compact)).child(chatButton(view, t, compact)).child(teamButton(view, t, compact));
+    .child(view.boardButton(t, compact)).child(view.decisionButton(t, compact)).child(chatButton(view, t, compact)).child(teamButton(view, t, compact))
+    .child(workflowsButton(view, t, compact));
   const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
   if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
     .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));

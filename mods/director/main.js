@@ -53,6 +53,7 @@ import { AgentsPart, acpCatalog } from "./agents.js";
 import { ConnectionsPart } from "./connections.js";
 import { ChatPart } from "./chat.js";
 import { TeamPart, teamPath } from "./team.js";
+import { WorkflowsPart } from "./workflows.js";
 import { EditorPart } from "./editor.js";
 import { BASIC_MODES, BOARD_TITLE, CARD_H, CHANGELOG_LINKS, DECISION_PRESETS, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, commitDate, concrete, cut, decisionEnabled, defaultChoice, devLabel, devSlug, engineIn, freeSlots, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, limitTag, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, outsideGit, paneStatus, presetId, programs, projectTag, projectTags, projectWorktrees, readNotes, redraw, setPrograms, settingsDir, slotLabel, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, loadAway, renderAway, renderExit } from "./dialogs.js";
@@ -460,7 +461,7 @@ export default class Director extends View {
     const P = props() || {};
     this.part = P.part || (!P.space && !P.folder ? "launcher" : "main");
     if (cx.focus_handle && !checking()) {
-      const tabs = ["overview", "board", "decisions", "chat", "team", "preferences"].map(key => "director-" + key);
+      const tabs = ["overview", "board", "decisions", "chat", "team", "workflows", "preferences"].map(key => "director-" + key);
       const ids = {
         main: [...tabs, ...["check", "update", "update-restart", "start", "outdated", "reread", "lead-restart",
           "integration", "lead-decisions", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
@@ -665,6 +666,7 @@ export default class Director extends View {
       this.agentsPart.init(cx);
       this.connections = new ConnectionsPart(this);
       this.connections.init(cx);
+      if (P.connections) this.connections.open(cx);
       return;
     }
     if (this.part === "head") {
@@ -826,6 +828,7 @@ export default class Director extends View {
     this.closeTeam();
     this.agentsPart?.close();
     this.connections?.close();
+    this.workflows?.close();
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
@@ -2972,11 +2975,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.restartLead(cx, "Roles swapped");
     });
   }
-  openSettings() {
+  openSettings(more) {
     const s = this.space();
     this.measureWindow();
     const width = this.viewport?.width * 0.9 > 1100 ? 1100 : 0.9;
-    openOverlay({ mod: MOD, kind: "dialog", width, height: 0.86, props: { part: "settings", space: s?.id, folder: this.folder() } });
+    openOverlay({ mod: MOD, kind: "dialog", width, height: 0.86, props: { part: "settings", space: s?.id, folder: this.folder(), ...more } });
   }
 
   // ── Away mandates. Only the CLI writes private state. Keep notes out of shared storage. ──
@@ -3473,7 +3476,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
   boardNeedsProject() {
     return !this.board || (this.boardFolder !== this.panelFolder() && !this.board.form && !this.board.prompt && !this.board.decisionDraft && !this.board.saving
-      && !this.team?.busy && !this.chat?.busy);
+      && !this.team?.busy && !this.chat?.busy && !this.workflows?.busy);
   }
   // Only the full Board shows project capacity. A dev exit changes the hint without a ticket write.
   createBoard(root) {
@@ -3639,7 +3642,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       this.loadingBoard = true;
       this.board?.close();
       this.closeTeam();
-      this.board = this.boardError = null;
+      this.workflows?.close();
+      this.board = this.boardError = this.workflows = null;
       cx.notify();
       cx.spawn(async cx => {
         let root;
@@ -3650,6 +3654,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           this.board = this.createBoard(root);
           this.team = new TeamPart(root, this);
           this.chat = new ChatPart(root, this);
+          const open = (id, cx) => { live.get(this.spaceId).awayTarget = { folder: this.boardFolder, id }; this.syncBoard(cx); };
+          this.workflows = new WorkflowsPart(root, { openTicket: open, openConnections: () => this.openSettings({ connections: true }),
+            openDecision: (id, cx) => id ? open(id, cx) : this.goTo("decisions", cx) });
+          this.workflows.init(cx); // it reads nothing before its page is shown
           this.takePage(cx);
           this.pollBoard(cx);
           this.pollTeam(cx); // read once ahead, so that Team opens on its cards
@@ -3720,6 +3728,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.pollBoard(cx);
     if (this.page === "team") this.pollTeam(cx);
     if (this.page === "chat") this.chat.poll(cx);
+    if (this.page === "workflows") this.workflows.poll(cx);
     const sig = TicketsPart.devSig(this.devs(terminals()));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
@@ -3739,6 +3748,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       return frame(this.team.render(t, cx, { work: id => work.get(id), rules: this.teamPageRules(cx) }));
     }
     if (page === "chat") return frame(this.chat.render(t, cx));
+    if (page === "workflows") return frame(this.workflows.render(t, cx));
     return frame(this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs)); // Board and Decisions
   }
 

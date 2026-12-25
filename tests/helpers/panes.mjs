@@ -5,6 +5,7 @@ import { palette } from "../../mods/director/director.js";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import * as terms from "../../mods/director/terms.js";
+import * as flow from "../../mods/director/flow.js";
 import * as git from "../../mods/director/gitstat.js";
 
 export const source = moduleSource("main");
@@ -67,6 +68,7 @@ export function host() {
       if (h.rendering) throw new Error("cx.focus_handle() cannot run during render");
       return { is_focused: () => false, focus() {}, release() {} };
     },
+    new: () => ({ set_props() {}, release() {} }),
     // Herdr runs the body at once, even inside a render, up to its first await.
     spawn(fn) { tasks.push(scope.task(async () => fn(cx))); },
     sleep: scope.host(async (ms) => { h.now += ms; await new Promise(setImmediate); }),
@@ -176,14 +178,17 @@ export function host() {
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, ticketCommand, readBoard }", { TextareaState: imports.InputState });
+  const tickets = load("tickets", "{ TicketsPart, ticketCommand, readBoard, saveArgs, ticketQueue }", { TextareaState: imports.InputState });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
   const FilesPart = load("files", "FilesPart", { ...tickets, ...git });
+  const canvas = load("canvas", "{ FlowCanvas, canvasParts, nodeIcon, nodeTint, RUN_COLOR }", { ...flow, View: class {}, PathBuilder: { stroke: element }, window: { paint_path: () => element() } });
+  const workflows = load("workflows", "{ WorkflowsPart }", { ...flow, ...canvas, ...tickets });
+  workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
   const { Director, FEED_ARGV } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV })",
-    { ...imports, ...tickets, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
+    { ...imports, ...tickets, ...workflows, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
   h.init = (props) => {
     h.props = props;
