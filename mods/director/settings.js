@@ -466,7 +466,7 @@ function engineEdit(view, engine) {
 function techLead(view, t, cx) {
   const { lead } = view.draft, change = (cx, id, edit) => saveLeadField(view, cx, id, edit);
   const { rows, catalog, defaults } = engineRows(view, t, cx, "lead", lead, lead.engine, change);
-  const engine = field(view, t, "s-lead-engine", "Engine", "The only agent you talk to.", segmented(t, view, "s-lead-engine", { label: "Engine", value: lead.engine,
+  const engine = field(view, t, "s-lead-engine", "Agent", "The only agent you talk to.", segmented(t, view, "s-lead-engine", { label: "Agent", value: lead.engine,
     options: LEAD_ENGINES.map(key => ({ value: key, label: view.engineName(key) })), onChange: (key, cx) => change(cx, "s-lead-engine", engineEdit(view, key)) }));
   return { about: "It splits the work, briefs the devs and reviews what they do.", parts: [group(t, null, [engine, ...rows]), ...warningsOf(view, true).map(words => caution(t, words))],
     foot: restartStrip(view, t, leadDrift(view, lead, { catalog, defaults })) };

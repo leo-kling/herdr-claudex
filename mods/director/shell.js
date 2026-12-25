@@ -24,7 +24,7 @@ function measureBar(view, { width }, cx) {
   if (width !== view.barWidth) { view.barWidth = width; cx.notify(); }
 }
 
-function barSpace(view) {
+export function barSpace(view) {
   return view.barWidth ? view.barWidth / (settings().zoom || 1) : view.viewport?.width || 1440;
 }
 
@@ -142,7 +142,7 @@ function barNotices(view, roles, lead) {
   // Asked before the layout was finished: see afterLayout.
   if (view.queued) add("queued", view.paged ? "The lead waits for Overview" : "The lead is next, once the layout is ready", { calm: true,
     actions: view.paged ? [["queued-overview", "Open Overview", cx => view.goTo("overview", cx)]] : [] });
-  if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit);
+  if (lead?.program?.shell && view.needsConsent()) add("consent", outsideGit, { short: "Outside Git" });
   else if (view.notice) add("notice", view.notice, { dismiss: () => { view.notice = null; },
     actions: view.notice === unverified ? [["layout", "Reset the layout", cx => { view.goTo("overview", cx); view.ensure(true, cx); }]] : [] });
   if (mine && !updates.failed) add("updated", mine, { dismiss: dropUpdate, actions: engineIn(lead) ? [["update-restart", "Restart lead", cx => {
@@ -158,15 +158,15 @@ function barNotices(view, roles, lead) {
         ["reread", "Tell it to re-read", () => { view.remindLead = old; view.nextLeadSync = 0; }, "Reminds the lead when it is idle"],
         ["lead-restart", "Restart lead", cx => { if (view.owned.lead === old.target) view.restartLead(cx, "Director updated"); }, "Restarts when the lead is idle"]] });
   }
-  if (updates.latest && !updates.busy) add("update", `Update to v${updates.latest}`, { icon: "push", calm: true, detail: releaseNotes() || "Downloads and installs the new version.",
+  if (updates.latest && !updates.busy) add("update", `Update to v${updates.latest}`, { short: "Update", icon: "push", calm: true, detail: releaseNotes() || "Downloads and installs the new version.",
     actions: [["update", "Update", cx => view.installUpdate(cx)]] });
   return found;
 }
 const NOTICES = "director-notice";
-// As many whole words of a notice as fit, or its icon alone. The tooltip and the menu under it say it in full.
-function noticeWords(label, space) {
+// The notice, its short name, as many whole words as fit, or its icon alone. The tooltip and the menu under it say it in full.
+function noticeWords({ label, short }, space) {
   const most = Math.min(320, space);
-  if (room(label) <= most) return label;
+  for (const said of [label, short]) if (said && room(said) <= most) return said;
   const words = label.split(" ");
   while (words.length && room(words.join(" ")) + 8 > most) words.pop();
   return words.join("").length > 5 ? words.join(" ") + "…" : null;
@@ -180,7 +180,7 @@ function noticesPopover(view, t, found, spare) {
     if (popoverOpen(view) === NOTICES) view.directorPopover.open = null;
     return null;
   }
-  const said = first.label + (more ? `, and ${more} more` : ""), words = noticeWords(first.label, spare + (more ? -6 : 16));
+  const said = first.label + (more ? `, and ${more} more` : ""), words = noticeWords(first, spare + (more ? -6 : 16));
   const icon = noticeIcon(t, first) || (words ? null : uiIcon(t, "push", 16, t.secondary));
   return popover(t, view, NOTICES, { width: 360, anchor: "right", label: "Notices", quiet: true, shrink: true, trigger: (toggle, open) => {
     const el = line(6).id(NOTICES).flex_none().min_w(28).h(size.barItem).px(6).rounded(radius.action).role("status").tooltip(said)
@@ -218,7 +218,7 @@ export function renderShell(view, t, cx) {
   const start = lead?.program?.shell && (guarded ? "Start anyway" : "Start lead");
   const step = barStep(barSpace(view), { name, away: Boolean(state), word: integrationWord(roles), extra: start ? [start] : [] });
   if (lead) view.barSeen = true;
-  const busy = view.building && step.spare >= room(SETTING_UP) + 40;
+  const busy = view.building && !view.paged && step.spare >= room(SETTING_UP) + 40;
   const project = projectMenu(t, view, (toggle, open) => {
     const el = line(8).id("director-project").min_w(0).max_w(200).h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
       .tooltip(`${name} · Project, version and Exit`);

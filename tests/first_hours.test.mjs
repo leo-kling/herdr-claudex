@@ -1,0 +1,76 @@
+// What someone reads in their first hours: a narrow window, a lead that is not started, a restart. The real mod on a fake host.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { elapse, host, openPage, settledTab, shell, space, ui } from "./helpers/panes.mjs";
+
+const drawn = (h, draw) => { h.labels.length = 0; draw(); return [...h.labels]; };
+
+test("a notice without room keeps its short name, and its full words one click away", async () => {
+  const h = host(), { view, lead } = await settledTab(h);
+  lead.pane.program = shell;
+  view.needsConsent = () => true;
+  view.barWidth = 1164; // a window of 1440 px with Herdr's sidebar
+  assert.ok(drawn(h, () => view.renderBar(ui, h.cx)).includes("Outside Git"));
+  assert.match(h.tips["director-notice"], /not a Git repository/);
+});
+
+test("an empty team says what can be done now: wait, start the lead, or give it a goal", async () => {
+  const h = host(), { lead } = await settledTab(h), head = h.init({ ...space, part: "head", slot: "feed" });
+  await h.drain();
+  const words = () => drawn(h, () => head.renderHead(ui, h.cx)).join(" ");
+  assert.match(words(), /0 devs.*No dev running Give the lead a first goal/);
+  lead.pane.program = shell;
+  assert.match(words(), /Start the lead first/);
+  const terms = h.terms;
+  await null; // another turn
+  h.terms = []; // Herdr has just started: the panes are there, not their terminals
+  assert.doesNotMatch(words(), /0 devs|No dev running/);
+  assert.match(words(), /Loading…/);
+  await null;
+  h.terms = terms;
+  assert.match(words(), /No dev running/);
+});
+
+test("the bar does not say Setting up while a page holds the layout back", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  view.barWidth = 2000;
+  const bar = () => drawn(h, () => view.render(h.cx));
+  bar();
+  view.ensure(true, h.cx);
+  assert.ok(view.building && bar().includes("Setting up…"));
+  await openPage(h, view, "chat");
+  assert.ok(view.building && !bar().includes("Setting up…"));
+});
+
+test("the side panel takes a third of a narrow window at most", async () => {
+  for (const [width, px] of [[424, 117], [724, 217], [1164, 320], [60, 0]]) {
+    const h = host(), { view } = await settledTab(h);
+    h.panes.push({ pane: "files", tab: "tab", mod: "director", name: "Inspector" });
+    view.setFilesWanted(true);
+    view.barWidth = width;
+    view.measureWindow = () => {};
+    view.ensure(true, h.cx);
+    await elapse(h, 20000);
+    const [, last] = h.calls.filter(([name, args]) => name === "pane.resize" && args.pane === "files" && args.direction === "left").at(-1) ?? [];
+    assert.equal(last?.px, px, `${width} px`);
+  }
+});
+
+test("a message that cannot leave says why", async () => {
+  const h = host(), { view, lead } = await settledTab(h), said = text => {
+    view.composer = { value: () => text, set_value() {} };
+    view.composerFolder = view.live.folder;
+    view.submitMessage(h.cx);
+    return view.live.message.status;
+  };
+  view.live.brief = { target: { terminal: "t-lead", created: lead.term.created_ms }, engine: "claude" };
+  assert.equal(said("two\nlines"), "Not sent · write it on one line");
+  lead.term.program = shell;
+  assert.equal(said("hello"), "Not sent · the lead is not running");
+  lead.term.program = null;
+  view.live.brief.target.created = 1;
+  assert.equal(said("hello"), "Not sent · lead changed");
+  view.live.brief.target.created = lead.term.created_ms;
+  assert.equal(said("hello"), "Queued");
+});

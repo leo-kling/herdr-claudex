@@ -302,6 +302,7 @@ test("away bar expires locally, Stop names the revision and the summary links in
   view.renderBar(ui, h.cx);
   assert.ok(h.labels.includes("Summary"));
   h.git = () => ({ code: 0, stdout: "worktree /project\nbranch refs/heads/main\n\n" });
+  assert.deepEqual(["D-4", "T-1"].map(id => h.tips["away-M-1-" + id]), ["Open D-4 in Decisions", "Open T-1 on the Board"]);
   h.clicks["away-M-1-D-4"]({}, h.cx);
   await turnPage(h, view);
   assert.equal(view.page, "decisions");

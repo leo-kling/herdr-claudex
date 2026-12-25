@@ -33,6 +33,8 @@ function modelTag(engine, model, effort, compact = false) {
 
 export const ticketProgress = task => Number.isFinite(task?.progress) && task.progress >= 0 && task.progress <= 100
   ? { pct: task.progress, at: task.at } : null;
+// After a restart Herdr has the panes before their terminals: until then nobody knows which devs run.
+const catchingUp = view => view.inTab().some(p => p.terminal && !once(terminals).some(term => term.address === p.terminal));
 // How many devs, and how many need the lead or work.
 const devCounts = (devs, limit) => {
   const of = state => devs.filter(d => stateOf(d) === state).length, working = of("working"), waiting = of("blocked");
@@ -395,7 +397,12 @@ function renderDevs(view, t, devs, status, head, roles, cx) {
   if (showReturn) list.child(v_flex().flex_none().p(8).child(returnCard(view, t, m)));
   if (!rows.length && filter) list.child(emptyState(t, { icon: "team", title: "No live dev on " + view.engineName(filter),
     action: smallButton(t, view, "director-all-devs", "Show all devs", (_, cx) => { view.teamFilter = null; cx.notify(); }, "secondary", null, { quiet: true }) }));
-  else if (!rows.length && !showReturn) list.child(emptyState(t, { icon: "team", title: "No dev running", text: "Give the lead a first goal in its terminal. Its devs show up here." }));
+  else if (!rows.length && catchingUp(view)) list.child(emptyState(t, { icon: "team", title: "Loading…" }));
+  else if (!rows.length && !showReturn) {
+    const main = view.cockpit, off = main?.leadOf(main.inTab())?.program?.shell; // what is typed there would go to the shell
+    list.child(emptyState(t, { icon: "team", title: "No dev running", text: off ? "Start the lead first, then give it a goal in its terminal. Its devs show up here."
+      : "Give the lead a first goal in its terminal. Its devs show up here." }));
+  }
   const groups = GROUPS.map(([id, label]) => ({ id, label, rows: rows.filter(({ state }) => groupOf(state) === id) })).filter(group => group.rows.length);
   const folded = view.foldedDevs ??= new Set();
   for (const { id, label, rows } of groups) {
@@ -499,7 +506,7 @@ const measured = (view, el) => el.on_size_change((box, cx) => {
 
 function teamHead(view, t, roles, devs, pub, cx) {
   const counts = devCounts(devs, awayLimit(roles?.dev.max_concurrent, live.get(view.spaceId)?.away));
-  const head = measured(view, paneHead(t, "director-head-feed")).child(text(t, counts.label, "control", t.text).font_medium().flex_1().min_w(0).truncate().tooltip(counts.tip));
+  const head = measured(view, paneHead(t, "director-head-feed")).child(text(t, devs.length || !catchingUp(view) ? counts.label : "", "control", t.text).font_medium().flex_1().min_w(0).truncate().tooltip(counts.tip));
   if (roles) {
     const agents = teamAgents(view, roles, devs, pub, cx);
     if (!agents.some(a => a.key === view.teamFilter)) view.teamFilter = null;

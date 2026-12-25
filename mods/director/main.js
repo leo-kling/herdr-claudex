@@ -62,7 +62,7 @@ import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS,
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
-import { pageFrame, renderShell, viewHeader } from "./shell.js";
+import { barSpace, pageFrame, renderShell, viewHeader } from "./shell.js";
 import { CHECK_SHOWN_MS, appKeys, askUpdate, leadRoles, releaseNotes, updateQuestion, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
@@ -88,7 +88,7 @@ const MARKER = "director.marker";
 const LAYOUT = "director-9";                 // stamp of the applied layout: change it to re-apply on every tab
 const HEADER_INSET = 10;                     // Herdr's pane title extends ~10px below its minimum pane height
 const BAR = size.viewHeader + HEADER_INSET;
-const FILES_W = 320;                        // px added to the Files column's minimum width
+const FILES_W = 320, FILES_MIN = 24;       // px added to the Files column's minimum width, and that width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
 const POLL_MS = 4000, STATUS_MS = 5000, PROFILE_MS = 16000, REDRAW_MS = 20000, REDRAW_CUT_MS = 700, UPDATE_WATCH_MS = 900, GONE_MS = 3000;
@@ -481,7 +481,7 @@ const keepKnown = (now, before) => {
   return status;
 };
 // The names shown in Settings, for messages about a stored field. state.json keeps its own keys.
-const FIELD_NAMES = { engine: "Engine", model: "Model", account: "Account", integration: "Integration", branches: "Branches",
+const FIELD_NAMES = { engine: "Agent", model: "Model", account: "Account", integration: "Integration", branches: "Branches",
   merge_requests: "Open PR/MR", watch: "Wake on events", follow_ci: "Follow GitHub CI", engines: "Allowed agents",
   multi_account: "Multiple account devs", max_concurrent: "Max concurrent devs", spread_load: "Spread load across providers",
   command: "Command" };
@@ -2463,10 +2463,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const data = live.get(this.spaceId), text = this.composer.value();
     if (!data?.brief || this.composerFolder !== data.folder || !text.trim() || data.message?.pending) return;
     const { target, engine } = data.brief, term = once(terminals).find(t => t.address === target?.terminal);
-    if (!engine || !target || !localTerminal(term) || term.program?.shell || term.created_ms !== target.created
-        || term.labels?.[ROLE] === "dev" || /[\x00-\x1f\x7f]/.test(text)) {
-      data.message = { status: "Not sent · check terminal or input" };
-    } else {
+    const refused = /[\x00-\x1f\x7f]/.test(text) ? "write it on one line" : !engine || !target || !localTerminal(term) || term.program?.shell
+      ? "the lead is not running" : term.created_ms !== target.created || term.labels?.[ROLE] === "dev" ? "lead changed" : null;
+    if (refused) data.message = { status: `Not sent · ${refused}` };
+    else {
       data.message = { target, engine, pid: term.foreground?.pid, text, pending: true, status: "Queued" };
       this.composer.set_value("");
     }
@@ -3210,7 +3210,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       () => this.restoreLeadBorder(lead()), null,
       // Files: its only vertical border is its left one (never resize it vertically: its top border is the bar's).
       ...(want ? [() => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "right", px: 3000 }); }, null,
-        () => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "left", px: FILES_W }); }, null] : []),
+        () => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "left",
+          px: Math.min(FILES_W, Math.max(0, Math.floor(barSpace(this) / 3) - FILES_MIN)) }); }, null] : []), // a third at most: the lead and the devs come first
       () => { if (resizeOnly) this.feedSize = null; else this.feedPane = null; }, (cx) => this.syncFeed(cx),
       (cx) => this.balance(cx, shown), () => !this.balancing,
       () => {

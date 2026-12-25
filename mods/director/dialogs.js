@@ -156,7 +156,7 @@ function changeAway(view, action, m, cx) {
   });
 }
 
-// Opens a ticket or a decision of this mandate on the Board.
+// Opens a ticket or a decision of this mandate on its page.
 function openLink(view, id, cx) {
   const at = live.get(view.spaceId);
   if (!at || view.folder() !== at.folder) {
@@ -179,7 +179,7 @@ function returnSummary(view, t, m) {
     .children(SUMMARY.filter(([key]) => m.summary?.[key]).map(([key, title]) => v_flex().w_full().gap(2)
       .child(text(t, title, "small", color[key] || t.muted)).child(text(t, m.summary[key], "control", t.text).whitespace_normal())))
     .child(line(4).w_full().flex_wrap().ml(-8).children([...ids].map(id =>
-      smallButton(t, view, `away-${m.id}-${id}`, id, (_, cx) => openLink(view, id, cx), "ghost", null, { quiet, tip: `Open ${id} on the Board` }))));
+      smallButton(t, view, `away-${m.id}-${id}`, id, (_, cx) => openLink(view, id, cx), "ghost", null, { quiet, tip: `Open ${id} ${id.startsWith("D-") ? "in Decisions" : "on the Board"}` }))));
 }
 // The same summary above the devs of Overview.
 export const returnCard = (view, t, m) => v_flex().flex_none().p(12).rounded(radius.card).border_1().border_color(t.divider).bg(t.raised)

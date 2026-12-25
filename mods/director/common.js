@@ -63,7 +63,7 @@ export const DECISION_PRESETS = [
   { label: "Free", tip: "Enable all decisions, including sensitive actions.", enabled: () => true },
 ];
 export const LEAD_DECISIONS = [
-  { key: "product", label: "Product choices", tip: "Choose visible behavior and scope within your request and record the choice on the Board for you to revert." },
+  { key: "product", label: "Product choices", tip: "Choose visible behavior and scope within your request and record the choice in Decisions for you to revert." },
   { key: "conflicts", label: "Merge conflicts", tip: "Ask the dev to rebase on conflict or rebase unpublished dev commits directly." },
   { key: "missing_checks", label: "Checks that cannot run", tip: "Integrate if all runnable checks pass and record any checks that could not run locally on the ticket." },
   { key: "investigations", label: "Implement investigations", tip: "Implement the lead’s recommendation without waiting for you to click Implement." },
