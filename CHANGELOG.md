@@ -29,7 +29,7 @@ from the public ACP registry, and Director keeps what you type through a refusal
 - In a narrow bar, a missing project folder reads No folder (84d3f02)
 - Outside Git, the bar says No Git also when an update is waiting (013cf7c)
 - The bar draws when it has nothing to say (a2c0b29)
-- A calm sidebar takes you to every page, and Cmd K finds everything (e94fee0)
+- Cmd K finds every page, ticket, setting and action (e94fee0)
 
 ### A quieter look
 
@@ -332,6 +332,10 @@ from the public ACP registry, and Director keeps what you type through a refusal
 - Remove the drawing helpers that nothing calls since the pages moved under the bar (9b46209)
 - Test that Reset the layout answers while the lead starts (f5f0488)
 - Tests: reach the dev lookup again, and know a finished run by its id (5b4ecae)
+- The sign-in test waits for the last report, however slow the machine (7e9c40a)
+- The tests before a release run in four parts at once on GitHub (aefab00)
+- Two tests no longer fail on Linux, where files written together have one date (6fd6b86)
+- A test no longer waits forever with a Mac's own Python, and no test server is left running (a716107)
 - Give the lead's launch tests the list of pages (bfd84b0)
 
 ## [0.1.76] - 2026-12-24
