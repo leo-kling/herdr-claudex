@@ -13,7 +13,7 @@ export const GROUPS = [["status", "Status"], ["owner", "Owner"], ["priority", "P
 export const ORDERS = [["priority", "Priority"], ["newest", "Newest"], ["changed", "Last change"], ["estimate", "Estimate"]];
 export const SHOWN = [["id", "ID"], ["priority", "Priority"], ["labels", "Labels"], ["estimate", "Estimate"], ["age", "Age"],
   ["owner", "Owner"], ["comments", "Comments"], ["external", "External"]];
-export const FIELDS = [["status", "Status"], ["priority", "Priority"], ["owner", "Owner"], ["member", "Teammate"], ["label", "Label"],
+const FIELDS = [["status", "Status"], ["priority", "Priority"], ["owner", "Owner"], ["member", "Teammate"], ["label", "Label"],
   ["kind", "Kind"], ["waiting", "Waiting on"], ["decision", "Has decision"], ["paused", "Paused"], ["external", "External"]];
 const YES_NO = [["yes", "Yes"], ["no", "No"]];
 const VERSION = 3;

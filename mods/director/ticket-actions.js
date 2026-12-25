@@ -75,7 +75,7 @@ export const PROPERTY_LABEL = { status: "Status", priority: "Priority", owner: "
 export const PROPERTY_KEY = { status: "s", priority: "p", owner: "a", labels: "l" };
 const SEARCHED = ["owner", "labels", "estimate", "depends"], MULTI = ["labels", "depends"];
 const NOTHING = { labels: "Type a name to create a label", estimate: "Type a number of minutes", depends: "No open ticket matches" };
-export const choicesFor = (view, name, ids) => choices[name](view, ticketsOf(view, ids));
+const choicesFor = (view, name, ids) => choices[name](view, ticketsOf(view, ids));
 /* The menu of a property, for menu(). ticket: { id, … } as it shows now, or the values of a new one, which has no id. onPick(patch, cx),
  * where patch can be a function of the ticket. */
 export const propertyMenu = (view, name, ticket, onPick) => ({ search: SEARCHED.includes(name), multi: MULTI.includes(name), empty: NOTHING[name],

@@ -3,6 +3,7 @@ import test from "node:test";
 import { boardPages, palette } from "../mods/director/director.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { host, ui, space, noGit, publishBoard, unreadableBoard, shell, updateHost, assertRelease, drawBar, state, decisionsBar, decisionLabels, statusHost, settledTab, elapse } from "./helpers/panes.mjs";
 
 test("Board opens once per space, tolerates delayed publication and reopens after close", async () => {
@@ -920,4 +921,38 @@ test("Director starts the workflow bridge once per opened project, only when a w
     if (starts) assert.deepEqual([...calls[0].slice(-5)], ["--root", view.project, "bridge", "--ensure", "--json"]);
     assert.equal(view.ready, true);
   }
+});
+
+// Settings → Keyboard is a written table: a new shortcut that is not in it, or an old one that is gone, fails here.
+test("the keyboard page lists every key the pages listen to, and no other", async () => {
+  const n = await navHost(), { tab } = n;
+  const listed = new Map(n.shortcuts.map(([title, keys]) => [title, keys.flatMap(([chord, , other]) => other ? [chord, other] : [chord])]));
+  const source = name => readFileSync(new URL(`../mods/director/${name}.js`, import.meta.url), "utf8");
+  const workflows = tab.workflows.constructor.prototype.pageKeys, decision = { ...n.decision, options: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(label => ({ label })) };
+  tab.board.current = { id: "T-1" };
+  const ticket = Object.keys(tab.board.pageKeys());
+  tab.board.current = null;
+  const quoted = text => [...text.matchAll(/(?:key|letter) === "(\w+)"/g)].map(match => match[1]);
+  const list = /\n  key\(e, cx\) \{[^]*?\n  \}\n/.exec(source("rows"))[0], drawing = /\n  key\(e, cx\) \{[^]*?\n  \}\n/.exec(source("canvas"))[0];
+  // What each page listens to, and the parts of the table where it may be.
+  const heard = [
+    [Object.keys(n.globalKeys(tab)), ["Everywhere"]],
+    [[...new Set([...quoted(list), "j", "k"])], ["Lists", "Board and List", "Everywhere"]],
+    [Object.keys(tab.board.pageKeys()), ["Board and List", "Lists", "Ticket", "Everywhere"]],
+    [ticket, ["Ticket", "Everywhere"]],
+    [Object.keys(tab.decisions.constructor.prototype.pageKeys.call({ decision, board: {} })), ["Decisions", "Lists", "Everywhere"]],
+    [Object.keys(tab.team.pageKeys()), ["Lists", "Everywhere"]],
+    [[{ open: {} }, { examples: true }, { ready: true, rows: {} }].flatMap(state => Object.keys(workflows.call(state))), ["Workflows", "Everywhere"]],
+    [[...quoted(drawing), ...[.../const run = \{[^]*?\n    \}/.exec(drawing)[0].matchAll(/"?([a-z]+|[+\-01])"?: (?:\(\) =>|id &&|o\.sel &&)/g)].map(match => match[1])], ["Workflow drawing", "Everywhere"]],
+    [[.../const KEYS = \{[^]*?\};/.exec(source("editor"))[0].matchAll(/"?((?:cmd-|shift-)?\w+)"?: "/g)].map(match => match[1].replace("cmd-", "mod-")).filter(chord => !chord.startsWith("ctrl-")), ["Editor"]],
+  ];
+  const same = { "mod-y": "mod-shift-z" }, held = chord => chord.replace(/^(shift|mod)-(?=.)/, "");
+  const range = chord => /^[2-9]$/.test(chord); // "Choose an option, up to 9"
+  for (const [chords, parts] of heard) {
+    const known = parts.flatMap(part => { assert.ok(listed.has(part), part); return listed.get(part); });
+    for (const chord of chords) assert.ok(range(chord) || known.includes(same[chord] ?? chord) || known.some(item => held(item) === chord), `${chord} is missing in ${parts[0]}`);
+  }
+  const all = new Set(heard.flatMap(([chords]) => chords));
+  for (const [title, chords] of listed) for (const chord of chords)
+    assert.ok(all.has(chord) || all.has(held(chord)), `${title}: ${chord} does nothing`);
 });

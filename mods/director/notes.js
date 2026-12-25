@@ -6,7 +6,7 @@ import { size } from "./director.js";
 import { modFault, noteCommand, readNotes } from "./common.js";
 import { ago } from "./terms.js";
 
-export const NOTES_MS = 2000;
+const NOTES_MS = 2000;
 const STATES = { pending: ["todo", "Not read yet"], read: ["doing", "Read"], done: ["done", "Done"], cancelled: ["canceled", "Canceled"] };
 
 // owner: the view that holds the focus handles and the field. Make it in init or in an event, never in a render.

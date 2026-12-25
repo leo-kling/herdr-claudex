@@ -65,6 +65,7 @@ async function request(action, source) {
 // A tab can be visible in the strip long before Herdr mounts its content. Check props
 // on changes to the set of Director panes, including unvisited tabs after a restart.
 let stamp, warned, retryAt = 0;
+// layout.py writes the import of this one in Herdr's own tabs mod.
 export function syncTabs(cx, all) {
   globalThis[Symbol.for("director.picture")] = picture;
   const next = JSON.stringify(all.filter(p => p.mod === "director").map(p => [p.tab, p.pane]));

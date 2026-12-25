@@ -171,7 +171,7 @@ function markSetting(view, id, state) {
 /* Saves one field. id: the row that says "Saved" or what went wrong. apply(draft) makes the change on { lead, dev, tag, issue }.
  * lead: the fields of the lead to write. write: another way to save. Without both, the dev settings are written.
  * One at a time, in order: each one merges into what the one before has written. */
-export function saveSetting(view, cx, id, apply, { lead, write } = {}) {
+function saveSetting(view, cx, id, apply, { lead, write } = {}) {
   const edits = view.settingEdits ??= [];
   edits.push({ id, apply, lead, write });
   markSetting(view, id, null);
@@ -245,7 +245,7 @@ export function initSettings(view, cx) {
   cx.timer.after(0, () => { if (!view.closed) view.keys.focus(); });
 }
 // target: an agent's key. Called from an event, never from a render: a page can make the fields it needs.
-export function openSection(view, cx, section, target) {
+function openSection(view, cx, section, target) {
   const key = sectionKeys.includes(section) ? section : "general";
   if (view.section === "agents" && !target && !view.agentsPart?.busy && view.agentsPart?.view) view.agentsPart.view = null;
   view.section = key;
@@ -319,7 +319,7 @@ function accountControl(view, t, role, R, engine, defaults, change) {
 // ── The running lead ──
 // What it runs with that the settings no longer say. Only what its status really reports: an unknown is no difference.
 const plainModel = id => String(id || "").toLowerCase().replace(/\[1m\]$/, "").replace(/-\d{8}$/, "");
-export function leadDrift(view, lead, { catalog, defaults } = {}) {
+function leadDrift(view, lead, { catalog, defaults } = {}) {
   const batch = live.get(view.spaceId)?.batch, now = batch?.status?.[batch.lead];
   if (!now?.engine) return [];
   if (now.engine !== lead.engine) return [view.engineName(now.engine)];
@@ -430,7 +430,7 @@ function modeRow(view, t, role, R, engine, label, model, row, change) {
 }
 
 // Coming back to an engine restores what it had. Nothing migrates to another engine.
-export function engineEdit(view, engine) {
+function engineEdit(view, engine) {
   const { lead } = view.draft, kept = view.leadChoices ??= new Map();
   kept.set(lead.engine, { model: lead.model, account: lead.account, effort: lead.effort });
   return { engine, model: "", account: "", effort: "", ...kept.get(engine) };
@@ -609,6 +609,7 @@ function layoutRow(view, t) {
 }
 
 // ── Keyboard. The keys themselves live in each page (keyRouter) ──
+// A test compares it with the keys the pages listen to.
 const SHORTCUTS = [
   ["Everywhere", [["mod-k", "Command menu"], ["?", "These shortcuts"], ["c", "New ticket"], ["escape", "Close, or go back"], ["mod-enter", "Send, create or save"],
     ["g o", "Go to Overview"], ["g d", "Go to Decisions"], ["g b", "Go to Board"], ["g c", "Go to Chat"], ["g t", "Go to Team"], ["g w", "Go to Workflows"], ["g s", "Go to Settings"]]],
@@ -617,6 +618,10 @@ const SHORTCUTS = [
     ["mod-a", "Check all that are shown"], ["f", "Add a filter"], ["shift-f", "Clear the filters"], ["shift-v", "Display options"], ["t", "Fold the group"], ["mod-z", "Undo the last change"]]],
   ["Ticket", [["s", "Status"], ["p", "Priority"], ["a", "Owner"], ["l", "Labels"], ["e", "Edit the title and the description"], ["m", "Comment"], ["j", "Next ticket"], ["k", "Previous ticket"]]],
   ["Decisions", [["1", "Choose an option, up to 9"], ["h", "Later"]]],
+  ["Workflows", [["a", "Write a request"], ["e", "Start from an example"], ["u", "Open a file"], ["o", "Turn on or off"], ["n", "Open in n8n"], ["mod-enter", "Run"], ["h", "Past runs"],
+    ["mod-s", "Save to n8n"], ["mod-z", "Undo"], ["mod-shift-z", "Redo"]]],
+  ["Workflow drawing", [["left", "Choose a step, with any arrow"], ["shift-left", "Move the step, with any arrow"], ["enter", "Open the step"], ["c", "Connect the step to another"],
+    ["d", "Turn the step off or on"], ["delete", "Remove the step or the link"], ["1", "Show everything"], ["0", "Actual size"], ["+", "Zoom in"], ["-", "Zoom out"]]],
   ["Editor", [["mod-s", "Save"], ["mod-f", "Find"], ["mod-g", "Go to line"], ["f3", "Next match"], ["shift-f3", "Previous match"]]],
 ];
 function keyboard(_view, t) {

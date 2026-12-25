@@ -49,7 +49,7 @@ export function closePage(view, cx) {
   cx.notify();
 }
 const keptOf = (view, id) => { view.kept ??= new Map(); if (!view.kept.has(id)) view.kept.set(id, { unsaved: {} }); return view.kept.get(id); };
-export function stepPage(view, by, cx) {
+function stepPage(view, by, cx) {
   const { order, id } = view.current, next = order[order.indexOf(id) + by];
   if (order.includes(id) && next) openPage(view, next, cx);
 }
@@ -137,7 +137,7 @@ function unsavedTexts(view, ticket) {
   return Object.keys(unsaved).filter(key => !saving.has(key) && (ticket[key] ?? "") !== unsaved[key]);
 }
 
-export function postComment(view, cx) {
+function postComment(view, cx) {
   const { current } = view, field = view.directorInputs?.get(COMMENT), words = field?.value().trim();
   if (!current || view.error || !words || view.posting || commentError(words)) return;
   view.posting = current.id;
@@ -310,7 +310,7 @@ function eventWords(view, { field, to }) {
   }
 }
 const EVENT_ICON = { priority: "sparkle", assignee: "team", member: "team", dev: "branch", estimate_min: "clock", depends_on: "link", kind: "file", title: "note", detail: "note", paused: "pause", resumed: "play" };
-export function activityOf(ticket) {
+function activityOf(ticket) {
   const events = [];
   for (const entry of Array.isArray(ticket.history) ? ticket.history : []) {
     if (!entry?.field) continue;

@@ -93,7 +93,7 @@ export function modelPicker(engine, draft, catalog, defaults, pinned, savedId) {
 }
 
 // Claude Code permission modes (`permissionMode` in its transcript): [label, tooltip].
-export const PERMISSION = {
+const PERMISSION = {
   default: ["Default permissions", "Asks before edits and commands"],
   acceptEdits: ["Accept edits", "Edits files without asking; asks before commands"],
   plan: ["Plan mode", "Read-only: plans, does not edit"],
@@ -186,10 +186,10 @@ export function limitTip(label) {
 }
 
 // ── Plan usage words, shared by the Dev Team badge tooltips and the side panel's Plan usage card ──
-export const USAGE_HIGH = 75, USAGE_OUT = 90; // % used: "Getting high", then "Nearly out"
+const USAGE_HIGH = 75, USAGE_OUT = 90; // % used: "Getting high", then "Nearly out"
 // Projected % used at the reset, at the current rate: "Getting high" from 85, "Burning fast" from 100, "Plenty left" up to 60.
-export const PACE_HIGH = 85, PACE_OUT = 100, PACE_PLENTY = 60, USAGE_PLENTY = 50;
-export const PACE_MIN = 0.05; // share of the window that must be gone before its rate means anything
+const PACE_HIGH = 85, PACE_OUT = 100, PACE_PLENTY = 60, USAGE_PLENTY = 50;
+const PACE_MIN = 0.05; // share of the window that must be gone before its rate means anything
 
 // Window length in seconds from its label ("5h", "week", "week opus", "day", "2d", "90m"); null when unknown.
 export function windowSeconds(label) {

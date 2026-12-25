@@ -172,31 +172,6 @@ test("dev marks and accents follow the engine in both appearances", () => {
   }
 });
 
-test("popup lists keep whole rows and frame margins in short and zoomed windows", () => {
-  function element() {
-    const attrs = {};
-    const el = strict({ attrs }, { get: (node, key) => node[key] ?? (value => {
-      attrs[key] = value ?? true;
-      return el;
-    }) });
-    return el;
-  }
-  const viewport = { height: 320, zoom: 1 };
-  const { menuList } = directorHost(element, undefined, viewport);
-  assert.equal(menuList("models", 4, 50).attrs.h, 200);
-  assert.equal(menuList("accounts", 2, 50).attrs.h, 100);
-  viewport.zoom = 2;
-  for (const [rows, height] of [[4, 50], [7, 28]]) {
-    const list = menuList("options", rows, height).attrs;
-    assert.equal(list.overflow_y_scrollbar, true);
-    assert.equal(list.h % height, 0);
-    assert.ok(list.h >= height && list.h + 48 <= viewport.height / viewport.zoom);
-  }
-  const wrapping = menuList("decisions").attrs;
-  assert.equal(wrapping.overflow_y_scroll, true);
-  assert.equal(wrapping.max_h, 112);
-});
-
 // Herdr runs the body of cx.spawn at once, up to its first await, and refuses a focus handle during a render.
 function controlsHost() {
   const tasks = [], handles = [];
@@ -264,11 +239,11 @@ test("compact buttons, tabs and popover triggers share desktop sizes and focus r
     }) });
     return el;
   }
-  const { button, smallButton, iconButton, navTab, popoverTrigger, directorIcon } = directorHost(element);
+  const { button, smallButton, iconButton, popoverTrigger, directorIcon } = directorHost(element);
   const t = palette("dark"), click = () => {}, icon = directorIcon(t, "plus");
   assert.equal(icon.attrs.size, buttonSize.icon);
   for (const control of [button(t, null, "new", "New ticket", click), iconButton(t, null, "add", icon, "Add", click),
-    navTab(t, null, "board", "Board", true, click), popoverTrigger(t, null, "more", "More", click, directorIcon(t, "plus"))]) {
+    popoverTrigger(t, null, "more", "More", click, directorIcon(t, "plus"))]) {
     assert.equal(control.attrs.h, buttonSize.height);
     assert.equal(control.attrs.text_size, type.control);
     assert.equal(typeof control.attrs.focus, "function");
@@ -288,14 +263,14 @@ test("activity and hover use native timing only while enabled, focus stays immed
     } });
     return el;
   }
-  const { initControls, releaseControls, activitySignal, button, directorTheme, agentTile } = directorHost(element);
+  const { initControls, releaseControls, statusIcon, button, directorTheme } = directorHost(element);
   for (const reduced of [false, true]) {
     const t = directorTheme(null, reduced);
-    for (const state of ["working", "doing", "waiting", "idle", "done"]) {
+    for (const state of ["working", "starting", "doing", "waiting", "idle", "done"]) {
       calls.length = 0;
-      activitySignal(t, state);
-      const active = state === "working" || state === "doing";
-      assert.deepEqual(calls.filter(([m]) => m === "text_color"), [["text_color", active ? t[state] : t.muted]]);
+      statusIcon(t, state);
+      const active = state === "working" || state === "starting";
+      if (active && !reduced) assert.deepEqual(calls.filter(([m]) => m === "text_color"), [["text_color", t.doing]]);
       assert.deepEqual(calls.filter(([m]) => m === "spin"), active && !reduced ? [["spin", 1100]] : []);
       assert.ok(!calls.some(([m]) => m === "loop"));
     }
@@ -319,7 +294,5 @@ test("activity and hover use native timing only while enabled, focus stays immed
     assert.equal(clicks, 2);
     releaseControls(view);
     assert.equal(releases, 1);
-    agentTile(t, 5);
-    assert.ok(calls.some(([method, text]) => method === "child" && text === "Dev #5"));
   }
 });

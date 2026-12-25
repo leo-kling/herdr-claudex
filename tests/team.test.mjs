@@ -469,13 +469,6 @@ test("a ticket keeps the name of a removed teammate and shows an unknown id as i
   assert.equal((await h.readTeam("/work/acme-shop")).members.length, 1);
 });
 
-test("a dev shows its teammate's picture and name, and nothing changes without one", () => {
-  const h = host();
-  assert.ok(texts(h.agentTile(h.t, 2, 32, { engine: "codex", member: mia })).includes("Mia · Dev #2"));
-  const plain = h.agentTile(h.t, 2, 32, { engine: "codex" });
-  assert.ok(texts(plain).includes("Dev #2") && !texts(plain).includes("M"));
-});
-
 test("a ticket is saved with its teammate only when that changed", () => {
   const saveArgs = Function(moduleSource("tickets") + "\nreturn saveArgs")();
   assert.ok(JSON.stringify(saveArgs("/work/acme-shop", "T-1", { member: "mia" })).includes("--member=mia"));

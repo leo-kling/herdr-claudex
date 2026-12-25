@@ -55,7 +55,7 @@ const contextTip = (engine, { used, window, percent, limit }) => {
 };
 
 // Notes: a dev's row opens them in a dialog, the side panel has them in a tab.
-export function openNotes(view, folder, slug, label) {
+function openNotes(view, folder, slug, label) {
   openOverlay({ mod: MOD, kind: "dialog", width: 580, height: 0.68, props: { part: "inbox", space: view.spaceId, folder, slug, label } });
 }
 export function initInbox(view, cx) {

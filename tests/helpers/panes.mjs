@@ -191,7 +191,7 @@ export function host() {
   workflows.WorkflowsPart.prototype.listen = () => {}; // a task that never ends: drain() would wait for it
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
-  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, barNotices, leadRoles, viewHeader, pageFrame })",
+  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, leadRoles, viewHeader, pageFrame })",
     { ...imports, ...tickets, ...workflows, ...git, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
   h.page = { viewHeader: app.viewHeader, pageFrame: app.pageFrame };
@@ -202,6 +202,8 @@ export function host() {
     return (item.items ? item.items[0] : item).run(h.cx);
   };
   h.commands = view => app.commands(view);
+  h.globalKeys = app.globalKeys;
+  h.shortcuts = app.SHORTCUTS;
   h.noticesOf = view => app.barNotices(view, app.leadRoles(view), view.leadOf(view.inTab()));
   h.init = (props) => {
     h.props = props;

@@ -54,7 +54,6 @@ export const DECISION_PRESETS = [
   { label: "Product", tip: "Delegate product choices only.", enabled: key => key === "product" },
   { label: "Free", tip: "Enable all decisions, including sensitive actions.", enabled: () => true },
 ];
-export const presetId = preset => "lead-decisions-preset-" + preset.label.toLowerCase();
 export const LEAD_DECISIONS = [
   { key: "product", label: "Product choices", tip: "Choose visible behavior and scope within your request and record the choice on the Board for you to revert." },
   { key: "conflicts", label: "Merge conflicts", tip: "Ask the dev to rebase on conflict or rebase unpublished dev commits directly." },
@@ -247,8 +246,6 @@ export function projectTag(snapshot) {
   return tag === "work" || tag === "personal" ? tag : "none";
 }
 export const validDevLimit = n => Number.isSafeInteger(n) && n > 0;
-export const slotLabel = (used, limit) => `${used}/${limit} devs`;
-export const freeSlots = (used, limit) => `${Math.max(0, limit - used)} free`;
 export const launcherWarning = name => `${name} drops arguments. Forward "$@".`;
 
 // An agent runs in the pane (not its shell): Claude Code or Codex.

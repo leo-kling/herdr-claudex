@@ -5,12 +5,12 @@
 // scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
 // data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
 import { div, image } from "gpui-kit";
-import { props, readTextFile, writeTextFile, appHome, openOverlay, closeOverlay, exec, setShared, settings } from "herdr";
+import { props, readTextFile, writeTextFile, appHome, openOverlay, closeOverlay, setShared, settings } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { radius, size, type } from "./director.js";
-import { activitySignal, agentTile, avatar, badge, button, card, cell, checkbox, chip, commandMenu, countPill, createInput, createList, data, emptyState, gaugeIcon, groupHeader, iconButton, initControls, input, keycap, keyRouter, labelChip, labelDot, line, menu, navTab, openCommands, openMenu, openPopover, panelHeader, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, sectionLabel, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, statusPill, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
+import { avatar, badge, button, card, cell, checkbox, commandMenu, createInput, createList, data, emptyState, gaugeIcon, iconButton, initControls, input, keycap, keyRouter, labelChip, line, menu, openCommands, openMenu, openPopover, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, syncControls, text, textarea, titleLines, toast, toastLayer, toggle, uiIcon } from "./components.js";
 import Director from "./director-main.js";
 import { WorkflowsPart, cli, workflowCommand } from "./workflows.js";
 
@@ -382,7 +382,7 @@ class Gallery {
       .child(this.part(t, "Large", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled", "disconnected", "error"].map(big)),
         this.wrap(...["now", "high", "medium", "low", null].map(id => priorityIcon(t, id, 32)))))
       .child(this.part(t, "Interface", this.wrap(...["overview", "board", "list", "chat", "team", "workflow", "settings", "search", "filter", "display", "comment", "invite", "link", "chevron-right", "chevron-down",
-        "check", "more", "label", "bell", "back", "external", "play", "pause", "note", "plus", "close", "clock", "branch", "folder", "file", "lead", "shield", "moon", "panel"].map(name => named(uiIcon(t, name), name)))));
+        "check", "more", "label", "back", "external", "play", "pause", "note", "plus", "close", "clock", "branch", "folder", "file", "lead", "shield", "moon", "panel"].map(name => named(uiIcon(t, name), name)))));
   }
   controls(t) {
     const go = (_, cx) => cx.notify(), field = el => div().w(200).child(el);
@@ -468,17 +468,8 @@ class Gallery {
         .child(emptyState(t, { icon: "board", title: "No tickets yet", text: "Tell your lead what to build, or create one.", action: button(t, this, "e-new", "New ticket", () => {}, "primary"), keys: "c" })));
   }
   older(t) {
-    const row = () => h_flex().items_center().gap(12).flex_wrap(), activate = (_, cx) => { this.saved = !this.saved; cx.notify(); };
     return v_flex().gap(16)
-      .child(panelHeader(t, "Director", { icon: image("mods/director/brand/Director.svg").size(40), subtitle: "You direct. Your AI team delivers." }))
-      .child(row().child(navTab(t, this, "overview", "Overview", !this.saved, activate)).child(navTab(t, this, "board", "Board", this.saved, activate, 14))
-        .child(navTab(t, this, "decisions", "Decisions", false, activate, null, { waiting: true })))
-      .child(card(t).child(sectionLabel(t, "Actions")).child(row().child(chip(t, "main", true)).child(badge(t, "Default")).child(countPill(t, 12)).child(activitySignal(t, "working"))))
-      .child(row().children([1, 2, 3, 4, 5].map(n => agentTile(t, n))))
-      .child(row().children(["working", "doing", "blocked", "review", "error", "decision"].map(state => statusPill(t, state))))
-      .child(card(t, true).child(row().child(data(t, "T-11")).child(div().flex_1().text_size(type.body).child("Export invoices as CSV"))
-        .child(data(t, "65%").text_color(t.working))).child(progressBar(t, 65)))
-      .child(emptyState(t, "No other sessions", "Tell the lead what you want to build next."))
-      .child(row().justify_center().child(toast(t, this.saved ? "Ticket saved" : "Decision sent")));
+      .child(card(t, true).child(line(12).child(badge(t, "Default")).child(data(t, "T-11")).child(div().flex_1().text_size(type.body).child("Export invoices as CSV"))
+        .child(data(t, "65%").text_color(t.working))).child(progressBar(t, 65)));
   }
 }

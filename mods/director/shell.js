@@ -11,12 +11,12 @@ import { awayTime } from "./dialogs.js";
 import { autonomyFields } from "./settings.js";
 import { dateTime } from "./terms.js";
 
-export function measureBar(view, { width }, cx) {
+function measureBar(view, { width }, cx) {
   view.measureWindow();
   if (width !== view.barWidth) { view.barWidth = width; cx.notify(); }
 }
 
-export function barSpace(view) {
+function barSpace(view) {
   return view.barWidth ? view.barWidth / (settings().zoom || 1) : view.viewport?.width || 1440;
 }
 
@@ -26,7 +26,7 @@ const RAIL_UNDER = 1080, NONE_UNDER = 720;
 const spoken = (t, words, active) => text(t, words, "control").text_color(active ? t.text : t.secondary).when(active, el => el.font_medium());
 
 // "full", "rail" (icons only) or "none": then the page's header starts with a button that holds the same items.
-export function sidebarMode(view) {
+function sidebarMode(view) {
   const width = barSpace(view);
   view.sidebarFolded ??= localStorage.getItem(FOLDED) === "rail";
   return width < NONE_UNDER ? "none" : width < RAIL_UNDER || view.sidebarFolded ? "rail" : "full";
@@ -60,7 +60,7 @@ const pageItem = (t, view, page, rail) => {
 const searchItem = view => ({ id: "search", label: "Search", icon: "search", keys: "mod-k", run: cx => openSearch(view, cx) });
 // The project's own menu. The commands come from commands.js, in this order.
 const PROJECT_MENU = ["folder", "tag", "version", "-", "new-ticket", "settings", "changelog", "update", "-", "restart-lead", "swap", "layout", "-", "exit"];
-export function projectMenu(t, view, trigger, ids = PROJECT_MENU) {
+function projectMenu(t, view, trigger, ids = PROJECT_MENU) {
   // The bar has a button for a new ticket and none for Search. The sidebar has it the other way round.
   const items = () => view.part === "board" ? pickCommands(view, ids) : [searchItem(view), "-", ...pickCommands(view, ids.filter(id => id !== "new-ticket"))];
   return menu(t, view, "director-project", { label: "Project", search: false, width: 260, trigger, items, quiet: view.part !== "board" });
@@ -69,7 +69,7 @@ const projectName = view => base((view.part === "board" && !view.boardNeedsProje
 
 // How much the lead does alone, and how many devs work now.
 const integrationWord = roles => INTEGRATIONS.find(level => level.value === roles?.lead.integration)?.label;
-export function autonomyPopover(t, view, trigger, anchor) {
+function autonomyPopover(t, view, trigger, anchor) {
   const roles = leadRoles(view);
   return popover(t, view, AUTONOMY, { trigger, width: 320, anchor, label: "Autonomy", quiet: view.part !== "board", content: () => roles
     ? autonomyFields(t, view, { lead: roles.lead, change: (cx, edit) => saveLead(view, cx, roles, edit) })
@@ -112,7 +112,7 @@ export function sidebar(view, t) {
     .child(sidebarItem(t, view, "director-settings", { icon: "settings", label: "Settings", keys: "g s", click: () => view.openSettings() }, rail));
 }
 // A window too narrow for the sidebar: one button with the same items.
-export function pagesMenu(t, view) {
+function pagesMenu(t, view) {
   view.pagesShown = true;
   const items = () => [...appPages.map(page => {
     const { count, tip } = pageState(view, page);
@@ -182,7 +182,7 @@ function barItem(t, view, page, wide) {
 
 /* What the bar has to say, the most urgent first: { id, label, detail, failed, calm, actions, dismiss }. The first one is
  * read in the bar, and a click shows them all with what can be done about each. */
-export function barNotices(view, roles, lead) {
+function barNotices(view, roles, lead) {
   const found = [], mine = updates.space === view.spaceId && updates.notice, add = (id, label, more) => found.push({ id, label, ...more });
   const dropUpdate = () => { updates.notice = null; redraw(); };
   const issue = view.settingsError || view.toolError || (view.statusMissing && `Cannot run director-status. Check python3 and ${toolPath("director-status")}`)

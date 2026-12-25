@@ -9,7 +9,7 @@ import { appHome, exec, writeTextFile } from "herdr";
 import { ago } from "./terms.js";
 import { buttonSize, radius } from "./director.js";
 import { splitCommand } from "./agents.js";
-import { activitySignal, button, createInput, data, emptyState, focusKey, iconButton, initControls, input, line, releaseControls, removeInput, segmented, select, settingGroup, settingRow, smallButton, syncControls, text, toggle, uiIcon } from "./components.js";
+import { button, createInput, data, emptyState, focusKey, iconButton, initControls, input, line, releaseControls, removeInput, segmented, select, settingGroup, settingRow, smallButton, syncControls, text, toggle, uiIcon, statusIcon } from "./components.js";
 
 const CHECK_MS = 120000; // an MCP server can download itself at its first start
 const COLUMN = 640, CONTROL = 300; // the same column as the other pages of Settings
@@ -24,7 +24,7 @@ const variable = name => name.startsWith("env.") ? name.slice(4) : null;
 const joinCommand = words => (Array.isArray(words) ? words : []).map(word =>
   /^[^\s'"\\]+$/.test(word) ? word : `"${word.replace(/["\\]/g, "\\$&")}"`).join(" ");
 
-export async function connectCommand(args, timeout = 20000, run = exec) {
+async function connectCommand(args, timeout = 20000, run = exec) {
   const r = await run("env", [`HERDR_APP_HOME=${appHome()}`, "python3", `${appHome()}/mods/director/bin/director-connect`,
     ...args, "--json"], { timeout });
   if (r?.code === 0) return r.stdout;
@@ -53,7 +53,7 @@ sys.stdout.write(path)
 `;
 
 // One connection's state in words. The color only repeats them.
-export function connectionState(entry, checking = false, problem = "", provider = null) {
+function connectionState(entry, checking = false, problem = "", provider = null) {
   if (checking) return { tone: "secondary", text: "Checking…", busy: true };
   if (problem) return { tone: "danger", text: problem };
   if (!entry.enabled) return { tone: "muted", text: "Off · nothing can use it" };
@@ -394,7 +394,7 @@ export class ConnectionsPart {
     const page = [this.title(t, "Connections", "The outside tools Director can use, in every project.", add)];
     if (failed && list) page.push(line(12).w_full().px(12).py(8).rounded(radius.card).bg(t.tile).role("alert").child(this.note(t, failed, t.danger).flex_1()).child(again));
     if (!list) return [...page, failed ? emptyState(t, { title: "Your connections cannot be read", text: failed, action: again })
-      : line().child(activitySignal(t, "working")).child(this.note(t, "Loading your connections…", t.secondary, "control"))];
+      : line().child(statusIcon(t, "working", { label: "Working" })).child(this.note(t, "Loading your connections…", t.secondary, "control"))];
     if (some) page.push(this.section(t, "Your connections", "", list.map((entry, i) => this.connection(t, entry, i === list.length - 1, narrow)),
       smallButton(t, this, "connections-check-all", busy ? "Checking" : "Check all", all.length && !busy ? (_e, cx) => this.checkAll(cx) : null, "ghost", null, { loading: busy }).mr(-8)));
     else page.push(this.catalog(t, "Add your first connection"));
@@ -406,7 +406,7 @@ export class ConnectionsPart {
     const open = (_e, cx) => { if (provider) this.startForm(provider, entry, cx); cx.notify(); };
     const address = data(t, entry.address || "", 12).min_w(0).truncate().text_color(t.muted).tooltip(entry.address || "");
     const status = line(6).min_w(0).items_start()
-      .child(line(0).h(16).flex_none().child(state.busy ? activitySignal(t, "working") : div().size(6).rounded_full().bg(t[state.tone])))
+      .child(line(0).h(16).flex_none().child(state.busy ? statusIcon(t, "working", { label: "Working" }) : div().size(6).rounded_full().bg(t[state.tone])))
       .child(this.note(t, state.text, state.tone === "working" ? t.secondary : t[state.tone]).flex_1());
     const about = line(12).id(key).relative().flex_1().min_w(0).items_start().px(8).py(6).mx(-8).rounded(radius.action).cursor_pointer().hover(s => s.bg(t.hover)).on_click(open)
       .child(div().flex_none().child(icon(t, entry.provider, entry.enabled ? t.text : t.muted)))

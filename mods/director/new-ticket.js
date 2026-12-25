@@ -67,7 +67,7 @@ export function draftError(view) {
   if (!title.trim()) return "Write a title first";
   return needsReason(status) && commentError(detail, null, status) ? `Say why it is ${status} in the description` : null;
 }
-export function createTicket(view, cx) {
+function createTicket(view, cx) {
   const { draft } = view;
   if (!draft || draft.saving || view.error) return;
   const error = draftError(view), { title, detail } = typed(view);

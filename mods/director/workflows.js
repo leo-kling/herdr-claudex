@@ -34,16 +34,16 @@ export function took(ms) {
   if (s < 3600) return `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
   return `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
 }
-export const liveRun = run => ["queued", "running", "waiting"].includes(run?.status);
+const liveRun = run => ["queued", "running", "waiting"].includes(run?.status);
 // Steps that did not start are in the answer too.
-export const ranSteps = run => (run?.nodes || []).filter(n => !["pending", "skipped"].includes(n.state));
+const ranSteps = run => (run?.nodes || []).filter(n => !["pending", "skipped"].includes(n.state));
 const elapsed = run => run.duration ?? (liveRun(run) ? Date.now() - Date.parse(run.started_at) : null);
 
 // A switch shows no tooltip of its own: this goes on the box around it.
 const byItself = w => w.active ? `Runs by itself: ${w.trigger}` : `Off: runs only when you start it. When on: ${w.trigger}`;
 
 // Who has the next move, and where to go for it.
-export function waitingFor(w) {
+function waitingFor(w) {
   if (!w) return null;
   const about = w.detail ? `: ${w.detail}` : "", ticket = w.ticket ? ` · ${w.ticket}` : "";
   if (w.for === "answer") return { text: `Waiting for your answer${about}`, action: "Answer in Decisions", decision: w.decision, you: true };
@@ -56,7 +56,7 @@ export function waitingFor(w) {
   return { text: `${w.for === "command" ? "Waiting for the command to end" : "Waiting for a call to its address"}${about}` };
 }
 // The lead writes the workflow, so what the person types becomes a ticket.
-export function askTicket(sentence) {
+function askTicket(sentence) {
   const wish = sentence.trim().replace(/\s+/g, " ").replace(/^(please )?(create|make|write|build)( me)? a workflow (that|which|to) /i, "").replace(/[.\s]+$/, "");
   const first = wish.split(/(?<=[.!?;]) /)[0].replace(/[.;]$/, "");
   return { title: `Create a workflow that ${[...first].length > 90 ? [...first].slice(0, 89).join("").trimEnd() + "…" : first}`,
@@ -85,7 +85,7 @@ export async function wakeBridge(root) {
 
 const shown = value => value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
 // A number field also takes an n8n expression. Returns { value } or { error }.
-export function readField(field, text) {
+function readField(field, text) {
   if (field.kind !== "number" || text.trim().startsWith("=")) return { value: text };
   const value = Number(text.trim().replace(",", "."));
   return text.trim() && Number.isFinite(value) ? { value } : { error: "Enter a number." };

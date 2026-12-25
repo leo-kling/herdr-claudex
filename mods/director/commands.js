@@ -19,7 +19,7 @@ export const appPages = [
 ].filter(page => page.id === "overview" || boardPages.includes(page.id));
 
 // The sections of Settings, in its order. Each one has a direct way in: openSettings(id).
-export const settingsSections = [["general", "General"], ["lead", "Tech lead"], ["autonomy", "Autonomy"], ["automation", "Automation"],
+const settingsSections = [["general", "General"], ["lead", "Tech lead"], ["autonomy", "Autonomy"], ["automation", "Automation"],
   ["dev", "Dev team"], ["agents", "Agents"], ["appearance", "Appearance"], ["connections", "Connections"], ["keyboard", "Keyboard"]];
 
 // What a page has to say from outside: its count, and whether it waits for the user. The words go with the color.

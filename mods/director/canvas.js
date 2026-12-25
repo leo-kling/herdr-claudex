@@ -17,7 +17,7 @@ const ICONS = [[/question|ask/i, "choice"], [/ticket/i, "board"], [/schedule|cro
 const GROUPS = { trigger: "bolt", agent: "team", flow: "branch", data: "database", code: "code", app: "layers" };
 const TEAM = { "Ask a dev": "team", "Ask the lead": "team", "Ask you": "choice", "Add a ticket": "board", "List tickets": "board", "Run a command": "code" };
 export const nodeIcon = node => (node.group === "agent" && TEAM[node.label]) || ICONS.find(([match]) => match.test(node.label || ""))?.[1] || GROUPS[node.group] || "layers";
-export const RUN_COLOR = { success: "working", error: "danger", running: "doing", waiting: "attention", queued: "muted", canceled: "muted" };
+const RUN_COLOR = { success: "working", error: "danger", running: "doing", waiting: "attention", queued: "muted", canceled: "muted" };
 const RUN_ICON = { success: ["done", "Succeeded"], error: ["error", "Failed"], running: ["working", "Running"], waiting: ["blocked", "Waiting"], queued: ["queued", "Queued"],
   canceled: ["canceled", "Canceled"] };
 export const runName = state => RUN_ICON[state]?.[1] || state || "Never run";

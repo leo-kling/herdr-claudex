@@ -8,7 +8,7 @@ import { v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle } from "gpui
 import { appHome, exec, settings } from "herdr";
 import { ago } from "./terms.js";
 import { buttonSize, radius } from "./director.js";
-import { acpAgents, activitySignal, button, createInput, data, emptyState, engineIcon, initControls, input, line, releaseControls, row, rowText, rowTitle, segmented, settingGroup, settingRow, smallButton, syncControls, text, toggle, uiIcon } from "./components.js";
+import { acpAgents, button, createInput, data, emptyState, engineIcon, initControls, input, line, releaseControls, row, rowText, rowTitle, segmented, settingGroup, settingRow, smallButton, syncControls, text, toggle, uiIcon, statusIcon } from "./components.js";
 
 const ROW = 44, HEADING = 36, COLUMN = 640, FIRST_START_MS = 600000; // the first start can download the agent
 const message = e => String(e?.message ?? e).slice(0, 300);
@@ -16,7 +16,7 @@ const texts = list => (Array.isArray(list) ? list : []).filter(item => item && t
 const host = url => /^https?:\/\/([^/?#]+)/.exec(url || "")?.[1] || "";
 const publisher = row => (row.authors || []).map(name => String(name).replace(/\s*<[^>]*>/, "")).filter(Boolean).join(", ");
 
-export async function agentsCommand(args, timeout = 20000, run = exec) {
+async function agentsCommand(args, timeout = 20000, run = exec) {
   const at = args.indexOf("--"), end = at < 0 ? args.length : at; // what follows -- belongs to a custom command
   const r = await run("env", [`HERDR_APP_HOME=${appHome()}`, "python3", `${appHome()}/mods/director/bin/director-agents`,
     ...args.slice(0, end), "--json", ...args.slice(end)], { timeout });
@@ -62,7 +62,7 @@ export function splitCommand(line) {
 }
 
 // The rows of the Add page: what can be added first, then what Director already runs, then what cannot run here.
-export function addRows(agents, query) {
+function addRows(agents, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = texts(agents).filter(a => {
     const text = [a.id, a.name, a.description, publisher(a)].join(" ").toLowerCase();
@@ -200,7 +200,7 @@ export class AgentsPart {
       .children(actions);
   }
   working(t, words) {
-    return line().flex_none().child(activitySignal(t, "working")).child(this.note(t, words, t.secondary, "control").flex_1());
+    return line().flex_none().child(statusIcon(t, "working", { label: "Working" })).child(this.note(t, words, t.secondary, "control").flex_1());
   }
   commandBox(t, words) {
     return data(t, words, 12).id("agents-command").w_full().min_w(0).max_h(120).overflow_y_scroll().whitespace_normal().p(8)

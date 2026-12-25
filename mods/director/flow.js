@@ -33,7 +33,7 @@ export const inPoint = (node, index, count) => ({ x: node.x, y: node.y + along(i
 // The names of the outputs, such as true and false. A name stands right of its port and its lines start after it, whichever
 // way they go. So it needs a width before it is drawn: a little more than the letters take. gap, after and width are pixels.
 export const NAME = Object.freeze({ gap: 10, after: 4, high: 14, most: 110 });
-export const nameWidth = text => Math.min(NAME.most, Math.ceil([...text].reduce((sum, c) => sum + (/[mwMW@%\u2E80-\uFFFF]/.test(c) ? 11 : /[iljtfrI.,:;'|!() ]/.test(c) ? 3.8 : /[A-Z]/.test(c) ? 8 : 6.3), 2)));
+const nameWidth = text => Math.min(NAME.most, Math.ceil([...text].reduce((sum, c) => sum + (/[mwMW@%\u2E80-\uFFFF]/.test(c) ? 11 : /[iljtfrI.,:;'|!() ]/.test(c) ? 3.8 : /[A-Z]/.test(c) ? 8 : 6.3), 2)));
 export function names(graph, z = 1, known = ports(graph)) {
   const found = new Map();
   if (z < 0.45) return found;
@@ -104,7 +104,7 @@ export function curvePoint(a, pieces, at) {
 // ── View: { x, y, z } puts a world point at x + wx * z ──
 export const toWorld = (view, p) => ({ x: (p.x - view.x) / view.z, y: (p.y - view.y) / view.z });
 export const toScreen = (view, p) => ({ x: view.x + p.x * view.z, y: view.y + p.y * view.z });
-export const clampZoom = z => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+const clampZoom = z => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 // Zoom around a point of the screen: what is under the pointer stays there.
 export function zoomAt(view, factor, p) {
   const z = clampZoom(view.z * factor), at = toWorld(view, p);
@@ -203,7 +203,7 @@ export function neighbour(graph, id, direction) {
 
 // ── Edits. Each one is an operation of `director-workflow edit` ──
 const patch = (graph, id, change) => ({ ...graph, nodes: graph.nodes.map(n => n.id === id ? { ...n, ...change(n) } : n) });
-export function applyOp(graph, op) {
+function applyOp(graph, op) {
   switch (op.op) {
     case "move": return patch(graph, op.node, () => ({ x: op.x, y: op.y }));
     case "rename": return patch(graph, op.node, () => ({ name: op.name }));

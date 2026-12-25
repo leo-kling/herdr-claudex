@@ -15,7 +15,7 @@ import { pageFrame, viewHeader } from "./shell.js";
 
 const POLL_MS = 2000;
 const LIMITS = { name: 24, role: 40, focus: 300, instructions: 4000 };
-export const MAX_MEMBERS = 24, MAX_AGENTS = 6;
+const MAX_MEMBERS = 24, MAX_AGENTS = 6;
 const NARROW = 720, PAGE = 960, ROW = 52;
 const RUNS = 184, DOES = 232; // the columns: the agents they run on, what they do now
 const LEAD = "@lead"; // the row of the lead, among the ids of the teammates
@@ -25,7 +25,7 @@ const message = e => String(e?.message ?? e).slice(0, 240);
 const length = text => [...text].length;
 
 // Short enough to read at a glance: focus tells the lead what to hand over, instructions tell the teammate how to work.
-export const ROLES = [
+const ROLES = [
   ["Frontend", "Screens, components, forms and accessibility.",
     "Reuse the project's components before adding one. Check each screen at a narrow and a wide width, with the keyboard, in light and dark. Attach a screenshot to your report."],
   ["Backend", "APIs, data models, jobs and integrations.",
@@ -57,7 +57,7 @@ const preset = role => ROLES.find(item => item.role === role);
 
 // Made in one click on an empty page.
 const ready = (name, role, id, color) => ({ name, ...preset(role), avatar: { kind: "preset", id, color: avatarColors.find(c => c[0] === color)[1] } });
-export const READY_TEAMS = [
+const READY_TEAMS = [
   { id: "product", title: "Product trio", hint: "Design, build and ship features.",
     members: [ready("Mia", "Designer", "fox", "Coral"), ready("Sam", "Frontend", "cat", "Blue"), ready("Noa", "Backend", "bear", "Green")] },
   { id: "quality", title: "Quality squad", hint: "Find what breaks before your users do.",
@@ -72,7 +72,7 @@ const dataDir = () => `${appHome()}/data/director`;
 export const teamPath = root => `${dataDir()}/team/${createHash("sha256").update(root).digest("hex")}.json`;
 const words = value => typeof value === "string" ? value : "";
 
-export function parseTeam(source) {
+function parseTeam(source) {
   const file = JSON.parse(source);
   if (!Array.isArray(file?.members)) throw new Error("invalid team");
   const known = file.members.filter(m => words(m?.id) && words(m.name));
@@ -106,7 +106,7 @@ export const teamOf = root => teams.get(root)?.team ?? null;
 // Who a ticket or a terminal names. An id that came with a clone has no teammate here: show it as it is.
 export const teammate = (root, id) => typeof id === "string" && id ? teamOf(root)?.byId.get(id) ?? { id, name: id, unknown: true } : null;
 
-export async function teamCommand(root, args, run = exec) {
+async function teamCommand(root, args, run = exec) {
   const r = await run("env", [`HERDR_APP_HOME=${appHome()}`, "python3", `${appHome()}/mods/director/bin/director-team`,
     "--root", root, ...args], { timeout: 15000 });
   if (r?.code === 0) return r.stdout;
@@ -120,7 +120,7 @@ export async function teamCommand(root, args, run = exec) {
 // ── A teammate as the form edits it: every field is a string or a boolean ──
 const DRAFTS = "data/director/team-drafts";
 const imageDir = () => `${dataDir()}/team/images/`;
-export function avatarArg(pic) {
+function avatarArg(pic) {
   if (pic?.kind === "preset") return `preset:${pic.id}:${pic.color}`;
   if (pic?.kind === "image") return "image:" + (pic.path || imageDir() + pic.file);
   return "none";
@@ -128,12 +128,12 @@ export function avatarArg(pic) {
 // The list is saved whole, so the form compares it as one text.
 const agentsJson = agents => JSON.stringify((Array.isArray(agents) ? agents : []).filter(a => words(a?.engine))
   .map(a => ({ engine: a.engine, model: words(a.model), effort: words(a.effort) })));
-export const memberFields = m => ({ name: words(m?.name), role: words(m?.role), focus: words(m?.focus), instructions: words(m?.instructions),
+const memberFields = m => ({ name: words(m?.name), role: words(m?.role), focus: words(m?.focus), instructions: words(m?.instructions),
   avatar: avatarArg(m?.avatar), agents: agentsJson(m?.agents), active: m?.active !== false, reusable: m?.reusable === true });
 const FIELD_LABEL = { name: "name", role: "role", focus: "what to give them", instructions: "how they work", avatar: "picture",
   agents: "agents", active: "gets work", reusable: "tickets at once" };
 
-export function memberArgs(fields, base) {
+function memberArgs(fields, base) {
   const args = [];
   for (const [key, value] of Object.entries(fields)) {
     if (base ? value === base[key] : key === "name" || ["", "none", "[]", key === "active"].includes(value)) continue;
@@ -142,7 +142,7 @@ export function memberArgs(fields, base) {
   }
   return args;
 }
-export function memberError({ name, role, focus, instructions }, others = []) {
+function memberError({ name, role, focus, instructions }, others = []) {
   const n = name.trim();
   if (!n) return ["name", "Give your teammate a name."];
   if (length(n) > LIMITS.name) return ["name", `Keep the name to ${LIMITS.name} characters or fewer.`];
@@ -153,7 +153,7 @@ export function memberError({ name, role, focus, instructions }, others = []) {
   if (length(instructions) > LIMITS.instructions) return ["instructions", `Keep “How they work” to ${LIMITS.instructions} characters or fewer.`];
   return null;
 }
-export function freeName(name, members) {
+function freeName(name, members) {
   const used = new Set(members.map(m => m.name.toLowerCase()));
   for (let n = 2; ; n++) {
     const next = [...name].slice(0, LIMITS.name - String(n).length - 1).join("").trimEnd() + " " + n;

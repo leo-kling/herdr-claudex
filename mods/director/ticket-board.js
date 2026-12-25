@@ -24,7 +24,7 @@ const zoomOf = () => settings().zoom || 1;
 // ── What is shown ──
 const contextOf = view => ({ members: membersOf(view), decisionOf: ticket => view.pendingDecision(ticket) });
 // The tickets as they show now, with the changes on their way, in groups.
-export function boardGroups(view) {
+function boardGroups(view) {
   const context = contextOf(view), tickets = (view.file ?? []).map(ticket => shownTicket(view, ticket));
   return groupTickets(orderTickets(shownTickets(tickets, view.view, view.search, context), view.view.order), view.view, context);
 }
@@ -32,7 +32,7 @@ export function boardShows(view, ticket) {
   const { hiddenColumns, layout } = view.view, shown = shownTickets([ticket], view.view, view.search, contextOf(view));
   return shown.length > 0 && !(layout === "board" && groupTickets(shown, view.view, contextOf(view)).some(group => group.tickets.length && hiddenColumns.includes(group.key)));
 }
-export function groupIcon(t, view, group) {
+function groupIcon(t, view, group) {
   if (group.status) return statusIcon(t, group.status);
   if (group.priority) return priorityIcon(t, group.priority);
   if (group.owner) return ownerIcon(t, { assignee: group.owner, member: group.member?.id }, view);
@@ -64,15 +64,15 @@ export function ticketNotes(t, view, ticket, live) {
     add("Waiting for a dev slot", "muted", "The lead rechecks ready tickets when a dev exits.");
   return notes;
 }
-export function ticketNote(t, view, ticket, live) {
+function ticketNote(t, view, ticket, live) {
   const notes = ticketNotes(t, view, ticket, live);
   return notes.length ? { ...notes[0], tip: notes.map(note => note.tip).join("\n") } : null;
 }
 const dim = (el, saving, ...keys) => el.when(keys.some(key => saving.has(key)), el => el.opacity(0.5));
-export const ticketIcon = (t, view, ticket) => view.pendingDecision(ticket)?.status === "open" ? statusIcon(t, "decision")
+const ticketIcon = (t, view, ticket) => view.pendingDecision(ticket)?.status === "open" ? statusIcon(t, "decision")
   : statusIcon(t, ticket.status, { pct: ticketProgress(ticket) ?? undefined, paused: Boolean(ticket.paused_at) });
 // The picture of who has it: a teammate, the engine of its dev, or a role. A dot says that its dev works now.
-export function ownerMark(t, view, ticket, live, box = 18) {
+function ownerMark(t, view, ticket, live, box = 18) {
   const dev = ticketDev(t, ticket, live, view), engine = dev.terminal?.engine;
   const mark = ticket.assignee !== "dev" && !dev.working ? ownerIcon(t, ticket, view, box) : dev.member ? avatar(t, dev.member, box)
     : engine ? engineIcon(t, engine, box - 2) : ownerIcon(t, { assignee: "dev" }, view, box - 2);
@@ -88,7 +88,7 @@ function waitTip(view, ticket) {
 }
 const ciLook = ci => ci?.state === "passed" ? ["check", "working", "CI passed"] : ci?.state === "pending" ? ["clock", "attention", "CI pending"]
   : ci && ci.state !== "failed" ? ["clock", "muted", "CI not followed"] : null;
-export const estimateText = ticket => overEstimate(ticket) ? `${duration(ticket.spent_min)} / ${duration(ticket.estimate_min)}` : duration(ticket.estimate_min);
+const estimateText = ticket => overEstimate(ticket) ? `${duration(ticket.spent_min)} / ${duration(ticket.estimate_min)}` : duration(ticket.estimate_min);
 
 // The small facts of a ticket with the width each takes: [{ key, width, draw() }].
 function factsOf(t, view, ticket) {
@@ -142,7 +142,7 @@ function cardFace(t, view, face, live, state = {}) {
 // ── Columns ──
 /* Where everything is, in the pixels of the layout from the left of the page: { columns, hidden, width }. A column is
  * { key, group, left, width, folded, faces, tops, total }. An event needs it too, so it depends on nothing drawn. */
-export function layBoard(view) {
+function layBoard(view) {
   const { theme: t, live } = view.drawn, { hiddenColumns, folded } = view.view;
   const groups = boardGroups(view), shown = groups.filter(group => !hiddenColumns.includes(group.key)), hidden = groups.filter(group => hiddenColumns.includes(group.key));
   const closedCount = shown.filter(group => folded.includes(group.key)).length, open = shown.length - closedCount;
@@ -170,7 +170,7 @@ export function readyColumns(view, makeScroll) {
 }
 
 // The cursor moved: bring its card and its column on screen.
-export function revealCard(view, id) {
+function revealCard(view, id) {
   if (view.view.layout !== "board") return;
   const { columns } = layBoard(view), at = columns.findIndex(column => column.faces.some(face => face.ticket.id === id));
   if (at < 0) return;
@@ -199,7 +199,7 @@ function openCard(view, id, press, cx) {
   view.openTicket(id, cx);
 }
 // The actions are for what is checked, unless the menu is asked on another ticket.
-export function cardMenu(view, id, cx) {
+function cardMenu(view, id, cx) {
   if (!view.list.checked.has(id)) view.list.clear(cx);
   view.list.focus(id, cx, { ring: false });
   openActions(view, cx);

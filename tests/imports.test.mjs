@@ -122,11 +122,11 @@ test("the reader tells a use from a comment, a string, a property and a name dec
   assert.deepEqual(found("import { gone } from './lib.js'; gone;"), ["a.js: lib.js does not export gone"]);
 });
 
-test("each file of the mod imports the names it uses, from a file that exports them", t => {
+test("each file of the mod imports the names it uses, from a file that exports them, and no other", () => {
   const mod = new URL("../mods/director/", import.meta.url);
   const { missing, unused } = faults(Object.fromEntries(readdirSync(mod).filter(name => name.endsWith(".js")).map(name => [name, readFileSync(new URL(name, mod), "utf8")])));
-  if (unused.length) t.diagnostic("Imported and never used: " + unused.join(", ")); // harmless, so only said
   assert.deepEqual(missing, []);
+  assert.deepEqual(unused, []);
 });
 
 // Files that import each other run in an order that depends on the first one asked for: a constant read at the top of

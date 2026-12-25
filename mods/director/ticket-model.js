@@ -46,7 +46,7 @@ export function sortTickets(items) {
 
 // Every change goes through director-ticket, which holds the project's ticket lock for the lead and the view
 // alike. By absolute path through python3, so neither PATH nor a lost +x bit matters.
-export const ticketCli = () => `${appHome()}/mods/director/bin/director-ticket`;
+const ticketCli = () => `${appHome()}/mods/director/bin/director-ticket`;
 // The user's own actions, outside any checkout: only these are ever sent to the lead.
 export const ticketQueue = () => `${appHome()}/data/director/ticket-queue.json`;
 
@@ -371,14 +371,14 @@ function projectSlug(d, root) {
 }
 
 // Snapshot the address and launch at the click, before the asynchronous save.
-export function devTerminal(dev, root, list = terminals(), instance) {
+function devTerminal(dev, root, list = terminals(), instance) {
   if (!validDevSlug(dev)) return null;
   const match = matchDev({ dev, dev_instance: instance }, liveDevs(root, list));
   return match && match.name === devTerminalName(dev) ? match : null;
 }
 
 // After saving the pause, interrupt only the same terminal, still that ticket's dev, still working.
-export async function interruptPaused(expected, dev, roots, { list = terminals, run = exec } = {}) {
+async function interruptPaused(expected, dev, roots, { list = terminals, run = exec } = {}) {
   if (!dev || !expected) return "not-running";
   const all = list(), now = all.find((t) => t.address === expected.address);
   if (!now || now.state !== "live") return "not-running";

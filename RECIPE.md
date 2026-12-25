@@ -208,22 +208,15 @@ return pageFrame(t, this, {                       // also draws the toast of thi
 view. A page with a header of its own puts `pagesButton(t, view)` first in it, or the tab adds a second header above. The tab has one router, `owner.keys`. The object of a page answers it with optional methods: `pageKeys()` a map of chords, `pageList()`
 the list on screen, `pageDialog()` the keys of an open dialog or null, and `pageCommands()` its commands, such as **This ticket**.
 `mod-k`, `?`, `C` and `G` then a letter belong to the shell. Every other action goes in `commands.js` once: menus, shortcuts and tooltips read it there.
+Settings → Keyboard is a written table (`SHORTCUTS`): a test compares it with the keys the pages listen to.
 
 A child is an element used once, a string, a number or an entity. `child(null)`, or a condition left in a child, replaces the
 whole view by an error line in Herdr: use `.when(…)` or `.children([…].filter(Boolean))`. In the tests, build the fake elements
 with `strict()` of `tests/helpers/strict.mjs`: it refuses what the window refuses.
 
-The builders below came first. They still work and take the new colors: prefer the table for a new screen.
-`card(t, selected)`, `emptyState(t, title, hint, action)` and `toast(t, message, failed)` keep their older form.
+The rest is smaller:
 
-```js
-const save = button(t, this, "ticket-save", "Save", (_event, cx) => this.submit(cx), "primary");
-const heading = panelHeader(t, "Ticket", { subtitle: "Changes awaiting review", actions: [save] });
-return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "review"));
-```
-
-- `navTab(t, view, id, label, active, click, count)` underlines the active destination. Its optional final argument accepts `{ icon, compact, waiting }` for icon-only tabs and highlighted counts.
-  `directorIcon(t, name, color, size)` is `uiIcon` with an older order of arguments.
+- `directorIcon(t, name, color, size)` is `uiIcon` with an older order of arguments.
 - Use `pressable(t, view, element, id, click, name, rounding)` to make any other element with an ID a button:
   a card, a row or a chip. It adds the click, tab stop, focus ring, Enter, Space and the spoken `name`. A
   click on it never takes the keyboard from a terminal: the focus handle is on a child without a size.
@@ -231,15 +224,10 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   Director view draws a control without a focus handle.
 - Use `popoverTrigger(t, view, id, tip, toggle, icon, text)` inside a controlled Popover.
   The host handles pointer presses and dismissal. The trigger handles Enter and Space.
-- Use `chip(t, text, selected)` for choices, `badge(t, text, color)` for metadata,
-  `countPill(t, n)` for counts, `data(t, value, size)` for metrics, and `sectionLabel(t, text)`
-  for short headings. A chip is passive until `pressable` makes it a choice.
-- Use `card(t, selected)` for a group and `panelHeader(t, title, { icon, subtitle, actions })`
-  for its heading.
-  Use `emptyState(t, title, hint, action)` to offer a next step and
-  `toast(t, message, failed)` for transient feedback. The caller owns placement and dismissal.
-- `agentTile(t, devNumber, size, { engine, caption, history, member })` pairs the number with the engine mark.
-  With a teammate in `member`, it shows their picture and **Mia · Dev #2** instead.
+- `badge(t, text, color)` is for metadata, `data(t, value, size)` for metrics and `card(t, selected)` for a group.
+- A dev is written **Dev #2**, or by the name of the teammate it runs as. Never pad the number.
+- `ago(at)` of terms.js writes every moment (`just now`, `5 min ago`, `2 h ago`, then `Dec 8`), `dateTime(at)` the exact one for a tooltip,
+  and `duration(minutes)` every length (`42 min`, `1 h 46 min`). A shortcut in a tooltip is in brackets: `Search (/)`.
 - `avatar(t, { id, name, avatar }, size)` draws a teammate's picture, a shipped character or their initials.
   `image()` cannot crop, so the Team page cuts a photo to a square in `data/director/team-drafts/` before saving it.
 - Use `engineIcon(t, engine, size, tint)` in compact rows, with `t.secondary` as the tint in a list or a header. Claude Code uses the coral asterisk, Codex the
@@ -247,12 +235,8 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   Herdr's own icon when it has one, else a gray grid.
   Resolve the engine from session status, then the terminal label. Never infer it from the dev
   number or a role default. Resolve the live number before the saved ticket number.
-- `statusPill(t, state, label)` accepts working, doing, waiting, blocked (Needs lead), review,
-  error, decision, idle, done, success, queued, starting, stopped, external, quota and disconnected.
-  Unknown states use a neutral style. Get the matching color from `statusPillColor(t, state)`.
-  Use `progressBar(t, percent, color)`
-  for measured 0–100 progress and pair it with the numeric value. Use `activitySignal(t, state)`
-  for live work only. Its ring turns natively while working and stands still otherwise.
+- `statusIcon(t, state)` turns while a dev works and names its state for a screen reader. Use `progressBar(t, percent, color)`
+  for measured 0–100 progress and pair it with the numeric value.
 
 ### Interaction and verification
 

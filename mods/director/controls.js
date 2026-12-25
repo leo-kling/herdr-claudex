@@ -153,9 +153,9 @@ export function iconButton(t, view, id, icon, tip, click, { small = false, activ
 
 // "mod-k", "shift-f", "g b". mod is Cmd on macOS and Ctrl elsewhere.
 export const isMac = () => (hostWindow?.()?.platform ?? "macos") === "macos";
-const KEY_NAMES = { escape: "Esc", enter: "Enter", space: "Space", backspace: "Backspace", up: "↑", down: "↓", left: "←", right: "→",
+const KEY_NAMES = { escape: "Esc", enter: "Enter", space: "Space", backspace: "Backspace", delete: "Delete", up: "↑", down: "↓", left: "←", right: "→",
   home: "Home", end: "End" };
-export function keyNames(chord) {
+function keyNames(chord) {
   const mac = isMac();
   return chord.split(" ").map(step => step.split(/-(?=.)/).map(part => part === "mod" ? mac ? "⌘" : "Ctrl" : part === "shift" ? mac ? "⇧" : "Shift"
     : KEY_NAMES[part] || part.toUpperCase()));

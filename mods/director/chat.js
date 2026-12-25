@@ -25,8 +25,8 @@ const length = text => [...text].length;
 // What the user typed and did not send, by project and conversation. It outlives the page.
 const drafts = new Map();
 
-export const chatPath = root => teamPath(root).replace("/team/", "/chat/").replace(/\.json$/, "/index.json");
-export async function chatCommand(root, args, run = exec) {
+const chatPath = root => teamPath(root).replace("/team/", "/chat/").replace(/\.json$/, "/index.json");
+async function chatCommand(root, args, run = exec) {
   const r = await run("env", [`HERDR_APP_HOME=${appHome()}`, "python3", `${appHome()}/mods/director/bin/director-chat`,
     "--root", root, "--json", ...args], { timeout: 20000 });
   if (r?.code === 0) return JSON.parse(r.stdout);
@@ -62,14 +62,14 @@ export function blocks(text) {
   }).filter(block => block.lines.length);
 }
 // The words of a message in one line, without its code.
-export const excerpt = text => {
+const excerpt = text => {
   const all = blocks(text), words = all.filter(block => !block.code).flatMap(block => block.lines).join(" ");
   return oneLine(words || (all.length ? "Code" : "")).replace(/`/g, "").slice(0, 120);
 };
 // Mia → mia, Zoé Martin → zoe-martin, as director-chat names people.
 const handle = name => String(name || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
   .replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
-export function handlesOf(chat) {
+function handlesOf(chat) {
   const known = new Set(["all", "lead", "user"]);
   for (const p of chat.people) {
     if (p.number) known.add("dev-" + p.number);
@@ -110,7 +110,7 @@ export function pieces(line, known) {
 
 // ── Order ──
 const day = at => { const d = new Date(at); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
-export function dayName(at, now = Date.now()) {
+function dayName(at, now = Date.now()) {
   const today = new Date(now);
   if (day(at) === day(now)) return "Today";
   if (day(at) === day(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return "Yesterday";
@@ -119,7 +119,7 @@ export function dayName(at, now = Date.now()) {
 const clock = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 // What the conversation shows from top to bottom. from: how many older messages stay folded. fresh: the first new one.
-export function rowsOf(messages, { from = 0, fresh = 0 } = {}) {
+function rowsOf(messages, { from = 0, fresh = 0 } = {}) {
   const rows = from ? [{ kind: "earlier", count: from }] : [];
   let group = null, last = null;
   for (const m of messages.slice(from)) {
@@ -146,7 +146,7 @@ export function sections(chats, kept = null) {
 export const listed = names => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 // The word after an @ being typed, and who it can become.
-export function mentionAt(text, cursor) {
+function mentionAt(text, cursor) {
   const found = /(^|[\s(])@([^\s@]*)$/.exec(text.slice(0, cursor));
   return found && { text, start: cursor - found[2].length - 1, end: cursor, word: found[2].toLowerCase() };
 }

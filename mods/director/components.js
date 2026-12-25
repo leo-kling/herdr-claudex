@@ -1,8 +1,6 @@
 // GPUI builders. The owning view holds hover and keyboard focus. See RECIPE.md.
-import { settings } from "herdr";
 import { div, image, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { agentIdentity, buttonSize, motionMs, radius, type } from "./director.js";
+import { agentIdentity, type } from "./director.js";
 import { directorIcon, gaugeIcon, priorityIcon, priorityName, statusIcon, statusName, uiIcon } from "./icons.js";
 import { button, checkbox, checkMark, createInput, emptyState, focusKey, focusRing, hideToast, hover, iconButton, initControls, input, keycap, keyText, labelChip, labelDot, line, own, popoverTrigger, pressable, releaseControls, removeInput, runToast, segmented, settingGroup, settingRow, showToast, smallButton, switchMark, syncControls, text, textarea, toastLayer, toggle, transition, typing, viewport } from "./controls.js";
 import { closeMenu, closePopover, commandMenu, commandsOpen, menu, menuKey, menuOpen, openCommands, openMenu, openPopover, popover, popoverOpen, propertyRow, rank, select, terminalBack } from "./menu.js";
@@ -20,39 +18,8 @@ export function directorMark(t, { compact = false, size = 28, tint = t.mark } = 
   const mark = tint ? svg("mods/director/brand/Director-mono.svg").text_color(tint) : image(directorMarkPath);
   return mark.size(compact ? 16 : size).flex_none();
 }
-export const paneIcon = (t, name) => directorIcon(t, name, t.secondary, 18);
 const label = (t, text, size = type.control) => div().font_family(t.type.ui).text_size(size).child(String(text));
 export const data = (t, text, size = type.code) => label(t, text, size).font_family(t.type.data);
-export function sectionLabel(t, text) {
-  // GPUI has no tracking, and Menlo renders even a thin space at full width.
-  // Keep the spoken label intact and use a 1px gap only inside each word.
-  return h_flex().gap(7).font_family(t.type.data).text_size(12).font_semibold().text_color(t.muted)
-    .accessibility_label(text).children(text.toUpperCase().split(" ").map(word =>
-      h_flex().flex_none().gap(1).children([...word].map(letter => div().child(letter)))));
-}
-
-// A popup clamps its position, but the list must fit inside the window at the current zoom.
-// Leave room for the frame and edge insets. Keep frame padding outside the scrolling children.
-export function menuList(id, rows, rowHeight) {
-  const available = Math.max(1, window.viewport_size().height / (settings().zoom || 1) - 48);
-  const list = v_flex().id(id).min_w(0);
-  // GPUI's scrollbar needs an explicit viewport height in an anchored surface. For wrapping
-  // menus let native overflow measure the children and cap their combined height instead.
-  if (!rowHeight) return list.max_h(available).overflow_y_scroll();
-  const visible = Math.min(rows, Math.floor(available / rowHeight));
-  return list.h(visible ? visible * rowHeight : available).overflow_y_scrollbar();
-}
-
-export function navTab(t, view, id, text, active, click, count, { icon, compact, waiting } = {}) {
-  // waiting asks for the user: the tint always comes with a dot, never colour alone.
-  return button(t, view, id, "", click, "ghost").px(compact ? buttonSize.smallPadding : buttonSize.padding).role("tab").aria_selected(active)
-    .accessibility_label(text).when(icon, el => el.child(icon)).when(!compact, el => el.child(text))
-    .text_color(waiting ? t.action : active ? t.text : t.secondary)
-    .when(waiting, el => el.bg(t.action + "22").child(div().flex_none().size(6).rounded_full().bg(t.action)))
-    .when(count != null, el => el.child(countPill(t, count).px(6).py(1)))
-    .when(active, el => el.relative().child(div().absolute().bottom(0).left(8).right(8).h(2).rounded(1).bg(t.action)));
-}
-
 // GPUI only ellipsizes single lines. Estimate the first break in ems, then let
 // native text layout ellipsize the remainder. The tooltip keeps the exact title.
 export function titleLines(title, width, size) {
@@ -73,36 +40,6 @@ export function titleLines(title, width, size) {
 
 export const badge = (t, text, color = t.secondary) => label(t, text, 12).flex_none().rounded(6).px(8).py(4)
   .bg(t.tile).text_color(color).font_semibold();
-export const chip = (t, text, selected = false) => badge(t, text, selected ? t.action : t.secondary)
-  .rounded(radius.action).border_1().border_color(selected ? t.action : t.stroke);
-export const countPill = (t, count) => data(t, count, 12).flex_none().px(8).py(4).rounded_full().bg(t.selected).text_color(t.text);
-
-// A ring that turns only during work. Herdr turns it without redrawing the window.
-export function activitySignal(t, state) {
-  const active = state === "working" || state === "doing";
-  const ring = svg("mods/director/brand/spinner.svg").size(14).flex_none().text_color(active ? statusPillColor(t, state) : t.muted);
-  return active && !t.reducedMotion && ring.spin ? ring.spin(motionMs.activityCycle) : ring;
-}
-
-const statuses = {
-  idle: ["muted", "○", "Idle"], done: ["working", "✓", "Done"],
-  working: ["working", "", "Working"], doing: ["doing", "▶", "Doing"],
-  waiting: ["attention", "Ⅱ", "Waiting"], blocked: ["attention", "Ⅱ", "Needs lead"],
-  queued: ["muted", "…", "Queued"], starting: ["doing", "▷", "Starting"],
-  stopped: ["muted", "■", "Stopped"], disconnected: ["danger", "×", "Disconnected"],
-  quota: ["danger", "!", "Quota reached"], external: ["attention", "Ⅱ", "Waiting external"],
-  review: ["review", "eye", "In review"], error: ["danger", "!", "Error"],
-  decision: ["action", "◇", "Decision"], success: ["working", "✓", "Done"],
-};
-const statusStyle = state => Object.hasOwn(statuses, state) ? statuses[state] : ["muted", "?", "Unknown"];
-export const statusPillColor = (t, state) => t[statusStyle(state)[0]];
-export function statusPill(t, state, text) {
-  const [role, icon, title] = statusStyle(state);
-  return line().flex_none().px(8).py(4).rounded_full().bg(t.tile).text_color(t[role])
-    .child(icon === "eye" ? svg("mods/director/brand/eye.svg").size(16).text_color(t[role])
-      : icon ? label(t, icon) : activitySignal(t, state)).child(label(t, text || title, 13).font_semibold());
-}
-
 // Filled by main.js: the ACP agents the user added (CONTRACT.md, "ACP agents") by engine key, and Herdr's own icons
 // { path, tint } by its program key.
 export const acpAgents = new Map();
@@ -153,38 +90,8 @@ export function avatar(t, who, size = 36) {
     .when(drawn, el => el.child(image(drawn).absolute().top(0).left(0).size(size).when(file, img => img.rounded_full())));
 }
 
-// member: the teammate this dev runs as. Their picture replaces the engine tile and carries the engine mark.
-export function agentTile(t, number, size = 36, { engine, caption, history, member } = {}) {
-  const { color } = identity(t, engine);
-  const tile = member ? div().relative().flex_none().size(size).child(avatar(t, member, size))
-    .when(size >= 28 && engine, el => el.child(line().absolute().right(-3).bottom(-3).size(16).justify_center().rounded(5)
-      .bg(t.panel).child(engineIcon(t, engine, 12))))
-    : line().flex_none().size(size).justify_center().rounded(Math.round(size * 0.3))
-      .bg(color + "22").child(engineIcon(t, engine, size));
-  const numbered = /^[1-9]\d*$/.test(String(number)) && Number.isSafeInteger(Number(number));
-  if (!numbered && !caption && !member) return tile;
-  const dev = numbered && (history ? "Last " : "") + "Dev #" + number;
-  const name = [member?.name, dev].filter(Boolean).join(" · ");
-  if (!caption) return line().flex_none().child(tile).child(data(t, name).text_color(t.text));
-  return line().child(tile).child(v_flex().min_w(0)
-    .when(name, el => el.child(label(t, name).truncate().font_semibold().text_color(history ? t.muted : t.text)))
-    .child(label(t, caption, 12).truncate().text_color(t.secondary)));
-}
-
-export function panelHeader(t, title, { icon, subtitle, actions = [], branded = false } = {}) {
-  return line().flex_none().px(16).py(12).border_b_1().border_color(t.divider).text_color(t.text)
-    .when(branded, el => el.child(directorMark(t)))
-    .when(icon, el => el.child(icon))
-    .child(v_flex().flex_1().min_w(0).gap(4).child(label(t, title, type.section).font_semibold().truncate())
-      .when(subtitle, el => el.child(label(t, subtitle).text_color(t.secondary).truncate())))
-    .children(actions);
-}
-
 export function progressBar(t, percent, color = t.working) {
   const value = Math.min(100, Math.max(0, Number(percent) || 0));
   return div().w_full().h(5).rounded(3).bg(t.stroke).overflow_hidden().tooltip(value + "%")
     .child(div().h_full().rounded(3).w(value + "%").bg(color));
 }
-export const toast = (t, text, failed = false) => line().px(16).py(12).rounded(radius.card).bg(t.panel)
-  .border_1().border_color(failed ? t.danger : t.working).text_color(failed ? t.danger : t.working)
-  .child(label(t, failed ? "!" : "✓")).child(label(t, text));

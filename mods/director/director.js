@@ -15,7 +15,6 @@ export const size = Object.freeze({
   viewHeader: 44, filterBar: 36, paneHeader: 36, devRow: 52, sidebar: 208, rail: 48, sidebarItem: 28,
   pageMax: 1200, readMax: 720, properties: 264, peek: 440,
 });
-export const spacing = Object.freeze([2, 4, 6, 8, 12, 16, 24, 32]);
 export const radius = Object.freeze({ mark: 4, action: 6, card: 8, panel: 10, dialog: 12 });
 export const motionMs = Object.freeze({ hover: 80, menu: 100, view: 120, drawer: 160, move: 180, confirm: 240, activityCycle: 1100 });
 export const easing = Object.freeze([0.2, 0.8, 0.2, 1]);
