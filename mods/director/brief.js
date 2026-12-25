@@ -69,7 +69,7 @@ export function renderBrief(t, view, brief, team, message, navigate, date) {
       action: smallButton(t, view, "lead-open", "Open terminal", () => view.selectLead(false), "secondary", null, { quiet: true }) }));
   // What needs the user and the latest exchange stay near the top, even on a busy board.
   if (decisions.length) section("Needs you", ...decisions.map(d => {
-    const open = () => navigate(d.id, "answer", d.revision);
+    const open = () => navigate(d.id);
     return row(t, view, "lead-brief-" + d.id, { height: size.compactRow, onOpen: open, label: `Decide: ${d.question}` })
       .child(cell(16, "center").child(statusIcon(t, "decision"))).child(rowTitle(t, d.question).tooltip(`${d.question}\nRecommended: ${d.recommended}. ${d.why}`))
       .child(rowText(t, (d.linked_tickets || []).join(", ")).flex_none().max_w(120));

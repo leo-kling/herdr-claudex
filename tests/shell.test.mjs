@@ -105,6 +105,64 @@ test("a pass over the layout after a page leaves the bar in place", async () => 
   assert.ok(labels.includes("Board") && labels.includes("Setting up…"), labels.join());
 });
 
+test("a menu of the bar gives the keyboard back to the page under it", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  await openPage(h, view, "chat");
+  let focused = 0;
+  view.keys.focus = () => focused++;
+  for (const [id, state] of [["director-project", "directorMenu"], ["director-autonomy", "directorPopover"]]) {
+    view.render(h.cx);
+    h.clicks[id]({}, h.cx);
+    assert.equal(view[state].open, id);
+    focused = h.calls.length = 0;
+    view[state].back.focus();
+    assert.equal(focused, 1, id);
+    assert.ok(!h.calls.some(([cmd]) => cmd === "pane.focus"));
+    // A press outside that chose a field keeps it there.
+    view.pagePart.directorTyping = "chat-text";
+    const { back } = view[state];
+    view[state].open = null;
+    back.stay();
+    assert.equal(focused, 1);
+    view.pagePart.directorTyping = null;
+    back.stay();
+    assert.equal(focused, 2);
+  }
+});
+
+test("a menu of the bar closes when the page turns, whoever turns it", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  h.focus = h.panes.find(p => p.pane === "lead");
+  view.render(h.cx);
+  h.clicks["director-project"]({}, h.cx);
+  assert.equal(view.directorMenu.open, "director-project");
+  const bar = view.mine();
+  bar.zoomed = true;
+  h.focus = { pane: bar.pane, tab: bar.tab };
+  h.calls.length = 0;
+  h.now += 300;
+  view.followPage(h.cx);
+  assert.ok(view.paged && !view.directorMenu.open);
+  assert.ok(!h.calls.some(([cmd]) => cmd === "pane.focus"), "no pane behind the page is chosen");
+});
+
+test("the bar never counts the tickets of the project that was left", async () => {
+  const h = host(), { view } = await settledTab(h);
+  view.builtAt = h.now;
+  await openPage(h, view, "board");
+  view.board.items = [{ id: "T-1", status: "todo" }, { id: "T-2", status: "todo" }];
+  Object.defineProperty(view.board, "form", { value: { title: "typed" } });
+  view.boardFolder = "/project";
+  assert.equal(view.navTickets(), view.board);
+  view.live.folder = "/b";
+  assert.ok(!view.boardNeedsProject(), "the typed text holds it");
+  assert.notEqual(view.navTickets(), view.board);
+  view.goTo("overview", h.cx);
+  assert.notEqual(view.reviewState()?.count, 2);
+});
+
 test("Herdr's own zoom turns the page, and another pane it zooms is not a page", async () => {
   const h = host(), { view, pane } = await h.main();
   h.git = () => noGit;
@@ -597,7 +655,7 @@ test("the bar gives way in steps, the same for the same width on every page, at 
   };
   draw(1400);
   // Width, the pages in the bar, the words of the right side, then what the menu says on Overview and on Team.
-  for (const [width, out, word, calm, team] of [[1400, 6, true], [900, 6, false], [850, 4, false, "More", "Team"], [780, 3, false, "More", "Team"], [700, 2, false, "More", "Team"], [470, 0, false, "Overview", "Team"]]) {
+  for (const [width, out, word, calm, team] of [[1400, 6, true], [940, 6, false], [880, 4, false, "More", "Team"], [800, 3, false, "More", "Team"], [720, 2, false, "More", "Team"], [470, 0, false, "Overview", "Team"]]) {
     const names = said => [...PAGE_NAMES.slice(0, out), ...(said ? [said] : [])];
     const check = (drawn, said) => assert.deepEqual([drawn.out, drawn.labels.includes("Ask"), drawn.menu, drawn.labels.filter(label => [...PAGE_NAMES, "More"].includes(label))],
       [PAGE_NAMES.slice(0, out), word, out < 6, names(said)], String(width));
@@ -641,14 +699,15 @@ test("one width has one step: growing never takes anything away, and all of it f
 test("a mark or a count comes and goes without moving the bar", async () => {
   const h = host(), { view } = await h.main();
   drawBar(h, view);
-  assert.ok(!h.labels.includes("7") && h.childIds["director-board"].includes("director-board-count"), "the room of the count is always there");
-  assert.equal(h.controls["director-board-count"].min_w, 20);
+  const room = () => ["board", "decisions"].map(id => [h.childIds["director-" + id].includes(`director-${id}-count`), h.controls[`director-${id}-count`].min_w]);
+  assert.ok(!h.labels.includes("7"));
+  assert.deepEqual(room(), [[true, 20], [true, 20]], "the room of a number is always there");
   Object.assign(view.reviewState(), { count: 7, decisions: 1 });
   view.live.chatWaits = 1;
   drawBar(h, view);
   assert.ok(h.labels.includes("7") && h.labels.includes("1"));
-  assert.ok(h.childIds["director-board"].includes("director-board-count"));
-  assert.ok(!h.childIds["director-decisions"].includes("director-decisions-count"), "a mark lies on the icon, and takes no room");
+  assert.ok(h.labels.indexOf("1") > h.labels.indexOf("Decisions"), "after the word");
+  assert.deepEqual(room(), [[true, 20], [true, 20]]);
 });
 
 test("the bar is one row, and the project menu holds the version, Settings, Restart, Swap, Layout and Exit", async () => {
@@ -769,7 +828,7 @@ test("a long notice keeps whole words beside Start lead, and its full tooltip", 
   assert.equal(h.tips["director-notice"], notice);
   assert.equal(h.controls["director-start"].flex_none, true);
   assert.equal(h.controls["director-start"].bg, ui.primary);
-  view.barWidth = 770;
+  view.barWidth = 790;
   assert.ok(!drawBar(h, view, null).some(label => label.startsWith("Long")), "its icon stays");
   assert.equal(h.tips["director-notice"], notice);
   view.barWidth = 1440;

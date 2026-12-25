@@ -833,7 +833,7 @@ export class FilesPart {
       .child(text(t, tickets.open ? `${tickets.open.length} open` : "", "small", t.muted).flex_1().min_w(0).truncate())
       .child(menu(t, this, "director-files-display", { quiet: true, label: "Display", anchor: "right", items: [
         { id: "done", label: "Show done and canceled", checked: showDone, run: cx => tickets.setView({ showDone: !showDone }, cx) },
-        ...this.view.openBoard ? [{ id: "board", label: "Open the Board", icon: "board", run: () => this.view.openBoard("board") }] : []],
+        ...this.view.openBoard ? [{ id: "board", label: "Open the Board", icon: "board", run: () => this.view.openBoard() }] : []],
       trigger: (toggle, open) => iconButton(t, this, "director-files-display", uiIcon(t, "display"), "Display", toggle, { quiet: true, active: open }) }))
       .child(iconButton(t, this, "director-tickets-new", uiIcon(t, "plus"), tickets.locked || "New ticket", add, { quiet: true })));
     told("closeNotice", t.attention);

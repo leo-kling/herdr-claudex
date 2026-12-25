@@ -41,7 +41,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, usageLimits, usagePaceText, usageStatus, dateTime } from "./terms.js";
 import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
-import { acpAgents, acpName, badge, button, directorMark, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
+import { acpAgents, acpName, badge, button, closeMenu, closePopover, directorMark, hover, initControls, menuOpen, popoverOpen, pressable, programIcons, releaseControls, syncControls, text } from "./components.js";
 import { boardPages, buttonSize, devTerminalName, lostJob, shareWork, size, validDevSlug } from "./director.js";
 import { accentHSV, accentKey, defaultAccent, parseAccent } from "./accent.js";
 import { directorTheme } from "./theme.js";
@@ -3430,12 +3430,15 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (paged !== Boolean(this.wasPaged)) {
       this.wasPaged = paged;
       this.keysOn = null;
+      // A menu of the bar belongs to what was on screen, and so does the pane it would give the keyboard to.
+      closeMenu(this, cx, false);
+      closePopover(this, cx, false);
       if (paged) this.syncPage(cx);
       else {
         this.dropAsked(cx);
         this.feedCheck = 0; // a dev can have started or ended meanwhile
         // Without the side panel, the bar counts what the header of the devs reads next.
-        if (this.board?.items && !this.board.error) Object.assign(this.reviewState(), { count: openCount(this.board), decisions: decisionCount(this.board) });
+        if (this.board?.items && !this.board.error && this.boardFolder === this.folder()) Object.assign(this.reviewState(), { count: openCount(this.board), decisions: decisionCount(this.board) });
         const tab = this.inTab(), back = tab.find(p => p.pane === this.backTo) || this.leadOf(tab);
         // After Herdr's own zoom, a pane the user has chosen meanwhile keeps the keyboard.
         if (back && (this.turning || focused()?.pane === me.pane)) {
@@ -3686,7 +3689,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   // The tickets the bar counts: the pages' own, or those the side panel has read since.
   navTickets() {
-    const own = !this.boardNeedsProject() && this.board.items ? this.board : null, panel = this.reviewState()?.files?.tickets;
+    const own = this.board?.items && this.boardFolder === this.folder() ? this.board : null, panel = this.reviewState()?.files?.tickets;
     return own && (this.paged || (panel && own.lastAt > (panel.lastAt ?? 0))) ? own : panel;
   }
 

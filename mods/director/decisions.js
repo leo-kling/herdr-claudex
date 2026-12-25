@@ -1,7 +1,7 @@
 /*
  * The Decisions page, read like an inbox: the list at the left, one decision at the right. An answer takes two steps, choose
  * then send, and a write carries the revision on screen: a decision that changed meanwhile is refused.
- * It reads the board of its TicketsPart and has no file of its own. Keep one a Board tab, call poll(cx) while the page shows.
+ * It reads the board of its TicketsPart and has no file of its own. Keep one per bar, call poll(cx) while the page shows.
  * Questions and choices are written by agents: they are only ever drawn as text.
  */
 import { div } from "gpui-kit";

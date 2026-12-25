@@ -15,7 +15,7 @@ import { draftDialog } from "./new-ticket.js";
 import { boardHeader, clearFilters, filterBar, selectionBar } from "./ticket-toolbar.js";
 import { ago, duration } from "./terms.js";
 
-// Columns shrink to SLIM when that shows them all: five of them beside the navigation of a 1280 px window.
+// Columns shrink to SLIM when that shows them all: six of them in a 1280 px window.
 const PAD = 12, GAP = 8, INNER = 4, HEAD = 36, CARD_GAP = 6, FOLDED = 40, HIDDEN = 200, WIDE = 300, SLIM = 190;
 // Dragging a card: how far a press moves first, the time between two redraws and between two steps of an edge scroll.
 const DRAG_PX = 5, DRAG_FRAME_MS = 34, DRAG_STEP_MS = 200, DRAG_EDGE = 48;

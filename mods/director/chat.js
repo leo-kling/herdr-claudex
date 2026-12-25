@@ -1,7 +1,7 @@
 /*
  * The Chat page: the conversations of the agents of a project, and the user's place in them. Every read and write goes
  * through director-chat, which knows that the page speaks for the user. See CONTRACT.md, "Agent chat".
- * Keep one ChatPart per Board tab. Call poll(cx) every 500 ms while the page shows (every 2 s it compares one file and
+ * Keep one ChatPart per bar. Call poll(cx) every 500 ms while the page shows (every 2 s it compares one file and
  * runs the command only when it changed), render(t, cx) and close().
  * Titles, names and messages are written by agents: they are only ever drawn as text.
  */
@@ -540,7 +540,7 @@ export class ChatPart {
         .when(wide || open, el => el.child(v_flex().id("chat-main").flex_1().min_w(0).min_h(0)
           .child(this.mode === "new" ? this.newForm(t, wide) : this.chat ? this.conversation(t, wide)
             : this.middle(text(t, "Choose a conversation", "control", t.muted)))));
-    // The keys around this page look at the Board tab's own view for a field being typed in. Tell it.
+    // The keys around this page look at the bar's own view for a field being typed in. Tell it.
     this.keys.root(root).child(div().size_full().min_h(0).min_w(0).child(body)
       .on_key_down(e => { if (this.directorTyping || menuOpen(this)) this.owner.directorTyped = { key: e.keystroke, at: Date.now() }; }));
     syncControls(this, cx);

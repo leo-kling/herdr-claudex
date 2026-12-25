@@ -26,7 +26,7 @@ const texts = list => Array.isArray(list) ? [...new Set(list.filter(item => type
 // The Board groups by what a drop can change.
 export const boardGroup = view => ["label", "none"].includes(view.group) ? "status" : view.group;
 
-/* The view saved for a project, whatever version wrote it. boardView is the page of the Board tab, layout how it shows tickets.
+/* The view saved for a project, whatever version wrote it. boardView is the page under the bar, layout how it shows tickets.
  * empty is null until the user chooses: the Board then shows empty columns, the List does not. showDone is the side panel's. */
 export function viewOf(saved) {
   const old = saved && typeof saved === "object" ? saved : {}, kept = old.version === VERSION ? old : migrate(old);

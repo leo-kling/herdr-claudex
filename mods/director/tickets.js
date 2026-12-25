@@ -2,7 +2,7 @@
  * The tickets of a project: reading them, and the state of every view that shows them. The Board and the List are drawn in
  * ticket-board.js, the top of their page in ticket-toolbar.js, what one can do to a ticket in ticket-actions.js, the open ticket
  * in ticket-page.js. Reading, sorting and saving are in ticket-model.js.
- * Keep one new TicketsPart(root, { layout: "board" }) per Board tab. Files uses
+ * Keep one new TicketsPart(root, { layout: "board" }) per bar. Files uses
  * layout: "panel" (default): it draws the list, this the open ticket. root is the project's absolute main checkout or local folder.
  * layout: "dialog" is New ticket alone, in an overlay.
  * render(t, live, cx) returns the full tab, or a flex child for Files while its form is set. Pass the Director palette and
@@ -141,7 +141,7 @@ export class TicketsPart {
     this.setView({ boardView: this.view.layout }, cx);
   }
 
-  // ── The Board tab: its keys, and what an action is for ──
+  // ── The Board page: its keys, and what an action is for ──
   get onTickets() { return this.layout === "board" && ["board", "list"].includes(this.view.boardView); }
   // A question about a change, open on a ticket. See requestChange in ticket-actions.js.
   get prompt() { return askingNow(this); }

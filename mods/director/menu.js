@@ -59,8 +59,10 @@ export const openPopover = (view, id, cx, { back } = {}) => show(view, popovers(
 export const closePopover = (view, cx, refocus) => hide(view, view.directorPopover, cx, refocus);
 
 // quiet: beside a terminal. The menu takes the keyboard while it is open, then the pane that had it gets it back,
-// unless the press that closed the menu chose another pane.
-export function terminalBack() {
+// unless the press that closed the menu chose another pane. Over a page, the page gets it back, unless that press chose a field.
+export function terminalBack(view) {
+  const page = view?.paged && view.keys;
+  if (page) return { focus: () => page.focus(), stay: () => { if (!view.pagePart?.directorTyping && !menuOpen(view) && !popoverOpen(view)) page.focus(); } };
   const pane = focused()?.pane;
   if (!pane) return null;
   const focus = () => { if (panes().some(p => p.pane === pane)) run("pane.focus", { pane }); };
@@ -74,7 +76,7 @@ function anchored(t, view, state, id, { trigger, anchor = "left", above, fill, s
   const toggle = (e, cx) => {
     if (!e?.keystroke && state.skip === id) { state.skip = null; return; }
     if (state.open === id) hide(view, state, cx);
-    else show(view, state, id, cx, quiet && !e?.keystroke ? terminalBack() : null);
+    else show(view, state, id, cx, quiet && !e?.keystroke ? terminalBack(view) : null);
   };
   const holder = div().id(id + "-at").when(fill, el => el.w_full()).when(shrink, el => el.min_w(0))
     .on_mouse_down("left", () => { state.skip = state.closing === id ? id : null; });

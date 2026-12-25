@@ -124,7 +124,7 @@ export function pickCommands(view, ids) {
   return found.filter((item, i) => item !== "-" || (i > 0 && found[i - 1] !== "-" && found.slice(i).some(next => next !== "-")));
 }
 // The menu gives the keyboard back to the page, or to the terminal that had it.
-export const openSearch = (view, cx) => openCommands(view, cx, { back: (!view.paged && terminalBack()) || view.keys?.handle });
+export const openSearch = (view, cx) => openCommands(view, cx, { back: terminalBack(view) || view.keys?.handle });
 
 // The keys that work on every page. A page adds its own letters, never one of these.
 function globalKeys(view) {

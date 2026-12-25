@@ -2,7 +2,7 @@
  * The Workflows page: n8n runs the workflows, the lead writes them, and here the user looks at them, runs them, touches
  * them up and follows each step. Everything goes through director-workflow (CONTRACT.md, "Workflows"): nothing here
  * knows n8n itself.
- * Keep one WorkflowsPart per Board tab. Call poll(cx) every 500 ms while the page shows, render(t, cx) and close().
+ * Keep one WorkflowsPart per bar. Call poll(cx) every 500 ms while the page shows, render(t, cx) and close().
  * owner: openTicket(id, cx), openDecision(id, cx) and openConnections(cx), each optional.
  * pages(t): the button of the pages in a narrow tab, or null.
  */

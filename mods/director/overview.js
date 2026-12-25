@@ -619,9 +619,9 @@ export function renderHead(view, t, cx) {
   }
   const data = live.get(view.spaceId), brief = data?.brief, header = leadHead(view, t, pub, roles, brief, cx);
   if (!brief) return header;
-  const navigate = (id, mode, revision) => {
+  const navigate = id => {
     if (data.brief !== brief) return;
-    view.openItem({ folder: view.folder(), id, mode, revision });
+    view.openItem({ folder: view.folder(), id });
   };
   const cards = data.review?.cards, teamDevs = view.devs(terminals());
   const running = cards?.root && TicketsPart.liveDevs(cards.root, teamDevs);

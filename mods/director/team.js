@@ -1,7 +1,7 @@
 /*
  * The Team page: the project's named teammates (who does the work). Settings → Dev team and Agents keep the rules, this
  * page only reads them. Every change goes through director-team, which owns the private file. See CONTRACT.md, "Team".
- * Keep one TeamPart per Board tab. Call poll(cx) every 500 ms while the page shows (it reads the files every 2 s and
+ * Keep one TeamPart per bar. Call poll(cx) every 500 ms while the page shows (it reads the files every 2 s and
  * runs the command only when one changed), render(t, cx, { work, rules }) and close().
  * Cards, headers and tickets only need a name and a picture: they call readTeam(root) with their own poll, then teammate().
  */

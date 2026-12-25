@@ -64,11 +64,11 @@ export function pageFrame(t, part, { header, filters, body, side }) {
     .child(toastLayer(t, part));
 }
 // ── The bar: one row above the terminals or the page. A click there never takes the keyboard from a terminal. ──
-const GAP = 4, PAD = 10, COUNT = 20;
+const GAP = 4, PAD = 10, COUNT = 20, COUNTED = ["decisions", "board"];
 // Herdr measures no text for a mod. This is a little more than what the letters of the interface take at 13 px.
 const room = words => Math.ceil(words.length * 7.2);
 const nameRoom = () => Math.max(...appPages.map(page => room(page.label)));
-const pageRoom = page => 38 + room(page.label) + (page.id === "board" ? 6 + COUNT : 0);
+const pageRoom = page => 38 + room(page.label) + (COUNTED.includes(page.id) ? 6 + COUNT : 0);
 const total = rooms => rooms.reduce((sum, wide) => sum + wide + GAP, 0);
 
 /* How the bar gives way: the words of Autonomy and Away first (right), then the last pages, which go in the "More" menu
@@ -90,25 +90,23 @@ export function barStep(width, { name = "", away = false, extra = [], word = "" 
 
 // The highlight fades from one page to the other. Its place never changes.
 const highlight = (t, id, active) => transition(t, div().id(id + "-on").absolute().inset_0().rounded(radius.action).bg(t.selected).opacity(active ? 1 : 0), "opacity", "view");
-// What waits for the user is a mark on the icon: it moves nothing when it comes.
-function pageIcon(t, page, { count, waiting, failed }, active, own = waiting) {
-  const icon = uiIcon(t, page.icon, 16, own ? t.action : active ? t.text : t.secondary);
-  if (!waiting && (!failed || page.id === "board")) return icon;
-  const mark = count == null ? div().top(-2).right(-3).size(6).bg(t.action)
-    : line(0).top(-6).right(-4).h(14).min_w(14).px(3).justify_center().bg(failed ? t.danger : t.action).child(text(t, count, "micro", t.ink));
-  return div().relative().flex_none().child(icon).child(mark.absolute().rounded_full());
+// A page that waits for the user without a number has a dot on its icon: it moves nothing when it comes.
+function pageIcon(t, icon, active, { dot, waiting }) {
+  const drawn = uiIcon(t, icon, 16, waiting ? t.action : active ? t.text : t.secondary);
+  return dot ? div().relative().flex_none().child(drawn).child(div().absolute().top(-2).right(-3).size(6).rounded_full().bg(t.action)) : drawn;
 }
 function barItem(t, view, page) {
-  const state = pageState(view, page), { count, waiting, tip } = state, active = view.page === page.id, id = "director-" + page.id;
+  const { count, waiting, failed, tip } = pageState(view, page), counted = COUNTED.includes(page.id), active = view.page === page.id, id = "director-" + page.id;
   const said = tip ? `${page.label} · ${tip}` : page.label;
   const el = line(6).id(id).relative().flex_none().h(size.barItem).px(8).rounded(radius.action).aria_selected(active)
     .tooltip(said).child(highlight(t, id, active));
   if (!active) hover(t, el, view, id);
   return pressable(t, view, el, id, (_, cx) => view.goTo(page.id, cx), said)
-    .child(pageIcon(t, page, state, active))
+    .child(pageIcon(t, page.icon, active, { waiting, dot: waiting && !counted }))
     .child(text(t, page.label, "control", active ? t.text : t.secondary).flex_none())
-    // Its room stays when nothing is open, so that the pages after it never move.
-    .when(page.id === "board", el => el.child(line(0).id("director-board-count").flex_none().min_w(COUNT).when(count != null, el => el.child(text(t, count, "small", t.muted)))));
+    // Its room stays without a number, so that the pages after it never move.
+    .when(counted, el => el.child(line(0).id(id + "-count").flex_none().min_w(COUNT)
+      .when(count != null, el => el.child(text(t, count, "small", failed ? t.danger : waiting ? t.action : t.muted)))));
 }
 const PAGES_MENU = "director-pages";
 // The pages without room: "More" at the end of the others, or all of them. It names the current page, in a room of its own.
@@ -122,7 +120,7 @@ function pagesMenu(t, view, pages, single) {
     const el = line(6).id(PAGES_MENU).relative().flex_none().h(size.barItem).px(8).rounded(radius.action).tooltip(said).child(highlight(t, PAGES_MENU, single || Boolean(now) || open));
     if (!single && !now && !open) hover(t, el, view, PAGES_MENU);
     return pressable(t, view, el, PAGES_MENU, toggle, said.replaceAll("\n", ", "))
-      .child(pageIcon(t, { icon: now?.icon ?? "more" }, { waiting: waits.length > 0 }, single || Boolean(now), false))
+      .child(pageIcon(t, now?.icon ?? "more", single || Boolean(now), { dot: waits.length > 0 }))
       .child(text(t, now?.label ?? (single ? "Pages" : "More"), "control", single || now ? t.text : t.secondary).flex_none().w(nameRoom()))
       .child(uiIcon(t, "chevron-down", 12, t.muted));
   } });
