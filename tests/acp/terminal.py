@@ -161,15 +161,19 @@ class Screen:
 
 
 class Terminal:
+    starting = threading.Lock()
+
     def __init__(self, argv, env, cwd, cols=100, rows=30, reading=True):
         self.started = time.monotonic()
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            try:
-                os.chdir(cwd)
-                os.execve(argv[0], [str(arg) for arg in argv], {key: str(value) for key, value in env.items()})
-            finally:
-                os._exit(127)
+        with Terminal.starting:
+            self.pid, self.fd = pty.fork()
+            if self.pid == 0:
+                try:
+                    os.chdir(cwd)
+                    os.execve(argv[0], [str(arg) for arg in argv], {key: str(value) for key, value in env.items()})
+                finally:
+                    os._exit(127)
+            os.set_inheritable(self.fd, False)  # else the next terminal keeps this one open and it never hangs up
         self.size(cols, rows, tell=False)
         self.screen = Screen(cols, rows)
         self.raw, self.states, self.code = bytearray(), [], None
@@ -232,7 +236,7 @@ class Terminal:
         if sender:
             text = f'<hc from="{sender}">{text}</hc>'
         self.write(f"\x1b[200~{text}\x1b[201~")
-        time.sleep(.1)
+        time.sleep(.03)
         self.write("\r")
 
     # What they see
@@ -301,9 +305,9 @@ class Terminal:
         if self.fd >= 0:
             self.hang_up()
         for number in (signal.SIGTERM, signal.SIGKILL):
-            for _ in range(40):
+            for _ in range(200):
                 if self.poll() is not None:
                     return
-                time.sleep(.05)
+                time.sleep(.01)
             os.kill(self.pid, number)
         self.poll()

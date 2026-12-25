@@ -1,21 +1,39 @@
 """An ACP registry on loopback that can change, slow down, lie and break, with an HTTPS side for downloads."""
+import atexit
 import bz2
+import functools
 import gzip
 import hashlib
 import io
 import json
 import lzma
 import platform
+import shutil
 import ssl
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 PLATFORM = f"{'darwin' if sys.platform == 'darwin' else 'linux'}-{'aarch64' if platform.machine() in ('arm64', 'aarch64') else 'x86_64'}"
+
+
+@functools.lru_cache
+def certificate():
+    """One for all the registries of this process."""
+    folder = Path(tempfile.mkdtemp(prefix="acp-battle-"))
+    atexit.register(shutil.rmtree, folder, True)
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                    "-keyout", key, "-out", cert, "-config", "/dev/stdin", "-extensions", "v3"], check=True, capture_output=True,
+                   text=True, input="[req]\ndistinguished_name=dn\n[dn]\n[v3]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
+                                    "basicConstraints=critical,CA:TRUE\n")
+    return cert, key
 
 
 class Registry:
@@ -23,11 +41,7 @@ class Registry:
 
     def __init__(self, folder):
         self.agents, self.files, self.moved, self.hits, self.mode, self.body = [], {}, {}, [], "ok", None
-        cert, key = folder / "cert.pem", folder / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
-                        "-keyout", key, "-out", cert, "-config", "/dev/stdin", "-extensions", "v3"], check=True, capture_output=True,
-                       text=True, input="[req]\ndistinguished_name=dn\n[dn]\n[v3]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
-                                        "basicConstraints=critical,CA:TRUE\n")
+        cert, key = certificate()
         self.cert = cert
         self.plain, self.safe = self.serve(), self.serve()
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

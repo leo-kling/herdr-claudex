@@ -1,10 +1,12 @@
 """A private home with Director's commands, a loopback registry, fake npx and uvx, and scripted agents."""
+import itertools
 import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -39,7 +41,7 @@ class World:
         self.packages, self.data = self.tmp / "packages", self.home / "data/director"
         for folder in (self.home, self.project, self.path, self.packages):
             folder.mkdir()
-        self.registry, self.terminals = Registry(self.tmp), []
+        self.registry, self.terminals, self.numbers, self.adding = Registry(self.tmp), [], itertools.count(1), threading.Lock()
         self.env = {"HOME": str(self.home), "HERDR_APP_HOME": str(self.home), "LANG": "en_US.UTF-8", "TERM": "xterm-256color",
                     "PATH": f"{self.path}:{Path(sys.executable).parent}:/usr/bin:/bin", "SSL_CERT_FILE": str(self.registry.cert),
                     "DIRECTOR_ACP_REGISTRY": self.registry.url, "TMPDIR": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -84,11 +86,23 @@ class World:
         path = self.packages / "runs.log"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    first_added = {}  # name: what director-agents wrote when a world without agents added it
+
     def custom(self, name="Fake", **script):
         """An added custom agent playing that script. Returns its id."""
-        path = self.script(name.lower(), **script)
-        added = self.agents("add", "--custom", name, "--", sys.executable, FAKE, path)
-        return next((row["id"] for row in [added, *added.get("added", [])] if row.get("id")), name.lower())
+        path, saved = self.script(name.lower(), **script), self.data / "acp/agents.json"
+        with self.adding:
+            first = not saved.exists()
+            if first and name in World.first_added:  # the same command every time: its result is enough
+                text, before = World.first_added[name]
+                saved.parent.mkdir(parents=True, mode=0o700)
+                saved.touch(0o600)
+                saved.write_text(text.replace(before, str(path)))
+                return json.loads(text)["agents"][0]["id"]
+            added = self.agents("add", "--custom", name, "--", sys.executable, FAKE, path)
+            if first:
+                World.first_added[name] = saved.read_text(), str(path)
+            return added["id"]
 
     # Commands
     def raw(self, tool, *args, timeout=60, env=None, cwd=None):
@@ -112,7 +126,7 @@ class World:
 
     def acp(self, ident, *args, env=None, **terminal):
         shown = Terminal([sys.executable, str(BIN / "director-acp"), "run", ident, *args],
-                         {**self.env, "HC_TERMINAL_ID": f"t{len(self.terminals) + 1}", **(env or {})}, self.project, **terminal)
+                         {**self.env, "HC_TERMINAL_ID": f"t{next(self.numbers)}", **(env or {})}, self.project, **terminal)
         self.terminals.append(shown)
         return shown
 
@@ -151,5 +165,5 @@ def ended(pids, timeout=10):
         left = [pid for pid in pids if alive(pid)]
         if not left:
             return []
-        time.sleep(.1)
+        time.sleep(.03)
     return left
