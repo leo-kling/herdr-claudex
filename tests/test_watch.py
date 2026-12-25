@@ -169,6 +169,57 @@ def test_ready_wakes_the_lead_once_per_stay_in_todo(project):
     assert woken() == ["ready"]
 
 
+def workflow_news(project, waiting=(), ended=(), root=None):
+    where = project[1] / "workflows/lead" / project[5]().name
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_text(json.dumps(dict(version=1, root=str(root or project[0]), waiting=list(waiting), ended=list(ended))))
+
+
+def test_a_ticket_a_run_waits_on_does_not_wait_two_minutes(project):
+    _, _, save, run, _, _ = project
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    fresh = [item(n, dev=None, status="todo", assignee="lead", updated_at=now) for n in (1, 2)]
+    save(*fresh)
+    assert run()["pending"] == 0
+    workflow_news(project, waiting=["T-1", "T-9"])
+    batch = run(claim=True)
+    assert [(e["id"], e["kind"]) for e in batch["events"]] == [("T-1", "ready")]
+    run(cmd="ack", token=batch["token"])
+    assert run()["pending"] == 0
+    save(dict(fresh[0], depends_on=["T-2"]), fresh[1])  # it still waits for what it depends on
+    workflow_news(project, waiting=[])
+    run()
+    workflow_news(project, waiting=["T-1"])
+    assert run()["pending"] == 0
+
+
+def test_a_run_that_leaves_work_to_review_is_told_once(project):
+    root, data, save, run, _, _ = project
+    save(item(status="review"), item(2, dev=None), item(3, status="review", paused_at=OLD))
+    run()
+    over = dict(id="a" * 24, run="12", name="Never typed: rm -rf", tickets=["T-1", "T-2", "T-3"], at=1)
+    workflow_news(project, ended=[over])
+    batch = run(claim=True)
+    [event] = batch["events"]
+    assert (event["kind"], event["id"], event["run"], event["name"], event["tickets"]) == ("run-ended", "", "12", over["name"], ["T-1"])
+    run(cmd="release", token=batch["token"])
+    batch = run(claim=True)
+    assert batch["events"] == [event]
+    run(cmd="ack", token=batch["token"])
+    assert run()["pending"] == 0  # each scan is a new process: this holds after a restart
+    workflow_news(project, ended=[over, dict(over, id="b" * 24, run="13", tickets=["T-2"]), dict(over, id="c" * 24, run="14")])
+    assert run()["pending"] == 1
+    save(item(status="done"))  # handled before the lead was idle
+    assert run()["pending"] == 0
+    (data / "state.json").write_text(json.dumps({"projects": {str(root): {"lead": {"watch": False}}}}))
+    workflow_news(project, ended=[dict(over, id="d" * 24)])
+    assert run() == {"enabled": False}
+    workflow_news(project, root="/elsewhere")
+    (data / "state.json").unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        run()
+
+
 def test_wakes_continue_after_the_clock_moves_back(project):
     """Reservations written under a later clock must not hold until that time returns."""
     _, _, save, run, _, path = project

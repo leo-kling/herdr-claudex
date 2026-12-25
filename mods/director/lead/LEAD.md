@@ -240,7 +240,7 @@ in the real address and token. Copy them from an example:
 - A workflow never merges, pushes or deploys. Its dev leaves a branch and a ticket in `review`, for you to review as usual (§7).
 - A ticket that says “Director's bridge follows it” belongs to a running workflow, named in the ticket. Its dev is already sent:
   do not dispatch it. The next steps may use the dev's branch: do not merge it, remove it or close its ticket before `run-show RUN`
-  says the run is over. Then review and integrate it as usual, also when you find one left from an earlier run.
+  says the run is over: an event tells you (`workflow run N`). Then review and integrate it as usual.
 - When such a dev reports `blocked`, the run waits for you. It stays open: answer with `reply`. If it is gone, send a new dev on the
   same ticket. The next report goes to the run. Closing the ticket ends the step without that work.
 - Do the ones assigned to you, then close them with a comment: that comment is the answer the workflow gets. A question for the

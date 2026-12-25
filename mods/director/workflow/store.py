@@ -8,6 +8,7 @@ import os
 import re
 import runpy
 import secrets
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 from .n8n import BIN
 
 CALL_ID = re.compile(r"[0-9a-f]{24}")
+KEEP = 7 * 86400  # finished calls stay this long, so a late repeat is still recognised
 
 
 @lru_cache(maxsize=1)
@@ -131,6 +133,32 @@ class Store:
         """Unfinished calls, oldest first."""
         rows = [self.read_call(p.stem) for p in self.calls.glob("*.json") if CALL_ID.fullmatch(p.stem)] if self.calls.is_dir() else []
         return sorted((r for r in rows if r and r.get("state") != "done"), key=lambda r: r.get("at", 0))
+
+    def left_calls(self) -> list[dict]:
+        """Finished dev calls whose run may still use the branch, oldest first."""
+        rows = [self.read_call(p.stem) for p in self.calls.glob("*.json") if CALL_ID.fullmatch(p.stem)] if self.calls.is_dir() else []
+        return sorted((r for r in rows if r and r.get("state") == "done" and r.get("follow")), key=lambda r: r.get("at", 0))
+
+    # ---- what the lead's wake-ups need to know, read by director-watch
+
+    def tell_lead(self, root: str, waiting: list[str], ended: dict | None = None) -> None:
+        """The lead's tickets a run waits on, and the runs that ended with work to review."""
+        self.folder().close()
+        folder = self.path / "lead"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder / f"{project_key(root)}.json"
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = {}
+        rows = [r for r in old.get("ended") or [] if r["at"] > time.time() - KEEP and r["id"] != (ended or {}).get("id")]
+        new = {"version": 1, "root": root, "waiting": sorted(waiting), "ended": rows + ([ended] if ended else [])}
+        if new == old or (not old and not waiting and not ended):
+            return
+        tmp = folder / f".{path.name}.{secrets.token_hex(6)}.tmp"
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump(new, f, ensure_ascii=False)
+        os.replace(tmp, path)
 
     def cancel(self, call_id: str) -> None:
         """The bridge owns a call's file, so a cancellation is a file beside it."""

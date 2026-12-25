@@ -22,7 +22,7 @@ GRACE = 120
 CLAIM = 130
 CLOCK_SLACK = 60  # a clock set back by less than this keeps the reservation in use
 CI_BACKOFF = 1800
-KINDS = {"chat", "ci-failed", "dev-ended", "dev-asking", "dev-gone", "unblocked", "ready"}
+KINDS = {"chat", "ci-failed", "dev-ended", "dev-asking", "dev-gone", "run-ended", "unblocked", "ready"}
 
 
 def report_stamp(meta, slug):
@@ -101,7 +101,8 @@ def active(item):
     return item.get("status") in ("todo", "doing", "review") and not item.get("paused_at")
 
 
-def observe_tickets(data, now, meta, tickets):
+def observe_tickets(data, now, meta, tickets, awaited=()):
+    """`awaited` are the lead's tickets a workflow run waits on: no point in letting it wait longer."""
     watch = data["watch"]
     previous, watch["tickets"] = watch["tickets"], {}
     index = ticket.TicketIndex(tickets, ticket.now())
@@ -127,7 +128,7 @@ def observe_tickets(data, now, meta, tickets):
             stay = current["stay"] = sum(isinstance(e, dict) and e.get("field") in ("status", "paused", "resumed")
                                          for e in (item.get("history") or []))
             told = old.get("ready") and old.get("stay", stay) == stay
-            if told or now - since >= GRACE:
+            if told or now - since >= GRACE or id_ in awaited:
                 current["ready"] = True
                 if not told:
                     enqueue(data, now, "ready", id_)
@@ -151,6 +152,9 @@ def observe_tickets(data, now, meta, tickets):
         id_, kind, instance = event["id"], event["kind"], event["instance"]
         if kind not in KINDS or kind == "chat":  # observe_chat keeps those up to date
             return True
+        if kind == "run-ended":
+            event["tickets"] = in_review(index.by_id, event["tickets"])
+            return bool(event["tickets"])
         current = watch["tickets"].get(id_)
         if id_ and not current:
             return False
@@ -174,7 +178,34 @@ def observe_tickets(data, now, meta, tickets):
     data["events"] = [e for e in data["events"] if useful(e)]
 
 
-def scan(data, now, snapshot, full):
+def in_review(by_id, ids):
+    return [id_ for id_ in ids if id_ in by_id and by_id[id_].get("status") == "review" and active(by_id[id_])]
+
+
+def workflow_news(directory, root):
+    """What the workflow bridge says of this project: the lead's tickets a run waits on, and the runs that ended."""
+    path = directory / "workflows/lead" / ticket.event_path(directory, root).name
+    try:
+        box = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"waiting": [], "ended": []}
+    if box["version"] != 1 or box["root"] != root:
+        raise ValueError("invalid workflow news file")
+    return box
+
+
+def observe_runs(data, now, tickets, ended):
+    """One event per run that left work to review."""
+    seen, by_id = data["watch"].get("runs", []), {t["id"]: t for t in tickets}
+    for run in ended:
+        left = in_review(by_id, run["tickets"])
+        if run["id"] not in seen and left:
+            enqueue(data, now, "run-ended", "", run["id"], run=run["run"], name=run["name"], tickets=left)
+    if ended or seen:
+        data["watch"]["runs"] = [run["id"] for run in ended]
+
+
+def scan(data, now, snapshot, full, news):
     devs = {d["instance"]: d for d in snapshot}
     if len(devs) != len(snapshot) or any(not key or not dev["slug"] for key, dev in devs.items()):
         raise ValueError("invalid dev snapshot")
@@ -186,7 +217,8 @@ def scan(data, now, snapshot, full):
         ticket.check_ids(store, path)
         observe_devs(data, now, meta, store["tickets"], devs, full)
         if full:
-            observe_tickets(data, now, meta, store["tickets"])
+            observe_runs(data, now, store["tickets"], news["ended"])
+            observe_tickets(data, now, meta, store["tickets"], news["waiting"])
         return store["tickets"]
     finally:
         if meta:
@@ -425,6 +457,7 @@ def update(args):
         enabled = settings.get("watch", True) is True
         ended = ended_mandates(args.data, root) if args.cmd == "scan" else []
         mentions = lead_mentions(args.data, root) if args.cmd == "scan" else {}
+        news = workflow_news(args.data, root) if args.cmd == "scan" and enabled else None
         if not enabled and not ended and not any(user for _, user in mentions.values()):
             return {"enabled": False}
     with project_events(args, root) as (data, _):
@@ -436,7 +469,7 @@ def update(args):
             if full:
                 observe_chat(data, now, mentions)
             if enabled:
-                items = scan(data, now, json.loads(args.devs), full)
+                items = scan(data, now, json.loads(args.devs), full, news)
             follow_ci = enabled and full and settings.get("follow_ci") is True
             if args.claim and full:
                 result = reserve(data, now, enabled, follow_ci)

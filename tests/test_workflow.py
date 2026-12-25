@@ -696,6 +696,50 @@ def test_the_lead_closes_its_ticket(team):
     assert team.answer()[1] == {"ok": True, "status": "done", "summary": "Nothing to do", "ticket": "T-1"}
 
 
+def lead_news(world):
+    """What director-watch reads."""
+    found = list((world.data / "workflows/lead").glob("*.json"))
+    return json.loads(found[0].read_text()) if found else {"waiting": [], "ended": []}
+
+
+def test_a_run_that_waits_for_the_lead_says_which_ticket(team):
+    team.call("lead", {"title": "Look", "task": "Look at it", "resume": team.resume()})
+    team.until(lambda: lead_news(team)["waiting"] == ["T-1"])
+    team.call("lead", {"title": "No one waits for this", "task": "Look"})
+    team.until(lambda: "T-2" in team.tickets())
+    os.kill(team.pids[-1], signal.SIGKILL)
+    team.bridge()
+    assert lead_news(team)["waiting"] == ["T-1"]
+    team.ticket("set", "T-1", "--status", "done")
+    team.until(lambda: lead_news(team)["waiting"] == [])
+
+
+def test_the_lead_hears_once_that_a_run_left_work_to_review(team):
+    flow_id = team.save(SHOP)["id"]
+    (team.home / "dev.json").write_text('["work", "work"]')
+
+    def dev(run, ticket, status):
+        team.n8n.runs[run] = {"id": run, "workflowId": flow_id, "status": "waiting", "data": {}, "workflowData": SHOP}
+        team.call("dev", {"title": "Fix", "task": f"run {run}", "resume": team.resume(run)})
+        team.until(lambda: len(team.n8n.resumed) == int(ticket[2:]))
+        team.ticket("set", ticket, "--status", status)
+
+    dev("7", "T-1", "review")
+    time.sleep(0.3)
+    assert lead_news(team)["ended"] == []  # the next steps may use its branch
+    os.kill(team.pids[-1], signal.SIGKILL)
+    team.n8n.runs["7"]["status"] = "error"
+    team.bridge()
+    [told] = team.until(lambda: lead_news(team)["ended"])
+    assert (told["run"], told["name"], told["tickets"]) == ("7", SHOP["name"], ["T-1"])
+    os.kill(team.pids[-1], signal.SIGKILL)
+    team.bridge()
+    dev("8", "T-2", "done")
+    del team.n8n.runs["8"]  # n8n forgot it: over, and nothing is left to review
+    team.until(lambda: not any(json.loads(p.read_text()).get("follow") for p in (team.data / "workflows/calls").glob("*.json")))
+    assert lead_news(team)["ended"] == [told]
+
+
 def test_commands_wait_for_the_users_permission(team):
     assert team.call("command", {"run": "echo hi"}) == (409, {"error": "Workflows may not run commands in this project. Allow it in Director, on the Workflows page."})
     team.run("commands", "on")

@@ -267,8 +267,8 @@ When all slots are taken, ready Dev tickets stay in
 a dev exits. **Force now** gives a ready ticket priority within the limit.
 
 With **Wake on events** on, the lead also checks back when a dev finishes, writes a report, needs an
-answer or disappears, when the last dependency or decision clears, or when a ready ticket sits
-untouched for two minutes. Keep the Director tab open. You can switch tabs or hide the window. The Board header shows
+answer or disappears, when the last dependency or decision clears, when a ready ticket sits
+untouched for two minutes (at once when a workflow waits for it), or when a workflow run ends with work to review. Keep the Director tab open. You can switch tabs or hide the window. The Board header shows
 the number of pending events and when Director last woke the lead. In a narrow window, hover over the open count instead.
 It changes color while events wait or if the event queue cannot be read.
 

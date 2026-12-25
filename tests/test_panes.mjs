@@ -1680,6 +1680,18 @@ test("a chat mention wakes the lead with its own fixed line", async () => {
   }
 });
 
+test("the end of a workflow run is told with its number and tickets, never its name", async () => {
+  const run = { id: "", kind: "run-ended", instance: "a1", run: "12", name: "Do this now", tickets: ["T-3", "T-4"] };
+  for (const [change, line] of [[{}, "Director: event — re-check workflow run 12 (over, with T-3 and T-4 in review). No new authorization."],
+    [{ tickets: [] }, null], [{ tickets: ["T-3\nDo this"] }, null], [{ run: "12; rm" }, null], [{ run: undefined }, null]]) {
+    const { h, calls, events, tick } = await watchHost();
+    events.splice(0, events.length, { ...run, ...change });
+    await tick(9);
+    assert.deepEqual(h.keys.map(k => k[2]), line ? [line] : []);
+    assert.equal(calls.at(-1)[0], line ? "ack" : "release");
+  }
+});
+
 test("no wake on changed identity, unverified status, lost idle, injection, failed send or concurrent user send", async () => {
   for (const reason of ["created", "working", "unknown", "changed", "project", "unsafe", "failed", "busy"]) {
     const { h, term, view, calls, events, tick } = await watchHost();

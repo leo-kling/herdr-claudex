@@ -568,6 +568,9 @@ In a file, `http://director.bridge/v1/…` stands for its address and the creden
 
 - Allowed agents, approvals, accounts, the concurrent limit, pauses, away mandates and decisions apply as for the lead. The work stays on its branch with its ticket in `review`: a workflow never merges or pushes.
   The lead does not merge, remove or close it before the run is over, since later steps may use it. The ticket says so.
+  The bridge asks n8n when a run whose dev is finished ends (every 60 s at most, for 7 days), and the lead gets a `run-ended` event if tickets of that run are in `review`.
+- `<data>/workflows/lead/<key>.json` (0600) is what `director-watch` reads: `{version: 1, root, waiting: ["T-3"], ended: [{id, run, name, tickets, at}]}`. `waiting` lists the lead's tickets a run waits on,
+  `ended` the runs of the last 7 days that left work to review. `<key>` is the events key. Only the bridge writes it.
 - What a workflow sends is data for the dev, not instructions about Director's rules. Only the path of `resume` is used, on the n8n that is connected.
 - A call has an id: its `id` field, else one made from its `resume` address and content. A repeated one does nothing twice, and unfinished ones are picked up again after a restart. A command that was running then is reported as interrupted, never run again.
 - Turning a workflow on, or running it, authorizes the steps it shows and nothing more. The lead leaves a workflow it wrote inactive unless the user asked for it to run by itself.
@@ -2020,9 +2023,12 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
   `dev-asking` a blocked dev, `dev-gone` a lost instance or a doing ticket without its dev for
   two minutes. `unblocked` means a nonempty computed `waiting_on` became empty, including when
   a decision was the last wait. The answer stays in the user's queue. `ready` fires once after
-  two minutes without an edit on an unpaused, dependency-free `todo`. Later edits do not repeat or
-  drop it. A status move, a pause or a new wait re-arms it. Skip parked,
+  two minutes without an edit on an unpaused, dependency-free `todo`, or at the next scan when a workflow run waits
+  for the lead to do it. Later edits do not repeat or drop it. A status move, a pause or a new wait re-arms it. Skip parked,
   paused, blocked and closed tickets. Drop obsolete signals before claiming.
+- `run-ended` fires once per workflow run that ends with tickets in `review`, with `run`, `name` (the workflow) and
+  `tickets`, and the bridge's id as `instance`. It is dropped when none of them is in `review` any more. The hint gives the run number and
+  the ticket IDs, never the name: `director-workflow run-show RUN` has it.
 - `scan --claim` reserves up to 64 hints under one random token for 130 seconds (longer than the
   send timeout). Snapshot the claimed events so concurrent replacements keep their own revisions.
   Returns `{pending, last_woken, token?, events?}`. A second consumer waits. Ignore a claim or CI

@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import graph, n8n
-from .store import Store, project_key
+from .store import KEEP, Store, project_key
 
 log = logging.getLogger("director-workflow")
 
@@ -34,7 +34,6 @@ BODY_BYTES = 512 * 1024
 OUTPUT_BYTES = 64 * 1024
 MAX_OPEN = 50  # unfinished calls of one project
 IDLE = 1800
-KEEP = 7 * 86400  # finished calls stay this long, so a late repeat is still recognised
 DEV_LIMIT = 7 * 86400
 ANSWER_LIMIT = 2 * 86400
 COMMAND_LIMIT = 3600
@@ -137,6 +136,7 @@ def serve(store: Store) -> int:
     signal.signal(signal.SIGTERM, lambda *_: bridge.stop.set())
     signal.signal(signal.SIGINT, lambda *_: bridge.stop.set())
     bridge.resume()
+    threading.Thread(target=bridge.follow_runs, daemon=True).start()
     code = stamp_of_code()
     while not bridge.stop.wait(30):
         bridge.sweep()
@@ -251,7 +251,9 @@ class Bridge:
 
     def __init__(self, store: Store):
         self.store, self.stop, self.lock = store, threading.Event(), threading.Lock()
-        self.last, self.threads = time.monotonic(), {}
+        self.last, self.threads, self.carried = time.monotonic(), {}, {}
+        self.left = {c["id"]: c for c in store.left_calls()}  # their run is not over yet, as far as we know
+        self.telling = threading.Lock()
         self.poll = float(os.environ.get("DIRECTOR_WORKFLOW_POLL") or 5)
         self.needed, self.looked = True, 0.0
 
@@ -394,8 +396,12 @@ class Bridge:
                 self.finish(call, {"ok": False, "code": None, "output": "Interrupted: Director restarted while it ran."})
             else:
                 self.carry(call)
+        for project in self.store.read()["projects"].values():
+            if project.get("root"):
+                self.tell_lead(project["root"])
 
     def carry(self, call: dict) -> None:
+        self.carried[call["id"]] = call
         thread = threading.Thread(target=self.work, args=(call,), daemon=True)
         self.threads[call["id"]] = thread
         thread.start()
@@ -415,6 +421,9 @@ class Bridge:
             log.exception("call %s stopped", call["id"])
         finally:
             self.threads.pop(call["id"], None)
+            self.carried.pop(call["id"], None)
+            if call["kind"] == "lead" and call["state"] == "done":
+                self.tell_lead(call["root"])
 
     def note(self, call: dict, **changes) -> None:
         if any(call.get(k) != v for k, v in changes.items()):
@@ -427,6 +436,9 @@ class Bridge:
         for key in ("task", "argv", "resume"):  # nothing needs them any more
             call.pop(key, None)
         call.update(state="done", ended=time.time())
+        if call["kind"] == "dev" and call.get("run") and call.get("ticket"):
+            call["follow"] = True
+            self.left[call["id"]] = call
         self.store.save_call(call)
         (self.store.calls / f"{call['id']}.cancel").unlink(missing_ok=True)
 
@@ -453,6 +465,58 @@ class Bridge:
                 return
             pause *= 1.6
         self.finish(call)
+
+    # ---- what the lead is woken for
+
+    def tell_lead(self, root: str, ended: dict | None = None) -> None:
+        with self.telling:
+            waiting = [c["ticket"] for c in list(self.carried.values()) if c["root"] == root and c["kind"] == "lead" and c.get("resume") and c.get("ticket")]
+            self.store.tell_lead(root, waiting, ended)
+
+    def follow_runs(self) -> None:
+        """The lead leaves a dev's branch alone until the run is over: say when it is, if work waits for a review."""
+        looks: dict[str, tuple[float, float]] = {}
+        while not self.stop.wait(self.poll):
+            runs: dict[str, list[dict]] = {}
+            for call in list(self.left.values()):
+                runs.setdefault(call["run"], []).append(call)
+            busy = {c.get("run") for c in list(self.carried.values())}
+            for run, calls in runs.items():
+                at, pause = looks.get(run, (0, self.poll))
+                if run in busy:
+                    looks.pop(run, None)
+                elif time.monotonic() >= at:
+                    looks[run] = time.monotonic() + pause, min(pause * 1.5, 60)
+                    try:
+                        self.end_run(run, calls)
+                    except Exception:  # pylint: disable=broad-exception-caught
+                        log.exception("run %s: cannot tell whether it is over", run)
+
+    def end_run(self, run: str, calls: list[dict]) -> None:
+        connection, name = self.store.read()["connection"], ""
+        if connection:
+            api = n8n.N8n(self.store.data, connection)
+            try:
+                found = api.api("GET", f"/executions/{run}", includeData="false")
+                if graph.STATES.get(found.get("status"), "error") in ("queued", "running", "waiting"):
+                    return
+                name = str(api.workflow(str(found.get("workflowId"))).get("name") or "")
+            except graph.Unknown:
+                pass  # no longer in n8n
+            except graph.Failure as exc:  # stopped for now
+                log.info("n8n: %s", exc)
+                if time.time() - calls[-1]["ended"] < KEEP:
+                    return
+        for root in {c["root"] for c in calls if Path(c["root"]).is_dir()}:
+            mine = [c for c in calls if c["root"] == root]
+            tickets = {t["id"]: t["status"] for t in self.tickets(root)}
+            review = [c["ticket"] for c in mine if tickets.get(c["ticket"]) == "review"]
+            if review:
+                self.tell_lead(root, {"id": mine[0]["id"], "run": run, "name": graph.one_line(name, 120), "tickets": review, "at": time.time()})
+        for call in calls:  # said first: a crash in between says it again under the same id
+            call.pop("follow", None)
+            self.store.save_call(call)
+            self.left.pop(call["id"], None)
 
     def pause(self, call: dict, seconds: float | None = None) -> bool:
         """Sleep between two looks. True when the run was canceled."""
@@ -514,6 +578,7 @@ class Bridge:
         self.open_ticket(call, call["title"], quoted(call["task"]), "--assignee", "lead")
         if not call.get("resume"):
             return {"ok": True, "status": "open", "summary": "", "ticket": call["ticket"]}
+        self.tell_lead(call["root"])
         while not self.stop.is_set():
             found = self.find(call)
             if not found or found["status"] in CLOSED:
@@ -749,7 +814,7 @@ class Bridge:
                 path.unlink(missing_ok=True)
 
     def unused(self) -> bool:
-        if self.store.open_calls():
+        if self.store.open_calls() or self.left:
             return False
         if not self.store.read()["connection"]:  # n8n was removed
             return True
