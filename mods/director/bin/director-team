@@ -278,6 +278,8 @@ def check_name(team: dict, name: str, own: dict | None = None) -> None:
 
 def parse_agents(store: Store, value: str, stored: list[dict]) -> list[dict]:
     """The whole list, best first. An agent already stored stays, even once it left this machine: list shows why."""
+    if value == "[]":
+        return []  # the usual case, without loading director-dev
     dev = dev_api(store.data)
     agents = None
     try:
