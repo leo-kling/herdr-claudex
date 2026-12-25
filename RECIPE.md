@@ -508,7 +508,7 @@ agent's key.
 - **Auto issue** defaults off for each project. A paused status keeps it on and explains the remedy.
 
 The **editor** is a window of 1100×760, or less when Herdr's is smaller: the file, a
-status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and **Save  Ctrl+S** when edited.
+status bar with `Find  ⌘F`, `Line  ⌘G`, `Wrap`, the language name, and **Save  ⌘S** when edited (**Ctrl** elsewhere than on a Mac).
 
 ## How it behaves
 

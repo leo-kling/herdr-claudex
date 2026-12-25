@@ -466,7 +466,7 @@ test("a file deleted on disk is announced, and Save recreates it", async t => {
   rmSync(file);
   fire(file);
   await until(() => draw().includes(notice), "announced without edits");
-  assert.ok(draw().includes("Save  Ctrl+S"));
+  assert.ok(draw().includes("Save  ⌘S"));
   // A Git checkout or an atomic save can delete a file for a moment.
   writeFileSync(file, "disk");
   fire(file);

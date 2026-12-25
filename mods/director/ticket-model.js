@@ -504,7 +504,7 @@ export function ciBadge(t, ticket, location) {
   const tip = [checked ? `Checked ${sha} · ${checked}` : `Target ${sha} · not checked yet${started ? " · added " + started : ""}`,
     (ticket.status === "review" || location === "dev") && `In review · ${reason}`, ci.pr,
     ...checks.map(r => [r?.name, r?.link].join(" · ")),
-    label === "CI not followed" && "Check Settings → Tech lead → Follow GitHub CI, GitHub remote and gh sign-in."];
+    label === "CI not followed" && "Check Settings → Automation → Follow GitHub CI, GitHub remote and gh sign-in."];
   const stateColor = failed ? t.danger : passed ? t.working : ci.state === "pending" ? t.attention : t.muted;
   const mark = failed ? "!" : passed ? "✓" : ci.state === "pending" ? "◷" : "○";
   const indicator = h_flex().flex_none().items_center().gap(4).rounded(radius.action).px(6).py(2)

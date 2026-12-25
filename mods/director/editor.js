@@ -7,7 +7,7 @@
 // local edits the file reloads silently. Ctrl+F finds (Enter / Shift+Enter, F3 / Shift+F3, Aa = match case), Ctrl+G
 // goes to a line ("42" or "42:7"), Esc closes the bar (the bar's on_key_down: the Editor keeps its own Esc).
 // Files over 1 MB and binary files are refused: readTextFile stops at 1 MiB and saving a cut file would lose data.
-import { button, data, iconButton, initControls, releaseControls, smallButton, text, uiIcon } from "./components.js";
+import { button, data, iconButton, initControls, keyText, releaseControls, smallButton, text, uiIcon } from "./components.js";
 import { radius } from "./director.js";
 import { directorTheme } from "./theme.js";
 import { div } from "gpui-kit";
@@ -750,8 +750,8 @@ except FileNotFoundError:
       .child(sep()).child(div().child(label(this.file, this.lang)))
       .child(sep()).child(data(t, `${this.starts.length} line${this.starts.length === 1 ? "" : "s"}`, 12))
       .child(div().flex_1())
-      .child(this.chip(t, "director-editor-st-find", "Find  Ctrl+F", (cx) => this.openFind(cx), this.findOpen))
-      .child(this.chip(t, "director-editor-st-goto", "Line  Ctrl+G", (cx) => this.openGoto(cx), this.gotoOpen))
+      .child(this.chip(t, "director-editor-st-find", `Find  ${keyText("mod-f")}`, (cx) => this.openFind(cx), this.findOpen))
+      .child(this.chip(t, "director-editor-st-goto", `Line  ${keyText("mod-g")}`, (cx) => this.openGoto(cx), this.gotoOpen))
       .child(this.chip(t, "director-editor-st-wrap", "Wrap", () => this.toggleWrap(), shared(WRAP) === true, "Wrap long lines at the window width"));
   }
 
@@ -825,7 +825,7 @@ except FileNotFoundError:
           .child(data(t, path, t.type.control).min_w(80).truncate().text_ellipsis_middle().tooltip(this.file || ""))
           .children(tags))
         .when(Boolean(this.code), el => el.child(this.saveState(t)))
-        .when((this.dirty || this.missing) && !this.recovery, el => el.child(this.btn(t, "director-editor-save", this.saving ? "Saving…" : "Save  Ctrl+S", cx => this.save(cx), true)))
+        .when((this.dirty || this.missing) && !this.recovery, el => el.child(this.btn(t, "director-editor-save", this.saving ? "Saving…" : `Save  ${keyText("mod-s")}`, cx => this.save(cx), true)))
         .child(armed ? this.btn(t, "director-editor-close", "Close without saving?", cx => this.closeEditor(cx), true, true)
           : iconButton(t, this, "director-editor-close", uiIcon(t, "close"), "Close", (_e, cx) => { cx.stop_propagation(); this.closeEditor(cx); cx.notify(); }, { small: true }).on_mouse_down("left", stop)))
       .when(working, el => el.child(div().flex_none().px(16).py(8).text_size(13).text_color(t.attention)
