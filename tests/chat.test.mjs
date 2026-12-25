@@ -6,14 +6,15 @@ import { directorHost } from "./director-host.js";
 
 // An element records its calls: node.calls.id holds the arguments of .id(...), node.kids the drawn children.
 function element(...args) {
-  const node = { calls: {}, kids: args.filter(arg => arg?.kids) };
+  const node = { calls: {}, keys: [], kids: args.filter(arg => arg?.kids) };
   const proxy = new Proxy(node, { get(_, key) {
     if (key in node || typeof key === "symbol" || key === "then") return node[key];
     return (...values) => {
-      if (key === "child") node.kids.push(values[0]);
+      if (key === "child" || key === "content") node.kids.push(values[0]);
       else if (key === "children") node.kids.push(...values[0]);
       else if (key === "when") { if (values[0]) values[1](proxy); }
       else node.calls[key] = values;
+      if (key === "on_key_down") node.keys.push(values[0]);
       return proxy;
     };
   } });
@@ -21,6 +22,18 @@ function element(...args) {
 }
 const walk = node => node?.kids ? [node, ...node.kids.flatMap(walk)] : [node];
 const texts = node => walk(node).filter(item => typeof item === "string" || typeof item === "number").map(String);
+// A key pressed in the element with this ID goes up to the page until something stops it. Returns whether something did.
+const press = (root, id, key, mods = {}) => {
+  const above = (node, path) => node?.calls?.id?.[0] === id ? [node, ...path] : (node?.kids || []).map(kid => above(kid, [node, ...path])).find(Boolean);
+  const names = { platform: "cmd" }, on = Object.keys(mods);
+  const e = { key, keystroke: [...on.map(name => names[name] || name), key].join("-"), key_char: key.length === 1 && !on.length ? key : null, modifiers: mods, is_held: false };
+  let stopped = false;
+  for (const el of above(root, []) || assert.fail(id + " is not drawn")) {
+    for (const run of el.keys) run(e, { ...cx, stop_propagation() { stopped = true; } });
+    if (stopped) return true;
+  }
+  return false;
+};
 const byId = (node, id) => walk(node).find(item => item?.calls?.id?.[0] === id);
 
 class State {
@@ -34,8 +47,8 @@ class State {
   type(text) { this.text = text; this.at = text.length; this.on_.change?.(null, cx); }
   submit(event = {}) { this.on_.submit?.(event, cx); }
   on(name, run) { this.on_[name] = run; }
-  focus() { State.focused = this; }
-  blur() {}
+  focus() { State.focused = this; this.on_.focus?.(null, cx); }
+  blur() { this.on_.blur?.(null, cx); }
   release() { this.released = true; }
 }
 // end: whether the last row is in sight. to: the row asked for.
@@ -96,7 +109,7 @@ function host(logs = {}, chats = {}) {
     if (verb === "reopen") chat.state = "open";
     return done({ chat: shape(chat), message: logs[id].at(-1), woken: [], asleep: h.asleep || [] });
   };
-  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { InputState: State, TextareaState: State, ScrollHandle: Scroll,
+  Object.assign(h, directorHost(element, () => null, { height: 800, zoom: 1 }, { ui: { InputState: State, TextareaState: State }, ScrollHandle: Scroll,
     exec: (...args) => h.exec(...args), readTextFile: async path => {
       if (!path.includes("/chat/")) return null;
       h.reads++;
@@ -113,6 +126,13 @@ function host(logs = {}, chats = {}) {
     await settle();
     return h.draw();
   };
+  // The list reports the clicks of its rows, "r" and the ID, and of its headers, "g" and the group.
+  h.pick = async name => {
+    byId(h.draw(), "chat-rows").calls.on_item_click[0](name, cx);
+    await settle();
+    return h.draw();
+  };
+  h.press = async (id, ...key) => { const taken = press(h.draw(), id, ...key); await settle(); return taken; };
   h.size = width => { h.draw().calls.on_size_change[0]({ width }, cx); return h.draw(); };
   h.ran = verb => h.calls.filter(call => call[0] === verb);
   return h;
@@ -180,9 +200,9 @@ test("what waits for the user comes first, then what is new, and closed ones sta
   assert.equal(h.part.selected, "C-5", "the first one that waits is opened");
   assert.deepEqual(keys(h.part.kept)[0], ["you", "C-5", "C-4"], "reading it does not move it under the pointer");
   assert.ok(texts(root).includes("Paused") && texts(root).includes("2 new"));
-  assert.ok(!byId(root, "chat-row-C-3"));
-  root = await h.click("chat-section-closed");
-  root = await h.click("chat-row-C-3");
+  assert.ok(!byId(root, "chat-rows-r-C-3"));
+  root = await h.pick("gclosed");
+  root = await h.pick("rC-3");
   assert.ok(byId(root, "chat-reopen") && !byId(root, "chat-send"));
   assert.deepEqual(keys(h.part.kept), [["you", "C-4"], ["new", "C-2"], ["open", "C-1", "C-5"], ["closed", "C-3"]]);
 });
@@ -238,19 +258,19 @@ test("each conversation keeps its draft, over a page change too", async () => {
   await h.tick();
   const first = h.part.selected, other = first === "C-1" ? "C-2" : "C-1";
   h.part.composer.type("Not sent yet");
-  await h.click("chat-row-" + other);
+  await h.pick("r" + other);
   assert.equal(h.part.composer.value(), "");
   h.part.composer.type("Another one");
-  await h.click("chat-row-" + first);
+  await h.pick("r" + first);
   assert.equal(h.part.composer.value(), "Not sent yet");
   h.part.close();
   const next = new h.ChatPart("/work/acme-shop", {});
   h.part = next;
   await h.tick();
-  await h.click("chat-row-" + other);
+  await h.pick("r" + other);
   assert.equal(next.composer.value(), "Another one");
   next.composer.type("");
-  await h.click("chat-row-" + first);
+  await h.pick("r" + first);
   next.composer.type("");
   next.keepDraft();
 });
@@ -272,7 +292,7 @@ test("Cmd or Ctrl with Enter sends once, Enter alone does not, and a refusal kee
   h.fail = () => null;
   h.asleep = ["dev:auth"];
   composer.submit({ secondary: true });
-  h.part.areaKey(composer, { keystroke: "cmd-enter" }, cx); // the same press, seen by the element around it
+  assert.ok(press(h.draw(), "chat-composer", "enter", { platform: true }), "the same press, seen by the page");
   await settle();
   assert.deepEqual(h.ran("send").slice(1), [["send", "C-1", "--", "--help @mia"]]);
   assert.equal(h.ran("read").length, 1, "the answer of send already has the message");
@@ -283,24 +303,32 @@ test("Cmd or Ctrl with Enter sends once, Enter alone does not, and a refusal kee
   assert.ok(shown.includes("You"));
 });
 
-test("an @ offers who can be reached, by keyboard or pointer", async () => {
+test("an @ offers who can be reached, by keyboard or pointer, while the composer keeps the keyboard", async () => {
   const h = host(talk());
   await h.tick();
-  const { part } = h, { composer } = part;
+  const { part } = h, { composer } = part, names = () => h.menuOpen(part) === "chat-mention" ? part.offered.map(item => item.handle) : null;
+  composer.focus();
   composer.type("Hello @");
   await settle();
-  assert.deepEqual(part.suggest.items.map(item => item.handle), ["lead", "mia", "dev-2", "all"]);
-  part.areaKey(composer, { keystroke: "up" }, cx);
-  assert.equal(part.suggest.at, 3);
+  assert.deepEqual(names(), ["lead", "mia", "dev-2", "all"]);
+  assert.equal(State.focused, composer);
+  h.draw();
+  assert.ok(await h.press("chat-composer", "up"));
+  h.draw();
+  assert.ok(await h.press("chat-composer", "tab"));
+  assert.equal(composer.value(), "Hello @all ", "up from the first goes to the last");
   composer.type("Hello @m");
-  assert.deepEqual(part.suggest.items.map(item => item.handle), ["mia"]);
+  assert.deepEqual(names(), ["mia"]);
+  h.draw();
   composer.type("Hello @m\n"); // Enter
   await settle();
   assert.equal(composer.value(), "Hello @mia ");
   assert.equal(composer.at, 11);
   composer.type("Hello @mia @de");
   await settle();
-  await h.click("chat-suggest-dev:docs");
+  const row = walk(h.draw()).find(el => el?.calls?.role?.[0] === "menu_item" && texts(el).includes("@dev-2"));
+  row.calls.on_click[0]({}, cx);
+  await settle();
   assert.equal(composer.value(), "Hello @mia @dev-2 ");
   assert.equal(h.mentionAt("mail me@mia", 11), null);
   assert.equal(h.ran("agents").length, 1, "asked once for a while");
@@ -308,10 +336,41 @@ test("an @ offers who can be reached, by keyboard or pointer", async () => {
   part.agentsAt = 0;
   composer.type("@mi");
   await settle();
-  assert.deepEqual(part.suggest.items.map(item => item.handle), ["dev-1", "dev-3"], "two devs of one teammate go by number");
-  part.areaKey(composer, { keystroke: "escape" }, cx);
-  assert.equal(part.suggest, null);
+  assert.deepEqual(names(), ["dev-1", "dev-3"], "two devs of one teammate go by number");
+  assert.ok(await h.press("chat-composer", "escape"));
+  assert.equal(names(), null);
+  composer.type("@nobody");
+  await settle();
+  assert.equal(names(), null);
   composer.type("");
+});
+
+test("the arrows follow the list, Esc goes back, and letters typed here never reach the page around it", async () => {
+  const h = host({ ...talk(), "C-2": talk()["C-1"] }, { "C-1": { updated_at: T0 + 1 } }), { part } = h;
+  part.width = 1200;
+  await h.tick();
+  assert.equal(part.selected, "C-1");
+  assert.ok(await h.press("chat-page", "down"));
+  assert.equal(part.selected, "C-2", "beside the list, the conversation follows");
+  assert.equal(byId(h.draw(), "chat-rows-r-C-2-fill").calls.bg[0], h.t.selected);
+  part.composer.focus();
+  assert.ok(!await h.press("chat-composer", "c"));
+  assert.equal(part.owner.directorTyped.key, "c");
+  assert.ok(!await h.press("chat-composer", "down"), "the arrows stay in the text");
+  part.composer.blur();
+  part.owner.directorTyped = null;
+  assert.ok(!await h.press("chat-page", "c"));
+  assert.equal(part.owner.directorTyped, null, "a letter pressed on the page is for the application");
+  h.size(700);
+  assert.ok(await h.press("chat-page", "escape"));
+  assert.equal(part.selected, null);
+  await h.press("chat-page", "up");
+  assert.equal(part.selected, null, "on a narrow page the arrows only move");
+  assert.ok(await h.press("chat-page", "enter"));
+  assert.equal(part.selected, "C-1");
+  part.setMode("close", cx);
+  assert.ok(await h.press("chat-page", "escape"));
+  assert.deepEqual([part.mode, part.selected], [null, "C-1"]);
 });
 
 test("new messages leave a reader in place and follow one who is at the end", async () => {
@@ -384,10 +443,12 @@ test("start, invite, close with a summary and reopen", async () => {
   assert.deepEqual(h.ran("open"), [["open", "--with=lead,dev-1", "--ticket=T-4", "--text=-- When?", "--", "--Release"]]);
   assert.equal(h.part.selected, "C-9");
   assert.equal(h.part.form.title.value(), "");
-  await h.click("chat-row-C-1");
+  await h.pick("rC-1");
   root = await h.click("chat-invite");
-  assert.ok(byId(root, "chat-invite-lead") && !byId(root, "chat-invite-dev:auth"), "only who is not in it");
-  await h.click("chat-invite-lead");
+  const items = walk(root).filter(el => el?.calls?.role?.[0] === "menu_item");
+  assert.deepEqual(items.map(el => el.calls.accessibility_label[0]), ["Lead, Idle"], "only who is not in it");
+  items[0].calls.on_click[0]({}, cx);
+  await settle();
   assert.deepEqual(h.ran("invite"), [["invite", "C-1", "lead"]]);
   await h.click("chat-close");
   assert.equal(State.focused, h.part.summary);
@@ -408,12 +469,12 @@ test("a narrow page shows one part at a time and never opens a conversation by i
   h.rev++;
   root = await h.tick();
   assert.ok(!byId(root, "chat-main"));
-  root = await h.click("chat-row-C-1");
+  root = await h.pick("rC-1");
   assert.ok(!byId(root, "chat-list") && byId(root, "chat-conversation"));
-  root.calls.on_key_down[0]({ key: "escape" }, cx);
+  await h.press("chat-page", "escape");
   root = h.draw();
   assert.ok(byId(root, "chat-list"));
-  await h.click("chat-row-C-1");
+  await h.pick("rC-1");
   root = await h.click("chat-back");
   assert.ok(byId(root, "chat-list"));
   root = h.size(1200);
@@ -423,13 +484,13 @@ test("a narrow page shows one part at a time and never opens a conversation by i
 test("every control of the page has a focus handle, a tab stop and a name", async () => {
   const held = { reason: "agents", limit: 20, ids: ["dev:auth"] };
   const h = host({ ...talk(), "C-2": [said(1, "mia", "```\nx\n```")], "C-3": talk()["C-1"] }, { "C-2": { held, ticket: "T-4" }, "C-3": { state: "closed" } });
-  h.part.showClosed = true;
+  h.part.folds.set("closed", true);
   await h.tick();
   const seen = new Set();
   const check = async name => {
     h.draw();
     await settle(); // handles are created right after a draw, never during it
-    for (const el of walk(h.draw()).filter(el => el?.calls?.on_click)) {
+    for (const el of walk(h.draw()).filter(el => el?.calls?.on_click && el.calls.role?.[0] !== "menu_item")) {
       const id = el.calls.id[0], key = byId(el, id + "-key") || el, where = `${name}: ${id}`;
       seen.add(id);
       assert.equal(key.calls.track_focus?.[0], h.part.directorFocus.get(id), where);
@@ -443,13 +504,13 @@ test("every control of the page has a focus handle, a tab stop and a name", asyn
   await settle();
   await check("mentions");
   h.part.composer.type("");
-  for (const mode of ["invite", "close", "new"]) { h.part.setMode(mode, cx); await settle(); await check(mode); }
-  await h.click("chat-row-C-3");
+  for (const mode of ["close", "new"]) { h.part.setMode(mode, cx); await settle(); await check(mode); }
+  await h.pick("rC-3");
   await check("closed");
   h.size(600);
   await check("narrow");
-  for (const id of ["chat-new", "chat-go-on", "chat-copy-1-0", "chat-ticket", "chat-suggest-all", "chat-invite-lead", "chat-close-confirm",
-    "chat-pick-lead", "chat-start", "chat-reopen", "chat-section-closed", "chat-back"]) assert.ok(seen.has(id), id + " was drawn");
+  for (const id of ["chat-new", "chat-go-on", "chat-copy-1-0", "chat-ticket", "chat-invite", "chat-close", "chat-send", "chat-close-confirm",
+    "chat-pick-lead", "chat-start", "chat-reopen", "chat-back"]) assert.ok(seen.has(id), id + " was drawn");
   const { part } = h, log = part.log;
   part.close();
   assert.ok(part.form.title.released && log.scroll.released && !part.directorFocus);

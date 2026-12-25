@@ -214,7 +214,8 @@ export default class UiTest extends Director {
         this.chatSet = true;
         const chat = u.chat && this.chat.chats.find(c => c.id === u.chat);
         if (chat) this.chat.select(chat, cx);
-        if (u.mode) this.chat.setMode(u.mode, cx);
+        if (u.mode === "invite") { openMenu(this.chat, "chat-invite", cx); cx.spawn(cx => this.chat.loadAgents(cx)); }
+        else if (u.mode) this.chat.setMode(u.mode, cx);
         if (u.type) { this.chat.composer.focus(); this.chat.composer.set_value(u.type); this.chat.composer.set_selected_range({ start: u.type.length, end: u.type.length }); this.chat.typed(u.type, cx); if (u.send) this.chat.send(cx); }
         return;
       }
@@ -341,7 +342,7 @@ class Gallery {
       .child(this.part(t, "Priority", this.wrap(...["now", "high", "medium", "low", null].map(id => named(priorityIcon(t, id), priorityName(id))))))
       .child(this.part(t, "Large", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled", "disconnected", "error"].map(big)),
         this.wrap(...["now", "high", "medium", "low", null].map(id => priorityIcon(t, id, 32)))))
-      .child(this.part(t, "Interface", this.wrap(...["overview", "board", "list", "chat", "team", "workflow", "settings", "search", "filter", "display", "comment", "link", "chevron-right", "chevron-down",
+      .child(this.part(t, "Interface", this.wrap(...["overview", "board", "list", "chat", "team", "workflow", "settings", "search", "filter", "display", "comment", "invite", "link", "chevron-right", "chevron-down",
         "check", "more", "label", "bell", "back", "external", "play", "pause", "note", "plus", "close", "clock", "branch", "folder", "file", "lead", "shield", "moon", "panel"].map(name => named(uiIcon(t, name), name)))));
   }
   controls(t) {

@@ -64,7 +64,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   });
   // Rows of a lazy list are drawn at once here: all of them, unless the test says which part is on screen.
   const lazy = (id, count, sizes, key, render) => element().id(id).children(render(host.range?.(id, count) ?? { start: 0, end: count }));
-  const State = { new: () => ({ on() {}, value: () => "", set_value() {}, set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
+  const State = { new: () => ({ on() {}, value: () => "", set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }), set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
   const path = () => new Proxy({}, { get: (_, method) => (...args) => { if (method === "build") return host.path?.() ?? {}; host.draw?.(method, args); return path(); } });
   const base = { ...tokens, window: { viewport_size: () => ({ width: 1300, ...viewport }), paint_path: () => element() }, settings: () => ({ zoom: viewport.zoom }),
     hostWindow: () => ({ platform: host.platform ?? "macos" }), PathBuilder: { fill: path, stroke: path }, v_virtual_list: lazy, Scrollbar: { vertical: () => element() },
@@ -87,12 +87,9 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   const connections = load("connections", "({ ConnectionsPart, connectCommand, connectionState })", {
     ...tokens, ...components, ...agents, ago, div: element, h_flex: element, v_flex: element, Input: { new: element }, ScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
     InputState: {}, writeTextFile: async () => null, settings: () => ({ zoom: viewport.zoom }), exec: async () => ({ code: 1 }), appHome: () => "/app", ...host });
-  const text = { new: () => ({ on() {}, value: () => "", set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }),
-    set_auto_grow() {}, focus() {}, blur() {}, release() {} }) };
   const chat = load("chat", "({ ChatPart, chatPath, blocks, excerpt, plain, pieces, handlesOf, rowsOf, dayName, sections, mentionAt, listed })", {
     ...tokens, ...components, ...team, ago, div: element, h_flex: element, v_flex: element, settings: () => ({ zoom: viewport.zoom }),
-    ...Object.fromEntries(["Input", "Textarea", "ScrollHandle"].map(name => [name, { new: element }])),
-    InputState: text, TextareaState: text, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
+    ScrollHandle: { new: element }, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/app", ...host });
   return { ...tokens, ...accent, ...components, ...team, ...agents, ...connections, ...chat, directorTheme, svg: element };
 }
 

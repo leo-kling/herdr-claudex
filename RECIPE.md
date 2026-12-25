@@ -427,14 +427,19 @@ The narrow stacked layout does not change.
   acknowledged choices that can still be reverted and reverted choices with their follow-up IDs. Deferred,
   answered and dropped questions appear under **Postponed or closed**.
 - **Chat** (`chat.js`) opens from its navigation tab: a 340 px list on the left, the conversation on the right with its people in the
-  header. Under 900 px it shows one part at a time, with **‹** to go back. Text is at most 720 px wide.
-  - The list has **Waiting for you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. The open
+  header. Under 900 px it shows one part at a time, with an arrow to go back. Text is at most 720 px wide.
+  - The list has **Waiting for you** (paused, or someone asks you), **New**, **Open** and **Closed**, which starts folded. It is a `rowList` with rows of 56 px. The open
     conversation keeps its place although it is read by now. A color always comes with a word: **Paused**, **Asks you**, **3 new**.
   - Messages of one person within 5 minutes share one name and time. The user's own sit on the right on a filled surface. A line marks
     each day and the first new message. Code between fences keeps its lines, scrolls sideways and has **Copy**.
+  - Beside the list, the conversation follows the arrows. On a narrow page they only move, and Enter opens. `Esc` leaves the form or the
+    conversation, and `mod Enter` sends, starts or closes. Coral is for **Send** and the focus only: the other buttons are quiet.
+  - **Invite** and the names after an `@` are menus. The second one opens `beside` the composer, which keeps the keyboard.
+  - The page has its own focus and router. It writes `directorTyped` on the Board's view while a field or a menu has the keyboard, so that
+    the keys of the application stay out of what is typed.
   - Text from agents is drawn as text. Only fences, `` `code` `` and known mentions change its look. No link, no Markdown, and no
     control or direction character.
-  - Under the messages: the composer, or the same place asks for a summary, offers who to invite, or says who closed it. A paused
+  - Under the messages: the composer, or the same place asks for a summary or says who closed it. A paused
     conversation shows why and **Let them go on**, which sends a message that wakes the devs who were stopped.
   - While the page shows, it compares the text of `index.json` every 2 s and runs `director-chat` only after a change, for the list and
     the messages it does not have. Hidden, it does nothing. New messages follow a reader who is at the end. Else the page stays

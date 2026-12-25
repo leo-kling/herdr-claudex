@@ -6,15 +6,16 @@
  * Titles, names and messages are written by agents: they are only ever drawn as text.
  */
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, ScrollHandle, Textarea, TextareaState } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { appHome, exec, readTextFile, settings } from "herdr";
-import { buttonSize, radius, type } from "./director.js";
-import { avatar, button, directorIcon, emptyState, iconButton, initControls, pressable, releaseControls, smallButton, syncControls } from "./components.js";
+import { lineHeight, radius, size, type } from "./director.js";
+import { avatar, button, checkMark, closeMenu, createInput, createList, emptyState, iconButton, initControls, input, keycap, keyRouter, line, menu, menuKey, menuOpen, openMenu, own, releaseControls, row, rowList, rowText, rowTitle, smallButton, syncControls, text, textarea, uiIcon } from "./components.js";
 import { readTeam, teamOf, teammate, teamPath } from "./team.js";
 import { ago } from "./terms.js";
 
 const POLL_MS = 2000, AGENTS_MS = 10000;
-const WIDE = 900, LIST = 340, READ = 720; // under WIDE, one part at a time
+const WIDE = 900, LIST = 340, ROW = 56; // under WIDE, one part at a time
+const MENTION = "chat-mention", INVITE = "chat-invite"; // the menus
 const PAGE = 150; // messages drawn at first
 const TOGETHER_MS = 5 * 60000; // messages of one speaker under one name
 const LIMITS = { title: 120, text: 8000 };
@@ -153,51 +154,44 @@ export function mentionAt(text, cursor) {
 export class ChatPart {
   // owner: the Herdr view this page is drawn in. root: the main checkout.
   constructor(root, owner) {
-    Object.assign(this, { root, owner, chats: null, error: null, failed: null, notice: null, saving: false,
-      selected: null, mode: null, logs: new Map(), agents: null, turn: 0, showClosed: false });
+    Object.assign(this, { root, owner, chats: null, error: null, failed: null, notice: null, saving: null,
+      selected: null, mode: null, logs: new Map(), agents: null, turn: 0, folds: new Map() });
   }
 
-  static loading(t) { return div().p(24).text_size(type.control).text_color(t.muted).child("Loading conversations…"); }
+  static loading(t) { return text(t, "Loading conversations…", "control", t.muted).p(24); }
 
   init(cx) {
     initControls(this, cx, [], true);
-    this.listScroll = ScrollHandle.new();
-    const area = (placeholder, value, rows, change, send) => {
-      const state = TextareaState.new({ placeholder, value, rows });
-      state.set_auto_grow(rows, 10);
-      state.on("change", (_e, cx) => change(state.value(), cx));
-      // Enter adds a line and Cmd or Ctrl with Enter sends.
-      state.on("submit", (e, cx) => { if (e?.secondary) send(cx); else if (this.suggest) this.takeSuggestion(cx); });
-      for (const name of ["focus", "blur"]) state.on(name, (_e, cx) => { this.typing = name === "focus" ? state : null; cx.notify(); });
-      return state;
+    this.rows = createList(this, "chat-rows");
+    this.keys = keyRouter(this, cx, { list: () => this.rows.shown().length && (this.wide || !this.open) ? this.rows : null,
+      page: { escape: cx => this.back(cx), "mod-enter": cx => this.submit(cx) } });
+    // Enter adds a line and Cmd or Ctrl with Enter sends.
+    const area = (id, placeholder, options) => {
+      const field = createInput(this, id, { placeholder, ...options });
+      field.on("submit", (e, cx) => { if (e?.secondary) this.submit(cx); else if (menuOpen(this) === MENTION) menuKey(this, "enter", cx); });
+      return field;
     };
-    this.composer = area("Write a message. Type @ to wake someone.", "", 1, (text, cx) => this.typed(text, cx), cx => this.send(cx));
-    this.summary = area("What came out of it (optional)", "", 1, () => {}, cx => this.finish(cx));
+    this.composer = area("chat-composer", "Write a message. Type @ to wake someone.", { rows: [1, 10], onChange: (text, cx) => this.typed(text, cx) });
+    this.summary = area("chat-summary", "What came out of it (optional)", { rows: [1, 10] });
     const form = drafts.get(this.root + "\nnew") || { title: "", text: "", ticket: "", picked: [] };
-    this.form = { picked: new Set(form.picked) };
-    const changed = (_e, cx) => { this.form.error = null; cx.notify(); };
-    for (const [key, placeholder] of [["title", "What it is about"], ["ticket", "T-12"]]) {
-      this.form[key] = InputState.new({ placeholder, value: form[key] });
-      this.form[key].on("change", changed);
-      this.form[key].on("submit", (_e, cx) => this.start(cx));
-    }
-    this.form.text = area("Your question, or what they should agree on", form.text, 3, () => {}, cx => this.start(cx));
+    const field = (key, placeholder) => createInput(this, "chat-new-" + key, { placeholder, value: form[key], onChange: () => { this.form.error = null; }, onSubmit: (_, cx) => this.start(cx) });
+    this.form = { picked: new Set(form.picked), title: field("title", "What it is about"), ticket: field("ticket", "T-12"),
+      text: area("chat-new-text", "Your question, or what they should agree on", { rows: [3, 10], value: form.text }) };
   }
   close() {
     if (!this.directorFocus) return;
     drafts.set(this.root + "\nnew", { ...Object.fromEntries(["title", "text", "ticket"].map(key => [key, this.form[key].value()])),
       picked: [...this.form.picked] });
-    for (const state of [this.composer, this.summary, this.form.title, this.form.ticket, this.form.text]) { state.blur(); state.release(); }
-    for (const log of this.logs.values()) log.scroll.release();
-    this.listScroll.release();
+    this.directorInputs.get(this.directorTyping)?.blur();
     this.logs.clear();
     releaseControls(this);
     this.directorFocus = this.composer = null;
   }
-  get busy() { return this.saving; } // a project switch waits for this
+  get busy() { return Boolean(this.saving); } // a project switch waits for this
   get wide() { return (this.width || 1000) >= WIDE; }
   get chat() { return this.chats?.find(c => c.id === this.selected) ?? null; }
   get log() { return this.logs.get(this.selected); }
+  get open() { return this.mode === "new" || Boolean(this.chat); } // something beside the list
 
   // ── Reading ──
   poll(cx) {
@@ -234,6 +228,7 @@ export class ChatPart {
       if (this.chats && !this.error && JSON.stringify(chats) === JSON.stringify(this.chats)) return await this.loadMessages(cx);
       this.chats = chats;
       this.error = null;
+      if (menuOpen(this) && this.chat?.state !== "open") this.shut(cx); // closed by someone meanwhile
       if (this.selected && !this.chat) this.selected = this.mode = null;
       if (!this.selected && this.wide && this.mode !== "new") {
         const first = sections(chats).find(section => section.key !== "closed")?.items[0];
@@ -283,7 +278,7 @@ export class ChatPart {
     catch (e) { this.agentsError = message(e); }
     this.agentsAt = Date.now();
     this.loadingAgents = false;
-    this.offer();
+    this.offer(cx);
     cx.notify();
   }
 
@@ -318,9 +313,10 @@ export class ChatPart {
     this.keepDraft();
     this.selected = chat.id;
     this.mode = this.suggest = null;
+    this.rows.cursor = chat.id;
     this.kept = { id: chat.id, place: placeOf(chat) };
     let log = this.logs.get(chat.id);
-    if (!log) this.logs.set(chat.id, log = { items: [], rows: [], last: 0, from: 0, fresh: 0, below: 0, scroll: ScrollHandle.new() });
+    if (!log) this.logs.set(chat.id, log = { items: [], rows: [], last: 0, from: 0, fresh: 0, below: 0, scroll: own(this, ScrollHandle.new()) });
     const fresh = chat.unread && chat.unread < chat.messages ? chat.messages - chat.unread + 1 : 0;
     if (fresh !== log.fresh) { log.fresh = fresh; log.rows = rowsOf(log.items, log); }
     const draft = drafts.get(this.key(chat.id)) || "";
@@ -330,6 +326,7 @@ export class ChatPart {
   }
   select(chat, cx) {
     if (this.selected === chat.id && this.mode !== "new") return;
+    this.shut(cx);
     this.show(chat);
     this.failed = this.notice = null;
     cx.notify();
@@ -343,59 +340,58 @@ export class ChatPart {
     else drafts.delete(this.key(this.selected));
   }
   setMode(mode, cx) {
+    this.shut(cx);
     this.mode = mode;
-    this.suggest = this.failed = null;
+    this.failed = null;
     if (mode === "close") this.summary.focus();
-    if (mode === "new") this.form.title.focus();
-    if (mode === "new" || mode === "invite") cx.spawn(cx => this.loadAgents(cx));
+    else if (mode === "new") { this.form.title.focus(); cx.spawn(cx => this.loadAgents(cx)); }
+    else this.keys.focus();
     cx.notify();
   }
+  // Escape and the arrow of a narrow page. False when there is nothing to leave.
   back(cx) {
-    if (this.suggest) this.suggest = null;
-    else if (this.mode) this.mode = null;
+    if (this.mode) this.mode = null;
     else if (!this.wide && this.selected) {
-      const id = this.selected;
       this.keepDraft();
       this.selected = this.kept = null;
-      this.directorFocus.get("chat-row-" + id)?.focus();
     } else return false;
+    this.keys.focus();
     cx.notify();
     return true;
   }
-  step(by, cx) {
-    const items = sections(this.chats, this.kept).filter(s => s.key !== "closed" || this.closedOpen).flatMap(s => s.items);
-    const next = items[items.findIndex(c => c.id === this.selected) + by];
-    if (!next) return;
-    this.select(next, cx);
-    this.directorFocus.get("chat-row-" + next.id)?.focus();
+  submit(cx) { return this.mode === "new" ? this.start(cx) : this.mode === "close" ? this.finish(cx) : this.send(cx); }
+  shut(cx) {
+    this.suggest = null;
+    closeMenu(this, cx, false);
   }
-  get closedOpen() { return this.showClosed || !this.chats.some(c => c.state === "open"); }
+  unfolded(key) { return this.folds.get(key) ?? (key !== "closed" || !this.chats.some(c => c.state === "open")); }
 
   // ── Mentions ──
   typed(text, cx) {
-    const had = Boolean(this.hasText);
-    this.hasText = Boolean(text.trim());
-    const was = this.suggest, shown = was?.items.length;
+    const was = menuOpen(this) === MENTION && this.suggest;
     // Enter chooses the name. The text area can add its line before it says so.
-    if (shown && text === was.text.slice(0, was.end) + "\n" + was.text.slice(was.end)) return this.takeSuggestion(cx);
-    const at = mentionAt(text, this.composer.selected_range().end);
-    this.suggest = at && { ...at, at: 0, items: [] };
-    if (at) { this.offer(); cx.spawn(cx => this.loadAgents(cx)); }
-    if (had !== this.hasText || shown || this.suggest?.items.length) cx.notify();
+    if (was && text === was.text.slice(0, was.end) + "\n" + was.text.slice(was.end)) return void menuKey(this, "enter", cx);
+    this.suggest = mentionAt(text, this.composer.selected_range().end);
+    this.offer(cx);
+    if (this.suggest) cx.spawn(cx => this.loadAgents(cx));
   }
-  offer() {
-    const { suggest } = this;
-    if (!suggest || !this.agents) return;
+  // Who the word after the @ can become. The menu shows them, the keyboard stays in the composer.
+  offer(cx) {
+    const { suggest } = this, open = menuOpen(this) === MENTION;
+    if (!suggest || !this.agents) { if (open) closeMenu(this, cx, false); return; }
     const twice = word => this.agents.filter(a => a.handle === word).length > 1;
     const rows = this.agents.map(a => ({ ...a, handle: twice(a.handle) ? a.number_handle : a.handle }));
-    suggest.items = [...rows, { id: "all", handle: "all", label: "Everyone here" }].filter(a =>
+    const items = [...rows, { id: "all", handle: "all", label: "Everyone here" }].filter(a =>
       [a.handle, a.number_handle, a.label].some(name => String(name || "").toLowerCase().startsWith(suggest.word))).slice(0, 8);
-    suggest.at = 0;
+    const same = open && items.map(a => a.id).join() === this.offered.map(a => a.id).join();
+    this.offered = items;
+    if (!items.length) closeMenu(this, cx, false);
+    else if (!same) openMenu(this, MENTION, cx, { beside: true });
   }
-  takeSuggestion(cx, item = this.suggest?.items[this.suggest.at]) {
+  takeSuggestion(item, cx) {
     const { suggest } = this;
     this.suggest = null;
-    if (!item) return cx.notify();
+    if (!suggest) return;
     const before = suggest.text.slice(0, suggest.start) + "@" + item.handle + " ";
     // Enter is still adding its line now: write once it is done.
     cx.spawn(async cx => {
@@ -403,7 +399,6 @@ export class ChatPart {
       this.composer.set_value(before + suggest.text.slice(suggest.end).replace(/^ /, ""));
       this.composer.set_selected_range({ start: before.length, end: before.length });
       this.composer.focus();
-      this.hasText = true;
       this.suggest = null;
       cx.notify();
     });
@@ -411,17 +406,19 @@ export class ChatPart {
 
   // ── Writing ──
   // Nothing is drawn as sent before the command has answered. What was typed stays until then.
-  write(cx, action) {
+  // button: the ID of the one that shows it.
+  write(cx, button, action) {
     if (this.saving) return;
-    this.saving = true;
+    this.saving = button;
     this.turn++;
+    this.shut(cx);
     this.failed = this.notice = null;
     cx.notify();
     cx.spawn(async cx => {
       try { await action(cx); } catch (e) { this.failed = message(e); }
       const seen = await this.stamp();
       if (seen !== this.seen) await this.load(cx, seen);
-      this.saving = false;
+      this.saving = null;
       cx.notify();
     });
   }
@@ -443,18 +440,17 @@ export class ChatPart {
     const { chat, log } = this, text = this.composer.value();
     if (!chat || chat.state !== "open" || !text.trim() || this.saving) return;
     if (length(text) > LIMITS.text) { this.failed = `Keep a message to ${LIMITS.text} characters or fewer.`; cx.notify(); return; }
-    this.write(cx, async cx => {
+    this.write(cx, "chat-send", async cx => {
       this.sent(await chatCommand(this.root, ["send", chat.id, "--", text]), log, cx);
       drafts.delete(this.key(chat.id));
       if (this.selected !== chat.id || this.composer.value().trim() !== text.trim()) return;
       this.composer.set_value("");
-      this.hasText = this.suggest = null;
     });
   }
   // Any message of the user starts the count again. The mention wakes the ones who were stopped.
   goOn(cx) {
     const { chat, log } = this;
-    this.write(cx, async cx => {
+    this.write(cx, "chat-go-on", async cx => {
       const agents = await chatCommand(this.root, ["agents"]);
       const names = chat.held.ids.map(id => agents.find(a => a.id === id)).filter(Boolean).map(a => "@" + (a.number_handle || a.handle));
       if (chat.held.reason === "conversation") names.push("@all");
@@ -463,15 +459,12 @@ export class ChatPart {
   }
   invite(agent, cx) {
     const { chat } = this;
-    this.write(cx, async () => {
-      this.after(await chatCommand(this.root, ["invite", chat.id, agent.number_handle || agent.handle]));
-      this.mode = null;
-    });
+    this.write(cx, INVITE, async () => { this.after(await chatCommand(this.root, ["invite", chat.id, agent.number_handle || agent.handle])); });
   }
   finish(cx) {
     const { chat } = this, text = this.summary.value().trim();
     if (this.mode !== "close" || !chat) return;
-    this.write(cx, async () => {
+    this.write(cx, "chat-close-confirm", async () => {
       await chatCommand(this.root, ["close", chat.id, ...(text ? ["--summary=" + text] : [])]);
       this.mode = null;
       this.summary.set_value("");
@@ -480,7 +473,7 @@ export class ChatPart {
   }
   reopen(cx) {
     const { chat } = this;
-    this.write(cx, async () => { await chatCommand(this.root, ["reopen", chat.id]); });
+    this.write(cx, "chat-reopen", async () => { await chatCommand(this.root, ["reopen", chat.id]); });
   }
   start(cx) {
     const { form } = this, title = form.title.value().trim(), text = form.text.value().trim(), ticket = form.ticket.value().trim();
@@ -488,7 +481,7 @@ export class ChatPart {
     form.error = !title ? "Say what it is about." : length(title) > LIMITS.title ? `Keep the subject to ${LIMITS.title} characters or fewer.`
       : !picked.length ? "Choose who takes part." : length(text) > LIMITS.text ? `Keep a message to ${LIMITS.text} characters or fewer.` : null;
     if (form.error) { cx.notify(); return; }
-    this.write(cx, async () => {
+    this.write(cx, "chat-start", async () => {
       const made = await chatCommand(this.root, ["open", "--with=" + picked.map(a => a.number_handle || a.handle).join(","),
         ...(ticket ? ["--ticket=" + ticket.toUpperCase()] : []), ...(text ? ["--text=" + text] : []), "--", title]);
       this.after(made);
@@ -516,115 +509,103 @@ export class ChatPart {
     const you = ids.includes("user");
     return listed([...ids.filter(id => id !== "user").map(id => this.who(id, chat).name), ...(you ? ["you"] : [])]);
   }
-  faces(t, chat, size, bg) {
+  faces(t, chat, high, bg) {
     const people = chat.people.filter(p => !p.left).sort((a, b) => (a.id === "user") - (b.id === "user"));
     const shown = people.length > 5 ? people.slice(0, 4) : people;
-    return h_flex().flex_none().items_center().tooltip(this.names(chat))
+    return line(0).flex_none()
       .children(shown.map((p, i) => div().flex_none().p(1).rounded_full().bg(bg).when(i > 0, el => el.ml(-6))
-        .child(avatar(t, this.who(p.id, chat).face, size))))
-      .when(people.length > shown.length, el => el.child(div().pl(4).text_size(12).text_color(t.muted).child("+" + (people.length - shown.length))));
+        .child(avatar(t, this.who(p.id, chat).face, high))))
+      .when(people.length > shown.length, el => el.child(text(t, "+" + (people.length - shown.length), "small", t.muted).pl(4)));
   }
 
   // ── Drawing ──
   render(t, cx) {
     const root = v_flex().id("chat-page").relative().size_full().min_h(0).min_w(0).overflow_hidden()
-      .bg(t.backdrop).text_color(t.text).font_family(t.type.ui).text_size(type.control)
+      .bg(t.backdrop).text_color(t.text).font_family(t.type.ui).text_size(type.control).line_height(lineHeight.control)
       .on_size_change(({ width }, cx) => {
         const logical = Math.round(width / (settings().zoom || 1));
         if (this.width !== logical) { this.width = logical; cx.notify(); }
       });
     if (!this.chats || !this.directorFocus) return root.child(this.error
-      ? emptyState(t, "The conversations cannot be read", this.error, button(t, this, "chat-retry", "Try again", (_, cx) => this.retry(cx)))
-      : ChatPart.loading(t));
-    root.on_key_down((e, cx) => { if (e.key === "escape" && this.back(cx)) cx.stop_propagation(); });
-    if (!this.chats.length && this.mode !== "new") root.child(v_flex().size_full().items_center().justify_center().child(
-      emptyState(t, "No conversations yet", "Your lead and devs ask each other things here. Read along, step in or start one.",
-        button(t, this, "chat-new", "New conversation", (_, cx) => this.setMode("new", cx), "primary", directorIcon(t, "plus", t.ink)))));
-    else {
-      const open = this.mode === "new" || this.chat, wide = this.wide;
-      root.child(h_flex().size_full().min_h(0).min_w(0).items_stretch()
+      ? this.problem(t, "The conversations cannot be read", this.error) : ChatPart.loading(t));
+    const { wide, open } = this, body = !this.chats.length && this.mode !== "new"
+      ? this.middle(emptyState(t, { icon: "chat", title: "No conversations yet", text: "Your lead and devs ask each other things here. Read along, step in or start one.",
+        action: button(t, this, "chat-new", "New conversation", (_, cx) => this.setMode("new", cx), "secondary", uiIcon(t, "plus")) }))
+      : h_flex().size_full().min_h(0).min_w(0).items_stretch()
         .when(wide || !open, el => el.child(this.list(t, wide)))
         .when(wide || open, el => el.child(v_flex().id("chat-main").flex_1().min_w(0).min_h(0)
           .child(this.mode === "new" ? this.newForm(t, wide) : this.chat ? this.conversation(t, wide)
-            : v_flex().size_full().items_center().justify_center().text_color(t.muted).child("Choose a conversation")))));
-    }
+            : this.middle(text(t, "Choose a conversation", "control", t.muted)))));
+    // The keys around this page look at the Board tab's own view for a field being typed in. Tell it.
+    this.keys.root(root).child(div().size_full().min_h(0).min_w(0).child(body)
+      .on_key_down(e => { if (this.directorTyping || menuOpen(this)) this.owner.directorTyped = { key: e.keystroke, at: Date.now() }; }));
     syncControls(this, cx);
     return root;
   }
-  strip(t, id, text, color, clear) {
-    return h_flex().id(id).flex_none().w_full().max_w(READ).gap(8).items_center().px(12).py(8).rounded(radius.action).bg(color + "18")
-      .child(div().flex_1().min_w(0).whitespace_normal().text_color(color).child(oneLine(text)))
-      .child(iconButton(t, this, id + "-close", directorIcon(t, "close"), "Dismiss", (_, cx) => { clear(); cx.notify(); }));
+  middle(el) { return v_flex().size_full().items_center().justify_center().child(el); }
+  problem(t, title, words) {
+    return this.middle(emptyState(t, { title, text: words, action: button(t, this, "chat-retry", "Try again", (_, cx) => this.retry(cx)) }));
   }
-  bar(t) { return h_flex().flex_none().h(44).min_w(0).items_center().gap(8).px(16).border_b_1().border_color(t.divider); }
+  strip(t, id, words, color, clear) {
+    return line().id(id).flex_none().w_full().max_w(size.readMax).pl(12).pr(6).py(6).rounded(radius.card).bg(color + "18")
+      .child(text(t, oneLine(words), "control", color).flex_1().min_w(0).whitespace_normal())
+      .child(iconButton(t, this, id + "-close", uiIcon(t, "close", 14), "Dismiss", (_, cx) => { clear(); cx.notify(); }, { small: true }));
+  }
+  bar(t, title, before) {
+    return line().flex_none().h(size.viewHeader).pl(before ? 8 : 16).border_b_1().border_color(t.divider).when(before, el => el.child(before))
+      .child(text(t, title, "section", t.text).font_semibold().min_w(0).truncate());
+  }
 
   list(t, wide) {
     const box = v_flex().id("chat-list").min_h(0).min_w(0).bg(t.panel).when(wide, el => el.flex_none().w(LIST).border_r_1().border_color(t.divider))
       .when(!wide, el => el.flex_1())
-      .on_key_down((e, cx) => {
-        const by = { down: 1, up: -1 }[e.keystroke];
-        if (by && !this.typing) { cx.stop_propagation(); this.step(by, cx); }
-      })
-      .child(this.bar(t).child(div().flex_1().min_w(0).text_size(15).font_semibold().child("Chat"))
-        .child(iconButton(t, this, "chat-new", directorIcon(t, "plus", t.text), "New conversation", (_, cx) => this.setMode("new", cx))));
+      .child(this.bar(t, "Chat").pr(8).child(div().flex_1())
+        .child(iconButton(t, this, "chat-new", uiIcon(t, "plus"), "New conversation", (_, cx) => this.setMode("new", cx))));
     if (this.error) box.child(div().p(8).child(this.strip(t, "chat-error", `Showing what was read last. ${this.error}`, t.attention, () => { this.error = null; })));
-    const all = sections(this.chats, this.kept);
-    return box.child(v_flex().id("chat-list-scroll").flex_1().min_h(0).min_w(0).track_scroll(this.listScroll).overflow_y_scrollbar().p(8).gap(2)
-      .children(all.flatMap(({ key, title, items }) => {
-        const fold = key === "closed" && all.length > 1, shown = !fold || this.closedOpen;
-        const head = h_flex().id("chat-section-" + key).flex_none().h(28).px(8).gap(6).items_center().rounded(radius.action)
-          .text_size(12).font_medium().text_color(t.muted);
-        if (fold) pressable(t, this, head.hover(s => s.bg(t.hover)), "chat-section-" + key, (_, cx) => { this.showClosed = !this.showClosed; cx.notify(); },
-          `${items.length} closed ${items.length > 1 ? "conversations" : "conversation"}, ${shown ? "shown" : "hidden"}`);
-        head.child(title).child(div().font_normal().child(fold ? `${items.length} ${shown ? "▾" : "▸"}` : String(items.length)));
-        return [...(all.length > 1 || key !== "open" ? [head] : []), ...(shown ? items.map(chat => this.listRow(t, chat)) : [])];
-      })));
+    const all = sections(this.chats, this.kept), find = id => this.chats.find(c => c.id === id);
+    const items = all.flatMap(({ key, title, items }) => {
+      const open = this.unfolded(key), head = { group: key, label: title, count: items.length, open };
+      return all.length === 1 && key === "open" ? items : [head, ...open ? items : []];
+    });
+    return box.child(rowList(t, this, "chat-rows", { items, height: ROW, label: "Conversations", selected: this.mode === "new" ? null : this.selected,
+      row: chat => this.listRow(t, chat), onOpen: (id, cx) => this.select(find(id), cx),
+      // Beside the list, the conversation follows the arrows.
+      onMove: (id, cx) => { if (this.wide) this.select(find(id), cx); },
+      onToggle: (key, cx) => { this.folds.set(key, !this.unfolded(key)); cx.notify(); } }));
   }
   listRow(t, chat) {
-    const id = "chat-row-" + chat.id, on = this.selected === chat.id && this.mode !== "new", closed = chat.state !== "open";
-    const fresh = on ? 0 : chat.unread, names = this.names(chat), title = oneLine(chat.title);
-    const state = closed ? "" : chat.held ? "Paused" : !on && chat.asks ? "Asks you" : fresh ? `${fresh} new` : "";
-    const el = v_flex().id(id).flex_none().w_full().min_w(0).h(56).justify_center().gap(4).px(8).rounded(radius.action)
-      .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)));
-    return pressable(t, this, el, id, (_, cx) => this.select(chat, cx), [title, names, state, closed && "Closed"].filter(Boolean).join(". "))
-      .child(h_flex().min_w(0).gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().tooltip(title).when(fresh > 0, el => el.font_semibold()).when(!fresh, el => el.font_medium())
-          .text_color(closed && !on ? t.secondary : t.text).child(title))
-        .child(div().flex_none().text_size(12).text_color(t.muted).child(ago(chat.updated_at) || "")))
-      .child(h_flex().min_w(0).gap(6).items_center().text_size(12).text_color(t.muted)
-        .child(this.faces(t, chat, 16, on ? t.selected : t.panel))
-        .child(div().flex_1().min_w(0).truncate().child(names))
-        .when(chat.ticket, el => el.child(div().flex_none().child(oneLine(chat.ticket))))
-        // The words always come with the color.
-        .when(state, el => el.child(h_flex().flex_none().gap(4).items_center().font_medium().text_color(chat.held ? t.attention : t.doing)
-          .child(div().size(6).rounded_full().bg(chat.held ? t.attention : t.doing)).child(state))));
+    const on = this.selected === chat.id && this.mode !== "new", closed = chat.state !== "open", fresh = on ? 0 : chat.unread;
+    // The words always come with the color.
+    const state = closed ? "" : chat.held ? "Paused" : !on && chat.asks ? "Asks you" : fresh ? `${fresh} new` : "", color = chat.held ? t.attention : t.doing;
+    return [v_flex().flex_1().min_w(0).gap(4)
+      .child(line().child(rowTitle(t, oneLine(chat.title), closed && !on ? t.secondary : t.text).when(fresh > 0, el => el.font_semibold()))
+        .child(rowText(t, ago(chat.updated_at) || "").flex_none()))
+      .child(line(6).child(this.faces(t, chat, 16, on ? t.selected : t.panel))
+        .child(rowText(t, this.names(chat)).flex_1().min_w(0))
+        .when(chat.ticket, el => el.child(rowText(t, oneLine(chat.ticket)).flex_none()))
+        .when(state, el => el.child(line(4).flex_none().child(div().size(6).rounded_full().bg(color)).child(rowText(t, state, color).font_medium()))))];
   }
 
-  backButton(t, wide) {
-    return wide ? null : iconButton(t, this, "chat-back", div().text_size(18).child("‹"), "Back to the conversations", (_, cx) => {
-      this.mode = null;
-      if (!this.selected) cx.notify();
-      else this.back(cx);
-    });
+  // The bar of the right part. On a narrow page an arrow goes back to the list.
+  topBar(t, title, wide) {
+    return this.bar(t, title, wide ? null : iconButton(t, this, "chat-back", uiIcon(t, "back"), "Back to the conversations",
+      (_, cx) => { this.mode = null; if (!this.back(cx)) cx.notify(); })).pr(12);
   }
   conversation(t, wide) {
-    const { chat, log } = this, title = oneLine(chat.title), open = chat.state === "open", back = this.backButton(t, wide);
-    const toggle = mode => (_, cx) => this.setMode(this.mode === mode ? null : mode, cx);
+    const { chat, log } = this, open = chat.state === "open", free = !this.saving;
     return v_flex().id("chat-conversation").size_full().min_h(0).min_w(0)
-      .child(this.bar(t).when(back, el => el.pl(8).child(back))
-        .child(div().min_w(0).truncate().text_size(15).font_semibold().tooltip(title).child(title))
+      .child(this.topBar(t, oneLine(chat.title), wide)
         .when(chat.ticket, el => el.child(smallButton(t, this, "chat-ticket", oneLine(chat.ticket),
-          (_, cx) => this.owner.openItem?.({ id: chat.ticket, folder: this.owner.boardFolder }, cx), "ghost").text_color(t.secondary).tooltip("Open the ticket")))
+          (_, cx) => this.owner.openItem?.({ id: chat.ticket, folder: this.owner.boardFolder }, cx), "ghost", null, { tip: "Open the ticket" }).text_color(t.secondary)))
         .child(div().flex_1())
-        .child(this.faces(t, chat, 22, t.backdrop))
-        .when(open, el => el
-          .child(smallButton(t, this, "chat-invite", "Invite", this.saving ? null : toggle("invite"), "ghost"))
-          .child(smallButton(t, this, "chat-close", "Close", this.saving ? null : toggle("close"), "ghost").tooltip("End this conversation"))))
+        .child(this.faces(t, chat, 20, t.backdrop).id("chat-members").tooltip(this.names(chat)))
+        .when(open, el => el.child(line(2).flex_none().child(this.inviter(t, chat, free))
+          .child(iconButton(t, this, "chat-close", uiIcon(t, "check"), "Close this conversation",
+            free ? (_, cx) => this.setMode(this.mode === "close" ? null : "close", cx) : null, { active: this.mode === "close" })))))
       .child(div().relative().flex_1().min_h(0).min_w(0).child(this.messages(t, chat, log))
-        .when(log.below > 0 && !this.suggest?.items.length, el => el.child(h_flex().absolute().left(0).right(0).bottom(8).justify_center()
+        .when(log.below > 0 && menuOpen(this) !== MENTION, el => el.child(line(0).absolute().left(0).right(0).bottom(8).justify_center()
           .child(smallButton(t, this, "chat-below", `${log.below} new ${log.below > 1 ? "messages" : "message"} ↓`,
-            (_, cx) => { this.toEnd(log, cx); cx.notify(); }).shadow_md())))
-        .when(this.suggest?.items.length > 0, el => el.child(this.suggestions(t))))
+            (_, cx) => { this.toEnd(log, cx); cx.notify(); })))))
       .child(this.foot(t, chat, open));
   }
   messages(t, chat, log) {
@@ -633,57 +614,50 @@ export class ChatPart {
       // The part under it grows while the user writes. Who was at the end stays there.
       .on_size_change((_size, cx) => { if (log.pinned) { this.toEnd(log, cx); cx.notify(); } })
       .items_center().px(16).pt(8).gap(16)
-      .children(log.rows.map(row => div().flex_none().w_full().max_w(READ).min_w(0).child(this.row(t, chat, row, known))))
+      .children(log.rows.map(row => div().flex_none().w_full().max_w(size.readMax).min_w(0).child(this.part(t, chat, row, known))))
       .child(div().flex_none().h(1).w_full());
-    if (log.error) return v_flex().size_full().items_center().justify_center().child(
-      emptyState(t, "This conversation cannot be read", log.error, button(t, this, "chat-retry", "Try again", (_, cx) => this.retry(cx))));
-    return list;
+    return log.error ? this.problem(t, "This conversation cannot be read", log.error) : list;
   }
-  row(t, chat, row, known) {
-    const line = (text, color) => h_flex().w_full().gap(8).items_center().text_size(12).text_color(color)
-      .child(div().flex_1().h(1).bg(t.divider)).child(text).child(div().flex_1().h(1).bg(t.divider));
-    if (row.kind === "earlier") return h_flex().justify_center().child(smallButton(t, this, "chat-earlier",
+  part(t, chat, row, known) {
+    const rule = (words, color) => line().w_full().child(div().flex_1().h(1).bg(t.divider)).child(text(t, words, "small", color)).child(div().flex_1().h(1).bg(t.divider));
+    if (row.kind === "earlier") return line(0).justify_center().child(smallButton(t, this, "chat-earlier",
       `Show earlier messages (${row.count})`, (_, cx) => this.earlier(cx), "ghost"));
-    if (row.kind === "day") return line(dayName(row.at), t.muted);
-    if (row.kind === "new") return line("New", t.doing);
+    if (row.kind === "day") return rule(dayName(row.at), t.muted);
+    if (row.kind === "new") return rule("New", t.doing);
     if (row.kind === "event") return this.event(t, chat, row, known);
     const who = this.who(row.by, chat), mine = row.by === "user";
-    const texts = row.items.map(m => this.text(t, chat, m, known, mine));
-    if (mine) return v_flex().w_full().items_end().gap(4)
-      .child(h_flex().gap(8).text_size(12).text_color(t.muted).child("You").child(clock(row.at)))
-      .children(texts.map(text => div().max_w("85%").min_w(0).px(12).py(8).rounded(radius.action).bg(t.selected).child(text)));
+    const said = row.items.map(m => this.said(t, chat, m, known, mine)), small = words => text(t, words, "small", t.muted).flex_none();
+    if (mine) return v_flex().w_full().items_end().gap(4).child(line().child(small("You")).child(small(clock(row.at))))
+      .children(said.map(el => div().max_w("85%").min_w(0).px(12).py(8).rounded(radius.card).bg(t.selected).child(el)));
     return h_flex().w_full().min_w(0).gap(12).items_start()
       .child(avatar(t, who.face, 28))
-      .child(v_flex().flex_1().min_w(0).gap(6)
-        .child(h_flex().min_w(0).gap(8).items_center().text_size(12).text_color(t.muted)
-          .child(div().min_w(0).truncate().text_size(type.control).font_semibold().text_color(t.text).child(who.name))
-          .when(who.note, el => el.child(who.note)).child(clock(row.at)))
-        .children(texts));
+      .child(v_flex().flex_1().min_w(0).gap(4)
+        .child(line().child(text(t, who.name, "control", t.text).font_semibold().min_w(0).truncate()).when(who.note, el => el.child(small(who.note))).child(small(clock(row.at))))
+        .children(said));
   }
   event(t, chat, { m, event }, known) {
     const { from, who = [], at } = m.metadata, by = this.who(from.id, chat).name, others = this.names(chat, who);
-    const text = { opened: `${by} started this with ${others}`, invited: `${by} invited ${others}`, joined: `${by} brought in ${others}`,
+    const words = { opened: `${by} started this with ${others}`, invited: `${by} invited ${others}`, joined: `${by} brought in ${others}`,
       left: `${by} left`, closed: `${by} closed this`, reopened: `${by} opened this again` }[event] || `${by}: ${oneLine(event)}`;
     return v_flex().w_full().items_center().gap(8)
-      .child(div().max_w("100%").text_center().whitespace_normal().text_size(12).text_color(t.muted).child(`${text} · ${clock(at)}`))
-      .when(event === "closed" && m.parts[0].text, el => el.child(v_flex().w_full().gap(4).px(12).py(8).rounded(radius.action).bg(t.tile)
-        .child(div().text_size(12).text_color(t.muted).child("Summary")).child(this.text(t, chat, m, known))));
+      .child(text(t, `${words} · ${clock(at)}`, "small", t.muted).max_w("100%").text_center().whitespace_normal())
+      .when(event === "closed" && m.parts[0].text, el => el.child(v_flex().w_full().gap(4).px(12).py(8).rounded(radius.card).bg(t.tile)
+        .child(text(t, "Summary", "small", t.muted)).child(this.said(t, chat, m, known))));
   }
-  text(t, chat, m, known, mine) {
+  said(t, chat, m, known, mine) {
     const { n, reply_to: reply } = m.metadata, answered = reply && this.log.items[reply - 1];
-    m.blocks ??= blocks(m.parts[0]?.text).map(block => block.code ? block : { lines: block.lines.map(line => ({ text: line, words: pieces(line, known) })) });
-    const box = v_flex().min_w(0).gap(8).text_size(14).line_height("22px");
-    if (answered) box.child(div().min_w(0).truncate().text_size(12).text_color(t.muted)
-      .child(`↩ ${this.who(answered.metadata.from.id, chat).name}: ${excerpt(answered.parts[0]?.text)}`));
+    m.blocks ??= blocks(m.parts[0]?.text).map(block => block.code ? block : { lines: block.lines.map(words => ({ text: words, words: pieces(words, known) })) });
+    const box = v_flex().min_w(0).gap(8).text_size(type.body).line_height(lineHeight.body);
+    if (answered) box.child(text(t, `↩ ${this.who(answered.metadata.from.id, chat).name}: ${excerpt(answered.parts[0]?.text)}`, "small", t.muted).min_w(0).truncate());
     return box.children(m.blocks.map((block, i) => block.code ? this.code(t, block, `chat-copy-${n}-${i}`, mine)
-      : v_flex().min_w(0).children(block.lines.map(line => this.line(t, line)))));
+      : v_flex().min_w(0).children(block.lines.map(words => this.words(t, words)))));
   }
-  line(t, { text, words }) {
+  words(t, { text, words }) {
     if (!text.trim()) return div().h(10);
     if (!words) return div().min_w(0).whitespace_normal().child(text);
-    const name = el => el.font_semibold().px(3).rounded(4).bg(t.doing + "26");
+    const name = el => el.font_semibold().px(3).rounded(radius.mark).bg(t.doing + "26");
     const look = { mention: name, you: el => name(el).text_color(t.doing),
-      code: el => el.font_family(t.type.data).text_size(13) };
+      code: el => el.font_family(t.type.data).text_size(type.code) };
     return h_flex().min_w(0).flex_wrap().gap_x(3).items_center().pl(/^ */.exec(text)[0].length * 4)
       .children(words.map(word => h_flex().min_w(0).max_w("100%").children(word.map(({ text, kind }) => {
         const el = div().min_w(0).whitespace_normal().child(text);
@@ -692,9 +666,8 @@ export class ChatPart {
   }
   code(t, { lang, lines }, id, mine) {
     const done = this.copied === id;
-    return v_flex().w_full().min_w(0).rounded(radius.action).bg(mine ? t.panel : t.tile).overflow_hidden()
-      .child(h_flex().h(28).pl(12).pr(4).items_center().text_size(12).text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(lang || "Code"))
+    return v_flex().w_full().min_w(0).rounded(radius.card).bg(mine ? t.panel : t.tile).overflow_hidden()
+      .child(line(0).h(28).pl(12).pr(4).child(text(t, lang || "Code", "small", t.muted).flex_1().min_w(0).truncate())
         .child(smallButton(t, this, id, done ? "Copied" : "Copy", (_, cx) => {
           cx.write_to_clipboard(lines.join("\n"));
           this.copied = id;
@@ -702,8 +675,8 @@ export class ChatPart {
           cx.timer.after(1500, cx => { if (this.copied === id) { this.copied = null; cx.notify(); } });
         }, "ghost").text_color(t.secondary)))
       .child(div().id(id + "-lines").w_full().min_w(0).overflow_x_scroll().px(12).pb(8)
-        .child(v_flex().flex_none().font_family(t.type.data).text_size(13).line_height("20px")
-          .children(lines.map(line => div().flex_none().whitespace_nowrap().child(line || " ")))));
+        .child(v_flex().flex_none().font_family(t.type.data).text_size(type.code).line_height("20px")
+          .children(lines.map(words => div().flex_none().whitespace_nowrap().child(words || " ")))));
   }
 
   // ── Under the messages ──
@@ -711,113 +684,84 @@ export class ChatPart {
     const box = v_flex().id("chat-foot").flex_none().w_full().min_w(0).items_center().gap(8).px(16).pt(8).pb(16);
     if (this.failed) box.child(this.strip(t, "chat-failed", this.failed, t.danger, () => { this.failed = null; }));
     if (this.notice) box.child(this.strip(t, "chat-notice", this.notice, t.attention, () => { this.notice = null; }));
-    const inside = el => el.flex_none().w_full().max_w(READ).min_w(0);
-    if (!open) return box.child(inside(h_flex()).gap(12).items_center().px(12).py(8).rounded(radius.action).bg(t.panel)
-      .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.secondary)
-        .child(`Closed by ${this.names(chat, [chat.closed_by || "lead"])} · ${ago(chat.closed_at) || ""}`))
-      .child(button(t, this, "chat-reopen", "Reopen", this.saving ? null : (_, cx) => this.reopen(cx))));
-    if (this.mode === "invite") return box.child(inside(this.inviter(t, chat)));
-    if (this.mode === "close") return box.child(inside(v_flex()).gap(8)
-      .child(div().font_medium().child("Close this conversation"))
-      .child(this.area(t, this.summary))
-      .child(h_flex().gap(8).justify_end()
+    const inside = el => el.flex_none().w_full().max_w(size.readMax), free = !this.saving;
+    if (!open) return box.child(inside(line(12)).pl(12).pr(8).py(8).rounded(radius.card).bg(t.panel)
+      .child(text(t, `Closed by ${this.names(chat, [chat.closed_by || "lead"])} · ${ago(chat.closed_at) || ""}`, "control", t.secondary).flex_1().min_w(0).whitespace_normal())
+      .child(this.action(t, "chat-reopen", "Reopen", free, cx => this.reopen(cx))));
+    if (this.mode === "close") return box.child(inside(v_flex()).min_w(0).gap(8)
+      .child(text(t, "Close this conversation", "control", t.text).font_medium())
+      .child(textarea(t, this, "chat-summary", { label: "Summary, optional" }))
+      .child(line().child(div().flex_1())
         .child(button(t, this, "chat-close-cancel", "Cancel", (_, cx) => this.setMode(null, cx), "ghost"))
-        .child(button(t, this, "chat-close-confirm", "Close conversation", this.saving ? null : (_, cx) => this.finish(cx), "primary"))));
-    if (chat.held) box.child(this.heldStrip(t, chat));
-    const ready = this.composer.value().trim() && !this.saving;
-    return box.child(inside(v_flex()).gap(8).child(this.area(t, this.composer))
-      .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child("Cmd or Ctrl + Enter sends"))
-        .child(button(t, this, "chat-send", this.saving ? "Sending…" : "Send", ready ? (_, cx) => this.send(cx) : null, "primary"))));
+        .child(this.action(t, "chat-close-confirm", "Close conversation", free, cx => this.finish(cx)))));
+    if (chat.held) box.child(this.heldStrip(t, chat, free));
+    return box.child(inside(v_flex()).min_w(0).gap(8)
+      .child(div().relative().w_full().min_w(0).child(div().absolute().top(0).left(0).child(this.mentions(t)))
+        .on_key_down((e, cx) => {
+          // The arrows, Tab and Escape belong to the names offered while there are some. Enter comes with the field's own event.
+          if (menuOpen(this) === MENTION && ["up", "down", "tab", "escape"].includes(e.keystroke) && menuKey(this, e.keystroke, cx)) cx.stop_propagation();
+        }).child(textarea(t, this, "chat-composer", { label: "Message" })))
+      .child(line().child(line(6).flex_1().child(keycap(t, "mod-enter")).child(text(t, "sends", "small", t.muted)))
+        .child(this.action(t, "chat-send", "Send", free && this.composer.value().trim(), cx => this.send(cx), "primary"))));
   }
-  // The arrows, Tab and Escape belong to the names offered while there are some.
-  areaKey(state, e, cx) {
-    if (e.keystroke === "cmd-enter") {
-      cx.stop_propagation();
-      return state === this.composer ? this.send(cx) : state === this.summary ? this.finish(cx) : this.start(cx);
-    }
-    const { suggest } = this, count = suggest?.items.length;
-    if (!count) return;
-    const by = { down: 1, up: -1 }[e.keystroke];
-    if (by) suggest.at = (suggest.at + by + count) % count;
-    else if (e.keystroke === "tab") this.takeSuggestion(cx);
-    else if (e.keystroke === "escape") this.suggest = null;
-    else return;
-    cx.stop_propagation();
-    cx.notify();
+  // A button that writes: it turns while its own write runs, and rests while another one does.
+  action(t, id, words, ready, run, variant) {
+    return button(t, this, id, words, ready ? (_, cx) => run(cx) : null, variant, null, { loading: this.saving === id });
   }
-  area(t, state) {
-    return div().on_key_down((e, cx) => this.areaKey(state, e, cx)).w_full().min_w(0).px(8).py(6).rounded(radius.action).border_1().border_color(this.typing === state ? t.action : t.stroke)
-      .bg(t.tile).text_size(14).line_height("22px").child(Textarea.new(state));
-  }
-  heldStrip(t, chat) {
+  heldStrip(t, chat, free) {
     const { reason, limit, ids } = chat.held;
-    const text = reason === "conversation" ? `Paused after ${limit} messages without you.`
+    const words = reason === "conversation" ? `Paused after ${limit} messages without you.`
       : `Paused: ${this.names(chat, ids)} sent ${limit} messages${ids.length > 1 ? " each" : ""} without you or the lead.`;
-    return h_flex().id("chat-held").flex_none().w_full().max_w(READ).gap(12).items_center().px(12).py(8).rounded(radius.action).bg(t.attention + "18")
-      .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.attention).child(text))
-      .child(button(t, this, "chat-go-on", "Let them go on", this.saving ? null : (_, cx) => this.goOn(cx)));
+    return line(12).id("chat-held").flex_none().w_full().max_w(size.readMax).pl(12).pr(8).py(8).rounded(radius.card).bg(t.attention + "18")
+      .child(text(t, words, "control", t.attention).flex_1().min_w(0).whitespace_normal())
+      .child(this.action(t, "chat-go-on", "Let them go on", free, cx => this.goOn(cx)));
   }
-  suggestions(t) {
-    const { items, at } = this.suggest;
-    return h_flex().absolute().left(0).right(0).bottom(0).px(16).justify_center().child(v_flex().id("chat-suggestions").w_full().max_w(READ)
-      .p(4).rounded(radius.action).bg(t.panel).border_1().border_color(t.stroke).shadow_md()
-      .children(items.map((agent, i) => this.agentRow(t, agent, "chat-suggest-" + agent.id, (_, cx) => this.takeSuggestion(cx, agent),
-        { on: i === at, note: "@" + agent.handle }))));
-  }
-  agentRow(t, agent, id, click, { on = false, note = "", check = null } = {}) {
-    const who = agent.id === "all" ? { name: agent.label, note: "", face: null } : this.who(agent.id, { people: [agent] });
+  // Someone who can be reached, for the menus and the form.
+  person(agent) {
+    const { name, note, face } = agent.id === "all" ? { name: agent.label } : this.who(agent.id, { people: [agent] });
     const state = agent.state ? agent.state[0].toUpperCase() + agent.state.slice(1) : "";
-    const doing = [who.note, state, agent.ticket?.id].filter(Boolean).join(" · ");
-    return pressable(t, this, h_flex().id(id).flex_none().w_full().min_w(0).h(36).px(8).gap(8).items_center().rounded(radius.action)
-      .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover))), id, click,
-    [who.name, doing, check == null ? "" : check ? "chosen" : "not chosen"].filter(Boolean).join(", "))
-      .when(check != null, el => el.child(h_flex().flex_none().size(16).items_center().justify_center().rounded(4).border_1()
-        .border_color(check ? t.primary : t.muted).when(check, el => el.bg(t.primary).text_color(t.ink).text_size(12).child("✓"))))
-      .child(who.face ? avatar(t, who.face, 20) : directorIcon(t, "team", t.secondary, 20))
-      .child(div().flex_none().font_medium().child(who.name))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(doing))
-      .when(note, el => el.child(div().flex_none().text_size(12).text_color(t.muted).child(oneLine(note))));
+    return { name, face, doing: [note, state, agent.ticket?.id].filter(Boolean) };
   }
-  waiting(t, agents, none) {
-    return agents?.length ? null : div().py(8).whitespace_normal().text_color(this.agentsError ? t.danger : t.muted)
-      .child(this.agentsError || (this.agents ? none : "Looking for who is running…"));
+  personItem(agent, hint, run) {
+    const { name, face, doing } = this.person(agent);
+    return { id: agent.id, label: name, hint, tip: doing.join(" · "), keywords: agent.handle, icon: face ? t => avatar(t, face, 16) : "team", run };
   }
-  inviter(t, chat) {
-    const inside = new Set(chat.people.filter(p => !p.left).map(p => p.id)), free = this.agents?.filter(a => !inside.has(a.id));
-    const none = this.waiting(t, free, "Everyone who is running is already here.");
-    return v_flex().gap(4)
-      .child(h_flex().items_center().child(div().flex_1().font_medium().child("Invite to this conversation"))
-        .child(button(t, this, "chat-invite-cancel", "Cancel", (_, cx) => this.setMode(null, cx), "ghost")))
-      .when(none, el => el.child(none))
-      .child(v_flex().id("chat-invite-list").max_h(220).overflow_y_scroll()
-        .children((free || []).map(agent => this.agentRow(t, agent, "chat-invite-" + agent.id, (_, cx) => this.invite(agent, cx)))));
+  mentions(t) {
+    return menu(t, this, MENTION, { label: "Who to wake", search: false, above: true, width: 280,
+      items: () => (this.offered || []).map(agent => this.personItem(agent, "@" + oneLine(agent.handle), cx => this.takeSuggestion(agent, cx))) });
+  }
+  inviter(t, chat, free) {
+    const inside = new Set(chat.people.filter(p => !p.left).map(p => p.id));
+    return menu(t, this, INVITE, { label: "Invite", anchor: "right", width: 280, loading: !this.agents && !this.agentsError, error: this.agentsError,
+      onRetry: cx => { this.agentsAt = 0; this.agentsError = null; this.loadAgents(cx); }, empty: "Everyone who is running is already here",
+      items: () => (this.agents || []).filter(agent => !inside.has(agent.id))
+        .map(agent => this.personItem(agent, this.person(agent).doing.slice(0, 2).join(" · "), cx => this.invite(agent, cx))),
+      trigger: (toggle, open) => iconButton(t, this, INVITE, uiIcon(t, "invite"), "Invite someone",
+        free ? (e, cx) => { toggle(e, cx); cx.spawn(cx => this.loadAgents(cx)); } : null, { active: open }) });
   }
 
   newForm(t, wide) {
-    const { form } = this, back = this.backButton(t, wide), field = (name, hint, content) => v_flex().w_full().min_w(0).gap(6)
-      .child(h_flex().gap(8).items_center().child(div().font_medium().child(name)).when(hint, el => el.child(div().text_size(12).text_color(t.muted).child(hint)))).child(content);
-    const input = state => h_flex().items_center().w_full().min_w(0).h(32).px(8).rounded(radius.action).border_1().border_color(t.stroke).bg(t.tile).child(div().flex_1().min_w(0).child(Input.new(state)));
-    const none = this.waiting(t, this.agents, "Nobody is running now.");
-    const people = v_flex().w_full().when(none, el => el.child(none)).children((this.agents || []).map(agent => {
-      const on = form.picked.has(agent.id);
-      return this.agentRow(t, agent, "chat-pick-" + agent.id, (_, cx) => {
-        if (on) form.picked.delete(agent.id); else form.picked.add(agent.id);
+    const { form } = this, free = !this.saving, field = (name, hint, content) => v_flex().w_full().min_w(0).gap(6)
+      .child(line().child(text(t, name, "control", t.text).font_medium()).when(hint, el => el.child(text(t, hint, "small", t.muted)))).child(content);
+    const people = this.agents?.length ? this.agents.map(agent => {
+      const { name, face, doing } = this.person(agent), id = "chat-pick-" + agent.id, checked = form.picked.has(agent.id);
+      return row(t, this, id, { checked, label: `${name}, ${doing.join(", ")}, ${checked ? "chosen" : "not chosen"}`, onOpen: (_, cx) => {
+        if (checked) form.picked.delete(agent.id); else form.picked.add(agent.id);
         form.error = null;
         cx.notify();
-      }, { check: on });
-    }));
-    return v_flex().id("chat-new-form").size_full().min_h(0).min_w(0)
-      .child(this.bar(t).when(back, el => el.pl(8).child(back)).child(div().text_size(15).font_semibold().child("New conversation")))
+      } }).child(checkMark(t, checked)).child(avatar(t, face, 20)).child(rowTitle(t, name).flex_none()).child(rowText(t, doing.join(" · ")).flex_1().min_w(0));
+    }) : [text(t, this.agentsError || (this.agents ? "Nobody is running now." : "Looking for who is running…"), "control", this.agentsError ? t.danger : t.muted).py(8).whitespace_normal()];
+    const wrong = form.error || this.failed;
+    return v_flex().id("chat-new-form").size_full().min_h(0).min_w(0).child(this.topBar(t, "New conversation", wide))
       .child(v_flex().id("chat-new-scroll").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().items_center().p(16)
-        .child(v_flex().flex_none().w_full().max_w(READ).min_w(0).gap(16)
-          .child(field("Subject", "", input(form.title)))
-          .child(field("With", "Everyone you choose is woken", people))
-          .child(field("Ticket", "Optional", input(form.ticket)))
-          .child(field("First message", "Optional", this.area(t, form.text)))
-          .when(form.error || this.failed, el => el.child(div().id("chat-new-error").whitespace_normal().text_color(t.danger).child(oneLine(form.error || this.failed))))
-          .child(h_flex().gap(8).justify_end()
+        .child(v_flex().flex_none().w_full().max_w(size.readMax).min_w(0).gap(16)
+          .child(field("Subject", "", input(t, this, "chat-new-title", { label: "Subject" })))
+          .child(field("With", "Everyone you choose is woken", v_flex().w_full().children(people)))
+          .child(field("Ticket", "Optional", input(t, this, "chat-new-ticket", { label: "Ticket, optional" })))
+          .child(field("First message", "Optional", textarea(t, this, "chat-new-text", { label: "First message, optional" })))
+          .when(wrong, el => el.child(text(t, oneLine(wrong), "control", t.danger).id("chat-new-error").whitespace_normal()))
+          .child(line().child(div().flex_1())
             .child(button(t, this, "chat-new-cancel", "Cancel", (_, cx) => this.setMode(null, cx), "ghost"))
-            .child(button(t, this, "chat-start", this.saving ? "Starting…" : "Start conversation", this.saving ? null : (_, cx) => this.start(cx), "primary")))));
+            .child(this.action(t, "chat-start", "Start conversation", free, cx => this.start(cx))))));
   }
 }

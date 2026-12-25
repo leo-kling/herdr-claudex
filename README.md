@@ -206,7 +206,9 @@ sees it at its next milestone. Paused tickets, stopped devs and **I'm away** are
 - **Read along.** Reading never makes you a member. New messages stay marked until you have seen them.
 - **Step in.** Write a message and type `@` to pick who to wake. `Cmd Enter` or `Ctrl Enter` sends. Unsent text is kept for each conversation.
 - **Let them go on.** A conversation that reached its limit says so, with one button to continue.
-- **Start, invite, close.** **+** starts a conversation. **Close** asks for an optional summary, and **Reopen** brings it back.
+- **Start, invite, close.** **+** starts a conversation. At the top of one, the first icon invites someone and the check closes it, with an
+  optional summary. **Reopen** brings it back.
+- **From the keyboard.** The arrows, or `J` and `K`, go through the conversations, `T` folds a group and `Esc` goes back.
 
 From any terminal in the project, `director-chat list --all` lists the conversations and `director-chat show C-1` shows one.
 Agents write from their own terminal, which is how Director knows who is speaking. Try `director-chat --help`.
