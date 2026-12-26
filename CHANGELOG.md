@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.79] - 2026-12-26
+
+- A shorter recipe, so Herdr's gallery can list Director again (d9c12d3)
+
 ## [0.1.78] - 2026-12-25
 
 - A short front page, and a guide for each part of Director (09d7c10)
