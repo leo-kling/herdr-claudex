@@ -1,6 +1,7 @@
 # Director guides
 
 New here? Read the first two in order. Then open the others when you need them.
+They are easier to read, with a search, at <https://leok.dev/director/docs/>.
 
 **Start**
 
