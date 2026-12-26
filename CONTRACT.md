@@ -224,7 +224,7 @@ With branches on:
 - CI following works for GitHub only.
 - These rules also apply under an away mandate. An issue's **fixed** reply waits for the merge.
 
-The playbook (`LEAD.md` §8) gives the commands. These are instructions to the lead: Director does not
+The playbook's chapter `BRANCHES.md` gives the commands. These are instructions to the lead: Director does not
 block Git commands or protect the base branch on the host.
 
 ### Lead decisions per project
@@ -788,7 +788,7 @@ as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
   `--backup` or a pre-manifest install. Skip each affected skill as a unit (both files and account links).
   A foreign Director command inside the bundled mod stops the install before replacement because
   the lead uses that directory first on PATH.
-  `--check` verifies all bundled tools, both skill entry points and both playbooks.
+  `--check` verifies all bundled tools, both skill entry points, the playbook and its chapters.
 - **Before any change** it checks `herdr-app`, `hc`, `git`, `python3` ≥ 3.9, runs `herdr-app check`, reads both
   JSON files (invalid JSON or a non-object stops it), and plans every path. Destinations that overlap the checkout
   are refused. One engine is enough for both roles in Settings. If neither Claude Code nor Codex is found,
@@ -1038,7 +1038,7 @@ in the bar. The lead inherits this directory first on `PATH` and the app's non-d
 If the lead's tools lack execute permission, temporary launchers invoke them through their interpreters.
 The mod looks for each lead prompt and `LEAD.md` under `mods/director/lead` first and uses the legacy
 `data/director/lead` copy when missing. Both engines get the role from `claude-lead-prompt.md` and
-instructions to read the entire playbook, run `director-dev lead-sync --ack`, then run
+instructions to read the entire playbook (not its chapters), run `director-dev lead-sync --ack`, then run
 `director-dev context` and read the handoff before work.
 Claude gets that core followed by the full playbook with `--append-system-prompt-file`, including on
 resume. This works without the skill or file access by the agent. Codex gets the core
@@ -1056,6 +1056,12 @@ accepts both options.
 
 ## Lead playbook and `director-dev lead-sync [--ack] [--json]`
 
+`mods/director/lead/LEAD.md` is what a lead reads at the start of each session, at most 28,000 bytes. The other `.md` files beside
+it, except `*-lead-prompt.md`, are its chapters: `AWAY`, `BRANCHES`, `CI`, `DEVS`, `INVESTIGATIONS`, `ISSUES`, `TEAM` and
+`WORKFLOWS`. `LEAD.md` names each one and says when to read it. They are installed with the mod and in `data/director/lead`.
+The `director` skill holds only `LEAD.md`, and `director-issues` also has `ISSUES.md`: a lead finds the chapters in the folder
+that `lead-sync` prints. Codex and Claude leads use the same files.
+
 `$HERDR_APP_HOME/data/director/leads.json` maps local terminal addresses to lead sessions. Writers lock
 the data directory and replace the file atomically with mode 0600. A typical entry looks like this.
 
@@ -1063,13 +1069,15 @@ the data directory and replace the file atomically with mode 0600. A typical ent
 {
   "t7": {
     "project": "/abs/root", "engine": "codex", "playbook": "<sha256>", "version": "0.1.25",
+    "files": {"LEAD.md": "<sha256>", "AWAY.md": "<sha256>"},
     "started_at": 1797497030000, "acked_at": null, "notified": null, "notified_at": null
   }
 }
 ```
 
-- Times are epoch milliseconds. Start and restart stamp the SHA-256 of the installed `LEAD.md` bytes
-  (mod first, legacy copy second). The installed version is for display only. An owned running
+- Times are epoch milliseconds. Start and restart stamp `playbook`, the SHA-256 of the installed `LEAD.md` bytes
+  (mod first, legacy copy second) followed by the name and bytes of each chapter beside it, and `files`, the SHA-256 of each file.
+  Records of earlier versions have no `files`. The installed version is for display only. An owned running
   lead discovered without a record starts with null playbook and version. A resumed conversation keeps
   its previous playbook, version and acknowledgement in `resumed_from`, unknown if absent,
   until acknowledgement. A failed resume falls back to a fresh launch. On exit the launcher sets
@@ -1079,8 +1087,11 @@ the data directory and replace the file atomically with mode 0600. A typical ent
   that registered the launch. A fresh fallback replaces the resume check.
 - From the registered `HC_TERMINAL_ID`, `lead-sync` reports the effective reading and installation.
   JSON includes `terminal`, `known`, `current`, `playbook`, `version`, `current_playbook`, `current_version`,
-  effective `acked_at` and absolute `path`. Exit 0 means current, 1 outdated or unreadable and 2 unknown lead. After reading
+  effective `acked_at`, absolute `path`, `chapters` (their names) and `changed` (the files to read again: `LEAD.md` alone when the
+  record has no `files`, or when chapters only came or went). Exit 0 means current, 1 outdated or unreadable and 2 unknown lead. After reading
   in full, `--ack` records the current hash, version and `acked_at`. An unknown terminal cannot register itself.
+- The warning and the reminder name what to read again: `LEAD.md` in full if it changed, and each changed chapter, to read before its
+  next use. When only chapters changed, they do not ask for `LEAD.md`. **Tell it to re-read** always asks for `LEAD.md`.
 - Both CLIs warn an outdated lead once per invocation on stderr. When the text changes under
   the same version, the warning and bar show the version once with “changed since”.
   The optional `installed` cache in each entry lets them check file identities and reuse the hash
@@ -1129,7 +1140,7 @@ The text output shows the whole handoff, and the first 3000 bytes of each other 
    In `data/director/config.json`, `"shared_instructions": ["~/rules.md", "docs/preferences.md"]`
    replaces this entire step for every engine. Paths may be absolute or relative to the main checkout.
    An empty list disables this step. Read at most 12 paths and flag `instructions_truncated` for more.
-5. `reminder` — read `.director/learned.md`.
+5. `reminder` — read `.director/learned.md` with `director-ticket learned`.
 
 `director-dev state --file F [--engine KEY]` replaces the handoff with a UTC `updated_at` and
 `engine` header and the supplied text. `state --show` prints it. `director-dev memory add "fact"`
@@ -1679,6 +1690,8 @@ current folder). Outside Git, that folder is the root.
   `--all` includes every status in both formats. `show ID --json` returns one ticket.
   `set ID` updates fields (`--dev none` clears the slug and number). `done ID`
   sets status to `done`. `learned` prints `.director/learned.md`, where the view records user reassignments.
+  Above 6,144 bytes, the oldest entries that have a `  - rule:` line show only their rules, until the text fits. Entries without a rule stay
+  whole, no rule is left out, and a last line says so. `--all` prints the file as it is. The file itself never changes.
 - With `--json --with-revision`, `list` and `show` include an opaque `revision` of the stored ticket. Pass it to
   `set ID --if-revision TOKEN --if-status doing --if-dev SLUG --if-assignee dev` for a conditional
   edit. `--if-revision` alone checks only the revision, even on a paused ticket. `--if-status`, `--if-dev`,

@@ -377,7 +377,7 @@ Only `Director: ` messages are sent. Preserved historical instructions can conta
 
 The mod folder is `mods/director/` and is self-contained for the mod itself: its tools in `mods/director/bin/` are
 Python scripts called by absolute path (`python3 <appHome>/mods/director/bin/<tool>`), the lead gets that `bin/`
-first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `claude-lead-prompt.md` and
+first on its PATH, and `mods/director/lead/` holds `LEAD.md`, its chapters (`ISSUES.md`, `AWAY.md`…), `claude-lead-prompt.md` and
 `codex-lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
 
 - **Tab structure**: the mod builds its own tab with `pane.split` / `pane.swap` / `pane.resize` / `pane.rename`

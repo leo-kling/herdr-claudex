@@ -2985,6 +2985,8 @@ def installed_playbook(data: Path, cache: dict | None = None) -> dict:
     path = data.parents[1] / "mods/director/lead/LEAD.md"
     if not path.is_file():
         path = data / "lead/LEAD.md"
+    # The chapters sit beside LEAD.md. The lead prompts in the same folder are not part of what a lead reads again.
+    chapters = sorted(f for f in path.parent.glob("*.md") if f != path and not f.name.endswith("-lead-prompt.md"))
     manifest = data / "install.json"
 
     def identity(file: Path) -> list[int] | None:
@@ -2995,8 +2997,8 @@ def installed_playbook(data: Path, cache: dict | None = None) -> dict:
         return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
 
     # Only the warning hook reuses this snapshot. Older caches don't say whether VERSION can change.
-    key = [str(path), identity(path), identity(manifest)]
-    unchanged = isinstance(cache, dict) and cache.get("key") == key
+    key = [str(path), identity(path), identity(manifest), *([f.name, identity(f)] for f in chapters)]
+    unchanged = isinstance(cache, dict) and cache.get("key") == key and "files" in cache
     if unchanged and cache.get("linked") is False:
         return cache
     info = _read_json(manifest)
@@ -3009,8 +3011,28 @@ def installed_playbook(data: Path, cache: dict | None = None) -> dict:
             version = None
     if unchanged:
         return {**cache, "linked": linked, "version": version}
-    return {"key": key, "path": str(path), "linked": linked, "version": version,
-            "playbook": hashlib.sha256(path.read_bytes()).hexdigest() if key[1] else None}
+    found = {"key": key, "path": str(path), "linked": linked, "version": version, "playbook": None, "files": {}}
+    if key[1]:
+        whole = hashlib.sha256(path.read_bytes())
+        found["files"][path.name] = whole.hexdigest()
+        for file in chapters:
+            text = file.read_bytes()
+            found["files"][file.name] = hashlib.sha256(text).hexdigest()
+            whole.update(f"\0{file.name}\0".encode() + text)
+        found["playbook"] = whole.hexdigest()  # one hash for the playbook and its chapters
+    return found
+
+
+def files_to_read(read: dict, installed: dict) -> list[str]:
+    """What changed since this lead read it. A record without files, from an earlier version, means LEAD.md in full."""
+    if not installed["playbook"] or read.get("playbook") == installed["playbook"]:
+        return []
+    before, now = read.get("files"), installed["files"]
+    book = Path(installed["path"]).name
+    if not isinstance(before, dict) or book not in before:
+        return [book]
+    # A new chapter is read when LEAD.md says so. If chapters only came or went, LEAD.md alone can tell.
+    return [name for name in now if name in before and before[name] != now[name]] or [book]
 
 
 def lead_status(terminal: str, entry: dict | None, installed: dict) -> dict:
@@ -3019,7 +3041,9 @@ def lead_status(terminal: str, entry: dict | None, installed: dict) -> dict:
             "current": bool(installed["playbook"] and read.get("playbook") == installed["playbook"]),
             "acked_at": read.get("acked_at"),
             "playbook": read.get("playbook"), "version": read.get("version"),
-            "current_playbook": installed["playbook"], "current_version": installed["version"]}
+            "current_playbook": installed["playbook"], "current_version": installed["version"],
+            "chapters": [name for name in installed["files"] if name != Path(installed["path"]).name],
+            "changed": files_to_read(read, installed)}
 
 
 def version_label(version: str | None) -> str:
@@ -3037,8 +3061,13 @@ def warn_lead(entry: dict) -> None:
             reason = f"this lead read an older copy of the playbook ({version}, changed since)"
         else:
             reason = f'this lead read an older playbook ({version_label(status["version"])} → {version})'
-        message = (f'Director: {reason}. Re-read {installed["path"]} '
-                   'in full now, then run `director-dev lead-sync --ack` and `director-dev context`.')
+        book = Path(installed["path"])
+        chapters = [name for name in status["changed"] if name != book.name]
+        again = f"Re-read {book} in full now" if book.name in status["changed"] else ""
+        if chapters:
+            also = " Also changed" if again else f"Changed in {book.parent}"
+            again += f'{"." if again else ""}{also}: {", ".join(chapters)}. Re-read a changed chapter before you next use it'
+        message = f"Director: {reason}. {again}, then run `director-dev lead-sync --ack` and `director-dev context`."
         print(" ".join(message.splitlines()), file=sys.stderr)
 
 
@@ -3074,8 +3103,8 @@ def sync_lead(data: Path, terminal: str, action: str, project: str = "", engine:
         if not isinstance(entry, dict):
             entry = None
         now = time.time_ns() // 1_000_000
-        stamp = {"playbook": installed["playbook"], "version": installed["version"]}
-        unknown = {"playbook": None, "version": None}
+        stamp = {key: installed[key] for key in ("playbook", "version", "files")}
+        unknown = dict.fromkeys(stamp)
         launch = action in ("start", "resume")
         if launch or (action == "observe" and (not entry or entry.get("started_at", 0) < created)):
             prior = entry or {}
@@ -3112,8 +3141,9 @@ def lead_sync(ack: bool, as_json: bool) -> int:
     if as_json:
         print(json.dumps(result))
     else:
+        changed = f' · changed: {", ".join(result["changed"])}' if result["known"] and result["changed"] else ""
         print(f'{state} (lead {version_label(result["version"])}, installed {version_label(result["current_version"])})'
-              f' · {result["path"]}')
+              f' · {result["path"]}{changed}')
     return 2 if not result["known"] else 0 if result["current"] else 1
 
 

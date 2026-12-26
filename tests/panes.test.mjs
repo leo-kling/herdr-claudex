@@ -1875,6 +1875,37 @@ test("the bar and idle reminder explain a changed playbook with the same version
     + "in full now and follow it from here, then run `director-dev lead-sync --ack`. Do it silently: no summary to the user. No new authorization."]);
 });
 
+test("a changed chapter is noticed in place and named, without asking for the whole playbook", async () => {
+  const { h, view, term, tick, stamp, sync, open } = await playbookHost();
+  const folder = "/app/mods/director/lead/";
+  Object.assign(stamp, { current: true, acked_at: h.now, version: "0.1.26", chapters: ["AWAY.md", "TEAM.md"], changed: [] });
+  Object.assign(h.files, { "/app/data/director/leads.json": "registered", [stamp.path]: "book", [folder + "AWAY.md"]: "away", [folder + "TEAM.md"]: "team" });
+  await tick(24);
+  const count = sync.length;
+  await tick(24);
+  assert.equal(sync.length, count); // no new process while nothing changes
+  assert.equal(h.keys.length, 0);
+  h.files[folder + "AWAY.md"] = "changed";
+  Object.assign(stamp, { current: false, changed: ["AWAY.md"], current_playbook: "c".repeat(64) });
+  await tick(16);
+  const reason = "Director: this lead read an older copy of the playbook (v0.1.26, changed since). ";
+  const end = "Re-read a changed chapter before you next use it, then run `director-dev lead-sync --ack`. Do it silently: no summary to the user. No new authorization.";
+  assert.equal(h.keys[0][2], `${reason}Changed in ${folder.slice(0, -1)}: AWAY.md. ${end}`);
+  term.turn++;
+  Object.assign(stamp, { changed: ["LEAD.md", "TEAM.md"], current_playbook: "d".repeat(64) });
+  h.files[stamp.path] = "new book";
+  await tick(16);
+  const full = `Re-read ${stamp.path} in full now and follow it from here`;
+  assert.equal(h.keys[1][2], `${reason}${full}. Also changed: TEAM.md. ${end}`);
+  // The user's own request always means the whole playbook.
+  term.turn++;
+  stamp.changed = ["AWAY.md"];
+  open();
+  h.clicks["director-reread"]({}, h.cx);
+  await tick(12);
+  assert.equal(h.keys[2][2], `${reason}${full}. Also changed: AWAY.md. ${end}`);
+});
+
 test("a current launch stamp needs an acknowledgement after a real turn, even with cached files", async () => {
   const { h, view, term, tick, stamp, render, open } = await playbookHost();
   const registry = "/app/data/director/leads.json", label = "Lead hasn't read the playbook";

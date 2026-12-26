@@ -46,6 +46,7 @@ To install again after each `git pull`, run `./install.sh --hooks` once. If the 
 ## "Lead outdated"
 
 After an update, the bar can say **Lead outdated** or **Lead hasn't read the playbook**. The playbook is the lead's instructions, and it is still working from the old one.
+It has a main part, read at the start of each session, and chapters for special cases, read when they are needed. The reminder names what changed, so the lead reads only that again.
 
 Director reminds the lead by itself once it is idle. You can also click the message and choose **Tell it to re-read** or **Restart lead**.
 

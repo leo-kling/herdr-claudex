@@ -27,7 +27,8 @@ def main():
     for path in commands | {"install.sh", "scripts/ui-sandbox", "scripts/release", "scripts/check-release"}:
         require(index.get(path) == "100755", f"missing regular executable {path}")
     for path in ("skill/director/SKILL.md", "skill/director-issues/SKILL.md",
-                 "mods/director/lead/LEAD.md", "mods/director/lead/ISSUES.md", "mods/director/net.py",
+                 *(f"mods/director/lead/{name}.md" for name in ("LEAD", "AWAY", "BRANCHES", "CI", "DEVS", "INVESTIGATIONS", "ISSUES",
+                                                                 "TEAM", "WORKFLOWS")), "mods/director/net.py",
                  "mods/director/connect/postgres.py", "mods/director/connect/mcp.py", "migration/guide.py",
                  *(f"mods/director/workflow/{name}.py" for name in ("graph", "n8n", "store", "bridge")),
                  "migration/upgrade.py", "migration/runtime.py", "migration/switch.py",

@@ -2398,11 +2398,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     cx.spawn(async cx => {
       try {
         // Avoid spawning Python on unchanged polls. Compare the installed content too (including --link).
-        const [registry, manifest, text] = await Promise.all([readTextFile(`${settingsDir()}/leads.json`),
-          refreshInstall(), readTextFile(`${modDir()}/lead/LEAD.md`)]);
+        const last = this.syncedLead, lead = name => readTextFile(`${modDir()}/lead/${name}`);
+        const [registry, manifest, text, ...chapters] = await Promise.all([readTextFile(`${settingsDir()}/leads.json`),
+          refreshInstall(), lead("LEAD.md"), ...(last?.chapters || []).map(lead)]);
         const installedVersion = installation?.version;
-        const book = text ?? await readTextFile(`${settingsDir()}/lead/LEAD.md`);
-        const last = this.syncedLead;
+        const book = [text ?? await readTextFile(`${settingsDir()}/lead/LEAD.md`), ...chapters].join("\0");
         if (registry && last?.target === target && last.root === root && last.engine === engine && last.due === due
             && last.registry === registry && last.manifest === manifest && last.installedVersion === installedVersion
             && last.book === book && !this.remindLead
@@ -2417,15 +2417,24 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (needsReminder(state) && hash && idle && idle.target === target && (manual || state.notified !== hash)) {
           const version = /^\d+\.\d+\.\d+$/.test(state.current_version) ? " to v" + state.current_version : "";
           const reason = changedPlaybookCopy(state) || "updated" + version + " since you read the playbook";
-          const message = "Director: " + reason + ". Re-read "
-            + oneLine(state.path) + " in full now and follow it from here, then run `director-dev lead-sync --ack`. Do it silently: no summary to the user. No new authorization.";
+          const path = oneLine(state.path), name = path.split("/").pop(), changed = state.changed || [];
+          // A chapter alone needs no full reading. Without a list, or on an explicit request, it is the whole playbook.
+          const chapters = changed.filter(file => file !== name), whole = manual || !chapters.length || changed.includes(name);
+          const again = [whole && `Re-read ${path} in full now and follow it from here`,
+            chapters.length && `${whole ? "Also changed" : `Changed in ${path.slice(0, -name.length - 1)}`}: ${chapters.map(oneLine).join(", ")}. `
+              + "Re-read a changed chapter before you next use it"].filter(Boolean).join(". ");
+          const message = `Director: ${reason}. ${again}, then run \`director-dev lead-sync --ack\`. `
+            + "Do it silently: no summary to the user. No new authorization.";
           if (await this.sendIdleLead(idle, message, true)) {
             this.remindLead = null;
             state = await call("notified", hash, String(state.started_at));
           }
         }
         if (target !== this.owned.lead || this.project !== root) return;
-        this.syncedLead = { target, root, engine, registry, manifest, installedVersion, book, due };
+        const names = state.chapters || [];
+        // The first look only learns which chapters there are. The next one reads them all.
+        const same = String(last?.chapters || []) === String(names);
+        this.syncedLead = { target, root, engine, registry, manifest, installedVersion, book: same ? book : null, chapters: names, due };
         this.outdated = state.known && needsReminder(state) && state.current_playbook ? { ...state, target } : null;
         if (!this.outdated) this.remindLead = null;
         cx.notify();

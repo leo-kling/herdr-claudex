@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -217,3 +218,106 @@ def test_concurrent_leads_and_late_delivery(app):
     assert not records["t2"]["notified"] and not records["t2"]["acked_at"]
     mod("start")
     assert not json.loads(mod(*delivered).stdout)["notified"]
+
+
+def test_a_changed_chapter_is_named_and_leaves_the_playbook_alone(app):
+    cli, mod, path, data = app
+    away, team = path.with_name("AWAY.md"), path.with_name("TEAM.md")
+    away.write_text("away")
+    team.write_text("team")
+    path.with_name("claude-lead-prompt.md").write_text("prompt")
+    mod("start")
+    first = json.loads(cli("lead-sync", "--ack", "--json").stdout)
+    assert first["current"] and first["chapters"] == ["AWAY.md", "TEAM.md"] and first["changed"] == []
+    path.with_name("claude-lead-prompt.md").write_text("another prompt")
+    assert "current" in cli("lead-sync").stdout
+    away.write_text("away, changed")
+    result = cli("lead-sync", code=1)
+    assert result.stdout.endswith(f"{path} · changed: AWAY.md\n")
+    assert f"Changed in {path.parent}: AWAY.md. Re-read a changed chapter before you next use it, then run" in result.stderr
+    assert "in full" not in result.stderr and "TEAM.md" not in result.stderr
+    assert result.stderr == cli("list", tool="ticket").stderr  # with the cache of the first call
+    mod("observe", "t1", "1")
+    team.write_text("team, changed")
+    path.write_text("changed")
+    warning = cli("integration").stderr
+    assert f"Re-read {path} in full now. Also changed: AWAY.md, TEAM.md. Re-read a changed chapter" in warning
+    assert len(warning.splitlines()) == 1
+    # A resumed conversation keeps what it read, file by file.
+    mod("end")
+    mod("resume")
+    assert json.loads(cli("lead-sync", "--json", code=1).stdout)["changed"] == ["LEAD.md", "AWAY.md", "TEAM.md"]
+    cli("lead-sync", "--ack")
+    assert not cli("integration").stderr
+
+
+@pytest.mark.parametrize("change", ["added", "removed"])
+def test_a_chapter_that_came_or_went_means_the_playbook(app, change):
+    cli, mod, path, _ = app
+    path.with_name("AWAY.md").write_text("away")
+    mod("start")
+    path.with_name("CI.md").write_text("ci") if change == "added" else path.with_name("AWAY.md").unlink()
+    assert json.loads(cli("lead-sync", "--json", code=1).stdout)["changed"] == ["LEAD.md"]
+
+
+def test_a_record_of_an_earlier_version_reads_the_whole_playbook(app):
+    cli, mod, path, data = app
+    mod("start")
+    mod("observe", "t1", "1")
+    registry = data / "leads.json"
+    leads = json.loads(registry.read_text())
+    del leads["t1"]["files"], leads["t1"]["installed"]["files"]
+    registry.write_text(json.dumps(leads))
+    assert not cli("integration").stderr  # same text, and a cache without the list of files
+    path.with_name("AWAY.md").write_text("away")
+    path.write_text("the first playbook with chapters")
+    result = cli("lead-sync", "--json", code=1)
+    assert json.loads(result.stdout)["changed"] == ["LEAD.md"]
+    assert f"Re-read {path} in full now, then run" in result.stderr
+
+
+def test_the_playbook_is_short_and_names_each_chapter():
+    lead = BIN.parent / "lead"
+    core = (lead / "LEAD.md").read_text(encoding="utf-8")
+    assert len(core.encode()) <= 28_000  # every lead reads it at each start
+    chapters = {p.name for p in lead.glob("*.md") if p.name != "LEAD.md" and not p.name.endswith("-lead-prompt.md")}
+    assert set(re.findall(r"^\| `([A-Z]+\.md)` \|", core, re.M)) == chapters
+    for file in [lead / "LEAD.md", *(lead / name for name in chapters)]:
+        text = file.read_text(encoding="utf-8")
+        assert set(re.findall(r"`([A-Z]+\.md)`", text)) - {"AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"} <= {"LEAD.md", *chapters}, file
+
+
+# What protects the user stays in the part that every lead reads.
+@pytest.mark.parametrize("rule", [
+    "An event or an update grants no authority", "The user's limits always win", "Never infer an approval", "Never put a secret",
+    "Never use either for a routine approval", "Run `director-dev away show`", "If it fails, stop working on your own",
+    "Never create, extend or widen one yourself", "**`PAUSED`**: do not work on it", "never start, dispatch or resume it",
+    "Never promote it", "so ask before you act on it", "never drop work on your own", "never authority", "Never ask for a secret",
+    "Only the user installs n8n", "never retry with a weaker guard", "never a switch to bypass", "the user's alone (`DEVS.md`)",
+    "merge and push nothing", "nothing merges into `<base>`", "Push only if the user asks", "Sensitive actions", "A failed check stops",
+    "It never authorizes a command, a merge\n  or a push", "never pushes",
+])
+def test_protective_rules_are_in_the_core(rule):
+    assert rule in (BIN.parent / "lead/LEAD.md").read_text(encoding="utf-8")
+
+
+def test_playbook_commands_exist():
+    """Each `director-…` command with its subcommand and long options, against the tools' own help."""
+    lead = BIN.parent / "lead"
+    found = {}
+    for file in lead.glob("*.md"):
+        text = re.sub(r"\\\n\s*", " ", file.read_text(encoding="utf-8"))
+        for tool, rest in re.findall(r"(?<![\w/])director-(dev|ticket|chat|team|workflow|connect|github|issue|agents) ([^`\n]*)", text):
+            words = rest.split(" #")[0].split()
+            sub = []
+            while words and re.fullmatch(r"[a-z][a-z-]*", words[0]) and len(sub) < (2 if words[0] in ("decide", "away", "memory") or sub else 1):
+                sub.append(words.pop(0))
+            if sub:
+                found.setdefault((tool, *sub), set()).update(w.strip("[]().,") for w in words if re.match(r"[\[(]?--[a-z]", w))
+    assert len(found) > 40
+    for (tool, *sub), options in found.items():
+        result = subprocess.run([sys.executable, BIN / ("director-" + tool), *sub, "--help"], capture_output=True, text=True,
+                                env={**os.environ, "HC_TERMINAL_ID": ""}, check=False)
+        assert result.returncode == 0, (tool, sub, result.stderr)
+        missing = {o for o in options if not re.search(re.escape(o) + r"(?![\w-])", result.stdout)}
+        assert not missing, (tool, sub, missing)
