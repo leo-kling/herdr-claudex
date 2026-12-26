@@ -1,5 +1,5 @@
 // Rows, group headers, cards and the list that draws thousands of them. Rows of a list take no handler: Herdr
-// refuses one there, so the list reports the clicks and its keys. See RECIPE.md.
+// refuses one there, so the list reports the clicks and its keys. See docs/DESIGN.md.
 import { settings } from "herdr";
 import { div } from "gpui-kit";
 import { v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle } from "gpui-base";

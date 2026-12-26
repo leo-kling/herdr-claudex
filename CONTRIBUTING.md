@@ -21,7 +21,8 @@ How to run Director from your clone, test it, look at it without touching your o
 | `scripts/` | The release scripts and the UI sandbox |
 | `tests/` | Python and Node.js tests |
 
-[CONTRACT.md](CONTRACT.md) describes the commands and file formats. [RECIPE.md](RECIPE.md) describes the screens and the design rules. Read the part you are about to change.
+[CONTRACT.md](CONTRACT.md) describes the commands and file formats. [RECIPE.md](RECIPE.md) describes the screens, and
+[docs/DESIGN.md](docs/DESIGN.md) the design rules and the components. Read the part you are about to change.
 
 ## Run it from your clone
 
@@ -97,7 +98,7 @@ The guides use the pictures in `docs/screenshots/`. To take them again:
 4. Crop to Director's own page, without Herdr's tabs, and make it 1600 pixels wide at most: `sips -Z 1600 FILE.png`.
 5. Look at every picture before you commit it. It must show no real name, account or path.
 
-`preview.png` shows the full window for Herdr's gallery.
+`preview.png` shows the full window for Herdr's gallery. The gallery leaves out a `RECIPE.md` above 64 KB, so keep ours under 60,000 bytes: a test checks it.
 
 ## Documentation
 

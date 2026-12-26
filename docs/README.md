@@ -33,4 +33,5 @@ New here? Read the first two in order. Then open the others when you need them.
 15. [Troubleshooting](troubleshooting.md): a message you do not understand, and what to do.
 
 **To change Director itself**, start with [CONTRIBUTING.md](../CONTRIBUTING.md). [CONTRACT.md](../CONTRACT.md) describes the
-commands and file formats, [RECIPE.md](../RECIPE.md) the screens, and [BRAND.md](BRAND.md) the words, colors and pictures.
+commands and file formats, [RECIPE.md](../RECIPE.md) the screens, [DESIGN.md](DESIGN.md) the design rules and components, and
+[BRAND.md](BRAND.md) the words, colors and pictures.

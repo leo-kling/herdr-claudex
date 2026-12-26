@@ -54,7 +54,7 @@ test("without Herdr's colors, the same mounted view follows GPUI and ignores hos
 });
 
 const surfaces = ["backdrop", "panel", "tile", "raised", "hover", "selected"];
-test("AA ink on every surface, including hover and selection, with the minima RECIPE.md documents", () => {
+test("AA ink on every surface, including hover and selection, with the minima docs/DESIGN.md documents", () => {
   const minimum = { text: ["13.00", "13.65"], secondary: ["7.26", "7.48"], muted: ["4.99", "5.31"], action: ["5.63", "5.36"],
     attention: ["8.93", "5.62"], working: ["8.55", "5.69"], doing: ["7.02", "5.52"], review: ["6.98", "6.20"], danger: ["6.33", "5.46"] };
   for (const [i, mode] of ["dark", "light"].entries()) {

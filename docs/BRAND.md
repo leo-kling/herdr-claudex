@@ -42,7 +42,7 @@ banner, presentations and decision cards. Keep reading surfaces plain.
 Coral means the user's direction: a decision that waits, the one primary button of a view, the focus ring. Selection is
 neutral. Use graphite text on coral primary buttons in both themes. Pair status colors with labels and icons.
 Keep each dev’s symbol and number consistent across views, regardless of engine. Use Helvetica Neue
-for the interface and Menlo for code, paths, branches and commands. See the [design system](../RECIPE.md#director-design-system)
+for the interface and Menlo for code, paths, branches and commands. See the [design system](DESIGN.md)
 for fallbacks, spacing and interaction details.
 
 The n8n, PostgreSQL, Linear and Model Context Protocol marks in `mods/director/brand` come from Simple Icons (CC0).

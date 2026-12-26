@@ -184,6 +184,13 @@ def test_director_distribution_and_residue(repo):
     assert "director-ticket" in run(repo, "scripts/check-release", exit_code=1)
 
 
+def test_recipe_fits_in_the_gallery():
+    size = (RELEASE.parents[1] / "RECIPE.md").stat().st_size
+    assert size <= 60_000, (
+        f"RECIPE.md is {size:,} bytes. Herdr's gallery leaves out a mod whose RECIPE.md is above 65,536 bytes, so it stays under "
+        "60,000. Move details to a page in docs/, such as docs/DESIGN.md, and leave a link.")
+
+
 def workflow(name):
     yaml = pytest.importorskip("yaml", reason="needs PyYAML, which GitHub's part has")
     return yaml.safe_load((RELEASE.parents[1] / ".github/workflows" / name).read_text())
