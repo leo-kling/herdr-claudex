@@ -1695,6 +1695,24 @@ def test_pause_is_queued_with_what_really_happened(tmp_path):
     assert len(json.loads(queue.read_text())["events"]) == 1
 
 
+def test_learned_shortens_only_old_entries_with_a_rule(tmp_path):
+    (tmp_path / ".director").mkdir()
+    file = tmp_path / ".director/learned.md"
+    head = "# What Director learned\n\n"
+    old = "".join(f"- 2026-01-{n:02} T-{n}: {'what happened ' * 40}\n  - rule: rule {n}\n" for n in range(1, 13))
+    plain = "- 2026-02-01 · \"Job\": lead → dev (set by the user)\n"
+    last = "- 2026-03-01 T-99: the newest entry\n  - rule: newest rule\n"
+    file.write_text(head + "- 2026-01-01 T-1: short\n  - rule: keep\n")
+    assert ticket(tmp_path, "learned") == file.read_text()  # short: as it is
+    file.write_text(head + plain + old + last)
+    shown = ticket(tmp_path, "learned")
+    assert shown.startswith(head + plain + "- rule: rule 1\n- rule: rule 2\n")
+    assert all(f"- rule: rule {n}\n" in shown for n in range(1, 13)) and last in shown
+    assert "T-1:" not in shown and "T-12:" in shown
+    assert len(shown.encode()) < 6144 + 500 and "learned --all" in shown.splitlines()[-1] and str(file) in shown
+    assert ticket(tmp_path, "learned", "--all") == file.read_text() == head + plain + old + last
+
+
 def test_view_rules_and_learned(tmp_path):
     project, queue = tmp_path / "p", tmp_path / "q.json"
     project.mkdir()

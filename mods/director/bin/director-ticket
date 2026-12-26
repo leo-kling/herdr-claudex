@@ -49,6 +49,7 @@ DONE_SHOWN = 100  # closed tickets the view's board carries, most recently updat
 # empty one. No guarantee on macOS: fsync does not flush the drive's own cache there (F_FULLFSYNC would).
 DURABLE = ("tickets.json", "ticket-queue.json")
 LEARNED_HEAD = "# What Director learned\n\n"
+LEARNED_SHOWN = 6144  # bytes that `learned` prints before it shortens the oldest entries
 
 
 class Refused(ValueError):
@@ -753,6 +754,32 @@ def update_ticket(ticket: dict, args: argparse.Namespace,
 def append_learned(meta: Folder, line: str) -> None:
     text = meta.read("learned.md") or LEARNED_HEAD
     meta.write("learned.md", text + ("" if text.endswith("\n") else "\n") + line)
+
+
+def shorten_learned(text: str, path: Path) -> str:
+    """The file grows without end and every lead reads it. Past the limit, the oldest entries that have a rule show only the rule."""
+    if len(text.encode("utf-8")) <= LEARNED_SHOWN:
+        return text
+    blocks = [[]]  # the heading, then one list of lines per entry
+    for line in text.splitlines(keepends=True):
+        if line.startswith("- "):
+            blocks.append([])
+        blocks[-1].append(line)
+    size, cut = len(text.encode("utf-8")), 0
+    for i, block in enumerate(blocks[1:], 1):
+        if size <= LEARNED_SHOWN:
+            break
+        first = next((n for n, line in enumerate(block) if line.startswith("  - rule:")), None)
+        if first is None:
+            continue  # only a rule says what to keep
+        rules = [line.rstrip().removeprefix("  ") + "\n" for line in block[first:] if line.strip()]
+        size -= len("".join(block).encode("utf-8")) - len("".join(rules).encode("utf-8"))
+        blocks[i] = rules
+        cut += 1
+    note = f"[{path} is long. " + (f"The {cut} oldest entries that have a rule show only the rule. " if cut else "") + (
+        "director-ticket learned --all prints everything. Merge entries that share a rule, and delete those that no longer apply.]\n")
+    shown = "".join(line for block in blocks for line in block)
+    return shown + ("" if shown.endswith("\n") else "\n") + "\n" + note
 
 
 # What text output needs from a stored ticket, with a stand-in when a hand edit removed it.
@@ -2110,6 +2137,8 @@ def parser() -> argparse.ArgumentParser:
         if cmd == "comment":
             p.add_argument("text", nargs="+", metavar="TEXT")
             p.set_defaults(status=None)
+        if cmd == "learned":
+            p.add_argument("--all", action="store_true", help="print the whole file, even when it is long")
         if cmd == "progress":
             p.add_argument("pct", type=int, metavar="PCT")
             p.add_argument("--ticket", dest="id", metavar="ID", help="otherwise use doing tickets on director/<slug>")
@@ -2214,7 +2243,7 @@ def main(argv: list[str]) -> int:
         meta = Folder.metadata(root_path, create=args.cmd == "add")
         if args.cmd == "learned":
             text = meta.read("learned.md") if meta else None
-            sys.stdout.write(text or "")
+            sys.stdout.write((text if args.all else shorten_learned(text, root_path / ".director/learned.md")) if text else "")
             return 0
         if args.cmd == "decide" and args.action == "list":
             return read_command(meta, root, args)
