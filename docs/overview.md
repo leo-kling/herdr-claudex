@@ -48,7 +48,8 @@ The Inspector, on the right, has three tabs.
 
 The last line is your **plan usage**: the highest limit of each agent. Click it to see every limit and a verdict, from **Plenty left** to **Nearly out**.
 
-The cross hides the Inspector. To bring it back, click **Show the Inspector**, the panel icon on the right of the Dev team header.
+The cross hides the Inspector, and the two other columns share its room. To bring it back, click **Show the Inspector**, the panel icon on the right of the Dev team header.
+It takes about a second, and the lead's terminal is not restarted.
 
 ## The bar
 

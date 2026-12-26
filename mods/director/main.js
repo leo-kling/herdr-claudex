@@ -58,7 +58,7 @@ import { DecisionsPart, leftAnswers } from "./decisions.js";
 import { TeamPart, teamPath } from "./team.js";
 import { WorkflowsPart, wakeBridge } from "./workflows.js";
 import { EditorPart } from "./editor.js";
-import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionCount, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, outsideGit, paneStatus, programs, projectTag, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText, once, forget } from "./common.js";
+import { BASIC_MODES, BOARD_TITLE, FILES_NAME, FULL_ENGINES, HEAD, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, MOD, MODULE, PROJECT, ROLE, TAB_NAME, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, catalogKey, changedPlaybookCopy, clock, concrete, cut, decisionCount, decisionEnabled, devLabel, devSlug, engineIn, fullEngine, hasModel, headState, interpreter, isFiles, isHead, leadEngine, live, loadChangelog, localTerminal, modDir, modFault, modelNote, norm, noteCommand, object, openCount, outsideGit, paneStatus, programs, projectTag, readNotes, redraw, setPrograms, settingsDir, stateOf, tilde, tool, toolPath, unverified, updateTool, updates, validDevLimit, validKey, validText, once, forget } from "./common.js";
 import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, openExit, renderAway, renderExit, initAway } from "./dialogs.js";
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
@@ -97,7 +97,7 @@ const RESTART_WAIT = 60000;
 const TURN_MS = 200, TURN_MAX = 1000; // a zoom Herdr has published counts after the first, one it never makes ends at the second
 const noMandates = "Cannot read away mandates.";
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
-const STEP_WAIT = 120, SETTLE_WAIT = 600;    // ms after a pane command, and for the window to keep its size before the panes take theirs
+const STEP_WAIT = 120, QUICK_WAIT = 40, SETTLE_WAIT = 600;    // ms after a pane command, and for the window to keep its size before the panes take theirs
 // lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
 const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
@@ -706,7 +706,14 @@ export default class Director extends View {
     }
     if (this.part === "head") {
       if (P.slot === "feed") {
-        const first = cx.timer.every(100, (cx) => { if (this.ready) { first.cancel(); this.pollDevCards(cx); } }); // the cover waits for it
+        // The cover waits for it: the first list of devs, in this very pane.
+        const first = cx.timer.every(50, (cx) => {
+          const pane = this.ready && this.headOf(this.inTab(), "feed")?.pane; // named by the build just after it is made
+          if (!pane) return;
+          first.cancel();
+          headState(this).devs = pane;
+          this.pollDevCards(cx);
+        });
         cx.timer.every(2000, (cx) => this.pollDevCards(cx));
       }
       else {
@@ -835,9 +842,13 @@ export default class Director extends View {
       if (this.panelAsked) {
         this.panelAsked = false;
         if (!this.filesWanted()) this.toggleFiles(cx);
-        else { this.goTo("overview", cx); this.ensure(true, cx); } // wanted, but its pane is gone
+        else { this.goTo("overview", cx); this.ensure(true, cx, { panel: true }); } // wanted, but its pane is gone
       }
       if (!this.ready || this.building) return;
+      if (this.uneven && Date.now() - this.uneven > STEP_WAIT) { // only moves a border that moveLeadBorder() could not place well
+        this.uneven = null;
+        this.balance(cx, () => this.onOverview() && !this.building);
+      }
       const now = Date.now(), last = this.feedCheck || 0;
       if (now - last < 1000 && (shared("director.pick")?.at || 0) < last) return;
       this.feedCheck = this.syncFeed(cx) ? now : 0;
@@ -3120,14 +3131,15 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // A height-only change need not resize the bar. Sample on the visible tab's existing timer too.
     this.measureWindow();
     if (!this.viewport || Date.now() - this.resizedAt < RESIZE_WAIT) return;
-    if (this.sizeChanged()) this.ensure(false, cx, true);
+    if (this.sizeChanged()) this.ensure(false, cx, { resizeOnly: true });
     else if (!this.sizeSaved) this.saveSize();
   }
   // A header still under its terminal: its build stopped before the swap.
   lowHead(tab, slots = ["lead", "feed"]) {
     return slots.some((slot) => this.owned[slot]?.swap && this.headOf(tab, slot)?.pane === this.owned[slot].swap);
   }
-  ensure(force, cx, resizeOnly = false) {
+  // panel: only the side panel is asked for. In a whole layout, nothing else is made or sized again.
+  ensure(force, cx, { resizeOnly = false, panel = false } = {}) {
     const me = this.mine();
     if (force && me && !this.building && (this.restarting || this.launching)) this.notice = "The lead is starting. Try again in a moment.";
     if (!me || this.paged || this.building || this.restarting || this.launching) return;
@@ -3155,6 +3167,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     // Leave missing panes and manual Files closures to the normal repair timer.
     const shown = () => this.onOverview() && (!resizeOnly || !t().some((p) => p.zoomed));
     if (resizeOnly ? !complete || !shown() : complete && !force) return;
+    const quick = panel && want && !files() && !this.unfinished(t()) && !this.sizeChanged();
     const steps = [];
     const P = props() || {};
     if (!resizeOnly) this.filesBirth = this.filesSeen = null; // a build's own pane changes are not a manual close
@@ -3235,21 +3248,23 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         return true;
       }, raise, null);
     }
+    const panelW = Math.min(FILES_W, Math.max(0, Math.floor(barSpace(this) / 3) - FILES_MIN)); // a third at most: the lead and the devs come first
     steps.push("shown",
-      () => run("pane.resize", { pane: me.pane, direction: "up", px: 3000 }), null,
-      () => run("pane.resize", { pane: me.pane, direction: "down", px: BAR }), null,
-      () => run("pane.resize", { pane: lead().pane, direction: this.live.brief ? "down" : "up", px: 3000 }), null,
-      () => this.restoreLeadBorder(lead()), null,
+      ...(quick ? [() => this.moveLeadBorder(lead(), (barSpace(this) - panelW - FILES_MIN) / 2), null] : [
+        () => run("pane.resize", { pane: me.pane, direction: "up", px: 3000 }), null,
+        () => run("pane.resize", { pane: me.pane, direction: "down", px: BAR }), null,
+        () => run("pane.resize", { pane: lead().pane, direction: this.live.brief ? "down" : "up", px: 3000 }), null,
+        () => this.restoreLeadBorder(lead()), null]),
       // Files: its only vertical border is its left one (never resize it vertically: its top border is the bar's).
       ...(want ? [() => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "right", px: 3000 }); }, null,
-        () => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "left",
-          px: Math.min(FILES_W, Math.max(0, Math.floor(barSpace(this) / 3) - FILES_MIN)) }); }, null] : []), // a third at most: the lead and the devs come first
+        () => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "left", px: panelW }); }, null] : []),
       () => { if (resizeOnly) this.feedSize = null; else this.feedPane = null; }, (cx) => this.syncFeed(cx),
-      (cx) => this.balance(cx, shown), () => !this.balancing,
+      ...(quick ? [] : [(cx) => this.balance(cx, shown), () => !this.balancing]),
       ...(me.name || resizeOnly ? [] : [() => run("pane.rename", { pane: me.pane, name: TAB_NAME }), () => true]), // or the title would change later, in view
       () => {
         localStorage.setItem("director.layout", LAYOUT);
         this.saveSize(); // only once every pane has its size: a cut pass starts again
+        if (quick) this.uneven = Date.now();
         // A header that was just made has the keyboard, and nothing to type in. The side panel and an open menu keep it.
         const l = lead(), current = focused()?.pane, back = current === me.pane && d.back && t().find((p) => p.pane === d.back);
         // The cover kept the keyboard: it goes back where it was, to a terminal or the side panel.
@@ -3263,10 +3278,11 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       d.back = at?.tab === me.tab && at.pane !== me.pane ? at.pane : this.giveBack?.pane ?? null;
       this.giveBack = null;
     }
-    startCover(this, cx, { asked: force });
+    startCover(this, cx, { asked: force, title: quick ? "Opening the Inspector…" : undefined });
     this.publishBuild(d, cx);
     holdKeyboard(this);
-    const task = cx.timer.every(150, (cx) => {
+    const stepWait = quick ? QUICK_WAIT : STEP_WAIT;
+    const turn = (cx) => {
       // The computer slept: that time is not part of the build.
       if (Date.now() - d.tick > 5000) { d.at += Date.now() - d.tick; d.tick = Date.now(); }
       if (Date.now() - d.at > 60000 || !once(panes).some((p) => p.pane === me.pane)) {
@@ -3293,7 +3309,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
         if (!d.waiting) { st(cx); d.waiting = Date.now(); break; }
         const until = steps[d.i + 1];
-        if (!(until === null ? Date.now() - d.waiting >= STEP_WAIT : until(cx))) break;
+        if (!(until === null ? Date.now() - d.waiting >= stepWait : until(cx))) break;
         d.i += 2;
         d.waiting = 0;
       }
@@ -3302,6 +3318,14 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         return this.endBuild(cx);
       }
       this.publishBuild(d, cx);
+    };
+    // Herdr stops a timer whose turn throws, and still says it is not done: give the tab back here, then let Herdr log the error.
+    const task = cx.timer.every(quick ? QUICK_WAIT : 150, (cx) => {
+      try { turn(cx); } catch (error) {
+        task.cancel();
+        this.endBuild(cx, false);
+        throw error;
+      }
     });
     this.openLoader(task, cx);
   }
@@ -3343,8 +3367,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   renderLoader(t) { return loaderPane(t, this); }
   // Lead | feed at equal widths, measured in columns (hc get); only the lead's right border moves.
   balance(cx, shown) {
-    const build = this.building;
-    this.balancing = true;
+    const build = this.building, mark = this.balancing = {};
     cx.spawn(async (cx) => {
       const cols = async (addr) => {
         if (!addr) return 0;
@@ -3379,8 +3402,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         }
       } finally {
         // Repeat this step on return if the tab disappeared during sleep or hc get.
-        if (!shown()) build.waiting = 0;
-        this.balancing = false;
+        if (build && !shown()) build.waiting = 0;
+        if (this.balancing === mark) this.balancing = null;
         cx.notify();
       }
     });
@@ -3479,9 +3502,28 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   filesOf(tab) { return tab.find(isFiles); }
   toggleFiles(cx) {
     this.goTo("overview", cx);
-    this.setFilesWanted(!this.filesWanted());
-    if (!this.building) { this.builtAt = Date.now(); this.ensure(true, cx); } // else the 1500 ms check picks it up
+    const want = !this.filesWanted();
+    this.setFilesWanted(want);
+    if (!this.building) { // else the 1500 ms check picks it up
+      this.builtAt = Date.now();
+      if (want || !this.hideFiles()) this.ensure(true, cx, { panel: want });
+    }
     cx.notify();
+  }
+  // One visible move: Herdr gives the room of the side panel to the devs, so the border of the lead first takes its half.
+  // The side panel calls this too, for its own button: no storage of the bar here.
+  hideFiles() {
+    const tab = this.inTab(), files = this.filesOf(tab), lead = this.leadOf(tab);
+    if (this.building || this.paged || !files || !lead || this.unfinished(tab)) return false;
+    this.moveLeadBorder(lead, barSpace(this) / 2);
+    run("pane.close", { pane: files.pane });
+    this.uneven = Date.now();
+    return true;
+  }
+  // width: of the lead's column. Its header measures it.
+  moveLeadBorder(lead, width) {
+    const px = Math.round(width - headState(this).leadW);
+    if (Math.abs(px) > 1) run("pane.resize", { pane: lead.pane, direction: px > 0 ? "right" : "left", px: Math.abs(px) }); // no move while the width is unknown
   }
 
   // ── The pages. This view draws the bar and the page under it, in the bar's own pane: Herdr's zoom makes that pane

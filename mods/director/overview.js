@@ -12,7 +12,7 @@ import { NotesPart, notesDialog } from "./notes.js";
 import { TicketsPart } from "./tickets.js";
 import { readBoard } from "./ticket-model.js";
 import { readTeam, teamOf, teammate } from "./team.js";
-import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText, once } from "./common.js";
+import { BASIC_MODES, FULL_ENGINES, LEAD_ENGINES, MOD, PROJECT, ROLE, TASK, accountDefaults, acpEngine, awayActive, awayLimit, base, concrete, cut, decisionCount, defaultChoice, devLabel, devNumber, devSlug, fullEngine, hasModel, headState, launcherWarning, live, numberedTitle, openCount, paneStatus, programs, projectWorktrees, redraw, stateOf, validKey, validText, once } from "./common.js";
 import { returnCard } from "./dialogs.js";
 import { devAccountBlocked } from "./settings.js";
 
@@ -507,6 +507,7 @@ const paneHead = (t, id) => line(8).id(id).w_full().h(size.paneHeader).flex_none
 // GPUI measures in window pixels, but sizes the contents in logical pixels.
 const measured = (view, el) => el.on_size_change((box, cx) => {
   const width = box.width / (settings().zoom || 1);
+  if (props()?.slot === "lead") headState(view).leadW = width;
   if (Math.abs((view.headW ?? -100) - width) > 8) { view.headW = width; cx.notify(); }
 });
 

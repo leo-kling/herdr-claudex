@@ -4,15 +4,16 @@
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popup } from "gpui-base";
-import { appHome, exec, focused, layout, run, settings, window } from "herdr";
+import { appHome, exec, focused, layout, run, settings, shared, window } from "herdr";
+import { headState } from "./common.js";
 import { directorMark, menuOpen, popoverOpen, transition } from "./components.js";
 import { motionMs } from "./director.js";
 
 export const COVER_MAX = 25000;              // ms on screen at most, whatever happens
 const COVER_MIN = 400, CONTENT_MAX = 3000;   // ms on screen at least, and to wait for the first content once the panes are ready
+const TOAST = { width: 340, height: 88, gap: 8, edge: 16 }; // a notification of Herdr, at the bottom right of the window
+const INSET = 12;                            // Herdr keeps a layer some points away from the edge of the window: start further in, then draw back
 const COVER_TICK = 80, ASK_EVERY = 200, SIZE_WAIT = 1500, REPAIR_WAIT = 3000;
-const CHROME = { width: 284, height: 84 };   // what Herdr's own layout draws around a tab, until this one has been measured
-const EDGE = 1;                              // the line Herdr draws around a pane that has the keyboard
 
 // How Herdr draws the panes of a tab: gap, the space between them, veil, how much it fades those without the keyboard, and header.
 export function paneLook(node = layout()) {
@@ -22,34 +23,76 @@ export function paneLook(node = layout()) {
   return null;
 }
 
-const pixels = value => Number.isFinite(value) && value >= 0;
+const pixels = value => Number.isFinite(value) ? Math.max(0, value) : 0;
+// What the layout draws around the tab, added up from its tree: a rough size, for the first picture only. right, bottom: its share on those sides.
+// null: a neighbor has no fixed size.
+function around(node, look = paneLook(node)) {
+  if (!node || typeof node !== "object") return null;
+  if (node.tab || node.content?.tab) {
+    const [y, x] = pad(node.padding), edge = pixels(look?.border?.width);
+    return { width: 2 * (x + edge), height: 2 * (y + edge) + titleOf(look), right: x + edge, bottom: y + edge };
+  }
+  const list = (node.children || []).filter(child => !child.hidden), main = list.find(holdsTab), inner = main && around(main, look);
+  if (!inner) return null;
+  const [y, x] = pad(node.padding), column = node.type === "column";
+  const total = { width: inner.width + 2 * x, height: inner.height + 2 * y, right: inner.right + x, bottom: inner.bottom + y };
+  if (node.type === "stack") return total;
+  for (const [i, child] of list.entries()) if (child !== main) {
+    if (!Number.isFinite(child.size?.px)) return null;
+    const px = child.size.px + pixels(node.gap) + pixels(node.divider?.width);
+    total[column ? "height" : "width"] += px;
+    if (i > list.indexOf(main)) total[column ? "bottom" : "right"] += px;
+  }
+  return total;
+}
+const holdsTab = node => Boolean(node.content?.tab) || (node.children || []).some(child => !child.hidden && holdsTab(child));
+const pad = value => Array.isArray(value) ? value.map(pixels) : [pixels(value), pixels(value)];
+const titleOf = look => look?.header && look.header.position !== "bottom" && look.header.reveal !== "hover" ? pixels(look.header.height) : 0;
+// The round corners of the tab: top left, top right, bottom right, bottom left. Those of a box around it count where the tab touches them.
+function roundness(node, look = paneLook(node)) {
+  const own = node.corners?.radii?.map(pixels) || [0, 0, 0, 0];
+  if (node.tab || node.content?.tab) {
+    const pane = look?.corners?.radii?.map(pixels) || Array(4).fill(pixels(look?.radius));
+    return pane.map((r, i) => Math.max(r, own[i]));
+  }
+  const list = (node.children || []).filter(child => !child.hidden), main = list.find(holdsTab);
+  if (!main) return own;
+  const first = list[0] === main, last = list.at(-1) === main, padded = pad(node.padding).some(Boolean);
+  const touches = node.type === "column" ? [first, first, last, last] : node.type === "row" ? [first, last, last, first] : [true, true, true, true];
+  return roundness(main, look).map((r, i) => Math.max(r, touches[i] && !padded ? own[i] : 0));
+}
+// A measure is only good for the layout it was made in, with the same sidebar.
+const layoutKey = size => `${shared("layout")} ${size?.width} ${size?.height}`;
 function chrome(view) {
-  if (view.chrome) return view.chrome;
+  const rough = around(layout()), key = layoutKey(rough);
+  if (view.chrome?.key === key) return view.chrome;
   try {
-    const { width, height } = JSON.parse(localStorage.getItem("director.chrome"));
-    return pixels(width) && pixels(height) ? { width, height } : CHROME;
-  } catch { return CHROME; }
+    const saved = JSON.parse(localStorage.getItem("director.chrome"));
+    if (saved.key === key && Number.isFinite(saved.width) && Number.isFinite(saved.height)) return saved;
+  } catch {}
+  return rough;
 }
 // size: of the bar's pane, alone in the tab or zoomed over it. The window minus this is what Herdr draws around a tab.
 export function measureTab(view, size) {
   view.measureWindow();
   const all = view.viewport, zoom = settings().zoom || 1;
   if (!all || size.height < all.height / 2 || size.height > all.height || size.width > all.width) return;
-  view.chrome = { width: (all.width - size.width) / zoom, height: (all.height - size.height) / zoom };
+  view.chrome = { key: layoutKey(around(layout())), width: (all.width - size.width) / zoom, height: (all.height - size.height) / zoom };
   const now = JSON.stringify(view.chrome);
   if (now !== localStorage.getItem("director.chrome")) localStorage.setItem("director.chrome", now);
 }
 
 // ── When it shows ──
 // A layout that failed does not cover the tab again by itself: only the user can ask for that.
-export function startCover(view, cx, { asked = false, size = false } = {}) {
+// title: when something else than the whole tab is made.
+export function startCover(view, cx, { asked = false, size = false, title } = {}) {
   if (asked) view.coverOff = false;
   if (view.coverOff) return;
   if (view.cover) {
-    Object.assign(view.cover, { ready: null, leaving: false, size });
+    Object.assign(view.cover, { ready: null, leaving: false, size, title });
     return;
   }
-  const cover = view.cover = { seen: 0, tick: Date.now(), progress: 0, size, ready: null, over: false };
+  const cover = view.cover = { seen: 0, tick: Date.now(), progress: 0, size, title, ready: null, over: false, toasts: 0 };
   cover.timer = cx.timer.every(COVER_TICK, cx => follow(view, cover, cx));
   probe(view, cover, cx);
 }
@@ -71,18 +114,21 @@ export function covers(view) {
   return Boolean((cover ? !cover.over : back) && !view.closed && !view.exiting && !view.paged && view.onScreen() && !menuOpen(view) && !popoverOpen(view));
 }
 // Its layer is also above Herdr's dialogs, menus and notifications, and no call of a mod lists those: ask Herdr itself.
+// A notification only needs its own place. For anything else the whole screen goes.
 function probe(view, cover, cx) {
   if (cover.asking || Date.now() - (cover.asked || 0) < ASK_EVERY) return;
   cover.asking = true;
   cover.asked = Date.now();
   cx.spawn(async cx => {
-    let over = false;
+    let over = false, toasts = 0;
     try {
       const r = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "herdr-app", "status"], { timeout: 2000 });
-      over = r.code === 0 && JSON.parse(r.stdout).overlays?.length > 0;
+      const shown = r.code === 0 && JSON.parse(r.stdout).overlays || [];
+      toasts = shown.filter(name => name === "toast").length;
+      over = shown.length > toasts;
     } catch {} finally { cover.asking = false; }
-    if (view.cover !== cover || over === cover.over) return;
-    cover.over = over;
+    if (view.cover !== cover || over === cover.over && toasts === cover.toasts) return;
+    Object.assign(cover, { over, toasts });
     cx.notify();
   });
 }
@@ -112,7 +158,7 @@ function follow(view, cover, cx) {
   cx.notify();
 }
 function leave(view, cover, cx) {
-  if (view.config?.reduced_motion === true || !covers(view)) { endCover(view); return cx.notify(); }
+  if (view.live?.reducedMotion || !covers(view)) { endCover(view); return cx.notify(); }
   cover.leaving = true;
   cx.timer.after(motionMs.view + 20, cx => {
     if (view.cover !== cover || !cover.leaving) return; // a new layout has started meanwhile
@@ -124,7 +170,7 @@ function leave(view, cover, cx) {
 // The bar, the header of the lead, the one of the devs and the side panel: each has its first content, or its first error.
 function content(view) {
   const { batch, review } = view.live, tab = view.inTab(), files = review?.files, wanted = view.filesOf(tab);
-  const read = review?.cards !== undefined;
+  const head = view.headOf(tab, "feed"), read = review?.cards !== undefined && (!head || headState(view).devs === head.pane);
   const panel = files && (files.error || (files.tab === "tickets" ? files.tickets?.items || files.tickets?.error : files.local || files.stats));
   return [view.settingsError || read, batch || view.statusMissing || view.statusLate, read, ...(wanted ? [panel] : [])].map(Boolean);
 }
@@ -142,21 +188,23 @@ export function renderLoader(t, view) {
   const compact = view.compactLoader, cover = view.cover, width = compact ? 120 : 240, share = cover?.progress || 0;
   const phase = window()?.visible === false ? "Waiting for this window to be on screen to set up Director…" : `${view.building?.phase || cover?.phase || "Starting"}…`;
   const bar = transition(t, div().id("director-loader-bar").h_full().rounded(3).w(Math.max(5, Math.round(width * share))).bg(t.action), "width", "move");
-  return (compact ? h_flex() : v_flex()).id("director-loader").size_full().overflow_hidden().items_center().justify_center().gap(10).bg(t.backdrop).text_color(t.text)
-    .role("progress_indicator").accessibility_label(`Setting up Director, ${percent(share)}. ${phase}`)
+  const title = cover?.title || "Setting up Director…";
+  return (compact ? h_flex() : v_flex()).id("director-loader").size_full().overflow_hidden().items_center().justify_center().gap(10).when(!view.layer, el => el.bg(t.backdrop)).text_color(t.text)
+    .role("progress_indicator").accessibility_label(`${title.replace("…", "")}, ${percent(share)}. ${phase}`)
     .child(directorMark(t, { compact, size: 40 }))
-    .child(div().text_size(compact ? 13 : 15).font_semibold().child(compact ? "Director" : "Setting up Director…"))
-    .child(div().text_size(12).text_color(t.muted).child(phase))
+    .child(div().text_size(compact ? 13 : 15).font_semibold().child(compact ? "Director" : title))
+    .when(!cover?.title, el => el.child(div().text_size(12).text_color(t.muted).child(phase))) // the panel takes a second: one line is enough
     .child(div().relative().overflow_hidden().flex_none().w(width).h(5).rounded(3).bg(t.selected).child(bar));
 }
 // In the bar's pane alone: before the tab has other panes, and under the layer. The launcher shows it too.
 export function loaderPane(t, view) {
+  const [, , br, bl] = roundness(layout() || {});
   const alone = view.part === "launcher" || view.inTab().length <= 1;
   return div().id("director-loader-pane").relative().size_full().on_size_change((size, cx) => {
-    if (alone) measureTab(view, size);
+    if (alone) { measureTab(view, size); cx.notify(); }
     const small = size.height < 140;
     if (small !== Boolean(view.compactLoader)) { view.compactLoader = small; cx.notify(); }
-  }).child(renderLoader(t, view));
+  }).child(renderLoader(t, view).rounded_br(br).rounded_bl(bl));
 }
 export function launcherCover(t, view) {
   const pane = loaderPane(t, view), layer = coverLayer(t, view);
@@ -165,14 +213,20 @@ export function launcherCover(t, view) {
 // The title Herdr gives the bar's pane is under it too: its text and its line change with each pane that is made.
 export function coverLayer(t, view) {
   view.measureWindow();
-  const zoom = settings().zoom || 1, all = view.viewport, around = chrome(view), header = paneLook()?.header;
-  if (!all) return null;
-  const title = header && header.position !== "bottom" && header.reveal !== "hover" && Number(header.height) || 0;
-  const width = view.barWidth ? view.barWidth / zoom : all.width / zoom - around.width, height = all.height / zoom - around.height;
-  const stop = (_, cx) => cx.stop_propagation(), look = { cover: view.cover, building: view.building };
+  const zoom = settings().zoom || 1, all = view.viewport, space = chrome(view), look = paneLook();
+  if (!all || !space) return null; // better no screen than one over Herdr
+  const title = titleOf(look), edge = Math.max(pixels(look?.border?.width), pixels(look?.focus?.width)); // the line around a pane goes under it too
+  const width = (view.barWidth ? view.barWidth / zoom : all.width / zoom - space.width) + 2 * edge, height = all.height / zoom - space.height + title + 2 * edge;
+  const stop = (_, cx) => cx.stop_propagation(), shown = { cover: view.cover, building: view.building, layer: true };
+  const [tl, tr, br, bl] = roundness(layout() || {}), part = id => div().id(id).absolute().bg(t.backdrop).on_mouse_down("left", stop).on_mouse_down("right", stop).on_scroll_wheel(stop);
+  // Notifications: their corner of the tab stays free, to read and to click.
+  const { toasts = 0 } = view.cover || {}, outside = around(layout());
+  const free = toasts && outside && { width: Math.max(0, TOAST.width + TOAST.edge - outside.right + edge), height: Math.max(0, TOAST.edge + toasts * (TOAST.height + TOAST.gap) - TOAST.gap - outside.bottom + edge) };
+  const backdrop = free ? [part("director-cover-top").top(0).left(0).w(width).h(Math.max(0, height - free.height)).rounded_tl(tl).rounded_tr(tr),
+    part("director-cover-side").bottom(0).left(0).w(Math.max(0, width - free.width)).h(Math.min(height, free.height)).rounded_bl(bl)]
+    : [part("director-cover-all").top(0).left(0).w(width).h(height).rounded_tl(tl).rounded_tr(tr).rounded_br(br).rounded_bl(bl)];
   // Inside a box without a size: the layer would move a large content, or count its margins twice.
-  const screen = div().id("director-cover").absolute().top(-title - EDGE).left(-EDGE).w(width + 2 * EDGE).h(height + title + 2 * EDGE).pt(title + EDGE).pb(EDGE).bg(t.backdrop)
-    .font_family(t.type.ui).opacity(view.cover?.leaving ? 0 : 1)
-    .on_mouse_down("left", stop).on_mouse_down("right", stop).on_scroll_wheel(stop).child(renderLoader(t, look));
-  return div().absolute().top(0).left(0).child(Popup.new("director-cover-popup", div().size(0)).anchor("top_left").content(div().relative().size(0).child(transition(t, screen, "opacity", "view"))));
+  const screen = div().id("director-cover").absolute().top(-title - edge - INSET).left(-edge - INSET).w(width).h(height).font_family(t.type.ui).opacity(view.cover?.leaving ? 0 : 1)
+    .children(backdrop).child(div().absolute().top(title + edge).left(0).w(width).h(height - title - 2 * edge).child(renderLoader(t, shown)));
+  return div().absolute().top(INSET).left(INSET).child(Popup.new("director-cover-popup", div().size(0)).anchor("top_left").content(div().relative().size(0).child(transition(t, screen, "opacity", "view"))));
 }

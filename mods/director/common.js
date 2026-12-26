@@ -12,6 +12,9 @@ export const TAB_NAME = "Director";
 export const HEAD = { lead: "Tech lead", feed: "Dev team" };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
 export const live = new Map();
+// What the two headers tell the bar, by space. leadW: width of the lead's column. devs: the pane whose list of devs is ready.
+const heads = new Map();
+export const headState = view => heads.get(view.spaceId) || heads.set(view.spaceId, {}).get(view.spaceId);
 export const localTerminal = (t) => t?.state === "live" && !t.machine && t.address && !t.address.includes("/");
 export const unverified = "Unverified panes. Wait for reconnection or reset the layout.";
 // Herdr builds every object of these lists again at each call, and one turn of a timer asks many times: one reading does for all of it.

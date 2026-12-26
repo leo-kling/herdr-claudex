@@ -201,10 +201,17 @@ the screen away once the build has ended and the bar, both headers and the side 
 
 - The bar draws it in a `Popup`, from its own corner, so it goes with the tab and nothing is left after a reload. `openOverlay` cannot be placed exactly on a
   tab. A zoomed bar cannot hide the build: Herdr refuses `pane.resize` behind a zoom.
+- Its size is the window minus what Herdr draws around the tab. `around()` adds that up from the tree of `layout()`, zoom, sidebar and other layouts included, and
+  `measureTab()` corrects it once the bar is alone in the tab. If a neighbor has no fixed size and nothing is measured, there is no screen: never draw over Herdr.
 - That layer is above Herdr's dialogs too. While one is open (`herdr-app status`), on a page or behind another tab, it is not drawn and its time does not count.
-- It stays 0.4 s at least and 25 s at most, and 3 s at most for the first content. An error takes it away, and only the user's **Reset the layout** brings it back.
+  A notification of Herdr only takes its own corner, at the bottom right: the screen stays on the rest (`TOAST`).
+- It stays 0.4 s at least and 25 s at most, and 3 s at most for the first content. An error takes it away at once, and only the user's **Reset the layout** brings it back.
+  Herdr stops a timer whose turn throws without a word, and its `is_done()` stays false: the build catches its own errors.
 - Splitting a pane gives it the keyboard. `holdKeyboard()` gives it back to the bar, and the last step of the build to the lead.
 - A new part of the tab that loads something says so in `content()`.
+- It is for the whole tab only. **Hiding the Inspector** shows no screen: `hideFiles()` moves the border of the lead, then closes the pane, in one visible move.
+  **Showing it** makes the header of the devs again, because Herdr splits a pane only right or down. That is seen, so the screen stays for about a second, and it says
+  "Opening the Inspector…" without a phase. `ensure(…, { panel: true })` skips every other step. For another small change, first look for one clean move.
 
 A page is a line in `appPages` (`commands.js`), its name in `boardPages` (`director.js`) and its content in `renderPage()` (`main.js`).
 A page that is not in `boardPages` is listed nowhere.

@@ -61,7 +61,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    another tab, a page or a dialog (`cover.js`). It shows
    `brand/Director.svg` 40px, "Setting up Director…" 15px, a dim 12px phase and a 240×5px progress bar in the Director
    accent. In a pane below 140px high it is a row with a 16px icon, "Director" 13px, the same phase and a
-   120×5px progress bar. The phase reads "Starting…", "Creating panes…", "Sizing panes…" or "Balancing columns…" or "Loading the project…".
+   120×5px progress bar. The phase reads "Starting…", "Creating panes…", "Sizing panes…", "Balancing columns…" or "Loading the project…".
+   Showing the Inspector uses it for about a second, with "Opening the Inspector…" and no phase. Hiding the Inspector is one move, without it.
    While the window is hidden it reads "Waiting for this window to be on screen to set up Director…".
 2. **Tech lead** (left half). The header pane named `Tech lead` sits above the native terminal.
    **Terminal** is the default. The segmented **Brief | Terminal** control remembers the view per project.

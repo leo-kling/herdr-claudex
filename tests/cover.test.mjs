@@ -3,13 +3,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { host, space, engine, elapse, openPage } from "./helpers/panes.mjs";
 
+// What Herdr's own layout has around a tab.
+const tabBlock = { content: { tab: "active", pane: { gap: 1, border: { width: 1 }, focus: { width: 1 }, header: { height: 34 } } } };
+const herdr = ({ sidebar = true, panel = false } = {}) => ({ type: "row", children: [
+  { type: "column", size: { px: 268 }, hidden: !sidebar },
+  { type: "column", children: [
+    { size: { px: 46 } },
+    { type: "row", children: [
+      { type: "row", corners: { radii: [11, 11, 11, 11] }, divider: { width: 1 }, children: [tabBlock, { size: { px: 368 }, hidden: !panel }] },
+      { size: { px: 8 } }] },
+    { size: { px: 8 } }] }] });
+
 // A host that applies pane commands. stuck: Herdr never makes the pane asked for. broken: the command throws.
 function covered({ files = false, stuck = false, broken = false, prepare } = {}) {
   const h = host();
   let n = 0;
+  h.layout = herdr();
+  h.moves = [];
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
   h.storage["director.files"] = JSON.stringify({ "/project": files });
   h.run = (name, a) => {
+    if (/^pane\.(resize|close|split)$/.test(name)) h.moves.push([name, a]);
     if (name === "pane.split") {
       if (broken) throw Error("no such pane");
       if (stuck) return;
@@ -34,7 +48,11 @@ function covered({ files = false, stuck = false, broken = false, prepare } = {})
     return "director-cover" in h.childIds;
   };
   // What the headers and the side panel put in the store they share with the bar.
-  h.fill = view => { Object.assign(view.live, { batch: {}, review: { cards: [], files: { local: {}, tab: "files" } } }); };
+  h.fill = view => {
+    const head = view.headOf(view.inTab(), "feed");
+    if (head) h.heads(view).devs = head.pane;
+    Object.assign(view.live, { batch: {}, review: { cards: [], files: { local: {}, tab: "files" } } });
+  };
   h.start = async () => {
     const view = h.init(space);
     view.viewport = view.sizedFor = { width: 1280, height: 800, zoom: 1 }; // no GPUI window here to measure
@@ -112,6 +130,24 @@ test("behind another tab, a page or a dialog nothing is drawn, and the screen co
   assert.ok(h.drawn(view));
 });
 
+test("a notification keeps its corner of the tab, and the screen stays on the rest", async () => {
+  const h = covered(), view = await h.start();
+  await until(h, () => view.building?.i > 1);
+  h.git = (args) => args.includes("status") && args.includes("herdr-app") ? { code: 0, stdout: '{"overlays":["toast"]}' } : { code: 0, stdout: "/project/.git\n" };
+  await elapse(h, 500);
+  delete h.controls["director-cover-all"];
+  assert.ok(h.drawn(view));
+  const { "director-cover": all, "director-cover-all": whole, "director-cover-top": top, "director-cover-side": side } = h.controls;
+  assert.ok(!whole);
+  assert.equal(top.h + side.h, all.h);
+  assert.equal(all.w - side.w, 340 + 16 - 8, "up to the edge of the tab, 8 points from the window's");
+  assert.equal(side.h, 88 + 16 - 8);
+  h.git = null;
+  await elapse(h, 500);
+  h.drawn(view);
+  assert.ok(h.controls["director-cover-all"]);
+});
+
 test("it never stays longer than its limit, even if a pane never comes", async () => {
   const h = covered({ stuck: true }), view = await h.start();
   const waited = await until(h, () => !view.cover, 60000);
@@ -124,7 +160,8 @@ test("it never stays longer than its limit, even if a pane never comes", async (
 
 test("a pane command that throws gives the tab back, and only the user covers it again", async () => {
   const h = covered({ broken: true }), view = await h.start();
-  await until(h, () => view.coverOff);
+  await until(h, () => view.building);
+  assert.ok(await until(h, () => view.coverOff) < 1000, "at once, not at its limit");
   assert.equal(view.cover, null);
   assert.ok(!h.drawn(view));
   await elapse(h, 20000);
@@ -155,11 +192,10 @@ test("a reload in the middle goes on covered, one of a finished tab shows nothin
 });
 
 test("with reduced motion it goes without a fade", async () => {
-  const h = covered(), view = await h.start();
+  const h = covered({ prepare: h => { h.files["/app/data/director/config.json"] = '{"reduced_motion":true}'; } }), view = await h.start();
   h.fill(view);
   let faded = false;
   await until(h, () => {
-    view.config = { ...view.config, reduced_motion: true };
     faded ||= Boolean(view.cover?.leaving);
     return view.builtAt && !view.building && !view.cover;
   });
@@ -221,4 +257,90 @@ test("a screen reader hears what the screen is, how far it is and what happens n
   const { role, accessibility_label: label } = h.controls["director-loader"];
   assert.equal(role, "progress_indicator");
   assert.match(label, /^Setting up Director, \d+%\. .+…$/);
+});
+
+// Built, filled and calm. The bar is 1000 points wide, the lead 400.
+async function finished(files) {
+  const h = covered({ files }), view = await h.start();
+  await until(h, () => { h.fill(view); return view.builtAt && !view.building && !view.cover; });
+  view.barWidth = 1000;
+  h.heads(view).leadW = files ? 330 : 500;
+  await elapse(h, 1000);
+  h.moves.length = 0;
+  return { h, view };
+}
+
+test("hiding the side panel is one move, without a screen: the lead takes its half, then the pane goes", async () => {
+  const { h, view } = await finished(true), panel = view.filesOf(view.inTab()).pane;
+  view.scoped(() => view.toggleFiles(h.cx));
+  assert.ok(!view.building && !view.cover && !h.drawn(view));
+  assert.deepEqual(JSON.parse(JSON.stringify(h.moves)), [
+    ["pane.resize", { pane: lead(h, view).pane, direction: "right", px: 170 }], ["pane.close", { pane: panel }]]);
+  await elapse(h, 5000);
+  assert.ok(!view.building && !view.cover && !view.filesOf(view.inTab()), "it stays closed");
+});
+
+test("the button of the side panel itself closes it the same way, and the bar remembers it", async () => {
+  const { h, view } = await finished(true);
+  view.scoped(() => assert.ok(view.hideFiles()));
+  assert.deepEqual(h.moves.map(([name]) => name), ["pane.resize", "pane.close"]);
+  await elapse(h, 5000);
+  assert.ok(!view.scoped(() => view.filesWanted()));
+  assert.ok(!view.building && !view.cover);
+});
+
+test("before the header of the lead has told its width, the side panel closes without a guess", async () => {
+  const { h, view } = await finished(true);
+  delete h.heads(view).leadW;
+  view.scoped(() => view.toggleFiles(h.cx));
+  assert.deepEqual(h.moves.map(([name]) => name), ["pane.close"]);
+});
+
+test("showing the side panel only makes what is missing, behind a short screen with its own words", async () => {
+  const { h, view } = await finished(false), bar = view.mine().pane, before = lead(h, view).pane;
+  const from = h.now;
+  view.scoped(() => view.toggleFiles(h.cx));
+  assert.ok(h.drawn(view));
+  assert.ok(h.labels.includes("Opening the Inspector…") && !h.labels.includes("Setting up Director…"));
+  await until(h, () => { h.fill(view); return !view.cover; });
+  assert.ok(h.now - from < 2000, String(h.now - from));
+  assert.ok(view.filesOf(view.inTab()));
+  assert.equal(lead(h, view).pane, before, "the lead keeps its terminal");
+  const resized = h.moves.filter(([name]) => name === "pane.resize").map(([, a]) => a);
+  assert.ok(!resized.some(a => a.pane === bar), "the bar keeps its height");
+  assert.ok(!resized.some(a => a.pane === before && /up|down/.test(a.direction)), "so does the lead");
+});
+
+test("the header of the devs is made again: the screen waits for the new one", async () => {
+  const { h, view } = await finished(false);
+  view.scoped(() => view.toggleFiles(h.cx));
+  Object.assign(view.live.review, { files: { local: {}, tab: "files" } });
+  await until(h, () => !view.building);
+  await elapse(h, 1000);
+  assert.ok(view.cover, "the list is still the one of the closed header");
+  h.fill(view);
+  await until(h, () => !view.cover);
+});
+
+test("the first screen covers the tab and nothing else, whatever Herdr draws around it", async () => {
+  const at = (h, view) => { delete h.controls["director-cover-all"]; h.drawn(view); const c = h.controls["director-cover-all"]; return c && [c.w, c.h, c.rounded_tl, c.rounded_br]; };
+  const terminals = { type: "column", padding: [6, 6], gap: 8, children: [{ size: { px: 38 } },
+    { content: { tab: "active", pane: { header: { height: 38 }, border: { width: 1 }, focus: { width: 1 }, radius: 12, gap: 8 } } }] };
+  for (const [name, layout, zoom, expected] of [
+    ["Herdr's own", herdr(), 1, [1004, 746, 11, 11]],
+    ["zoomed in", herdr(), 1.25, [748, 586, 11, 11]],
+    ["zoomed out", herdr(), 0.8, [1324, 946, 11, 11]],
+    ["without the sidebar", herdr({ sidebar: false }), 1, [1272, 746, 11, 11]],
+    ["with Herdr's files", herdr({ panel: true }), 1, [635, 746, 11, 0]],
+    ["terminals", terminals, 1, [1268, 742, 12, 12]],
+    ["a neighbor without a size", { type: "row", children: [{ size: { weight: 1 } }, tabBlock] }, 1, undefined]]) {
+    const h = covered({ prepare: h => { h.layout = layout; h.zoom = zoom; } }), view = await h.start();
+    assert.deepEqual(at(h, view), expected, name);
+  }
+  // A measure made with the sidebar is not used without it.
+  const h = covered({ prepare: h => { h.storage["director.chrome"] = JSON.stringify({ key: " 278 88", width: 300, height: 100 }); } }), view = await h.start();
+  const [wide] = at(h, view);
+  h.layout = herdr({ sidebar: false });
+  assert.equal(at(h, view)[0], 1272);
+  assert.ok(wide > 900 && wide < 1010);
 });

@@ -70,7 +70,7 @@ export function host() {
   }
   function register(ms, fn) {
     const closed = scope.closed();
-    const t = { ms, fn: scope.bind(fn), cancel() { this.done = true; }, set done(on) { this.stopped = on; }, get done() { return this.stopped || closed(); }, is_done() { return this.done; } };
+    const t = { ms, fn: scope.bind(fn), cancel() { this.done = true; }, set done(on) { this.stopped = on; }, get done() { return this.stopped || closed(); }, is_done() { return this.done && !this.thrown; } };
     timers.push(t);
     return t;
   }
@@ -102,7 +102,7 @@ export function host() {
       if (method === "child") (own.kids ??= []).push(...args.map(child => owns.get(child)).filter(Boolean));
       if (method === "on_click" || method === "on_key_down") (h.interactive ??= new Set()).add(own);
       if (["role", "accessibility_label", "checked", "disabled", "on_change", "on_confirm", "on_key_down", "max_h", "max_w", "border_color", "bg",
-        "aria_selected", "text_color", "on_open_change", "on_size_change", "on_item_click", "h", "min_w", "hover", "track_focus", "opacity"].includes(method)) (controls[id] ??= {})[method] = args[0];
+        "aria_selected", "text_color", "on_open_change", "on_size_change", "on_item_click", "h", "min_w", "hover", "track_focus", "opacity", "w", "rounded_tl", "rounded_br"].includes(method)) (controls[id] ??= {})[method] = args[0];
       if (["border_1", "flex_none", "flex_wrap", "truncate", "h_auto", "whitespace_normal"].includes(method)) (controls[id] ??= {})[method] = true;
       if (method === "id") {
         id = args[0];
@@ -214,9 +214,10 @@ export function host() {
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
   h.delivered = new Map(); // what the lead has already been told, kept the same way
-  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, barStep, leadRoles, viewHeader, pageFrame })",
+  const { Director, FEED_ARGV, ...app } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, commands, globalKeys, SHORTCUTS, barNotices, barStep, leadRoles, viewHeader, pageFrame, headState })",
     { ...imports, ...tickets, ...workflows, ...git, ...notes, FilesPart, renderBrief, [Symbol.for("director.updates")]: h.updatesStore, [Symbol.for("director.delivered")]: h.delivered, [Symbol.for("director.bars")]: h.bars = new Map() });
   h.feedArgv = FEED_ARGV;
+  h.heads = app.headState; // what the headers tell the bar
   h.page = { viewHeader: app.viewHeader, pageFrame: app.pageFrame };
   // What the project menu and the command menu do. A command with a second step runs that one.
   h.command = (view, id) => {
@@ -504,7 +505,7 @@ export async function elapse(h, ms, each) {
     const due = h.timers.filter((t) => !t.done).sort((a, b) => a.next - b.next)[0];
     if (!due || due.next > end) break;
     h.now = Math.max(h.now, due.next);
-    try { due.fn(h.cx); } catch { due.done = true; }
+    try { due.fn(h.cx); } catch { due.done = due.thrown = true; } // Herdr stops it, and its is_done() still says no
     due.next = h.now + due.ms;
     await h.drain();
     each?.();

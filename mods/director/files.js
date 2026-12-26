@@ -279,7 +279,9 @@ export class FilesPart {
     // Never close the focused pane implicitly or guess between two copies.
     if (props()?.overlay || this.tickets?.form || this.tickets?.saving || this.newFile || !this.view.onScreen()) return;
     const matches = this.view.inTab().filter(p => this.view.filesOf([p]));
-    if (matches.length === 1 && matches[0].pane) run("pane.close", { pane: matches[0].pane });
+    if (matches.length !== 1 || !matches[0].pane) return;
+    // The bar also gives the lead its half of the room.
+    if (!this.view.cockpit?.hideFiles?.()) run("pane.close", { pane: matches[0].pane });
   }
   setFilter(f, cx) {
     if (f !== this.filter) { this.filter = f; this.saveView(); if (f === "all") this.refresh(cx); }
