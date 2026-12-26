@@ -2,6 +2,55 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.80] - 2026-12-26
+
+Director comes with fifteen workflows ready to run in your own n8n, and each project can keep its own tools and commands with mise.
+The bar shows at a glance how far your lead goes alone. The guides have a site, with a search, short videos and a page for agents:
+<https://leok.dev/director/docs/>.
+
+### Work that comes back by itself
+
+- Pick from fifteen workflows instead of five: a morning brief, flaky tests, a failed CI, new pull requests, release notes, dead links,
+  Linear issues and more. Each one says what it needs, and those ready to use come first (5171b6b)
+- Adding one fills in your test command, GitHub repository, main branch and time zone when Director finds them, and shows what it wrote
+- Reviews of new pull requests and issues miss none: three at a time, the oldest first (122e898)
+- Build your own from five chains of steps that work: `director-workflow pieces`
+
+### One toolbox per project
+
+- `director-dev worktree` makes a dev's copy with the local files that Git ignores, such as `.env`, and refuses to remove one when work
+  would be lost (9c9ae63)
+- The lead sees the commands of your project: mise tasks, package scripts, make targets or just recipes
+- A new guide says how mise keeps each project's tools apart from the rest of your computer. mise stays optional
+
+### See what your lead may do
+
+- The bar shows two icons that change with your choices: whether the lead may push (Local, Ask, Auto push), and how much it decides alone
+  (Cautious, Product, Free, Custom). Amber means that it goes ahead without asking you (c91ffc0)
+- The same icons are in the menu of the bar, Settings, I'm away and the command menu
+- The bar no longer freezes on an error after a dialog that opened its menu has closed (8161f88)
+
+### A lighter lead
+
+- The lead reads half as much at each start, and opens a chapter when it needs one (94fddd5)
+- After an update, the lead is told which chapter changed and reads only that one
+- A long list of lessons opens short: the oldest show only their rule (f40213f)
+- The two Claude Code skills say in one breath what they do, and start in any language (bbf4500)
+
+### Guides you can read anywhere
+
+- A front page that says in a minute what Director does and how to start (e3868b1)
+- Six guides show the thing moving, in short silent videos (ed5e56f)
+- The guides say which local files a dev receives, and what to try after a first ticket (ba99def)
+- Settings ends with a table of every shortcut (986edb9)
+- Getting started warns you before the first start, and the guides answer what two first readers stumbled on (136849f)
+
+### For people who change Director
+
+- A change cannot leave without the guide that describes it: `scripts/check-docs` names the pages and pictures to open, at each commit,
+  before a push or a pull request, and on GitHub (313fc4c)
+- `AGENTS.md` tells an agent where to start, and `mise run ready` runs every check
+
 ## [0.1.79] - 2026-12-26
 
 - A shorter recipe, so Herdr's gallery can list Director again (d9c12d3)
