@@ -28,6 +28,10 @@ flowchart TD
   Ask -->|not now| Stay["It stays on your computer"]
 ```
 
+[![A request is typed, three devs start, each with its own copy and branch, and the project's own files stay untouched](screenshots/clip-how-it-works.png)](https://leok.dev/director/media/how-it-works.mp4)
+
+*From one sentence to three devs at work, each in its own copy. [Watch the video](https://leok.dev/director/media/how-it-works.mp4), 15 seconds, no sound.*
+
 ## One request, step by step
 
 Say your project is a shop, and you type this in the lead's terminal:

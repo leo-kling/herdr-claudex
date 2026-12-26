@@ -54,6 +54,10 @@ Open a ticket with a click, or press Space to look at it without leaving the Boa
 | Add something the lead should know | Write a comment |
 | Give it up | **Cancel ticket**, with a reason. The lead then stops its dev and keeps its branch |
 
+[![On the Board, a ticket gets a higher priority, then Force now puts it first. Another one is paused, then resumed](screenshots/clip-tickets.png)](https://leok.dev/director/media/tickets.mp4)
+
+*Priority, Force now, Pause and Resume on the Board. The menu is shortened here. [Watch the video](https://leok.dev/director/media/tickets.mp4), 10 seconds, no sound.*
+
 The lead hears about each change when it is idle and the Director tab is on screen. To stop a dev at once, use **Pause** first: a canceled ticket's dev runs until the lead reads your message.
 
 A message with **Undo** stays on screen for 5 seconds after a change. ⌘Z does the same on the Board and the list.

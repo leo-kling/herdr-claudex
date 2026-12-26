@@ -20,7 +20,9 @@ Only **Needs you** counts in the orange number of the bar.
 3. Click one, or press its number. You can add a note, or write your own answer and choose no option.
 4. Press **Send answer** (⌘Enter).
 
-![A question on the Decisions page, with its options and the recommended one](screenshots/decision.png)
+[![A question on the Decisions page: its options, the recommended one, then the choice and Send answer](screenshots/decision.png)](https://leok.dev/director/media/decisions.mp4)
+
+*One question, from its options to the answer. [Watch the video](https://leok.dev/director/media/decisions.mp4), 9 seconds, no sound.*
 
 The lead gets your answer and the work goes on. The page reminds you of the limit: "Answers this question only. Nothing is merged or pushed."
 

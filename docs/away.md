@@ -41,6 +41,10 @@ From the end time on, no new dev starts. The moon shows **Summary**. Click it to
 - the decisions that wait for you
 - what the lead flagged for you to check
 
+[![Two devs work through the night, then the return summary lists what is done, what was merged, what failed and what waits for you](screenshots/clip-away.png)](https://leok.dev/director/media/away.mp4)
+
+*A night of work, then the summary. [Watch the video](https://leok.dev/director/media/away.mp4), 7 seconds, no sound.*
+
 Then choose:
 
 - **Resume** goes back to normal: the lead can start new devs again.
