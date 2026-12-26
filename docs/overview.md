@@ -66,7 +66,7 @@ On the right:
 | **+** | A new ticket |
 | Sliders | [Settings](settings.md) |
 
-⌘K (Ctrl K outside macOS) searches pages, tickets, settings and actions. **?** lists every shortcut. While you type in a terminal, every key goes to that terminal: click outside it first.
+⌘K (Ctrl K outside macOS) searches pages, tickets, settings and actions, such as **Show the brief** or **Show the lead's terminal**. **?** lists every shortcut. While you type in a terminal, every key goes to that terminal: click outside it first.
 
 ## Two projects at once
 

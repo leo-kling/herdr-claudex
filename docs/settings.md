@@ -58,7 +58,7 @@ The accent color, and the Director icon in the tabs. The icon changes Herdr's ow
 
 ### Keyboard
 
-The list of shortcuts. These five are enough to start:
+The list of shortcuts, also [at the end of this page](#every-shortcut). These five are enough to start:
 
 | Keys | What they do |
 | --- | --- |
@@ -101,6 +101,79 @@ To choose which instruction files are read, see [Shared lead context](../CONTRAC
 ## What the page does not offer
 
 A few rare choices live in a file you write yourself: `~/.config/herdr-app/data/director/config.json`. You do not need it to use Director. [CONTRACT.md](../CONTRACT.md) says what it can hold, such as another command to start an agent.
+
+## Every shortcut
+
+Outside macOS, use Ctrl in place of ⌘.
+
+| Where | Keys | What they do |
+| --- | --- | --- |
+| Everywhere | `⌘K` | Command menu |
+| Everywhere | `?` | These shortcuts |
+| Everywhere | `C` | New ticket |
+| Everywhere | `Esc` | Close, or go back |
+| Everywhere | `⌘Enter` | Send, create or save |
+| Everywhere | `G` then `O` | Go to Overview |
+| Everywhere | `G` then `D` | Go to Decisions |
+| Everywhere | `G` then `B` | Go to Board |
+| Everywhere | `G` then `C` | Go to Chat |
+| Everywhere | `G` then `T` | Go to Team |
+| Everywhere | `G` then `W` | Go to Workflows |
+| Everywhere | `G` then `S` | Go to Settings |
+| Lists | `/` | Search in this view |
+| Lists | `↑` or `K` | Move up |
+| Lists | `↓` or `J` | Move down |
+| Lists | `Home` | First |
+| Lists | `End` | Last |
+| Lists | `Enter` | Open |
+| Board and List | `⌘B` | Board or List |
+| Board and List | `←` | Column to the left |
+| Board and List | `→` | Column to the right |
+| Board and List | `Space` | Peek |
+| Board and List | `X` | Check a ticket |
+| Board and List | `Shift ↑` | Extend up |
+| Board and List | `Shift ↓` | Extend down |
+| Board and List | `⌘A` | Check all that are shown |
+| Board and List | `F` | Add a filter |
+| Board and List | `Shift F` | Clear the filters |
+| Board and List | `Shift V` | Display options |
+| Board and List | `T` | Fold the group |
+| Board and List | `⌘Z` | Undo the last change |
+| Ticket | `S` | Status |
+| Ticket | `P` | Priority |
+| Ticket | `A` | Owner |
+| Ticket | `L` | Labels |
+| Ticket | `E` | Edit the title and the description |
+| Ticket | `M` | Comment |
+| Ticket | `J` | Next ticket |
+| Ticket | `K` | Previous ticket |
+| Decisions | `1` | Choose an option, up to 9 |
+| Decisions | `H` | Later |
+| Workflows | `A` | Write a request |
+| Workflows | `E` | Start from an example |
+| Workflows | `U` | Open a file |
+| Workflows | `O` | Turn on or off |
+| Workflows | `N` | Open in n8n |
+| Workflows | `⌘Enter` | Run |
+| Workflows | `H` | Past runs |
+| Workflows | `⌘S` | Save to n8n |
+| Workflows | `⌘Z` | Undo |
+| Workflows | `Shift ⌘Z` | Redo |
+| Workflow drawing | `←` | Choose a step, with any arrow |
+| Workflow drawing | `Shift ←` | Move the step, with any arrow |
+| Workflow drawing | `Enter` | Open the step |
+| Workflow drawing | `C` | Connect the step to another |
+| Workflow drawing | `D` | Turn the step off or on |
+| Workflow drawing | `Delete` | Remove the step or the link |
+| Workflow drawing | `1` | Show everything |
+| Workflow drawing | `0` | Actual size |
+| Workflow drawing | `+` | Zoom in |
+| Workflow drawing | `-` | Zoom out |
+| Editor | `⌘S` | Save |
+| Editor | `⌘F` | Find |
+| Editor | `⌘G` | Go to line |
+| Editor | `F3` | Next match |
+| Editor | `Shift F3` | Previous match |
 
 ## If something goes wrong
 
