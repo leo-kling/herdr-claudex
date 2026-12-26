@@ -63,6 +63,7 @@ import { exitCurrent, exitDevs, exitProject, initExit, leadRunning, loadAway, op
 import { applyAccent, refreshIssues, renderSettings, finishSettings, initSettings, modelControls, reloadSettings, showAgent, showSettings, takeSettings } from "./settings.js";
 import { devBanner, initInbox, initNewTicket, leadAccountDir, pollDevCards, renderHead, renderInbox, shownDev, teamAccount, teamEngines } from "./overview.js";
 import { barSpace, pageFrame, renderShell, viewHeader } from "./shell.js";
+import { COVER_MAX, dropCover, endCover, holdKeyboard, launcherCover, loaderPane, startCover } from "./cover.js";
 import { CHECK_SHOWN_MS, appKeys, askUpdate, leadRoles, releaseNotes, updateQuestion, updateResult } from "./commands.js";
 const FEED = "Director";                     // feed pane name: "Director" or "Director · <task>"
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
@@ -96,7 +97,7 @@ const RESTART_WAIT = 60000;
 const TURN_MS = 200, TURN_MAX = 1000; // a zoom Herdr has published counts after the first, one it never makes ends at the second
 const noMandates = "Cannot read away mandates.";
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
-const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
+const STEP_WAIT = 120, SETTLE_WAIT = 600;    // ms after a pane command, and for the window to keep its size before the panes take theirs
 // lead.branches and lead.merge_requests change what each level does. PR/MR needs branches.
 const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
 // Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
@@ -595,7 +596,12 @@ export default class Director extends View {
         this.spaceFolder = norm(P.folder || here || space.folder || home());
         this.live = { folder: this.spaceFolder, view: this, sending: () => this.deliveringEvents || this.deliveringTickets };
         live.set(space.id, this.live);
-        (globalThis[Symbol.for("director.bars")] ??= new Map()).set(space.id, this); // for scripts/ui-sandbox page
+        const bars = globalThis[Symbol.for("director.bars")] ??= new Map(); // also for scripts/ui-sandbox page
+        // A tab that opens is covered until it is complete. A reload under the user's hands is not, unless the layout changes
+        // or the copy before was still covering.
+        this.cutShort = Boolean(bars.get(space.id)?.cover);
+        if (!bars.has(space.id) || this.cutShort || this.olderLayout()) startCover(this, cx, { size: true });
+        bars.set(space.id, this);
         try { this.owned = JSON.parse(localStorage.getItem("director.panes")) || {}; } catch { this.owned = {}; }
         this.mine();
       }
@@ -699,7 +705,10 @@ export default class Director extends View {
       return;
     }
     if (this.part === "head") {
-      if (P.slot === "feed") cx.timer.every(2000, (cx) => this.pollDevCards(cx));
+      if (P.slot === "feed") {
+        const first = cx.timer.every(100, (cx) => { if (this.ready) { first.cancel(); this.pollDevCards(cx); } }); // the cover waits for it
+        cx.timer.every(2000, (cx) => this.pollDevCards(cx));
+      }
       else {
         this.composerFolder = this.folder();
         this.composer = InputState.new({ placeholder: "Message your lead…", value: "" });
@@ -713,12 +722,15 @@ export default class Director extends View {
     const kick = cx.timer.every(150, (cx) => {
       if (!this.ready || window()?.visible === false) return;
       kick.cancel();
-      if (!this.building && this.onOverview() && !this.leadOf(this.inTab())) { this.builtAt = Date.now(); this.ensure(false, cx); }
+      const tab = this.inTab(), older = this.feedOf(tab) && this.olderLayout();
+      // An older layout, or one a reload has cut: at once too. Other missing panes can be late after a restart: the check below waits.
+      if (!this.building && this.onOverview() && (!this.leadOf(tab) || older || (this.cutShort && this.unfinished(tab)))) { this.builtAt = Date.now(); this.ensure(false, cx); }
     });
     // Saved settings and "Save and restart lead" requests: two shared reads, checked often so Save acts at once.
     cx.timer.every(200, (cx) => {
       if (this.projectBlocked && this.opened && this.followProject(cx)) return;
       this.retryProject(cx);
+      this.seenSince = this.onOverview() ? this.seenSince || Date.now() : null;
       if (!this.ready || (this.building && this.onOverview())) return;
       // Project and watcher settings can change while the tab is hidden.
       if (this.followProject(cx)) return;
@@ -795,8 +807,7 @@ export default class Director extends View {
       const has = Boolean(files); // Files column closed by hand: hidden, and kept hidden
       if (this.filesSeen && !has && this.filesWanted()) this.setFilesWanted(false);
       this.filesSeen = has;
-      const broken = !this.leadOf(t) || !this.feedOf(t) || !this.headOf(t, "lead") || !this.headOf(t, "feed") || this.lowHead(t)
-        || localStorage.getItem("director.layout") !== LAYOUT || has !== this.filesWanted();
+      const broken = this.unfinished(t) || has !== this.filesWanted();
       if (!broken && this.notice === unverified) { this.notice = null; cx.notify(); }
       if (broken && this.onOverview() && Date.now() - (this.builtAt || 0) > 5000) { this.builtAt = Date.now(); this.ensure(false, cx); }
       this.labelPanes(cx, t);
@@ -878,6 +889,7 @@ export default class Director extends View {
     this.accentInput?.release();
     this.pageScroll?.release();
     this.closeLoader();
+    endCover(this);
     await this.sub?.close?.(cx);
   }
 
@@ -2727,7 +2739,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.goTo("overview", cx);
     return true;
   }
-  endBuild(cx) {
+  // done: false when the layout stopped before its end.
+  endBuild(cx, done = true) {
+    if (done) this.coverOff = false;
+    else dropCover(this, cx);
+    const held = !done && this.building?.back !== undefined && this.mine(), l = held && this.leadOf(this.inTab());
+    if (l && focused()?.pane === held.pane) run("pane.focus", { pane: l.pane });
     const { folder, acts } = this.queued || {};
     this.building = this.headBirth = this.filesBirth = this.queued = null;
     this.closeLoader();
@@ -3095,16 +3112,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     localStorage.setItem("director.sized", JSON.stringify(this.sizedFor));
     this.sizeSaved = true;
   }
+  sizeChanged() {
+    const size = this.viewport, base = this.sizedFor;
+    return Boolean(size) && (size.zoom !== base.zoom || Math.abs(size.width - base.width) >= RESIZE_PX || Math.abs(size.height - base.height) >= RESIZE_PX);
+  }
   checkResize(cx) {
     // A height-only change need not resize the bar. Sample on the visible tab's existing timer too.
     this.measureWindow();
-    const size = this.viewport, base = this.sizedFor;
-    if (!size || Date.now() - this.resizedAt < RESIZE_WAIT) return;
-    if (size.zoom === base.zoom && Math.abs(size.width - base.width) < RESIZE_PX && Math.abs(size.height - base.height) < RESIZE_PX) {
-      if (!this.sizeSaved) this.saveSize();
-      return;
-    }
-    this.ensure(false, cx, true);
+    if (!this.viewport || Date.now() - this.resizedAt < RESIZE_WAIT) return;
+    if (this.sizeChanged()) this.ensure(false, cx, true);
+    else if (!this.sizeSaved) this.saveSize();
   }
   // A header still under its terminal: its build stopped before the swap.
   lowHead(tab, slots = ["lead", "feed"]) {
@@ -3156,6 +3173,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         if (slot === "feed") this.owned.feed.monitor = argv[2];
         localStorage.setItem("director.panes", JSON.stringify(this.owned));
         run("pane.split", { direction, pane: pane.pane, argv: [...argv, marker] });
+        holdKeyboard(this);
       }, () => {
         const fresh = this.ownedPane(t(), slot);
         if (!fresh) return false;
@@ -3181,6 +3199,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       steps.push(() => {
         this.filesBirth = new Set(t().map((p) => p.pane));
         run("pane.split", { direction: "right", pane: feed().pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "files" } });
+        holdKeyboard(this);
       }, () => {
         const fresh = t().find((p) => p.mod === MOD && !this.filesBirth?.has(p.pane));
         if (!fresh) return false;
@@ -3205,6 +3224,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       steps.push(() => {
         this.headBirth = new Set(t().map((p) => p.pane));
         run("pane.split", { direction: "down", pane: under().pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "head", slot } });
+        holdKeyboard(this);
       }, () => {
         const fresh = t().find((p) => p.mod === MOD && !this.headBirth?.has(p.pane));
         if (!fresh) return false;
@@ -3226,56 +3246,72 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           px: Math.min(FILES_W, Math.max(0, Math.floor(barSpace(this) / 3) - FILES_MIN)) }); }, null] : []), // a third at most: the lead and the devs come first
       () => { if (resizeOnly) this.feedSize = null; else this.feedPane = null; }, (cx) => this.syncFeed(cx),
       (cx) => this.balance(cx, shown), () => !this.balancing,
+      ...(me.name || resizeOnly ? [] : [() => run("pane.rename", { pane: me.pane, name: TAB_NAME }), () => true]), // or the title would change later, in view
       () => {
         localStorage.setItem("director.layout", LAYOUT);
         this.saveSize(); // only once every pane has its size: a cut pass starts again
         // A header that was just made has the keyboard, and nothing to type in. The side panel and an open menu keep it.
-        const l = lead(), current = focused()?.pane;
+        const l = lead(), current = focused()?.pane, back = current === me.pane && d.back && t().find((p) => p.pane === d.back);
+        // The cover kept the keyboard: it goes back where it was, to a terminal or the side panel.
+        if (back && (back.terminal || (!firstLayout && back.pane === files()?.pane))) return run("pane.focus", { pane: back.pane });
         if (!this.live.brief && l && !menuOpen(this) && !popoverOpen(this) && t().some((p) => p.pane === current && p.mod === MOD && (firstLayout || p.pane !== files()?.pane))) run("pane.focus", { pane: l.pane });
       }, null);
-    const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown") };
+    const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown"), since: resizeOnly || this.seenFor() >= SETTLE_WAIT ? 0 : Date.now() };
+    // Only a build that makes panes takes the keyboard. back: the pane that had it.
+    if (!lead() || !feed() || !head("lead") || !head("feed") || (want && !files())) {
+      const at = focused();
+      d.back = at?.tab === me.tab && at.pane !== me.pane ? at.pane : this.giveBack?.pane ?? null;
+      this.giveBack = null;
+    }
+    startCover(this, cx, { asked: force });
     this.publishBuild(d, cx);
+    holdKeyboard(this);
     const task = cx.timer.every(150, (cx) => {
       // The computer slept: that time is not part of the build.
       if (Date.now() - d.tick > 5000) { d.at += Date.now() - d.tick; d.tick = Date.now(); }
-      if (Date.now() - d.at > 60000 || !once(panes).some((p) => p.pane === me.pane) || d.i >= steps.length) {
+      if (Date.now() - d.at > 60000 || !once(panes).some((p) => p.pane === me.pane)) {
         task.cancel();
-        return this.endBuild(cx);
+        return this.endBuild(cx, false);
       }
       // Pause even between a split and its rename. Keep the timeout budget for visible work.
       if (!shown()) {
         const now = Date.now();
         d.at += now - d.tick;
-        d.tick = now;
-        d.since = null;
+        d.tick = d.since = now;
         return;
       }
-      this.publishBuild(d, cx);
-      const st = steps[d.i];
-      if (st === "shown") {
-        d.since ??= Date.now();
-        if (Date.now() - d.since >= 600) {
-          // A later window change during sizing still needs a pass once this build finishes.
+      // At most one pane command a turn. What has just come true lets the next one go in the same turn.
+      while (d.i < steps.length) {
+        const st = steps[d.i];
+        if (st === "shown") {
           this.measureWindow();
+          if (Date.now() - Math.max(d.since, this.resizedAt || 0) < SETTLE_WAIT) break;
+          // A later window change during sizing still needs a pass once this build finishes.
           this.sizedFor = this.viewport;
           d.i++;
+          continue;
         }
-        return;
+        if (!d.waiting) { st(cx); d.waiting = Date.now(); break; }
+        const until = steps[d.i + 1];
+        if (!(until === null ? Date.now() - d.waiting >= STEP_WAIT : until(cx))) break;
+        d.i += 2;
+        d.waiting = 0;
       }
-      if (typeof st === "function" && !d.waiting) { st(cx); d.waiting = Date.now(); return; }
-      const until = steps[d.i + 1];
-      if (until === null ? Date.now() - d.waiting >= 400 : until(cx)) { d.i += 2; d.waiting = 0; }
+      if (d.i >= steps.length) {
+        task.cancel();
+        return this.endBuild(cx);
+      }
+      this.publishBuild(d, cx);
     });
     this.openLoader(task, cx);
   }
-  // Progress belongs to the bar. No overlay or shared writes (which redraw every mod).
-  buildKey() { return `director.build.${this.space()?.id}`; }
+  // How long the panes have been on screen.
+  seenFor() { return this.seenSince ? Date.now() - this.seenSince : 0; }
+  // Progress belongs to the bar, and so does the cover (cover.js). No shared writes: they redraw every mod.
   openLoader(task, cx) {
     // A thrown pane command can stop the build timer before its own timeout runs.
-    this.loaderWatch = cx.timer.every(LOADER_STALE, (cx) => {
-      if (!task.is_done()) return;
-      this.endBuild(cx);
-    });
+    this.closeLoader();
+    this.loaderWatch = cx.timer.every(300, (cx) => { if (task.is_done()) this.endBuild(cx, false); });
   }
   closeLoader() {
     this.loaderWatch?.cancel();
@@ -3284,7 +3320,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   publishBuild(d, cx) {
     d.tick = Date.now();
     const phase = d.i < d.shownAt ? "Creating panes" : this.balancing ? "Balancing columns" : "Sizing panes";
-    const expired = d.tick - d.at >= LOADER_MAX;
+    const expired = d.tick - d.at >= COVER_MAX;
     if (d.progress === d.i && d.phase === phase && d.expired === expired) return;
     d.progress = d.i;
     d.phase = phase;
@@ -3295,33 +3331,16 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   initLoader(cx) {
     cx.timer.after(0, () => { const id = props()?.overlay; if (id) closeOverlay(id); });
   }
+  olderLayout() { return localStorage.getItem("director.layout") !== LAYOUT; }
+  // A layout to make, or to go on with.
+  unfinished(t = this.inTab()) {
+    return this.olderLayout() || !this.leadOf(t) || !this.feedOf(t) || !this.headOf(t, "lead") || !this.headOf(t, "feed") || Boolean(this.lowHead(t));
+  }
   // Before the first build only. A timeout must leave Layout reachable, even in a lone bar.
   barAlone() {
     return !this.builtAt && Boolean(this.mine()) && this.inTab().length <= 1;
   }
-  renderLoader(t) {
-    const d = this.building;
-    const phase = window()?.visible === false ? "Waiting for this window to be on screen to set up Director…"
-      : d ? `${d.phase}…` : "Starting…";
-    const compact = this.compactLoader;
-    const w = compact ? 120 : 240;
-    const track = div().relative().overflow_hidden().flex_none().w(w).h(5).rounded(3).bg(t.selected)
-      .child(d
-        ? div().h_full().rounded(3).w(Math.max(5, Math.round(w * d.progress / d.n))).bg(t.accent)
-        : div().absolute().top(0).h_full().w(48).rounded(3).bg(t.accent)
-          .when(!t.reducedMotion, el => el.loop("left", { from: -48, to: w, period: 1600 })));
-    return (compact ? h_flex() : v_flex()).id(this.buildKey()).size_full().overflow_hidden()
-      .items_center().justify_center().gap(10).bg(t.background).text_color(t.foreground)
-      .on_size_change((size, cx) => {
-        this.measureWindow();
-        const small = size.height < 140;
-        if (small !== this.compactLoader) { this.compactLoader = small; cx.notify(); }
-      })
-      .child(directorMark(t, { compact, size: 40 }))
-      .child(div().text_size(compact ? 13 : 15).font_semibold().child(compact ? "Director" : "Setting up Director…"))
-      .child(div().text_size(12).text_color(t.dim).child(phase))
-      .child(track);
-  }
+  renderLoader(t) { return loaderPane(t, this); }
   // Lead | feed at equal widths, measured in columns (hc get); only the lead's right border moves.
   balance(cx, shown) {
     const build = this.building;
@@ -3338,12 +3357,19 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       try {
         let perCol = 8, last = null;
         for (let i = 0; i < 5; i++) {
-          await cx.sleep(450);
-          if (!shown()) break;
-          const tab = this.inTab(), c = this.leadOf(tab), s = this.feedOf(tab);
-          if (!c || !s) break;
-          const [cc, sc] = await Promise.all([cols(c.terminal), cols(this.feedShows || s.terminal)]);
-          if (!shown() || !cc || !sc || this.leadOf(this.inTab())?.terminal !== c.terminal) break;
+          // The terminals follow their panes within a frame or two. Take a size once two readings agree, and once it has moved.
+          let c, cc, sc;
+          for (let j = 0, was = null; j < 8; j++) {
+            await cx.sleep(110);
+            if (!shown()) return;
+            const tab = this.inTab(), s = this.feedOf(tab);
+            c = this.leadOf(tab);
+            if (!c || !s) return;
+            [cc, sc] = await Promise.all([cols(c.terminal), cols(this.feedShows || s.terminal)]);
+            if (!shown() || !cc || !sc || this.leadOf(this.inTab())?.terminal !== c.terminal) return;
+            if (was === `${cc} ${sc}` && !(last && cc === last.cc && j < 5)) break;
+            was = `${cc} ${sc}`;
+          }
           if (last && cc !== last.cc) perCol = Math.min(20, Math.max(4, last.px / Math.abs(cc - last.cc)));
           const diff = sc - cc;
           if (Math.abs(diff) <= 2) break;
@@ -3535,6 +3561,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       if (paged) this.syncPage(cx);
       else {
         this.dropAsked(cx);
+        this.measureWindow();
+        if (this.sizeChanged()) startCover(this, cx, { size: true }); // before the panes show in the sizes of another window
         this.feedCheck = 0; // a dev can have started or ended meanwhile
         // Without the side panel, the bar counts what the header of the devs reads next.
         if (this.board?.items && !this.board.error && this.boardFolder === this.folder()) Object.assign(this.reviewState(), { count: openCount(this.board), decisions: decisionCount(this.board) });
@@ -3879,9 +3907,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.waiting || this.unavailable) return h_flex().size_full().px(12).items_center().bg(t.background)
       .text_color(this.waiting ? t.dim : t.ansi3).text_size(12).child(this.waiting || this.unavailable);
     if (this.part === "launcher") {
+      if (!this.lost) return launcherCover(t, this); // the main copy goes on with the same picture
       return h_flex().size_full().px(12).items_center().bg(t.background).text_color(t.dim).text_size(12)
-        .gap(8).child(directorMark(t, { compact: true }))
-        .child(this.lost ? "Director: open it from the palette or the New tab menu while a space is shown." : "Opening Director…");
+        .gap(8).child(directorMark(t, { compact: true })).child("Director: open it from the palette or the New tab menu while a space is shown.");
     }
     if (this.part === "head") return this.renderHead(t, cx);
     if (this.part === "inbox") return this.renderInbox(t);

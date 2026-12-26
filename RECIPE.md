@@ -56,10 +56,12 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    Skip the reminder if only user questions, quoted limits, deferred or external waits remain.
    Then **I'm away**, **New ticket**, a dialog over the page, and **Settings**. The bar sits above terminals: its controls are `quiet`, so a
    click leaves the keyboard where it was, and a menu gives it back when it closes.
-   During setup the bar shows a loader with
+   While panes are made or sized (first opening, **Reset the layout**, a new layout, a window of another size), one loading screen
+   covers the whole tab. It goes with a short fade once every pane has its size and its first content. It stays 0.4 to 25 s, never over
+   another tab, a page or a dialog (`cover.js`). It shows
    `brand/Director.svg` 40px, "Setting up Director…" 15px, a dim 12px phase and a 240×5px progress bar in the Director
-   accent. Below 140px high it switches to a row with a 16px icon, "Director" 13px, the same phase and a
-   120×5px progress bar. The phase reads "Starting…", "Creating panes…", "Sizing panes…" or "Balancing columns…".
+   accent. In a pane below 140px high it is a row with a 16px icon, "Director" 13px, the same phase and a
+   120×5px progress bar. The phase reads "Starting…", "Creating panes…", "Sizing panes…" or "Balancing columns…" or "Loading the project…".
    While the window is hidden it reads "Waiting for this window to be on screen to set up Director…".
 2. **Tech lead** (left half). The header pane named `Tech lead` sits above the native terminal.
    **Terminal** is the default. The segmented **Brief | Terminal** control remembers the view per project.

@@ -38,7 +38,8 @@ Open a Herdr space on your project's folder. **Start anyway** runs the lead ther
 The space is on another machine. Director works only on this computer.
 
 **"Setting up Director…" does not end.**
-Keep the tab and the window on screen: Director creates its panes only while you can see them. Then choose **Reset the layout** in the project menu, at the left of the bar.
+Keep the tab and the window on screen: Director creates its panes only while you can see them. After 25 seconds on screen at most, it shows the tab as it is.
+Then choose **Reset the layout** in the project menu, at the left of the bar.
 
 ## The lead
 

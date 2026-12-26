@@ -109,7 +109,7 @@ export function pollDevCards(view, cx) {
     try {
       const folder = view.folder();
       let files = state.files;
-      if (!files) {
+      if (!files || (files.ready && !(files.tickets?.items || files.tickets?.error))) { // the side panel has not read the tickets yet
         // Share the Devs poll with the bar when Files is closed. Even --done 0 includes pending closures.
         const done = live.get(view.spaceId)?.brief ? "10" : "0";
         const { tickets, root } = JSON.parse(await readBoard(folder, { done }, view, cx));

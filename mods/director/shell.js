@@ -2,7 +2,7 @@
 // view is the main class's instance. Never import main.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { focused, layout, settings, theme, window } from "herdr";
+import { focused, settings, theme, window } from "herdr";
 import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, modeIcon, popover, popoverOpen, pressable, smallButton, statusIcon, text, toastLayer, transition, uiIcon } from "./components.js";
 import { AUTONOMY, appPages, awayState, commands, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, updateQuestion, updateResult } from "./commands.js";
 import { radius, size, type } from "./director.js";
@@ -10,14 +10,7 @@ import { DECISION_PRESETS, INTEGRATIONS, autonomyTip, base, changedPlaybookCopy,
 import { awayTime } from "./dialogs.js";
 import { autonomyFields, wrapTip } from "./settings.js";
 import { dateTime } from "./terms.js";
-
-// How Herdr draws the panes of a tab: gap, the space between them, and veil, how much it fades those without the keyboard.
-function paneLook(node = layout()) {
-  if (!node || typeof node !== "object") return null;
-  if (node.tab && node.pane && typeof node.pane === "object") return node.pane; // the block that shows the tab
-  for (const child of Object.values(node)) { const found = paneLook(child); if (found) return found; }
-  return null;
-}
+import { coverLayer, covers, measureTab, paneLook } from "./cover.js";
 
 function measureBar(view, { width }, cx) {
   view.measureWindow();
@@ -211,6 +204,10 @@ function noticesPopover(view, t, found, spare) {
 // The bar, with the page under it unless Overview is on screen. Until Herdr has made the pane small again, the page stays.
 const SETTING_UP = "Setting up…";
 export function renderShell(view, t, cx) {
+  const layer = covers(view) && coverLayer(t, view), root = barAndPage(view, t, cx);
+  return layer ? div().relative().size_full().child(root).child(layer) : root;
+}
+function barAndPage(view, t, cx) {
   const open = view.paged || Boolean(view.mine()?.zoomed);
   if (view.exiting) return line(8).size_full().px(16).font_family(t.type.ui).child(text(t, "Exiting Director…", "control", t.secondary));
   // The loader is for a tab that has no bar yet. A later pass, such as after a page, leaves the bar where it is.
@@ -265,6 +262,7 @@ export function renderShell(view, t, cx) {
   const edge = () => div().flex_none().w_full().pt(Math.max(0, Number(look.gap) || 0)).bg(back).child(div().w_full().h(1).bg(own.border || t.divider));
   bar.child(div().absolute().right(PAD).bottom(0).child(updateQuestion(t, view)));
   const root = v_flex().id("director-root").relative().size_full().bg(t.backdrop).child(bar)
+    .when(open, el => el.on_size_change(size => measureTab(view, size)))
     .when(open, el => el.child(edge()).child(div().id("director-page").flex_1().w_full().min_h(0).child(view.renderPage(t, cx))))
     .child(commandMenu(t, view, { commands: () => commands(view), popup: !open })).when(view.keys, el => el.child(view.keys.hint(t)));
   return view.keys ? view.keys.root(root) : root;

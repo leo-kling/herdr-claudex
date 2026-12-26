@@ -195,6 +195,17 @@ terminals. Any other page is the bar's own pane, zoomed over them (`pane.zoom`):
 reports, so its chip, its key or a restart never leave the bar and the window on two pages. While a page is open, nothing is split, resized or
 read for the terminals behind it: `followPage()` catches up on return and gives them the keyboard. Herdr fades a pane without the keyboard, so the
 shell fades the bar as much on a page: the bar has the same pixels everywhere, apart from the highlight.
+**The loading screen** (`cover.js`). The user never sees a pane appear, move or change size. `startCover(view, cx)` covers the Director tab, `follow()` takes
+the screen away once the build has ended and the bar, both headers and the side panel have their first content or error. There is one loader,
+`renderLoader`: do not draw another, and do not write "Loading…" in turn in each pane of a tab that opens.
+
+- The bar draws it in a `Popup`, from its own corner, so it goes with the tab and nothing is left after a reload. `openOverlay` cannot be placed exactly on a
+  tab. A zoomed bar cannot hide the build: Herdr refuses `pane.resize` behind a zoom.
+- That layer is above Herdr's dialogs too. While one is open (`herdr-app status`), on a page or behind another tab, it is not drawn and its time does not count.
+- It stays 0.4 s at least and 25 s at most, and 3 s at most for the first content. An error takes it away, and only the user's **Reset the layout** brings it back.
+- Splitting a pane gives it the keyboard. `holdKeyboard()` gives it back to the bar, and the last step of the build to the lead.
+- A new part of the tab that loads something says so in `content()`.
+
 A page is a line in `appPages` (`commands.js`), its name in `boardPages` (`director.js`) and its content in `renderPage()` (`main.js`).
 A page that is not in `boardPages` is listed nowhere.
 

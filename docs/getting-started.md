@@ -72,7 +72,8 @@ A space is Herdr's place for one project: it keeps a folder, its terminals and i
 1. In Herdr, click **+** beside **Spaces**, at the top left. A terminal opens. Type `cd` and the path of your project, such as `cd ~/code/acme-shop`, and press Enter.
    The space takes the name of the folder.
 2. Click **+** at the end of the tabs and choose **Director**. This guide calls it **New tab → Director**.
-3. Keep the tab on screen while it says **Setting up Director…**. It creates its panes only while you can see it.
+3. Keep the tab on screen while it says **Setting up Director…**. This takes a few seconds, then the whole tab appears at once. Director creates its panes only while
+   you can see the tab: if you go to another one, it goes on when you come back.
 
 **You should see** three columns under a bar:
 

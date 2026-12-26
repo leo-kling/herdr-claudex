@@ -10,6 +10,7 @@ Usage: scripts/ui-sandbox start [--no-devs] [--empty] [--wide|--demo] [--up-to-d
        scripts/ui-sandbox view list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused]
                                 [--hide-waiting]
        scripts/ui-sandbox page overview|decisions|board|chat|team|workflows   turn the page in the Director tab
+       scripts/ui-sandbox layout                   Reset the layout, in the Director tab
        scripts/ui-sandbox open gallery | open settings [--section NAME] [--accent HEX] [--agent KEY] [--models lead|dev] [--changelog]
        scripts/ui-sandbox open settings --agents list|ID|custom [--search TEXT] [--add]   the Add agent page
        scripts/ui-sandbox open settings --connections [list|add|PROVIDER|NAME] [--bottom]   the Connections page
@@ -461,6 +462,12 @@ open_page() {
   run_harness
 }
 
+reset_layout() {
+  [[ -f $sb/space.id ]] || die "not started"
+  printf '{"space": %s, "layout": true}\n' "$(json_str "$(cat "$sb/space.id")")" > "$home/data/director-uitest/next.json"
+  run_harness
+}
+
 open_harness() { # settings [--agent KEY] [--changelog] | form T-n|new | tickets|board [--board|--list] [--done] [--set JSON]
   # [--width PX] [--height FRACTION]; --set passes a tickets view patch, e.g. '{"onlyNow": true}'.
   [[ -f $sb/space.id ]] || die "not started"
@@ -660,6 +667,7 @@ case "$cmd" in
   ls|status) sx herdr-app "$cmd" ;;
   view) set_view "$@" ;;
   page) open_page "$@" ;;
+  layout) reset_layout ;;
   open) open_harness "$@" ;;
   restart) quit_app; launch_app ;;
   hc) sx hc "$@" ;;

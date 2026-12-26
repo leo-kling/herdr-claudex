@@ -392,7 +392,7 @@ test("Start lead from a page keeps the page, and the lead has the keyboard on re
   assert.equal(view.page, "team");
   h.command(view, "layout");
   assert.equal(view.page, "overview", "Reset the layout needs the terminals on screen");
-  assert.equal(h.calls.at(-1)[1].pane, "lead");
+  assert.equal(view.building.back, "lead", "it goes back to the lead once the panes are made");
   await openPage(h, view, "chat");
   view.building = null;
   h.command(view, "side-panel");

@@ -12,7 +12,7 @@ function host({ files = true, detail = false, zoom, sized } = {}) {
   const win = { visible: true, zoom }, viewport = { width: 1280, height: 820 };
   const tab = { id: "tab", active: true };
   const mod = (pane, name) => ({ tab: tab.id, pane, name, mod: "director" });
-  const panes = [mod("bar"), mod("a", "🧑‍💼 Tech Lead Dev"), mod("b", "🧑‍💻 Dev Team"),
+  const panes = [mod("bar", "Director"), mod("a", "🧑‍💼 Tech Lead Dev"), mod("b", "🧑‍💻 Dev Team"),
     { tab: tab.id, pane: "lead", terminal: "l" },
     { tab: tab.id, pane: "feed", terminal: "f", name: detail ? "Director · Task" : "Director" }];
   if (files) panes.push(mod("files", "Director files"));
@@ -52,7 +52,7 @@ function host({ files = true, detail = false, zoom, sized } = {}) {
     run(cmd, args) { calls.push([cmd, args.pane, args.direction, args.px]); },
     async exec(cmd, args) {
       measured.push([cmd, ...args]);
-      const cols = measured.length === 1 ? 40 : 50;
+      const cols = args[1] === "l" && !calls.some(([, pane, way]) => pane === "lead" && way === "right") ? 40 : 50;
       return { stdout: JSON.stringify({ cols }) };
     },
   });

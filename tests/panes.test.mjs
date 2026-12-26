@@ -2512,6 +2512,10 @@ async function builtTab(k, cut) {
       h.panes.push(pane);
     }
     if (name === "pane.rename") h.panes.find((p) => p.pane === a.pane).name = a.name;
+    if (name === "pane.close") {
+      col(a.pane).splice(col(a.pane).indexOf(a.pane), 1);
+      h.panes.splice(h.panes.findIndex((p) => p.pane === a.pane), 1);
+    }
     if (name === "pane.swap") {
       const x = col(a.pane), y = col(a.target), i = x.indexOf(a.pane), j = y.indexOf(a.target);
       x[i] = a.target;

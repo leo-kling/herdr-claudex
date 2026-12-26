@@ -11,7 +11,7 @@ import * as terms from "../mods/director/terms.js";
 const PARTS = {
   tickets: ["ticket-model", "ticket-filters", "ticket-page", "new-ticket", "ticket-actions", "ticket-toolbar", "ticket-board", "tickets"],
   notes: ["common", "notes"], // for a side panel loaded on its own
-  main: ["common", "notes", "dialogs", "settings", "overview", "commands", "shell", "decisions", "main"],
+  main: ["common", "notes", "dialogs", "settings", "overview", "commands", "shell", "cover", "decisions", "main"],
 };
 const read = part => readFileSync(new URL("../mods/director/" + part + ".js", import.meta.url), "utf8");
 // The fakes of exec read the command and its arguments: the launcher that common.js puts before some of them is dropped here, once.
@@ -100,7 +100,7 @@ export function directorHost(element, shared = () => null, viewport = { height: 
   // The header and the frame of a page, without the rest of the shell.
   const shell = read("shell").match(/^export function viewHeader[\s\S]*?^export function pageFrame[\s\S]*?^}/m)[0].replace(/^export /gm, "");
   const frame = Function("tokens", "components", "h_flex", "v_flex", "div", `const { size, type } = tokens, { iconButton, keyText, line, text, toastLayer, uiIcon } = components;\n${shell}\nreturn { viewHeader, pageFrame };`)(tokens, components, element, element, element);
-  return { ...tokens, ...accent, ...terms, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element, theme: () => host.theme?.() ?? {}, layout: () => host.layout?.() ?? null,
+  return { settings: () => ({ zoom: viewport.zoom }), Popup: base.Popup, ...tokens, ...accent, ...terms, ...components, ...team, ...agents, ...connections, ...chat, ...frame, directorTheme, svg: element, theme: () => host.theme?.() ?? {}, layout: () => host.layout?.() ?? null,
     v_virtual_list: base.v_virtual_list, Scrollbar: base.Scrollbar, VirtualListScrollHandle: base.VirtualListScrollHandle };
 }
 

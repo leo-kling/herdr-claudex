@@ -99,7 +99,7 @@ The devs' news reaches a lead even when its tab is hidden. What you change on a 
 
 - **The lead says "Not running".** Press **Start lead** in the bar.
 - **The columns are too narrow to read.** Widen the window. At around 700 pixels the three columns do not fit well. Hiding the Inspector helps.
-- **A column is missing.** After a restart, wait about ten seconds: the columns can move. Then open the project menu and choose **Reset the layout**.
+- **A column is missing.** After a restart, wait about ten seconds: Director puts back what is missing. Then open the project menu and choose **Reset the layout**.
 - **The page shows another project.** The lead started work in another repository, and the page followed it. The name in the bar tells you where you are.
 - **The plan usage says "not reported yet".** It appears after the first session of an agent.
 

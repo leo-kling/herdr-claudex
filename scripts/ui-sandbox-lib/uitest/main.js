@@ -27,7 +27,9 @@ export default class UiTest extends Director {
         let next = {};
         try { next = JSON.parse(await readTextFile(`${appHome()}/data/director-uitest/next.json`)) || {}; } catch {}
         const base = { space: next.space, folder: next.folder, uitest: next };
-        if (next.page) globalThis[Symbol.for("director.bars")]?.get(next.space)?.goTo(next.page);
+        const bar = globalThis[Symbol.for("director.bars")]?.get(next.space);
+        if (next.layout) { bar.setFilesWanted(true); bar.showFiles(); } // the bar's own timer then does what Reset the layout does
+        else if (next.page) bar?.goTo(next.page);
         else if (next.view === "gallery") {
           openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94, props: { ...base, part: "gallery" } });
         } else if (["board", "decisions", "team", "chat"].includes(next.view) || next.real) {
