@@ -23,6 +23,9 @@ is the source of truth for settings, commands and labels.
     director-dev memory add FACT | rm FACT | show (shared project preferences)
     director-dev integration [--json]        (lead integration level: merge, ask or push; +branches, +pr)
     director-dev decisions [--json]          (what the lead decides alone in this project)
+    director-dev worktree add <slug> [--base REF] [--branch NAME] [--json] (make a dev's working copy)
+    director-dev worktree remove <slug> [--into REF] [--force] (remove it once its work is merged)
+    director-dev worktree ls [--json]        (the copies of this project and their state)
     director-dev ls    [--all]               (devs of the current repository; --all: every project)
     director-dev name  <name>                (prints the terminal name: dr-..., <= 32 chars)
 
@@ -39,6 +42,12 @@ reply  answers a dev that is blocked or idle (the lead is the user's only interl
        <text> is pasted as is; --file sends a line pointing at the file; --keys presses keys (a dialog: `enter`,
        `down enter`, `esc`...). A blocked dev is typed into with `hc send --force`. A working dev is refused.
 note   queue an instruction without typing into a turn or waiting for the dev.
+worktree  add makes .director/worktrees/<slug> on director/<slug> from the main checkout's current branch, and
+       .director/runs/<slug>/. It copies the local files Git ignores and the project needs: those .worktreeinclude
+       lists, else .env, .env.* and mise.local.toml at the root. It never overwrites a file or follows a link out of
+       the project. remove refuses while a dev runs there, with uncommitted changes, or with commits that are neither
+       in the base nor in --into. --force loses changes and commits, but never removes a copy where a dev runs.
+       When --into names the copy's own branch, the branch stays.
 inbox  list notes. From a director/<slug> branch --mine marks pending notes read. Use --done N after handling.
 Exit codes (ask, wait, reply, run): 0 ok, 1 failed (missing output, bad input), 2 timeout, 3 dev blocked or in
 error (its last screen lines are printed on stderr: read them and answer with `reply`), 4 dev gone.
@@ -162,6 +171,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -2126,6 +2136,7 @@ def ticket_api() -> ModuleType | SimpleNamespace:
 # ---------------------------------------------------------------- shared lead context
 
 CONTEXT_BYTES = 8192
+START_BYTES = 3000  # what the text of `context` shows of a long memory or instruction file
 INSTRUCTION_LIMIT = 12
 
 
@@ -2177,14 +2188,14 @@ def instruction_paths(root: Path, settings: DevSettings, engine: str, claude: Pa
     return paths, False
 
 
-def context_bytes(path: Path, directory: int | None = None) -> bytes:
+def context_bytes(path: Path, directory: int | None = None, limit: int = CONTEXT_BYTES) -> bytes:
     """Bound the read itself, including on a file that grows while open."""
     fd = os.open(path if directory is None else path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
                  dir_fd=directory)
     with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError("not a regular file")
-        return f.read(CONTEXT_BYTES + 1)
+        return f.read(limit + 1)
 
 
 def context_file(path: Path, directory: int | None = None) -> dict | None:
@@ -2221,6 +2232,7 @@ def lead_context(root: Path, settings: DevSettings, engine: str) -> dict:
         return [part for path in dict.fromkeys(files) if (part := context_file(path))]
 
     return {"team": team_context(str(root)), "state": state, "memory": memory, "claude_memory": existing(indexes),
+            "commands": project_commands(root),
             "instructions": existing(paths), "instructions_truncated": truncated,
             "reminder": "Read .director/learned.md with director-ticket learned."}
 
@@ -2242,12 +2254,20 @@ def team_context(root: str) -> dict | None:
 
 
 def print_context(data: dict) -> None:
-    def show(part):
-        if part:
-            print(f"### {part['path']}")
-            print(part["text"].rstrip() if "error" not in part else f"[unavailable: {part['error']}]")
-            if part["truncated"]:
-                print(f"[truncated at {CONTEXT_BYTES} bytes]")
+    def show(part, whole=False):
+        if not part:
+            return
+        print(f"### {part['path']}")
+        if "error" in part:
+            print(f"[unavailable: {part['error']}]")
+            return
+        text = part["text"]
+        start = text if whole else text.encode()[:START_BYTES].decode("utf-8", errors="ignore")
+        if start != text:
+            start = start[:start.rfind("\n") + 1] or start  # whole lines, unless there is only one
+        print(start.rstrip())
+        if part["truncated"] or start != text:
+            print(f"[truncated: this is only the start. Read the rest in {part['path']}]")
 
     if data["team"]:
         print("## Team")
@@ -2255,13 +2275,14 @@ def print_context(data: dict) -> None:
         print(", ".join(f"{m['name']} ({m['role']}{', reusable' if m['reusable'] else ''}{'' if m['active'] else ', OFF'})" for m in data["team"]["members"])
               + ". See director-team list.")
     print("## Handoff state")
-    show(data["state"])
+    show(data["state"], whole=True)
     print("## Project memory")
     show(data["memory"])
     if data["claude_memory"]:
         print("## Claude memory index")
         for part in data["claude_memory"]:
             show(part)
+    print_commands(data["commands"])
     print("## Other engines' instructions")
     for part in data["instructions"]:
         show(part)
@@ -2336,6 +2357,626 @@ def edit_context(root: Path, args, entry: object) -> None:
             meta.write(name, text)
     finally:
         meta.close()
+
+
+# ---------------------------------------------------------------- the project's own commands
+
+COMMANDS_SHOWN = 15
+MISE_S = 2.0
+# Where a project's own mise tasks can be. Without any of these, mise is not started.
+MISE_FILES = ("mise*.toml", ".mise*.toml", "mise", ".mise", ".config/mise*", "mise-tasks", ".mise-tasks")
+# Listed first when a project has more commands than fit.
+USUAL_COMMANDS = {"test", "tests", "check", "lint", "typecheck", "build", "dev", "start", "format", "fmt", "ci", "ready",
+                  "setup", "bootstrap", "install"}
+SETUP_COMMANDS = ("setup", "bootstrap")  # not install: make install puts files in the system
+
+
+def project_text(root: Path, name: str) -> str:
+    """A file at the project's root, "" when missing, unreadable, a link or huge."""
+    try:
+        data = context_bytes(root / name, limit=1_000_000)
+    except (OSError, ValueError):
+        return ""
+    return data.decode("utf-8", errors="replace") if len(data) <= 1_000_000 else ""
+
+
+def package_json(root: Path) -> dict:
+    try:
+        data = json.loads(project_text(root, "package.json") or "{}")
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def package_manager(root: Path) -> str:
+    named = _text(package_json(root).get("packageManager")).partition("@")[0]
+    if named in ("npm", "pnpm", "yarn", "bun"):
+        return named
+    locks = {"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"}
+    return next((key for lock, key in locks.items() if (root / lock).exists()), "npm")
+
+
+def mise_tasks(root: Path) -> tuple[list[tuple[str, str]], str]:
+    """The tasks mise finds in the project, and why there are none when mise could not say. Never trusts a file."""
+    if not shutil.which("mise") or not any(next(root.glob(pattern), None) for pattern in MISE_FILES):
+        return [], ""
+    # With MISE_YES mise answers its own trust question, and with CI it reads files nobody trusted.
+    env = {key: value for key, value in os.environ.items() if key != "CI"} | {"MISE_YES": "0"}
+    with subprocess.Popen(["mise", "tasks", "--json", "--no-global"], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(timeout=MISE_S)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)  # with what it started, which holds the same pipes
+            proc.communicate()
+            return [], "mise did not answer in time. List its tasks with: mise tasks"
+    if proc.returncode:
+        if b"not trusted" in err:
+            return [], ("mise does not trust this project's file yet, so its tasks are not listed. "
+                        "Read the file first: mise run <task> trusts it.")
+        return [], "mise could not list this project's tasks. See why with: mise tasks"
+    try:
+        rows = json.loads(out)
+        # A folder above the project can hold tasks too: they are not the project's.
+        return [(row["name"], _text(row.get("description"))) for row in rows
+                if Path(row["source"]).resolve().is_relative_to(root)], ""
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return [], "mise could not list this project's tasks. See why with: mise tasks"
+
+
+def package_scripts(root: Path) -> list[tuple[str, str]]:
+    scripts = package_json(root).get("scripts")
+    if not isinstance(scripts, dict):
+        return []
+    hooks = {prefix + name for name in scripts for prefix in ("pre", "post")}
+    return [(name, body) for name, body in scripts.items() if isinstance(body, str) and name not in hooks]
+
+
+def make_targets(root: Path) -> list[tuple[str, str]]:
+    text = next(filter(None, (project_text(root, name) for name in ("GNUmakefile", "makefile", "Makefile"))), "")
+    text = text.replace("\\\n", " ")
+    phony = {word for line in re.findall(r"^\.PHONY\s*:(.*)$", text, re.M) for word in line.split()}
+    found = {}
+    for line in text.splitlines():
+        rule = re.match(r"([A-Za-z0-9][^:=#$%]*?)\s*::?(?![:=])([^#]*)(?:##\s*(.*))?", line)
+        for name in rule[1].split() if rule else ():
+            if name in phony if phony else not re.search(r"[./]", name):  # else a file it builds
+                found[name] = found.get(name) or rule[3] or ""
+    return list(found.items())
+
+
+def just_recipes(root: Path) -> list[tuple[str, str]]:
+    text = next(filter(None, (project_text(root, name) for name in ("justfile", "Justfile", ".justfile"))), "")
+    found, comment, private = [], "", False
+    for line in text.splitlines():
+        recipe = re.match(r"@?([A-Za-z][\w-]*)(?:\s[^:]*)?:(?!=)", line)
+        if recipe and not private:
+            found.append((recipe[1], comment))
+        if line.startswith("["):
+            private = private or "private" in line
+        else:
+            comment, private = line[1:].strip() if line.startswith("#") else "", False
+    return found
+
+
+def project_commands(root: Path) -> dict:
+    """What the project itself says to run: its mise tasks, else its package scripts, make targets and just recipes."""
+    tasks, note = mise_tasks(root)
+    groups = [("mise", "mise run", "mise tasks", tasks)] if tasks else [
+        ("package.json", package_manager(root) + " run", "package.json", package_scripts(root)),
+        ("Makefile", "make", "the Makefile", make_targets(root)),
+        ("justfile", "just", "just --list", just_recipes(root))]
+
+    def one_line(text):
+        text = "".join(c if c.isprintable() else " " for c in text)
+        text = " ".join(text.split())
+        return text if len(text) <= 100 else text[:99] + "…"
+
+    result = []
+    for source, run, rest, rows in groups:
+        rows = sorted(rows, key=lambda row: re.split(r"[:_-]", row[0])[0] not in USUAL_COMMANDS)
+        if rows:
+            result.append({"source": source, "run": run, "all": rest, "more": max(0, len(rows) - COMMANDS_SHOWN),
+                           "commands": [{"name": one_line(name), "description": one_line(about)}
+                                        for name, about in rows[:COMMANDS_SHOWN]]})
+    return {"groups": result, "note": note}
+
+
+def print_commands(data: dict) -> None:
+    if not data["groups"] and not data["note"]:
+        return
+    print("## Project commands")
+    if data["note"]:
+        print(data["note"])
+    for group in data["groups"]:
+        for row in group["commands"]:
+            print(f"- {group['run']} {row['name']}" + (f": {row['description']}" if row["description"] else ""))
+        if group["more"]:
+            print(f"[{group['more']} more in {group['all']}]")
+
+
+# ---------------------------------------------------------------- a dev's working copy
+
+# The local files of a project without .worktreeinclude, as .gitignore patterns.
+LOCAL_FILES = "/.env\n!/.env/\n/.env.*\n!/.env.*/\n/mise.local.toml\n"
+UNFINISHED = {"rebase-merge": "rebase", "rebase-apply": "rebase", "MERGE_HEAD": "merge",
+              "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert", "BISECT_LOG": "bisect"}
+NAMES_SHOWN = 10
+
+
+def git_run(cwd: Path | str, *args: str, stdin: str | None = None) -> tuple[int, str, str]:
+    """Bytes in between: a file name can hold anything but NUL."""
+    res = subprocess.run(["git", "-C", str(cwd), *args], input=None if stdin is None else os.fsencode(stdin),
+                         stdin=subprocess.DEVNULL if stdin is None else None, capture_output=True, check=False)
+    return res.returncode, os.fsdecode(res.stdout), os.fsdecode(res.stderr).strip()
+
+
+def git_out(cwd: Path | str, *args: str, stdin: str | None = None, ok: tuple[int, ...] = (0,)) -> str:
+    code, out, err = git_run(cwd, *args, stdin=stdin)
+    if code not in ok:
+        raise ValueError(f"git {args[0]} failed: {err or f'exit {code}'}")
+    return out
+
+
+def unfinished_step(folder: Path) -> str:
+    """The merge, rebase or like that a checkout is in the middle of."""
+    git_dir = Path(git_out(folder, "rev-parse", "--absolute-git-dir").rstrip("\n"))
+    return next((step for name, step in UNFINISHED.items() if (git_dir / name).exists()), "")
+
+
+def short_ref(ref: str) -> str:
+    return re.sub(r"^refs/(heads|remotes|tags)/", "", ref)
+
+
+def commit_of(root: Path, ref: str) -> str:
+    code, out, _ = git_run(root, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
+    return "" if code else out.strip()
+
+
+def full_ref(root: Path, ref: str) -> str:
+    """refs/heads/main for main or for HEAD on main, "" for a bare commit."""
+    code, out, _ = git_run(root, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", ref)
+    lines = [line for line in out.splitlines() if line.startswith("refs/")]
+    return "" if code or not lines else lines[-1]
+
+
+def git_checkout(cwd: str) -> Path:
+    root = Path(project_root(cwd))
+    code, top, _ = git_run(root, "rev-parse", "--show-toplevel")
+    if code or not os.path.samefile(top.rstrip("\n"), root):
+        raise ValueError(f"{root} is not a Git checkout, so it has no branch to copy. "
+                         "Beside a bare repository, use git worktree add yourself.")
+    return root
+
+
+def copies(root: Path) -> dict[str, dict]:
+    """Git's worktrees in .director/worktrees, by slug: worktree, HEAD, and branch or detached."""
+    home = root / ".director/worktrees"
+    found = {}
+    for block in git_out(root, "worktree", "list", "--porcelain").split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        parent = Path(fields.get("worktree", "")).parent
+        if parent == home or (parent.exists() and home.exists() and parent.samefile(home)):
+            found[Path(fields["worktree"]).name] = fields
+    return found
+
+
+def private_folder(root: Path, *parts: str) -> Path:
+    """Create a folder of .director/. A link inside it could send the copy anywhere."""
+    ticket_api().Folder.metadata(root, create=True).close()
+    path = root / ".director"
+    for part in parts:
+        path /= part
+        path.mkdir(exist_ok=True)
+        if path.is_symlink():
+            raise ValueError(f"{path} is a link: refusing to use it")
+    return path
+
+
+def keep_private(root: Path) -> None:
+    """Keep .director/ out of Git in this clone, without touching the project's own .gitignore."""
+    def ignored():
+        return not git_run(root, "check-ignore", "-q", "--", ".director/worktrees/copy")[0]
+
+    if ignored():
+        return
+    exclude = root / git_out(root, "rev-parse", "--git-path", "info/exclude").rstrip("\n")
+    exclude.parent.mkdir(exist_ok=True)
+    with open(exclude, "ab+") as f:
+        f.seek(0)
+        old = f.read()
+        f.write((b"\n" if old and not old.endswith(b"\n") else b"") + b"/.director/\n")
+    if not ignored():
+        raise ValueError("Git does not ignore .director/: a rule of the project's .gitignore brings it back. "
+                         "Remove that rule first.")
+
+
+def ignored_paths(folder: Path, paths: Iterable[str], *config: str) -> set[str]:
+    listed = "".join(path + "\0" for path in paths)
+    if not listed:
+        return set()
+    return set(git_out(folder, *config, "check-ignore", "-z", "--stdin", stdin=listed, ok=(0, 1)).split("\0")) - {""}
+
+
+def matching_paths(patterns: str, paths: Iterable[str]) -> set[str]:
+    """The paths .gitignore patterns select, as Git itself reads them: in an empty repository with only these."""
+    with tempfile.TemporaryDirectory(prefix="director-") as lab:
+        git_out(lab, "init", "-q", "--template=")
+        info = Path(lab) / ".git/info"
+        info.mkdir(exist_ok=True)
+        (info / "exclude").write_text(patterns + "\n", encoding="utf-8")
+        return ignored_paths(Path(lab), paths, "-c", "core.excludesFile=")
+
+
+def walk_files(root: Path, folder: str) -> Iterator[str]:
+    """Files and links under a folder, without entering a link or another Git checkout."""
+    for where, folders, files in os.walk(root / folder):
+        here = Path(where)
+        links = [name for name in folders if (here / name).is_symlink()]
+        folders[:] = [name for name in folders if name not in links and not os.path.lexists(here / name / ".git")]
+        yield from (str((here / name).relative_to(root)) for name in (*files, *links))
+
+
+def local_files(root: Path) -> dict[str, str]:
+    """Each local file to copy, and the entry it is reported under (a whole folder is one entry)."""
+    include = root / ".worktreeinclude"
+    patterns = LOCAL_FILES
+    if os.path.lexists(include):
+        patterns = context_bytes(include, limit=1_000_000).decode("utf-8")
+    # Git lists an ignored folder once, without reading it.
+    entries = [entry for entry in git_out(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                                          "--directory").split("\0") if entry and Path(entry).parts[0] != ".director"]
+    chosen = matching_paths(patterns, entries)
+    found = {}
+    for entry in entries:
+        if entry in chosen:
+            for path in walk_files(root, entry) if entry.endswith("/") else (entry,):
+                found.setdefault(path, entry)
+        elif entry.endswith("/"):
+            # Inside an ignored folder, only a pattern that names the folder counts: **/x would search it all.
+            rules = [line for line in patterns.splitlines() if line.lstrip("!/").startswith(entry)]
+            if any(not rule.startswith("!") for rule in rules):
+                inside = matching_paths("\n".join(rules), list(walk_files(root, entry)))
+                found.update((path, path) for path in sorted(inside) if path not in found)
+    return found
+
+
+def copy_file(source: Path, dest: Path) -> None:
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as src:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise ValueError("not a regular file")
+        out = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(out, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+                os.fchmod(dst.fileno(), mode & 0o777)
+        except OSError:
+            dest.unlink()  # half a file
+            raise
+
+
+def copy_link(root: Path, work: Path, path: str) -> None:
+    source, dest = root / path, work / path
+    points_to = os.readlink(source)
+    real = source.resolve()
+    if not real.is_relative_to(root):
+        raise ValueError("a link out of the project")
+    # The copy's own file, else what the link gives here: an absolute link would lead back to the main checkout.
+    own = dest.parent / points_to
+    if not os.path.isabs(points_to) and own.exists() and own.resolve().is_relative_to(work):
+        os.symlink(points_to, dest)
+    elif real.is_file():
+        copy_file(real, dest)
+    else:
+        raise ValueError("a link to a folder" if real.is_dir() else "a broken link")
+
+
+def copy_local_files(root: Path, work: Path) -> tuple[list[str], list[dict]]:
+    """What was copied, and what was left out with the reason. Names only: these files hold secrets."""
+    try:
+        found = local_files(root)
+    except (OSError, ValueError) as exc:
+        return [], [{"name": ".worktreeinclude", "reason": f"cannot be read: {exc}"}]
+    skipped, waiting = {}, []
+    for path in found:
+        parent = (work / path).parent
+        if os.path.lexists(work / path):
+            skipped[path] = "already in the copy"
+        elif parent.resolve() != work / Path(path).parent:
+            skipped[path] = "its folder is a link in the copy"
+        else:
+            waiting.append(path)
+    # The base branch can have other ignore rules: there, a copied secret would show up as a file to commit.
+    ignored = ignored_paths(work, waiting)
+    copied = {}
+    for path in sorted(waiting, key=lambda path: (root / path).is_symlink()):  # links last: they need their target
+        if path not in ignored:
+            skipped[path] = "Git does not ignore it on this branch"
+            continue
+        try:
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            if (root / path).is_symlink():
+                copy_link(root, work, path)
+            else:
+                copy_file(root / path, work / path)
+            copied[found[path]] = True
+        except OSError as exc:
+            skipped[path] = exc.strerror or str(exc)
+        except ValueError as exc:
+            skipped[path] = str(exc)
+    return list(copied), [{"name": name, "reason": reason} for name, reason in skipped.items()]
+
+
+def missing_setup(root: Path, work: Path) -> list[dict]:
+    """What a new copy still needs before it runs, and the command that gets it."""
+    missing = []
+    if (work / ".gitmodules").is_file():
+        code, out, _ = git_run(work, "submodule", "status")
+        if not code and any(line.startswith("-") for line in out.splitlines()):
+            missing.append({"name": "submodules", "command": "git submodule update --init --recursive"})
+    needs = []
+    package = package_json(work)
+    if any(package.get(key) for key in ("dependencies", "devDependencies", "workspaces")) \
+            and not (work / "node_modules").exists():
+        manager = package_manager(work)
+        needs.append(("node_modules", "npm ci" if manager == "npm" and (work / "package-lock.json").exists()
+                      else manager + " install"))
+    if not (work / ".venv").exists():
+        if (work / "uv.lock").exists():
+            needs.append((".venv", "uv sync"))
+        elif (root / ".venv").exists():
+            needs.append((".venv", "poetry install" if (work / "poetry.lock").exists() else
+                          "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+                          if (work / "requirements.txt").exists() else ""))
+    if needs:
+        own = {row["name"]: f"{group['run']} {row['name']}" for group in project_commands(root)["groups"]
+               for row in group["commands"]}
+        setup = next((own[name] for name in SETUP_COMMANDS if name in own), "")
+        missing += [{"name": name, "command": setup or command} for name, command in needs]
+    return missing
+
+
+def worktree_add(root: Path, name: str, base: str = "", branch: str = "") -> dict:
+    slug = ticket_api().validate_slug(name)
+    branch = branch or f"director/{slug}"
+    work = root / ".director/worktrees" / slug
+    step = unfinished_step(root)
+    if step:
+        raise ValueError(f"The main checkout is in the middle of a {step}. Finish or abort it first: git -C "
+                         f"{shlex.quote(str(root))} status")
+    if os.path.lexists(work) or slug in copies(root):
+        raise ValueError(f"The copy {slug} already exists: {work}. Use another slug, or remove it with "
+                         f"director-dev worktree remove {slug}")
+    if git_run(root, "check-ref-format", "--branch", branch)[0]:
+        raise ValueError(f"Not a branch name: {branch}")
+    if commit_of(root, "refs/heads/" + branch):
+        raise ValueError(f"The branch {branch} already exists. Use another slug or --branch, or remove that branch "
+                         "once its work is merged.")
+    if not base and git_run(root, "symbolic-ref", "--quiet", "HEAD")[0]:
+        raise ValueError("The main checkout is on no branch (detached HEAD). Name the base with --base REF.")
+    commit = commit_of(root, base or "HEAD")
+    if not commit:
+        raise ValueError(f"No such commit: {base}" if base else "This repository has no commit yet. Make one first.")
+    ref = full_ref(root, base or "HEAD") or commit
+    private_folder(root, "worktrees")
+    keep_private(root)
+    # --no-track: from origin/main, a push would otherwise go to main.
+    code, _, err = git_run(root, "worktree", "add", "--quiet", "--no-track", "-b", branch, str(work), commit)
+    if code:
+        left = f" {work} was left behind: check it, then director-dev worktree remove {slug}." if work.exists() else ""
+        raise ValueError(f"git worktree add failed: {err or f'exit {code}'}.{left}")
+    run = private_folder(root, "runs", slug)
+    held = sorted(path.name for path in run.iterdir() if path.name != "worktree.json")
+    with ticket_folder(run) as folder:
+        folder.write("worktree.json", json.dumps({"branch": branch, "base": ref, "commit": commit}) + "\n")
+    copied, skipped = copy_local_files(root, work)
+    return {"slug": slug, "path": str(work), "branch": branch, "base": short_ref(ref), "commit": commit,
+            "run": str(run), "run_holds": held, "copied": copied, "skipped": skipped,
+            "missing": missing_setup(root, work)}
+
+
+@contextmanager
+def ticket_folder(path: Path) -> Iterator[object]:
+    folder = ticket_api().Folder(os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+    try:
+        yield folder
+    finally:
+        folder.close()
+
+
+def print_added(data: dict) -> None:
+    def names(items):
+        more = len(items) - NAMES_SHOWN
+        return ", ".join(items[:NAMES_SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+    print(f"Copy: {data['path']}")
+    print(f"Branch: {data['branch']}")
+    print(f"Base: {data['base']} at {data['commit']}")
+    print(f"Run folder: {data['run']}" + (f" (already holds {names(data['run_holds'])})" if data["run_holds"] else ""))
+    print(f"Copied: {names(data['copied']) or 'no local file'}")
+    if data["skipped"]:
+        print("Not copied: " + names([f"{row['name']} ({row['reason']})" for row in data["skipped"]]))
+    for row in data["missing"]:
+        print(f"Missing: {row['name']}" + (f". Get it in the copy with: {row['command']}" if row["command"] else ""))
+
+
+def copy_record(root: Path, slug: str) -> dict:
+    """What worktree add wrote. A copy made by hand has none: its base is the main checkout's branch."""
+    try:
+        with ticket_folder(root / ".director/runs" / slug) as folder:
+            data = json.loads(folder.read("worktree.json", limit=CONTEXT_BYTES) or "{}")
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    return {"branch": _text(data.get("branch")) or f"director/{slug}",
+            "base": _text(data.get("base")) or full_ref(root, "HEAD")}
+
+
+def commits_only_in(root: Path, tip: str, refs: list[str]) -> list[str]:
+    """Commits of tip whose change is in none of refs. A cherry-picked commit is there under another ID."""
+    lost = None
+    for ref in refs:
+        if not git_run(root, "merge-base", "--is-ancestor", tip, ref)[0]:
+            return []
+        absent = [line[2:] for line in git_out(root, "cherry", ref, tip).splitlines() if line.startswith("+")]
+        absent += git_out(root, "rev-list", "--merges", f"{ref}..{tip}").split()  # git cherry leaves merges out
+        lost = absent if lost is None else [commit for commit in lost if commit in absent]
+    return lost or []
+
+
+def changed_files(work: Path) -> list[str]:
+    return git_out(work, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all",
+                   "--ignore-submodules=none").splitlines()
+
+
+def submodule_commits(work: Path) -> list[str]:
+    """Submodules with commits their remote does not have. Git keeps them in the copy, and removes them with it."""
+    return git_out(work, "submodule", "foreach", "--quiet", "--recursive",
+                   'test -z "$(git rev-list -n 1 HEAD --branches --not --remotes --tags)" || echo "$displaypath"').splitlines()
+
+
+def devs_by_copy(root: Path) -> dict[str, dict]:
+    """Live devs by slug, and by the copy their terminal is in."""
+    found = {}
+    home = root / ".director/worktrees"
+    for info in list_devs(str(root)):
+        found[info["labels"]["director.slug"]] = info
+        cwd = Path(_text(info.get("cwd")) or "/").resolve()
+        if cwd.is_relative_to(home) and cwd != home:
+            found[cwd.relative_to(home).parts[0]] = info
+    return found
+
+
+def refuse_running_dev(root: Path, slug: str, force: bool) -> None:
+    try:
+        dev = devs_by_copy(root).get(slug)
+    except (RuntimeError, OSError) as exc:
+        if force:
+            return
+        raise ValueError(f"Cannot check whether a dev runs there ({exc}). Open Herdr, or pass --force if none does.") from exc
+    if dev:
+        raise ValueError(f"A dev runs there ({dev['name']}). Stop it first: director-dev stop "
+                         f"{dev['labels']['director.slug']}")
+
+
+def refuse_lost_work(root: Path, work: Path, tips: list[str], refs: list[str]) -> None:
+    if work.exists():
+        step = unfinished_step(work)
+        if step:
+            raise ValueError(f"{work} is in the middle of a {step}. Finish or abort it, or pass --force to lose it.")
+        changes = changed_files(work)
+        if changes:
+            raise ValueError(f"{work} has {len(changes)} uncommitted change{'s' * (len(changes) != 1)}: "
+                             f"{', '.join(line[3:] for line in changes[:NAMES_SHOWN])}. "
+                             "Commit them, or pass --force to lose them.")
+        nested = submodule_commits(work)
+        if nested:
+            raise ValueError(f"These submodules have commits that exist only in this copy: {', '.join(nested)}. "
+                             "Push them, or pass --force to lose them.")
+    if tips and not refs:
+        raise ValueError("The base of this copy no longer exists. Name the branch that has its work with --into REF.")
+    lost = list(dict.fromkeys(commit for tip in tips for commit in commits_only_in(root, tip, refs)))
+    if lost:
+        titles = [git_out(root, "log", "-1", "--format=%h %s", commit).strip() for commit in lost[:NAMES_SHOWN]]
+        raise ValueError(f"{len(lost)} commit{'s' * (len(lost) != 1)} not in {' or '.join(map(short_ref, refs))}: "
+                         f"{'; '.join(titles)}. Merge first, name the branch that has the work with --into REF, or "
+                         "pass --force to lose it.")
+
+
+def worktree_remove(root: Path, name: str, into: str = "", force: bool = False) -> dict:
+    slug = ticket_api().validate_slug(name)
+    work = root / ".director/worktrees" / slug
+    listed, record = copies(root).get(slug), copy_record(root, slug)
+    ref = "refs/heads/" + record["branch"]
+    tip = commit_of(root, ref)
+    if os.path.lexists(work) and not listed:
+        raise ValueError(f"{work} is not a worktree of this repository. Nothing was removed.")
+    if not listed and not tip:
+        raise ValueError(f"No copy named {slug}. See director-dev worktree ls.")
+    if Path.cwd().is_relative_to(work):
+        raise ValueError(f"You are in {work}. Run this from {root}.")
+    target = full_ref(root, into) if into else ""
+    if into and not target:
+        raise ValueError(f"--into needs a branch: {into} is not one.")
+    refuse_running_dev(root, slug, force)
+    keep = target == ref or not tip
+    if not force:
+        tips = [] if keep else [tip]
+        if listed and "detached" in listed:
+            tips.append(listed["HEAD"])
+        refs = [found for found in dict.fromkeys((record["base"], target)) if found and commit_of(root, found)]
+        refuse_lost_work(root, work, tips, refs)
+    if listed:
+        # Git wants --force for a copy with submodules, even a clean one. Its work was checked above.
+        forced = force or (work / ".gitmodules").exists()
+        git_out(root, "worktree", "remove", *["--force"] * forced, str(work))
+    if not keep:
+        git_out(root, "branch", "-q", "-D", "--", record["branch"])
+    left = listed.get("branch", "") if listed else ""
+    return {"slug": slug, "path": str(work), "removed": "" if keep else record["branch"],
+            "kept": short_ref(left) if left and (keep or left != ref) else ""}
+
+
+def worktree_rows(root: Path) -> list[dict]:
+    try:
+        devs = devs_by_copy(root)
+    except (RuntimeError, OSError) as exc:
+        log.warning("Cannot tell which devs run: %s", exc)
+        devs = None
+    rows = []
+    for slug, listed in copies(root).items():
+        work, record = Path(listed["worktree"]), copy_record(root, slug)
+        dev = "unknown" if devs is None else state(devs[slug]) if slug in devs else "none"
+        base = record["base"] if record["base"] and commit_of(root, record["base"]) else ""
+        rows.append({"slug": slug, "path": str(work), "branch": short_ref(listed.get("branch", "")),
+                     "base": short_ref(record["base"]), "dev": dev,
+                     "changes": len(changed_files(work)) if work.exists() else None,
+                     "commits": len(commits_only_in(root, listed["HEAD"], [base])) if base else None})
+    return rows
+
+
+def print_copies(rows: list[dict]) -> None:
+    for row in rows:
+        changes = "folder missing" if row["changes"] is None else f"{row['changes']} uncommitted" if row["changes"] else "clean"
+        work = "base missing" if row["commits"] is None else (
+            f"{row['commits']} not in {row['base']}" if row["commits"] else f"all in {row['base']}")
+        print(row["slug"], f"dev {row['dev']}", changes, work, row["branch"] or "detached", row["path"], sep="\t")
+
+
+def worktree_command(args: argparse.Namespace) -> int:
+    root = git_checkout(os.getcwd())
+    if args.action == "add":
+        show, data = print_added, worktree_add(root, args.name, args.base, args.branch)
+    elif args.action == "remove":
+        data = worktree_remove(root, args.name, args.into, args.force)
+        print(f"Removed the copy {data['path']}" + (f" and the branch {data['removed']}" if data["removed"] else "")
+              + (f". The branch {data['kept']} stays" if data["kept"] else "") + ".")
+        return 0
+    else:
+        show, data = print_copies, worktree_rows(root)
+    if args.json:
+        print(json.dumps(data))
+    else:
+        show(data)
+    return 0
+
+
+def worktree_parser(sub) -> None:
+    actions = sub.add_parser("worktree", description="Make, remove or list the devs' working copies.").add_subparsers(
+        dest="action", required=True)
+    add = actions.add_parser("add", description="Make a dev's working copy, its branch and its run folder.")
+    add.add_argument("name", metavar="slug")
+    add.add_argument("--base", default="", metavar="REF", help="default: the main checkout's current branch")
+    add.add_argument("--branch", default="", metavar="NAME", help="default: director/<slug>")
+    remove = actions.add_parser("remove", description="Remove a copy and its branch once the work is merged.")
+    remove.add_argument("name", metavar="slug")
+    remove.add_argument("--into", default="", metavar="REF",
+                        help="another branch that has the work. The copy's own branch: keep it")
+    remove.add_argument("--force", action="store_true", help="lose uncommitted changes and unmerged commits")
+    for p in (add, actions.add_parser("ls", description="List the copies and their state.")):
+        p.add_argument("--json", action="store_true")
 
 
 # ---------------------------------------------------------------- lead playbook
@@ -3628,6 +4269,7 @@ def parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="include the source (project or default) as JSON")
     sub.add_parser("decisions", description="Print what the lead decides alone in this project.").add_argument(
         "--json", action="store_true", help="print effective decisions, all and source as JSON")
+    worktree_parser(sub)
     sub.add_parser("ls").add_argument("--all", action="store_true", help="devs of every project")
     sub.add_parser("name").add_argument("name")
     return ap
@@ -3720,6 +4362,8 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
             else:
                 edit_context(root, a, entry)
             return 0
+        if a.cmd == "worktree":
+            return worktree_command(a)
         if a.cmd == "integration":
             found = integration(project_root(os.getcwd()))
             words = [found["integration"], "+branches" * found["branches"], "+pr" * found["merge_requests"]]

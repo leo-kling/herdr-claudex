@@ -1098,18 +1098,28 @@ the data directory and replace the file atomically with mode 0600. A typical ent
 ## Shared lead context
 
 Use the same main checkout as `director-ticket`. Outside Git use the current folder.
-`director-dev context [--engine KEY] [--json]` only reads local files. The engine is the explicit
+`director-dev context [--engine KEY] [--json]` only reads local files, and asks mise for the project's tasks. The engine is the explicit
 key, the active terminal's registered lead, the project's lead, `roles.lead`, then `claude`.
 This selection also stamps `state`. It doesn't change which engines can launch.
 
 Text headings and JSON fields follow this order. Each file has an absolute `path`, `text` (up to
 8192 bytes of UTF-8), `truncated` and an optional `error`. Missing optional files are skipped.
+The text output shows the whole handoff, and the first 3000 bytes of each other file, cut after a line, then says where the rest is.
 
 1. `state` — `.director/lead-state.md`.
 2. `memory` — `.director/memory.md`, then `claude_memory` — the read-only indexes at
    `projects/<encoded-root>/memory/MEMORY.md` under the selected Claude folder and `~/.claude`,
    once each. Replace each character outside `[A-Za-z0-9]` in the absolute root with `-`.
-3. `instructions` — the other engines' global files. Use the project's account for that engine
+3. `commands` — the text part "Project commands", left out when there is nothing to say. `groups` lists
+   `{source, run, all, more, commands: [{name, description}]}`. The tasks from
+   `mise tasks --json --no-global` come alone when there are any whose `source` is in the project.
+   Otherwise there is one group for each of `package.json` scripts, `Makefile` targets and `justfile` recipes.
+   A group has at most 15 commands, the usual names (test, check, build…) first. `more` counts the others and `all`
+   says where they are. A description is one line of at most 100 characters.
+   mise starts only if it is installed and the project has a file of its own for it, with a 2 s limit, `MISE_YES=0` and
+   without `CI`, because those two can make it trust or read a file nobody accepted. `note` says why its tasks are
+   missing: an untrusted file, no answer in time or an error. Director never runs `mise trust`.
+4. `instructions` — the other engines' global files. Use the project's account for that engine
    (the effective lead folder for the lead's engine, otherwise the saved dev after Swap, then
    `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, then the default).
    Look for Claude's `CLAUDE.md`, Codex's `AGENTS.md` and
@@ -1119,7 +1129,7 @@ Text headings and JSON fields follow this order. Each file has an absolute `path
    In `data/director/config.json`, `"shared_instructions": ["~/rules.md", "docs/preferences.md"]`
    replaces this entire step for every engine. Paths may be absolute or relative to the main checkout.
    An empty list disables this step. Read at most 12 paths and flag `instructions_truncated` for more.
-4. `reminder` — read `.director/learned.md`.
+5. `reminder` — read `.director/learned.md`.
 
 `director-dev state --file F [--engine KEY]` replaces the handoff with a UTC `updated_at` and
 `engine` header and the supplied text. `state --show` prints it. `director-dev memory add "fact"`
@@ -1128,6 +1138,43 @@ and `memory rm "fact"` operate on exact, trimmed single lines, preserving order 
 Writes lock the directory and replace regular files atomically with mode 0600, as for `learned.md`.
 Keep both files out of Git. If needed, create a local self-ignoring `.director/.gitignore` for
 these two files only. Never edit existing ignore rules or write to a tracked or still visible path.
+
+## A dev's working copy: `director-dev worktree`
+
+Run it anywhere in the project: it always works on the main checkout. Exit 0 when done, 1 when refused or failed with the
+reason on stderr, 2 for a wrong option. Outside Git and beside a bare repository, it refuses.
+
+`director-dev worktree add <slug> [--base REF] [--branch NAME] [--json]`
+
+- Refuses a main checkout in the middle of a merge, rebase, cherry-pick, revert or bisect, an existing copy or branch, a
+  detached main checkout without `--base`, and a link in place of `.director/`, `worktrees/` or `runs/<slug>/`.
+- Adds `/.director/` to the clone's `info/exclude` unless Git already ignores it.
+- Makes `.director/worktrees/<slug>` on `director/<slug>` (or `--branch`), without an upstream, from the main checkout's
+  current branch (or `--base`). Makes `.director/runs/<slug>/`, or keeps the one that is there, and writes
+  `worktree.json` in it: `{"branch": "director/x", "base": "refs/heads/main", "commit": "<full ID>"}`.
+- Copies local files. `.worktreeinclude` at the root of the main checkout lists them in `.gitignore` syntax. Only files
+  that match and that Git ignores are copied. Inside an ignored folder, a file is copied if a pattern matches the
+  folder or begins with its path. Without that file: `.env`, `.env.*` and `mise.local.toml` at the root.
+  `.director/` and Git checkouts inside an ignored folder are never copied.
+- Never overwrites. Never copies through a link that leads out of the project, nor a file the copy's branch does not
+  ignore. A relative link stays a link if its target is in the copy. Otherwise the file it leads to is copied. File modes are kept.
+- Prints names and reasons, never contents. JSON: `slug`, `path`, `branch`, `base`, `commit`, `run`, `run_holds` (files already
+  in the run folder), `copied` (a whole folder is one entry ending in `/`), `skipped` (`{name, reason}`) and
+  `missing` (`{name, command}`): submodules, `node_modules`, `.venv`. For the last two, `command` is the
+  project's own `setup` or `bootstrap` command if it has one, else the package manager's.
+
+`director-dev worktree remove <slug> [--into REF] [--force]`
+
+- Always refuses while a live dev has this slug or its terminal is in the copy.
+- Without `--force`, also refuses if Herdr cannot say so, with a merge or the like in progress, with uncommitted or untracked files, with
+  submodule commits on no remote, and with commits that are neither in the base of `worktree.json` (else the main
+  checkout's branch) nor in `--into`. A commit counts as there when the ref has it or has the same change (`git cherry`).
+- Then removes the copy and its branch. `--into` naming that same branch keeps it. Another branch checked out in the copy is
+  kept too. Never removes the run folder.
+
+`director-dev worktree ls [--json]` prints one line per copy: slug, state of its dev, uncommitted files, commits its base does not
+have, branch and path. JSON fields: `slug`, `path`, `branch`, `base`, `dev` (`none`, `unknown` or a dev state), `changes`
+(null when the folder is missing) and `commits` (null when the base is gone).
 
 ## CLI help
 
