@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.81] - 2026-12-26
+
+- Hiding the Inspector is one move, showing it takes a second, and the loading screen fits Herdr's other layouts (e5430c3)
+- Director opens behind one loading screen, then shows the finished tab at once (a744250)
+
 ## [0.1.80] - 2026-12-26
 
 Director comes with fifteen workflows ready to run in your own n8n, and each project can keep its own tools and commands with mise.
