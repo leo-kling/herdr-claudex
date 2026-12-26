@@ -1,92 +1,100 @@
 # Workflows: work that runs by itself
 
-Every night you want the tests to run and, if they fail, a dev to look for the cause before you wake up. A workflow does that. It is a chain of steps with a start: a time, a button or a message from another tool.
+The tests failed at 02:00. When you sit down, a dev has found the cause, and the fix waits on its own branch. A workflow did that. It is a chain of steps that starts at a time, on a button or on a message from another tool. Its steps can ask your lead (the agent you talk to), a dev (an agent that does a ticket) or you. Fifteen are ready to pick.
 
-Workflows run in [n8n](https://n8n.io), a separate tool for automation. Director shows them, runs them, and adds steps that ask your lead (the agent you talk to), a dev (an agent that does a ticket) or you.
+Workflows run in [n8n](https://n8n.io), a separate tool for automation. You need one of these:
 
-## What you need
+- **Docker, on this computer.** Director installs its own n8n for you. It downloads about 310 MB.
+- **An n8n you already have.** Give its address and an API key in **Settings → Connections**. To start runs from Director, also create an MCP access token in n8n. On another machine, it cannot ask your team or run commands.
 
-One of these two:
+n8n is free for your own use and inside your company, with [limits](https://docs.n8n.io/sustainable-use-license/) beyond that.
 
-- **Docker, on this computer.** Director then installs its own n8n for you. The first start downloads about 310 MB.
-- **An n8n you already have.** Give its address and an API key in **Settings → Connections**. To start runs from Director, it also needs an MCP access token, which you create in n8n.
+## Your first workflow
 
-If your n8n runs on another machine, its workflows cannot ask your team. The steps for the lead, a dev or you work only with an n8n on this computer.
-
-n8n is free for your own use and for the internal use of your company. Its license has limits beyond that. Director does not include any part of it.
-
-## What never happens without you
-
-- **Installing n8n.** Only when you press **Start n8n**, or ask the lead to do it.
-- **Turning a workflow on.** An example, or a workflow the lead writes, is added turned off. The lead turns it on only if you asked for that.
-- **Running commands in your project.** Off for each project until you press **Allow commands**.
-- **Deleting n8n's data.**
-
-The lead is told to follow these rules. They are instructions, not a lock.
-
-Director's own steps never merge or push the work of a dev. A command that you put in a workflow can. Otherwise, the work stays on its own branch, with a ticket **In review**. The lead then checks it and treats it like any other ticket: with the default settings, it merges good work on your computer and asks before it pushes. See [Integration](integration.md).
-
-Two warnings:
-
-- **There is no test mode.** Running a workflow does its steps for real. If a step sends a message, the message is sent.
-- Once you allow commands, any workflow linked to the project can run them, with your rights on this computer.
-
-## Your first workflow, from start to end
-
-This one runs your tests every night at 02:00, and asks a dev to fix them when they fail.
-
-1. Start Docker, then open **Workflows** in the bar and press **Start n8n**. In a narrow window, the page is under **More**. Wait until the page offers **From an example**.
+1. Start Docker, open **Workflows** in the bar and press **Start n8n**.
 2. Choose **From an example**, then **Nightly tests, fixed by a dev**, then **Use this**. It is added turned off.
-3. The workflow opens. Click the step **Run the tests** and replace `npm test` with the command of your project. Save with ⌘S.
-4. A line says that this workflow runs commands in your project folder. Press **Allow commands** if you agree.
-5. Press **Run** to try it now. Each step shows its state as the run goes on. If the tests pass, it ends there.
-6. If they fail, a ticket appears on the [Board](tickets.md) and a dev starts. The run shows that it waits for a dev. You can close the page.
-7. When the dev is done, its ticket is **In review**, and the lead checks the work.
-8. If you like the result, turn on the switch at the top right. It then says **On**, and the workflow runs by itself.
-
-An open workflow looks like this one, which is a little different from yours. The steps go from left to right. The settings of the step you click are on the right.
+3. A line shows what Director filled in, such as your test command. To change it, click **Run the tests**, then save with ⌘S.
+4. This workflow runs commands in your project. Press **Allow commands** if you agree.
+5. Press **Run** to try it now. If the tests fail, a ticket appears on the [Board](tickets.md) and a dev starts.
+6. If you like the result, turn on the switch at the top right.
 
 ![A workflow open in Director: its steps, linked from left to right, and the settings of one step](screenshots/workflows.png)
 
-It runs only while your computer is awake, with Docker and n8n started. After you restart the computer, open Director once: until then, a workflow cannot run commands or ask your team. A dev started at night uses your plan like any other.
+It runs only while your computer is awake, with Docker and n8n started. After a restart, open Director once: until then, it cannot run commands or ask your team. A dev started at night uses your plan.
 
 ## The ready-made examples
 
-| Example | Starts | Before you turn it on |
-| --- | --- | --- |
-| Nightly tests, fixed by a dev | Every day at 02:00 | Set your test command and allow commands |
-| Weekly dependency check | Mondays at 09:00 | Nothing |
-| New GitHub issues, triaged with you | Every 30 minutes | Set your repository. A private one needs a GitHub credential in n8n |
-| Weekly database report | Mondays at 08:00 | Add a Postgres credential in n8n |
-| A ticket from any tool | When another tool sends a request | Nothing. The ticket waits in **Backlog** |
+"Commands" means that you allow them in the project. "gh" is GitHub's command, installed and signed in.
 
-The database example uses a credential stored in n8n. It does not use the Postgres connection of Director's Settings.
+| Example | What you get | Needs |
+| --- | --- | --- |
+| **Every day** | | |
+| Morning brief | A summary of what waits for you | Nothing |
+| Nightly tests, fixed by a dev | A fix on a branch when tests fail | Commands |
+| Flaky tests, hunted at night | A dev on tests that fail only sometimes | Commands |
+| **Every week** | | |
+| Weekly dependency check | Safe updates on a branch | Nothing |
+| Guides that no longer match the code | Corrected pages on a branch | Nothing |
+| Tickets asleep for two weeks | A proposal, and you decide | Nothing |
+| Release notes, drafted for you | A draft in a ticket | Nothing |
+| Dead links in your guides | A ticket with the dead links | Commands |
+| **When something happens** | | |
+| CI failed on the main branch | A dev on the cause | Commands, gh |
+| New pull requests, reviewed for you | A review in a ticket. From a fork, you are asked first | Commands, gh |
+| New GitHub issues, triaged with you | The lead's opinion, then you choose | For a private repository, a GitHub credential in n8n |
+| **From another tool** | | |
+| A ticket from any tool | An address that adds tickets | Nothing |
+| An error becomes a ticket | A ticket, if you say yes | Nothing |
+| Your Linear issues become tickets | Your issues in **Backlog** | A Linear credential in n8n |
+| Weekly database report | The result of a query in a ticket | A Postgres credential in n8n |
+
+Director fills in your test command, GitHub repository, main branch and time zone when it finds them. The page says what is left for you.
+
+A tool on the internet cannot reach the n8n that Director installs.
 
 ## Make your own
 
-- **Ask for it.** Finish the sentence **Create a workflow that** and press **Ask the lead**. It becomes a ticket, and the workflow comes back turned off for you to read.
-- **Upload** an n8n workflow file, or drop it on the page.
-- **Draw it in n8n.** **Open in n8n** opens its full editor in your browser.
+- **Ask for it.** Finish the sentence **Create a workflow that** and press **Ask the lead**. It comes back turned off.
+- **Upload** an n8n workflow file, or draw one with **Open in n8n**.
+- **Start from pieces.** A piece is a short chain of steps: ask a dev, the lead or you, run a command, or add a ticket only once. All but the last wait for the answer.
+
+In a terminal, `director-workflow pieces` lists them. This adds one after the step you name:
+
+```sh
+director-workflow piece ask-you --into WORKFLOW_ID --after "Run the tests"
+```
+
+`director-workflow list` gives the id. Without `--into`, it prints the piece, to paste in n8n.
+
+## What never happens without you
+
+- **Installing n8n, or deleting its data.**
+- **Turning a workflow on.** The lead does it only if you asked for that.
+- **Running commands in your project.** Off for each project until you press **Allow commands**.
+
+For the lead, these are instructions, not a lock.
+
+No example merges, pushes or posts anything. A dev's work stays on its branch, and the lead treats it like any other: see [Integration](integration.md).
+
+> [!WARNING]
+> There is no test mode: running a workflow does its steps for real. Once allowed, any workflow of the project can run commands, with your rights on this computer.
 
 ## When a run waits
 
-A run can wait for someone without using anything meanwhile:
+**Waiting for your answer**: the question is on the [Decisions](decisions.md) page. **Waiting for the lead** or **a dev**: the run names the ticket. A dev has up to 7 days.
 
-- **Waiting for your answer.** The question is on the [Decisions](decisions.md) page.
-- **Waiting for the lead** or **Waiting for a dev.** The run names the ticket. A dev has up to 7 days.
-
-**Runs** shows what happened before. On a failed run, press **See the error**, then **Retry**. **Cancel** ends a run. If a dev is already at work, it is left as it is, and the lead takes care of it.
+**Runs** shows past runs. On a failed one, press **See the error**, then **Retry**. **Cancel** ends a run. A dev already at work is left to the lead.
 
 ## What has been tried
 
-We ran n8n 3.7.6 in Docker Desktop on macOS. The five examples ran there with a stand-in in place of the agents. Other workflows ran with real Claude Code agents: a dev, a check, the lead, then an answer from a person.
+We ran fourteen of the examples on n8n 3.7.6, in Docker Desktop on macOS, with stand-ins for the agents, the `gh` command and Linear. Others ran with real Claude Code agents.
 
-Not tried for real: Docker on Linux, n8n Cloud, and an n8n on another machine.
+Not tried for real: the database report, a Linear account, Docker on Linux, n8n Cloud, and an n8n on another machine.
 
 ## If something goes wrong
 
-- **"n8n is stopped".** No workflow runs until it starts again. Start it from the page.
-- **Docker is not found.** Install it with **Get Docker**, start it, then press **Check again**.
-- **You want to remove it.** Ask the lead, or use a terminal: `director-workflow stop` stops n8n. `director-workflow remove` removes it and keeps your workflows. Adding `--data-too` deletes them for good.
+- **"n8n is stopped".** Nothing runs until you start it from the page.
+- **Docker is not found.** Press **Get Docker**, start it, then **Check again**.
+- **You want to remove it.** Ask the lead, or run `director-workflow remove`: it keeps your workflows. With `--data-too`, it deletes them for good.
 
 Next: [Connections](connections.md), to let your agents use a database or another tool.

@@ -10,7 +10,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { appHome, exec, pickFiles, readTextFile, settings } from "herdr";
 import { buttonSize, lineHeight, radius, size, type } from "./director.js";
-import { button, card, cell, createInput, crumbs, createList, emptyState, iconButton, initControls, input, keyRouter, keyText, line, menu, openMenu, popover, propertyRow, releaseControls, removeInput, row, rowList, rowText, rowTitle, settingGroup, settingRow, smallButton, switchMark, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
+import { button, card, cell, createInput, crumbs, createList, emptyState, iconButton, initControls, input, keyRouter, keyText, line, menu, openMenu, popover, propertyRow, releaseControls, removeInput, row, rowList, rowText, rowTitle, settingGroup, settingRow, smallButton, statusIcon, switchMark, syncControls, text, textarea, toggle, uiIcon } from "./components.js";
 import { ago } from "./terms.js";
 import { saveArgs, ticketCommand, ticketQueue } from "./ticket-model.js";
 import { History, nodeById, ports, renameError, sameEdge, isMain } from "./flow.js";
@@ -337,8 +337,13 @@ export class WorkflowsPart {
     this.examples = null;
     this.openFlow(saved.id);
     const names = list => [...new Set((list || []).map(item => item.node))].join(", "), missing = names(saved.missing), unknown = names(saved.unknown);
-    this.open.needs = [missing && `Add an account in n8n for: ${missing}.`, unknown && `This n8n does not have the steps: ${unknown}.`,
+    const steps = (saved.filled || []).filter(f => f.step), zone = saved.filled?.find(f => !f.step);
+    this.open.filled = [steps.length && `Filled in from your project: ${steps.map(f => `${f.label}: ${f.value} (“${f.step}”)`).join(", ")}. Click a step to change it.`,
+      zone && `Its hours are in the time zone ${zone.value}.`].filter(Boolean).join(" ") || null;
+    // An example says what it needs in its own words. Whether commands may run has its own strip, with its button.
+    this.open.needs = [saved.needs?.length ? `Before you turn it on: ${saved.needs.join(". ")}.` : missing && `Add an account in n8n for: ${missing}.`, unknown && `This n8n does not have the steps: ${unknown}.`,
       saved.dropped?.length && `Left out: ${saved.dropped.join(", ")}.`].filter(Boolean).join(" ") || null;
+    this.open.needsN8n = Boolean(missing || unknown);
   }
   showExamples(cx) {
     this.examples = {};
@@ -692,11 +697,16 @@ export class WorkflowsPart {
     root.child(this.header(t, "flow-examples-header").pl(8)
       .child(this.icon(t, "flow-examples-back", "back", "Back to Workflows (Esc)", (_, cx) => { this.examples = null; cx.notify(); })).child(crumbs(t, this, "flow-examples-from", "Workflows", "Start from an example", cx => { this.examples = null; cx.notify(); }).ml(4)));
     if (this.failed) root.child(this.strips(t, [this.failure(t, "flows-failed")]));
-    const rows = (list || []).map(item => settingRow(t, { label: item.title, hint: `${item.description}${/[.!?]$/.test(item.description) ? "" : "."} ${item.needs?.length ? `Needs: ${item.needs.join(", ")}.` : "Works right away."}`.replace(/\.\.$/, "."), narrow,
-      control: button(t, this, "flow-example-use-" + item.name, "Use this", this.saving ? null : (_, cx) => this.write(cx, "example", async () => this.added(await this.command(["example", item.name, "--save"])))) }));
-    root.child(v_flex().id("flows-scroll").flex_1().min_h(0).track_scroll(this.scroll).overflow_y_scrollbar().child(v_flex().flex_none().w_full().max_w(size.readMax + 32).px(16).py(12).gap(8)
-      .child(text(t, "It is added turned off. Look at it, change what you need, then run it.", "control", t.secondary).whitespace_normal())
-      .child(error ? text(t, error, "control", t.danger).whitespace_normal() : !list ? text(t, "Loading the examples…", "control", t.muted) : settingGroup(t, null, rows))));
+    const use = item => button(t, this, "flow-example-use-" + item.name, "Use this", this.saving ? null : (_, cx) => this.write(cx, "example", async () => this.added(await this.command(["example", item.name, "--save"]))))
+      .accessibility_label(`Use this: ${item.title}`);
+    // Its last line: when it runs, and what is left to do before it can.
+    const about = item => line(6).pt(2).items_start().child(line(0).flex_none().h(lineHeight.small).child(item.ready ? uiIcon(t, "check", 12, t.working) : statusIcon(t, "warning", { size: 12 })))
+      .child(text(t, `${item.ready ? "Ready to use" : `Needs: ${item.needs.join(" · ")}`} · ${item.trigger}`, "small", t.secondary).flex_1().min_w(0).whitespace_normal());
+    const groups = [...new Set((list || []).map(item => item.group))].map(name => settingGroup(t, name, list.filter(item => item.group === name)
+      .map(item => settingRow(t, { label: item.title, hint: item.description, error: about(item), narrow, control: use(item) }))));
+    root.child(v_flex().id("flows-scroll").flex_1().min_h(0).track_scroll(this.scroll).overflow_y_scrollbar().child(v_flex().flex_none().w_full().max_w(size.readMax + 32).px(16).py(12).gap(24)
+      .child(text(t, "It is added turned off, with what your project says about itself filled in. Look at it, change what you need, then run it.", "control", t.secondary).whitespace_normal())
+      .children(error ? [text(t, error, "control", t.danger).whitespace_normal()] : !list ? [text(t, "Loading the examples…", "control", t.muted)] : groups)));
   }
 
   // ── Viewer ──
@@ -768,7 +778,8 @@ export class WorkflowsPart {
     if (asks.length && bridge?.problem) out.push(this.strip(t, "flow-bridge", bridge.problem, t.attention));
     else if (bridge?.commands === false && asks.some(n => n.label === COMMAND)) out.push(this.strip(t, "flow-commands", "This workflow runs commands in your project folder. They are off for this project.", t.attention,
       { actions: [smallButton(t, this, "flow-commands-on", "Allow commands", this.saving ? null : (_, cx) => this.allowCommands(true, cx))] }));
-    if (o.needs) out.push(this.strip(t, "flow-needs", o.needs, t.attention, { clear: () => { o.needs = null; }, actions: [smallButton(t, this, "flow-needs-open", "Open in n8n", (_, cx) => this.openIn(o.id, cx))] }));
+    if (o.needs) out.push(this.strip(t, "flow-needs", o.needs, t.attention, { clear: () => { o.needs = null; }, actions: !o.needsN8n ? [] : [smallButton(t, this, "flow-needs-open", "Open in n8n", (_, cx) => this.openIn(o.id, cx))] }));
+    if (o.filled) out.push(this.strip(t, "flow-filled", o.filled, null, { clear: () => { o.filled = null; } }));
     if (this.failed) out.push(this.failure(t, "flow-failed"));
     return out;
   }

@@ -1,0 +1,133 @@
+{
+  "name": "Ask a dev and wait",
+  "meta": {
+    "director": {
+      "order": 1,
+      "description": "A dev does the work on its own branch. Then: summary, branch and ticket in $json.body."
+    }
+  },
+  "nodes": [
+    {
+      "id": "833499cb-a2fd-5ea6-adb8-7edeef22912a",
+      "name": "Ask a dev",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "A title for its ticket"
+            },
+            {
+              "name": "task",
+              "value": "What the dev must do, and how to know it is done."
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "00600c16-a6ec-5807-a960-baccaafa9a7d",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "375dc5fd-2d25-5aa7-81ad-52348a74fc64"
+    },
+    {
+      "id": "76ea6a3d-c185-58ed-a1d2-d5c689a7475a",
+      "name": "Is it done?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "db61ac6a-0b15-571c-9c82-adfec89cbebf",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Ask a dev": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it done?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

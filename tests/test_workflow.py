@@ -27,7 +27,7 @@ import pytest
 
 MOD = Path(__file__).resolve().parents[1] / "mods/director"
 sys.path.insert(0, str(MOD))
-from workflow import bridge, graph, n8n, store  # noqa: E402
+from workflow import bridge, graph, n8n, project, ready, store  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader("director_workflow", str(MOD / "bin/director-workflow"))
 _spec = importlib.util.spec_from_loader("director_workflow", _loader)
@@ -422,12 +422,12 @@ SHOP = flow(node("Start", "manualTrigger"), node("Read", "httpRequest", 200, par
 
 
 def test_examples_are_ready_to_use():
-    assert len(EXAMPLES) == 5
+    assert len(EXAMPLES) == 15
     for name, body in EXAMPLES.items():
         shown = graph.graph(body, unknown={n["type"] for n in body["nodes"]} - KNOWN)
         about = body["meta"]["director"]
         assert about["description"] and isinstance(about["needs"], list) and shown["trigger"], name
-        allowed = {"Query"}  # the one step that needs a credential of the user's
+        allowed = {"Query", "Read your issues"}  # the steps that need a credential of the user's
         assert [n["name"] for n in shown["nodes"] if n["problem"] and n["name"] not in allowed] == [], name
         reached = {e["to"] for e in shown["edges"]}
         assert all(n["id"] in reached or n["group"] == "trigger" for n in shown["nodes"]), name
@@ -437,6 +437,123 @@ def test_examples_are_ready_to_use():
             if step["type"] == BASE + "httpRequest" and graph.bridge_call(step):
                 assert step["parameters"]["url"].startswith("http://director.bridge/v1/") and step["retryOnFail"], name
         assert "active" not in body and not any(e["label"] is None for e in shown["edges"]), name
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_an_example_waits_for_answers_and_changes_nothing_outside(name):
+    body, about = EXAMPLES[name], EXAMPLES[name]["meta"]["director"]
+    steps = {n["name"]: n for n in body["nodes"]}
+    following = {}
+    for a, _, b, _, _ in graph.links(body):
+        following.setdefault(a, []).append(steps[b])
+    for step in steps.values():
+        call = graph.bridge_call(step)
+        rows = {r["name"]: r["value"] for r in (step["parameters"].get("bodyParameters") or {}).get("parameters", [])}
+        if "resume" in rows:
+            assert rows["resume"] == "={{ $execution.resumeUrl }}" and [n["type"] for n in following[step["name"]]] == [BASE + "wait"]
+        assert call not in ("dev", "ask") or "resume" in rows
+        assert call != "ticket" or rows["id"], "a repeated call would add a second ticket"
+        assert call != "command" or not re.search(r"\b(push|merge|comment|create|edit|close|review|delete|rm)\b", rows["run"])
+    assert about["group"] in ready.GROUPS and set(about) == {"order", "group", "description", "needs", "fill"}
+    assert ("commands" in about["needs"]) == any(graph.bridge_call(n) == "command" for n in steps.values())
+    for row in about["fill"]:  # what is written there is a setting that can be changed afterwards
+        assert row["path"] in [f["path"] for f in graph.fields_of(steps[row["step"]], graph.bridge_call(steps[row["step"]]))]
+
+
+def test_a_strangers_words_reach_a_dev_only_after_a_yes():
+    """A pull request from a fork: the way to the dev goes through the question."""
+    links = {(a, out): b for a, out, b, _, _ in graph.links(EXAMPLES["pr-review"])}
+    assert links["From a stranger?", 0] == "Ask you" and links["Did you say yes?", 0] == "Ask a dev" and links["Did you say yes?", 1] == "One at a time"
+    for name in ("webhook-ticket", "error-ticket", "issue-triage", "linear-issues"):
+        assert not any(graph.bridge_call(n) == "dev" for n in EXAMPLES[name]["nodes"]), name
+
+
+# ---------------------------------------------------------------- what a project says about itself
+
+
+@pytest.mark.parametrize(("files", "command"), [
+    ({"mise.toml": "[tasks.test]\nrun = 'x'", "package.json": '{"scripts": {"test": "jest"}}'}, "mise run test"),
+    ({".mise.toml": "[tools]\ntest = '1'\n[tasks]\ncheck = 'x'"}, "mise run check"),
+    ({"mise.toml": "[tools]\ntest = '1'", "Makefile": "build:\n\ntest: build\n"}, "make test"),
+    ({"mise-tasks/test": "#!/bin/sh"}, "mise run test"),
+    ({"mise.toml": "tasks.test = 'x'"}, "mise run test"),
+    ({"package.json": '{"scripts": {"test": "jest"}}'}, "npm test"),
+    ({"package.json": '{"scripts": {"test": "jest"}}', "pnpm-lock.yaml": ""}, "pnpm test"),
+    ({"package.json": '{"scripts": {"test": "jest"}, "packageManager": "yarn@4.1.0"}'}, "yarn test"),
+    ({"package.json": '{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}}'}, None),
+    ({"package.json": "not json", "Makefile": "test := 1\ncheck:\n"}, "make check"),
+    ({"tests/test_cart.py": "", "uv.lock": ""}, "uv run pytest"),
+    ({"pyproject.toml": "[tool.pytest.ini_options]"}, "python3 -m pytest"),
+    ({"README.md": "make test"}, None),
+])
+def test_the_test_command_of_a_project(tmp_path, files, command):
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert project.test_command(tmp_path) == command
+
+
+@pytest.mark.parametrize(("url", "name"), [
+    ("https://github.com/acme/acme-shop.git", "acme/acme-shop"), ("git@github.com:acme/acme.shop.git", "acme/acme.shop"),
+    ("ssh://git@github.com/acme/acme-shop", "acme/acme-shop"), ("https://token@github.com/acme/acme-shop", "acme/acme-shop"),
+    ("https://gitlab.com/acme/acme-shop.git", None), ("https://evil.example.com/github.com/acme/x", None),
+])
+def test_the_repository_and_the_main_branch(tmp_path, url, name):
+    for args in (["init", "-q", "-b", "trunk"], ["remote", "add", "origin", url]):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
+    assert project.repository(tmp_path) == name and project.main_branch(tmp_path) is None
+    subprocess.run(["git", "-C", str(tmp_path), "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"], check=True)
+    assert project.main_branch(tmp_path) == "trunk"
+
+
+def test_an_example_is_filled_in_and_the_rest_is_said():
+    body = EXAMPLES["ci-failed"]
+    full, filled, left = graph.fill(body, {"branch": "trunk", "timezone": "Europe/Paris"})
+    run = next(n for n in full["nodes"] if n["name"] == "List the last runs")["parameters"]["bodyParameters"]["parameters"][0]["value"]
+    assert run.startswith("gh run list --branch trunk --limit") and full["settings"]["timezone"] == "Europe/Paris" and left == []
+    assert [(f["step"], f["label"], f["value"]) for f in filled] == [("List the last runs", "Main branch", "trunk"), (None, "Time zone", "Europe/Paris")]
+    assert "timezone" not in body["settings"]  # the file is not touched
+    assert graph.fill(EXAMPLES["nightly-tests"], {})[2] == ["Your test command in “Run the tests”"]
+
+
+def test_what_can_be_used_as_it_is_comes_first_in_its_group():
+    bare = ready.examples({}, {})
+    assert list(dict.fromkeys(r["group"] for r in bare)) == list(ready.GROUPS.values()) and all(r["ready"] == (not r["needs"]) for r in bare)
+    for group in ready.GROUPS.values():
+        states = [r["ready"] for r in bare if r["group"] == group]
+        assert states == sorted(states, reverse=True)
+    nightly = {r["name"]: r for r in ready.examples({"test": "make test"}, {"commands": True})}["nightly-tests"]
+    assert nightly["ready"] and nightly["filled"][0]["value"] == "make test"
+
+
+# ---------------------------------------------------------------- ready chains
+
+
+def test_a_piece_goes_between_two_steps_and_keeps_the_rest():
+    once, first = graph.insert(SHOP, ready.piece("ask-dev"), "Read")
+    twice, second = graph.insert(once, ready.piece("ask-dev"), "Is it done?", 1)
+    assert first == ["Ask a dev", "Wait for the dev", "Is it done?"] and second == ["Ask a dev 2", "Wait for the dev 2", "Is it done? 2"]
+    found = {(a, out, b) for a, out, b, _, _ in graph.links(twice)}
+    assert {("Read", 0, "Ask a dev"), ("Is it done?", 0, "Tell"), ("Is it done?", 1, "Ask a dev 2")} <= found and ("Read", 0, "Tell") not in found
+    assert len({n["id"] for n in twice["nodes"]}) == len(twice["nodes"]) == 9 and len({n["webhookId"] for n in twice["nodes"] if n.get("webhookId")}) == 2
+    assert len({tuple(n["position"]) for n in twice["nodes"]}) == 9, "no step covers another"
+    assert len(SHOP["nodes"]) == 3
+    for after, out in (("Read", 1), ("Nope", 0), ("Read", -1)):
+        with pytest.raises(graph.Invalid):
+            graph.insert(SHOP, ready.piece("ask-you"), after, out)
+
+
+@pytest.mark.parametrize("name", ready.files("piece"))
+def test_the_examples_are_made_of_the_pieces(name):
+    """A step that waits for somebody looks the same everywhere, apart from its words."""
+    piece = ready.piece(name)
+    assert piece["meta"]["director"]["description"] and graph.graph(piece)["nodes"][0]["name"] == piece["nodes"][0]["name"]
+    call = next(n for n in piece["nodes"] if graph.bridge_call(n))
+    same = {k: v for k, v in call["parameters"].items() if k != "bodyParameters"}
+    for body in EXAMPLES.values():
+        for step in body["nodes"]:
+            if graph.bridge_call(step) == graph.bridge_call(call):
+                assert {k: v for k, v in step["parameters"].items() if k != "bodyParameters"} == same and step["credentials"] == call["credentials"]
 
 
 @pytest.mark.parametrize(("kind", "parameters", "sentence"), [
@@ -523,7 +640,8 @@ def test_a_run_shows_each_step():
 def test_nothing_works_before_the_setup(bare):
     assert bare.run("status")["state"] == "none"
     assert "setup --local" in bare.run("list", code=5)
-    assert len(bare.run("examples")) == 5
+    assert len(bare.run("examples")) == 15 and len(bare.run("pieces")) == 5 and bare.run("piece", "ask-you")["nodes"]
+    assert "Unknown piece" in bare.run("piece", "nope", code=3) and "both" in bare.run("piece", "ask-you", "--into", "x", code=2)
     assert "nodes" in json.loads(bare.raw("director-workflow", "example", "nightly-tests").stdout)
     assert "Unknown example" in bare.run("example", "nope", code=3)
 
@@ -581,8 +699,37 @@ def test_the_team_token_goes_to_the_bridge_alone(world):
 def test_saves_at_the_same_time_share_one_token_and_one_tag(world):
     with ThreadPoolExecutor(5) as pool:
         saved = list(pool.map(lambda name: world.raw("director-workflow", "example", name, "--save", "--json"), EXAMPLES))
-    assert len({json.loads(s.stdout)["id"] for s in saved}) == 5 and len(world.n8n.credentials) == len(world.n8n.tags) == 1
-    assert len(world.run("list")) == 5
+    assert len({json.loads(s.stdout)["id"] for s in saved}) == len(EXAMPLES) and len(world.n8n.credentials) == len(world.n8n.tags) == 1
+    assert len(world.run("list")) == len(EXAMPLES)
+
+
+def test_an_example_is_saved_with_what_the_project_says(world):
+    (world.root / "Makefile").write_text("test:\n\ttrue\n")
+    saved = world.run("example", "nightly-tests", "--save")
+    assert saved["filled"][0] == {"step": "Run the tests", "label": "Test command", "value": "make test"} and saved["commands_off"] and saved["needs"] == []
+    kept = world.n8n.flows[saved["id"]]
+    assert next(n for n in kept["nodes"] if n["name"] == "Run the tests")["parameters"]["bodyParameters"]["parameters"][0]["value"] == "make test"
+    assert kept["settings"]["timezone"] and not kept["active"]
+    world.run("commands", "on")
+    row = next(r for r in world.run("examples") if r["name"] == "nightly-tests")
+    assert row["ready"] and not world.run("example", "nightly-tests", "--save")["commands_off"]
+
+
+def test_a_piece_joins_a_saved_workflow(world):
+    saved = world.save(SHOP)
+    done = world.run("piece", "ask-you", "--into", saved["id"], "--after", "Read", "--if-revision", saved["revision"])
+    assert done["added"] == ["Ask you", "Wait for your answer", "Did you say yes?"]
+    called = next(n for n in world.n8n.flows[saved["id"]]["nodes"] if n["name"] == "Ask you")
+    assert called["parameters"]["url"].endswith("/v1/ask") and "director.bridge" not in called["parameters"]["url"] and called["credentials"]["httpHeaderAuth"]["id"] in world.n8n.credentials
+    assert "changed in n8n" in world.run("piece", "ask-you", "--into", saved["id"], "--after", "Read", "--if-revision", saved["revision"], code=4)
+    assert "no step" in world.run("piece", "ask-you", "--into", saved["id"], "--after", "Nope", code=2)
+
+
+def test_the_open_tickets_say_when_they_moved_and_what_they_ask(team):
+    [first, _] = [team.ticket("add", title) for title in ("Price", "Colour")]
+    team.ticket("decide", "add", "--by", "user", "--wait", "--why=x", "--recommend=Yes", "--option", "Yes", "a", "--option", "No", "b", first["id"], "Which one?")
+    rows = {t["title"]: t for t in team.call("tickets", method="GET")[1]["tickets"]}
+    assert (rows["Price"]["questions"], rows["Colour"]["questions"]) == (1, 0) and rows["Price"]["updated_at"].endswith("Z")
 
 
 def test_run_follow_cancel_and_retry(world):

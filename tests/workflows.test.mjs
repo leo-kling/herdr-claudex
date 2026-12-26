@@ -229,14 +229,40 @@ test("a file is uploaded and opened, and a wrong one is refused in words", async
   assert.equal(p.part.graph.name, "From the web");
 });
 
-test("an example opens turned off and says which accounts it needs", async t => {
+test("the examples are in groups, and each says what it needs", async t => {
   const p = open(t);
   await p.read("status", "list");
   await p.click("flows-examples");
-  await p.click("flow-example-use-orders-report");
+  const said = texts(p.draw()), groups = ["Every day", "Every week", "When something happens", "From another tool"].map(name => said.indexOf(name));
+  assert.ok(groups.every((at, i) => at > (groups[i - 1] ?? -1)), groups.join());
+  assert.ok(said.includes("Ready to use · Every day at 02:00"));
+  assert.ok(said.some(text => /^Needs: GitHub's gh command, .+ · Every 15 minutes$/.test(text)));
+  assert.equal(said.filter(text => text === "Use this").length, 15);
+});
+
+test("an example opens turned off, with what the project says filled in", async t => {
+  const p = open(t);
+  await p.read("status", "list");
+  await p.click("flows-examples");
+  await p.click("flow-example-use-nightly-tests");
   await p.read("flow", "list");
   assert.equal(p.part.graph.active, false);
-  assert.ok(texts(p.draw()).some(text => /^Add an account in n8n for: .+\.$/.test(text)));
+  assert.equal(p.part.graph.nodes.find(n => n.name === "Run the tests").summary, "npm test");
+  assert.ok(texts(p.draw()).some(text => /^Filled in from your project: Test command: npm test \(“Run the tests”\)\. Click a step to change it\. .+Europe\/Paris\.$/.test(text)));
+  assert.equal(byId(p.draw(), "flow-needs"), undefined);
+});
+
+test("an example says what is left to do, and offers n8n only when the account goes there", async t => {
+  const p = open(t);
+  await p.read("status", "list");
+  for (const [name, words, there] of [["linear-issues", /^Before you turn it on: A Linear credential in n8n/, true], ["ci-failed", /^Before you turn it on: GitHub's gh command/, false]]) {
+    await p.click("flows-examples");
+    await p.click("flow-example-use-" + name);
+    await p.read("flow", "list");
+    assert.ok(texts(p.draw()).some(text => words.test(text)), name);
+    assert.equal(Boolean(byId(p.draw(), "flow-needs-open")), there, name);
+    p.part.discard(p.cx);
+  }
 });
 
 test("a setting is edited, saved once, and undo writes it back", async t => {

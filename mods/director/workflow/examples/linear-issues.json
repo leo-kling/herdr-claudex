@@ -1,0 +1,224 @@
+{
+  "name": "Your Linear issues become tickets",
+  "meta": {
+    "director": {
+      "order": 3,
+      "group": "tool",
+      "description": "Each open issue assigned to you in Linear becomes a ticket, parked until you look at it.",
+      "needs": [
+        "A Linear credential in n8n, on “Read your issues”"
+      ],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "804a3f3b-86ee-5009-8a5e-622662b0d9cf",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Linear issues become tickets\nChoose your Linear credential in “Read your issues”.\nTickets wait in Backlog: nothing starts by itself. Linear is only read.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "2c623b56-2dd1-5ec5-9fc3-b3572da2ca52",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f8a47308-e0bc-5b0a-92d1-f7d6b6082a3e",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a8bb80dd-76c5-5dc1-9847-48d23cf7f93f",
+      "name": "Read your issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linearApi",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "{ viewer { assignedIssues(first: 20, filter: { state: { type: { in: [\"unstarted\", \"started\"] } } }) { nodes { id identifier title description url } } } }"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "28e5ef18-f3ec-5354-be31-e9cc81753782",
+      "name": "One item for each",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "jsCode": "if ($json.errors) throw new Error($json.errors[0].message);\nreturn $json.data.viewer.assignedIssues.nodes.map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "695bac00-7fbe-5bb5-8421-f3ddabde495b",
+      "name": "Only new ones",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.id }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "6aea6758-1775-588a-926f-6728d48e44b9",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $json.identifier }}: {{ $json.title }}"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $json.url }}\n\n{{ $json.description || '' }}"
+            },
+            {
+              "name": "id",
+              "value": "=linear-{{ $json.identifier }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Read your issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Read your issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read your issues": {
+      "main": [
+        [
+          {
+            "node": "One item for each",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item for each": {
+      "main": [
+        [
+          {
+            "node": "Only new ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new ones": {
+      "main": [
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

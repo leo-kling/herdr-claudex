@@ -1,0 +1,280 @@
+{
+  "name": "Guides that no longer match the code",
+  "meta": {
+    "director": {
+      "order": 2,
+      "group": "week",
+      "description": "A dev compares the week's changes with your README and docs, and corrects the pages that are out of date.",
+      "needs": [],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "29479fea-626a-5dd0-afa8-2a6ffd881f03",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Guides against code\nThe corrections stay on their branch until your lead reviews them.\nIn the request, name the folders that hold your guides if they are not in docs/.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "ff38a01f-616e-5487-b93f-33ddf025a5d4",
+      "name": "Every Tuesday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                2
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "34f00f9a-0ca6-5171-9e52-3e0d54aaa994",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "6c73d5ab-efe6-50fc-ab16-1cfb6f6dca69",
+      "name": "Ask a dev to compare",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Correct the guides that no longer match the code"
+            },
+            {
+              "name": "task",
+              "value": "Look at what was merged in the last 7 days (git log --since=7.days). For each change that a user or a developer of this project can see, find the pages that describe it: the README, the docs folder and the other guides. Correct each page that no longer says the truth, in small commits. In your summary, give for each page what changed in the code and what the page said. If every page is right, change nothing and say so."
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "550584ec-9070-56da-b9fd-38080e77de96",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "5352edba-2c8c-5112-9f3d-cecabcf348dc"
+    },
+    {
+      "id": "6b1f9759-a7ed-5d27-b479-25faa86852ec",
+      "name": "Is it done?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e583e596-5a7d-5c85-9ad7-7727e1f80426",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "1f13f869-f17b-5247-ae1f-d0881ba34b83",
+      "name": "Ready for review",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e9817f05-18dc-56a5-83f0-ef3688ddf7f1",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "The guides could not be checked"
+            },
+            {
+              "name": "detail",
+              "value": "=The dev stopped with: {{ $json.body.status }}\n{{ $json.body.summary }}\nIts ticket: {{ $json.body.ticket }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-guides"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every Tuesday": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to compare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to compare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask a dev to compare": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it done?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it done?": {
+      "main": [
+        [
+          {
+            "node": "Ready for review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

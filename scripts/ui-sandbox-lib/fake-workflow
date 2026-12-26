@@ -13,6 +13,10 @@ import os
 import sys
 import time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../mods/director"))
+from workflow import graph, ready  # noqa: E402  the examples are Director's own
+
 
 def node(id, name, type, label, group, x, y, summary="", fields=(), outputs=("",), inputs=None, **extra):
     return {"id": id, "name": name, "type": type, "label": label, "group": group, "x": x, "y": y, "disabled": False, "summary": summary,
@@ -86,12 +90,8 @@ def big():
             "edges": [edge(f"b{i}", f"b{i + 1}") for i in range(59)] + [edge(f"b{i}", f"b{i + 11}") for i in range(0, 48, 7)]}
 
 
-EXAMPLES = [
-    ("nightly-tests", "Nightly tests, then fix", "Runs the tests every night. A dev fixes what fails and you decide on the merge.", [], NIGHTLY),
-    ("weekly-dependencies", "Weekly dependency check", "Looks for outdated packages every Monday and opens a ticket with the safe updates.", [], REPORT),
-    ("issue-triage", "Triage new GitHub issues", "Sorts each new issue, gives bugs to the lead and asks you about the rest.", ["GitHub"], TRIAGE),
-    ("orders-report", "Orders report from Postgres", "Reads your database once a week and posts a short summary.", ["Postgres", "Slack"], REPORT),
-]
+# What the demo project says about itself: its test command, but no gh on this computer.
+KNOWN = {"test": "npm test", "repository": "acme/acme-shop", "branch": "main", "timezone": "Europe/Paris"}
 iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -194,9 +194,9 @@ class Demo:
         return dict({"id": id, "name": names.get(id, {}).get("name", id), "state": "pending", "started_at": None, "duration": None, "times": 0,
                      "items": [], "output": None, "truncated": False, "error": None, "waiting": None}, **more)
 
-    def add(self, graph, name):
+    def add(self, drawn, name):
         id = "w" + str(int(time.time() * 1000))
-        self.db["flows"][id] = dict(copy.deepcopy(graph), id=id, name=name, active=False, rev=1, updated=time.time())
+        self.db["flows"][id] = dict(copy.deepcopy(drawn), id=id, name=name, active=False, rev=1, updated=time.time())
         return {"id": id, "name": name, "revision": "r1", "missing": [], "unknown": [], "dropped": []}
 
 
@@ -300,19 +300,22 @@ def answer(demo, a):
         run["of"] = id
         return {"run": run["id"]}
     elif verb == "examples":
-        return [dict(zip(("name", "title", "description", "needs"), e)) for e in EXAMPLES]
+        return ready.examples(KNOWN, {"commands": db["commands"], "gh": False})
     elif verb == "example":
-        _, title, _, needs, graph = next(e for e in EXAMPLES if e[0] == id)
-        return dict(demo.add(graph, title), missing=[{"node": n["name"], "type": "account", "name": None} for n in graph["nodes"] if needs and n.get("credentials")])
+        flow, filled, left = graph.fill(ready.example(id), KNOWN)
+        missing = [m for n in graph.nodes_of(flow) for m in graph.missing_credentials(n, None)]
+        about = flow["meta"]["director"]
+        return dict(demo.add(graph.graph(flow), flow["name"]), missing=missing, filled=filled,
+                    needs=ready.left_to_do(about, {"commands": True, "gh": False}, left), commands_off="commands" in about["needs"] and not db["commands"])
     elif verb == "save":
         try:
             with open(a.file) as f:
                 source = json.load(f)
-            graph = {"nodes": [node(n["id"], n["name"], n["type"], n["type"].split(".")[-1], "app", *n["position"]) for n in source["nodes"]],
+            drawn = {"nodes": [node(n["id"], n["name"], n["type"], n["type"].split(".")[-1], "app", *n["position"]) for n in source["nodes"]],
                      "edges": [], "notes": [], "trigger": "Started by hand"}
         except (ValueError, KeyError, TypeError):
             raise Stop("This file is not an n8n workflow.", 2)
-        return demo.add(graph, source.get("name") or "Uploaded workflow")
+        return demo.add(drawn, source.get("name") or "Uploaded workflow")
     elif verb != "open":
         raise Stop(f"unknown command {verb}", 2)
     return {}

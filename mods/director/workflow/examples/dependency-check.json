@@ -2,9 +2,11 @@
   "name": "Weekly dependency check",
   "meta": {
     "director": {
-      "order": 2,
-      "description": "Every Monday, a dev looks for outdated or vulnerable dependencies and updates the safe ones.",
-      "needs": []
+      "order": 1,
+      "group": "week",
+      "description": "A dev looks for outdated or vulnerable dependencies and updates the safe ones.",
+      "needs": [],
+      "fill": []
     }
   },
   "nodes": [

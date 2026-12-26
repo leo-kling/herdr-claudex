@@ -604,6 +604,65 @@ def copied(workflow: dict) -> dict:
     return body
 
 
+def fill(workflow: dict, known: dict[str, str]) -> tuple[dict, list[dict], list[str]]:
+    """An example with what the project already says written in its steps: the copy, what was written, and what is left to
+    the user. `fill` in its file says where each value goes, and `as` the words around it."""
+    flow, filled, left = copy.deepcopy(workflow), [], []
+    for row in ((flow.get("meta") or {}).get("director") or {}).get("fill") or []:
+        value = known.get(row["what"])
+        if not value:
+            left += [row["need"]] if row.get("need") else []
+            continue
+        node = next(n for n in nodes_of(flow) if n.get("name") == row["step"])
+        assign(node["parameters"], row["path"], row.get("as", "{}").replace("{}", value))
+        filled.append({"step": row["step"], "label": row["label"], "value": value})
+    zone = known.get("timezone")
+    if zone and any(n.get("type") == BASE + "scheduleTrigger" for n in nodes_of(flow)):
+        flow["settings"] = {**(flow.get("settings") or {}), "timezone": zone}
+        filled.append({"step": None, "label": "Time zone", "value": zone})
+    return flow, filled, left
+
+
+def insert(workflow: dict, piece: dict, after: str, out: int = 0) -> tuple[dict, list[str]]:
+    """The workflow with a ready chain behind one output of a step. What followed that output now follows the first output
+    of the chain's last step. Returns it with the names of the new steps."""
+    flow, taken = copy.deepcopy(workflow), {str(n.get("name")) for n in nodes_of(workflow)}
+    source = next((n for n in nodes_of(flow) if n.get("name") == after), None) or find(flow, after)
+    chain = copy.deepcopy({"nodes": nodes_of(piece), "connections": piece.get("connections") or {}})
+    for node in list(chain["nodes"]):
+        name, count = node["name"], 2
+        while name in taken:
+            name, count = f"{node['name']} {count}", count + 1
+        taken.add(name)
+        rename(chain, node, name)
+        node["id"] = str(uuid.uuid4())
+        if node.get("webhookId"):
+            node["webhookId"] = str(uuid.uuid4())
+    first, last = chain["nodes"][0], chain["nodes"][-1]
+    used = max((i + 1 for a, i, _, _, kind in links(flow) if a == source["name"] and kind == "main"), default=0)
+    if source.get("type") == NOTE or not 0 <= out < len(outputs_of(source, used)):
+        raise Invalid(f"“{one_line(source['name'], 40)}” has no output {out}.")
+    left, top = source.get("position") or [0, 0]
+    first_x = first["position"][0]
+    width = last["position"][0] - first_x + 240
+    for node in nodes_of(flow):  # make room, without moving what stands before
+        spot = node.get("position")
+        if isinstance(spot, list) and len(spot) == 2 and spot[0] > left:
+            node["position"] = [spot[0] + width, spot[1]]
+    for node in chain["nodes"]:
+        node["position"] = [left + 240 + node["position"][0] - first_x, top + node["position"][1] + out * 200]
+    connections = flow["connections"] = {**(flow.get("connections") or {}), **chain["connections"]}
+    outs = connections.setdefault(source["name"], {}).setdefault("main", [])
+    while len(outs) <= out:
+        outs.append([])
+    after_it, outs[out] = outs[out] or [], [{"node": first["name"], "type": "main", "index": 0}]
+    if after_it:
+        ends = connections.setdefault(last["name"], {}).setdefault("main", [[]])
+        ends[0] = [*(ends[0] or []), *after_it]
+    flow["nodes"] = [*flow["nodes"], *chain["nodes"]]
+    return flow, [n["name"] for n in chain["nodes"]]
+
+
 def number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 1e7
 

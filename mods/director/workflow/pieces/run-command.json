@@ -1,0 +1,133 @@
+{
+  "name": "Run a command and read its result",
+  "meta": {
+    "director": {
+      "order": 4,
+      "description": "A command in the project folder, once you allow commands. Then: code and output in $json.body."
+    }
+  },
+  "nodes": [
+    {
+      "id": "c3e4b853-0f9d-55d0-ad21-7f7bf50f4705",
+      "name": "Run a command",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/command",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "run",
+              "value": "git status --short"
+            },
+            {
+              "name": "timeout",
+              "value": "1800"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "5610fbe7-48db-58a3-9d81-f219d1a3e6ef",
+      "name": "Wait for the command",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "aaa9f58a-6b81-5143-9296-dfea441ef4e0"
+    },
+    {
+      "id": "5cf797a5-14cf-5118-a5ef-e0b714ac66a3",
+      "name": "Did it work?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "66be4f05-781c-5e79-8609-4b734a3812cc",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Run a command": {
+      "main": [
+        [
+          {
+            "node": "Wait for the command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the command": {
+      "main": [
+        [
+          {
+            "node": "Did it work?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

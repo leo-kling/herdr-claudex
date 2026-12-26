@@ -1,0 +1,452 @@
+{
+  "name": "Flaky tests, hunted at night",
+  "meta": {
+    "director": {
+      "order": 3,
+      "group": "day",
+      "description": "Runs your tests five times on the same code. When the result changes, a dev looks for the cause.",
+      "needs": [
+        "commands"
+      ],
+      "fill": [
+        {
+          "what": "test",
+          "step": "Run the tests",
+          "path": "bodyParameters.parameters[0].value",
+          "label": "Test command",
+          "need": "Your test command in “Run the tests”"
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "6fc96a01-f898-5c72-a08d-45fca0efc140",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Flaky tests\nRuns your tests five times on the same code. A test that passes once and fails once is flaky.\nWhen every run fails, nothing happens: “Nightly tests” is the workflow for that.\nChange 5 in “Five times” for more runs.",
+        "width": 560,
+        "height": 190
+      }
+    },
+    {
+      "id": "6d62555d-d0eb-5325-8fbd-42fe8d2f2792",
+      "name": "Every night",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d6a4a8a2-88af-5306-aebe-b01f1ff92f50",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d64d2c40-fa84-52a2-b530-64adac6caa2d",
+      "name": "Five times",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "return Array.from({ length: 5 }, (_, i) => ({ json: { turn: i + 1 } }));"
+      }
+    },
+    {
+      "id": "397c1c6e-f5f4-5a3f-a920-65680cd90e09",
+      "name": "One at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "5c3f7ca8-2416-5345-95ed-eec008e5b57d",
+      "name": "Run the tests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/command",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "run",
+              "value": "npm test"
+            },
+            {
+              "name": "timeout",
+              "value": "1800"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "787702b1-cab8-5be2-b149-e1058bc6d94d",
+      "name": "Wait for the tests",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "59a0a734-0628-5a6c-b84f-544cb414f903"
+    },
+    {
+      "id": "43fbe5f3-bca3-5ab5-9b2c-1e229321912b",
+      "name": "Compare the runs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const runs = $input.all().map((item) => item.json.body);\nconst bad = runs.filter((run) => !run.ok);\nif (!bad.length || bad.length === runs.length) return []; // always the same result: nothing is flaky\nreturn [{ json: { bad: bad.length, all: runs.length, output: String(bad[0].output).slice(-12000) } }];"
+      }
+    },
+    {
+      "id": "a847d913-808e-5c1f-9649-673cf50551ec",
+      "name": "Ask a dev to find why",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Fix the flaky tests"
+            },
+            {
+              "name": "task",
+              "value": "=On the same code, the project's test command failed {{ $json.bad }} times out of {{ $json.all }}. Find the tests that do not always give the same result and correct the cause: do not skip them, and do not only run them again. Then run the tests several times to check.\n\nThe end of a failed run:\n{{ $json.output }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "a7d049a0-f7b0-5b47-ae14-cc44dc22288a",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "ba15710a-3257-5371-baa5-8e0981609aa5"
+    },
+    {
+      "id": "566df3e5-f842-5be9-ae43-621910db3295",
+      "name": "Is it fixed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4d73485e-347c-5741-9ef1-9241e60343a8",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "a63e7d45-ce65-5079-b8d9-ea614c6f07e0",
+      "name": "Ready for review",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        -100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5caff752-5cea-561b-be07-78b387c5cb63",
+      "name": "Tell the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Some tests are still flaky"
+            },
+            {
+              "name": "detail",
+              "value": "=The dev stopped with: {{ $json.body.status }}\n{{ $json.body.summary }}\nIts ticket: {{ $json.body.ticket }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-flaky"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every night": {
+      "main": [
+        [
+          {
+            "node": "Five times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Five times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Five times": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One at a time": {
+      "main": [
+        [
+          {
+            "node": "Compare the runs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run the tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare the runs": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to find why",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask a dev to find why": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it fixed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it fixed?": {
+      "main": [
+        [
+          {
+            "node": "Ready for review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the tests": {
+      "main": [
+        [
+          {
+            "node": "Wait for the tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the tests": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

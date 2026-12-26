@@ -1,0 +1,86 @@
+{
+  "name": "Add a ticket once, not twice",
+  "meta": {
+    "director": {
+      "order": 5,
+      "description": "One ticket for each new item. An item is known by its id, also in the next runs."
+    }
+  },
+  "nodes": [
+    {
+      "id": "7028e4ff-f37f-521a-b940-ff269c4cfbfc",
+      "name": "Only new ones",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.id ?? $json.body?.ticket ?? $json.title ?? $execution.id }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "037edf6d-0a3b-5c7d-88dc-57e75affaba9",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $json.title || $json.body?.summary?.slice(0, 80) || 'A title for the ticket' }}"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $json.detail || $json.body?.summary || '' }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-{{ $json.id ?? $json.body?.ticket ?? $json.title ?? $execution.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Only new ones": {
+      "main": [
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

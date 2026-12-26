@@ -278,8 +278,9 @@ class Bridge:
         if not Path(root).is_dir():
             raise graph.Unknown("This project's folder no longer exists.")
         if (method, path) == ("GET", "/v1/tickets"):
-            return 200, {"tickets": [{k: t.get(k) for k in ("id", "title", "status", "assignee", "dev", "member")} for t in self.tickets(root)
-                                     if t.get("status") not in CLOSED]}
+            return 200, {"tickets": [{**{k: t.get(k) for k in ("id", "title", "status", "assignee", "dev", "member", "updated_at")},
+                                      "questions": sum(d.get("status") in ("open", "deferred") for d in t.get("decisions") or [])}
+                                     for t in self.tickets(root) if t.get("status") not in CLOSED]}
         kind = path[4:] if path.startswith("/v1/") else ""
         if method != "POST" or kind not in ("dev", "lead", "ask", "ticket", "command"):
             raise graph.Unknown("There is no such call.")

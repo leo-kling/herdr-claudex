@@ -527,7 +527,8 @@ one they already have. Say it in one line on the setup screen, with a link to th
 | `runs [ID] [--limit N]` · `run-show RUN` | runs, and one run with the state, duration, output (first 64 KB) and error of each node |
 | `cancel RUN` · `retry RUN` | print `{run}`. A failed run is retried from its failed step with the saved version. A canceled one starts over |
 | `open [ID] [--print\|--password]` | opens the n8n editor in the browser. `--print` only prints `{url, account}`, `--password` copies the local copy's password |
-| `examples` · `example NAME [--save]` | ready-made workflows for Director, in n8n's format with a Director bridge call. `--save` uploads it like `save` |
+| `examples` · `example NAME [--save]` | ready-made workflows for Director, in n8n's format with a Director bridge call, filled in with what the project says about itself. `--save` uploads it like `save` and adds `{filled, needs, commands_off}` to what it prints |
+| `pieces` · `piece NAME [--into ID --after STEP [--out N] [--if-revision R]]` | ready chains of steps (`ask-dev`, `ask-lead`, `ask-you`, `run-command`, `ticket-once`). Alone it prints one in n8n's format. With `--into` it goes after a step of a saved workflow, on output N (0 is the first), and what followed that output now follows the first output of the chain. Prints like `save`, with `added`: the names of the new steps |
 | `commands on\|off` | whether workflows may run commands in this project. Only the user decides |
 | `bridge --serve` · `bridge --ensure` | see below |
 
@@ -540,6 +541,14 @@ one they already have. Say it in one line on the setup screen, with a link to th
 - `run-show` prints a run with `error` and `nodes: [{id, name, state, started_at, duration, times, items, output, truncated, error, waiting}]` in the workflow's order. `state` is `pending`, `running`, `waiting`, `success`,
   `error`, `canceled` or `skipped` (the run ended without it). `items` counts what left each output, `times` how often it ran, `output` is JSON text of the last time.
   `waiting` is null or `{for: "dev"|"lead"|"answer"|"command"|"call"|"time", ticket, dev, decision, until, detail}`.
+
+- `examples` is `[{name, title, description, group, ready, needs, filled, trigger, steps}]`, by group (`Every day`, `Every week`, `When something happens`, `From another tool`), the `ready` ones first in each. `needs` lists in words what is left to do.
+  `filled` is `[{step, label, value}]`, with `step` null for the time zone. `commands_off` says the example runs commands and the project does not allow them yet. `pieces` is `[{name, title, description, steps}]`.
+
+**Examples and pieces** are files in `mods/director/workflow/examples` and `pieces`. `meta.director` holds their `order` and `description`, and for an example its `group`, its `needs` (`commands`, `gh`, or a sentence) and `fill`: `[{what, step, path, label, need?, as?}]`, where `what` is `test`, `repository` or `branch`.
+What Director fills in is read from files and Git, and nothing of the project is run: the test command from a `test` or `check` task of mise, else `package.json`, a `Makefile` or pytest; the GitHub repository from the remotes; the main branch; the time zone of the computer. What it does not find keeps its placeholder and is named in `needs`.
+A piece is a chain that is copied into the workflow, not an n8n sub-workflow. A sub-workflow runs as a run of its own: the parent would only show that it waits, without the ticket or the dev, and `run-ended` would come while the parent still uses the dev's branch.
+In an example, text written by a stranger reaches a `dev` step only after an `ask` step. No example merges, pushes or posts.
 
 **Graph.** `{id, name, active, archived, mine, revision, trigger, updated_at, nodes: [{id, name, type, label, group, x, y, disabled, summary, problem, inputs, outputs, credentials, fields: [{path, label, kind, value, options}]}], edges: [{from, out, to, in, type, label}], notes: [{id, x, y, w, h, text}]}`.
 `group` is `trigger`, `agent`, `flow`, `data`, `app` or `code`. `summary` is one line about its settings. `inputs` is 0 for a trigger, else a count. `outputs` lists the label of each output, `[""]` when there is only one. `from`, `to` and an operation's `node` are node ids.
@@ -567,7 +576,7 @@ In a file, `http://director.bridge/v1/…` stands for its address and the creden
 | `POST /v1/dev` `{task, title, member?, engine?, resume}` | a dev works on it in its own worktree through `director-dev run`, with its own ticket. Answers 202 at once, then posts `{ok, status, summary, ticket, branch}` to `resume` (the URL of n8n's Wait node). A dev that asks the lead something, on its screen or in a `blocked` report, keeps the run waiting until a new report comes or its ticket is closed |
 | `POST /v1/lead` `{task, title, resume?}` | a ticket for the lead. With `resume`, answers `{ok, status, summary, ticket}` when it is closed |
 | `POST /v1/ask` `{question, options, recommend?, why?, resume}` | a question for the user in Decisions. Answers `{ok, answer, text, decision, ticket}` |
-| `POST /v1/ticket` `{title, detail?, assignee?, status?, member?}` · `GET /v1/tickets` | adds a ticket, parked in `backlog` unless `status` is `todo`, or lists open tickets |
+| `POST /v1/ticket` `{title, detail?, assignee?, status?, member?}` · `GET /v1/tickets` | adds a ticket, parked in `backlog` unless `status` is `todo`, or lists open tickets: `{tickets: [{id, title, status, assignee, questions, updated_at}]}`, `questions` being how many wait for the user |
 | `POST /v1/command` `{run, branch?, timeout?, resume?}` | a command in the project folder, or in the worktree of the dev whose `branch` is given, split into arguments and never given to a shell. Off until the user allows it for the project. Answers `{ok, code, output}` with the last 64 KB |
 
 - Allowed agents, approvals, accounts, the concurrent limit, pauses, away mandates and decisions apply as for the lead. The work stays on its branch with its ticket in `review`: a workflow never merges or pushes.

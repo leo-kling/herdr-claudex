@@ -1,0 +1,479 @@
+{
+  "name": "Tickets asleep for two weeks",
+  "meta": {
+    "director": {
+      "order": 3,
+      "group": "week",
+      "description": "Your lead says what to do with the tickets nobody touched for 14 days. You decide.",
+      "needs": [],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "8f807f85-f653-51c3-a676-6f0869f01123",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Sleeping tickets\nA ticket sleeps when nobody touched it for 14 days. Change the number in “Keep the sleeping ones”.\nThe lead gives its advice. Nothing is closed before you say yes.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "2e18e807-56f1-5c11-bd62-2d376340e9e0",
+      "name": "Every Thursday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                4
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1aacbb4a-76f7-5d82-bc01-9df49d3d2122",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "739f2805-e3bd-5fc9-b660-cdf8f0763b1f",
+      "name": "List the tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "url": "http://director.bridge/v1/tickets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "7fc8f4d3-9deb-5283-9468-2a41a6f9596c",
+      "name": "Keep the sleeping ones",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const DAYS = 14;\nconst age = (t) => Math.floor((Date.now() - Date.parse(t.updated_at)) / 86400000);\nconst old = $json.tickets.filter((t) => age(t) >= DAYS).sort((a, b) => age(b) - age(a)).slice(0, 30);\nreturn old.length ? [{ json: { count: old.length, text: old.map((t) => `- ${t.id} ${t.title} (${t.status}, ${age(t)} days)`).join('\\n') } }] : [];"
+      }
+    },
+    {
+      "id": "4d9b506c-4b65-568c-9f9f-6158f182b1f5",
+      "name": "Ask the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/lead",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Look at the sleeping tickets"
+            },
+            {
+              "name": "task",
+              "value": "=Nobody touched these tickets for two weeks. For each one, look whether it still makes sense, and choose: do it now, keep it, or close it. Change none of them yet. Close this ticket with a comment that gives your choice and a short reason for each.\n\n{{ $json.text }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "41694671-34eb-5237-aa48-43c354ce5f41",
+      "name": "Wait for the lead",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "4f845d0c-1557-564b-97c4-0e6a1accdde9"
+    },
+    {
+      "id": "45c63cc0-0172-5541-9444-7926c9e3a880",
+      "name": "Did it answer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "407fa61d-9855-5f81-a2a1-9e64b0ba499f",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "6c5ee8ed-0208-58ba-a7d8-c49d35734e5e",
+      "name": "Ask you",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "question",
+              "value": "={{ $('Keep the sleeping ones').first().json.count }} tickets sleep. Follow the lead's advice?"
+            },
+            {
+              "name": "options",
+              "value": "Yes, No"
+            },
+            {
+              "name": "recommend",
+              "value": "Yes"
+            },
+            {
+              "name": "why",
+              "value": "={{ $json.body.summary || 'The lead left no comment.' }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ca92cd66-2b88-56d4-8db8-5d906eb920e4",
+      "name": "Wait for your answer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "b11b4d62-b673-5888-8aa3-b21aee4b94db"
+    },
+    {
+      "id": "48cd1fb3-c6e6-554f-92eb-f15ce0d2fc92",
+      "name": "Did you say yes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aa385f3c-9d9c-57d2-a855-eae29ec92d9b",
+              "leftValue": "={{ $json.body.answer }}",
+              "rightValue": "Yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "3eac6116-33e3-5b90-b971-558a8d64ca93",
+      "name": "Ask the lead to do it",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Tidy up the sleeping tickets"
+            },
+            {
+              "name": "detail",
+              "value": "=The user agreed with this advice. Apply it:\n\n{{ $('Wait for the lead').first().json.body.summary }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-tidy"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "a10fdbdb-f06c-5219-87ca-566914e71d90",
+      "name": "Leave them",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        200
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Every Thursday": {
+      "main": [
+        [
+          {
+            "node": "List the tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "List the tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List the tickets": {
+      "main": [
+        [
+          {
+            "node": "Keep the sleeping ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep the sleeping ones": {
+      "main": [
+        [
+          {
+            "node": "Ask the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask the lead": {
+      "main": [
+        [
+          {
+            "node": "Wait for the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the lead": {
+      "main": [
+        [
+          {
+            "node": "Did it answer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Did it answer?": {
+      "main": [
+        [
+          {
+            "node": "Ask you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask you": {
+      "main": [
+        [
+          {
+            "node": "Wait for your answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for your answer": {
+      "main": [
+        [
+          {
+            "node": "Did you say yes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Did you say yes?": {
+      "main": [
+        [
+          {
+            "node": "Ask the lead to do it",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leave them",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

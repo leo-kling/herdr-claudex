@@ -3,10 +3,12 @@
   "meta": {
     "director": {
       "order": 4,
-      "description": "Queries your Postgres database every Monday and puts the result in a ticket.",
+      "group": "tool",
+      "description": "Queries your Postgres database and puts the result in a ticket.",
       "needs": [
         "A Postgres credential in n8n, best with a user that can only read"
-      ]
+      ],
+      "fill": []
     }
   },
   "nodes": [

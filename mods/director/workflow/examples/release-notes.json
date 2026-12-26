@@ -1,0 +1,321 @@
+{
+  "name": "Release notes, drafted for you",
+  "meta": {
+    "director": {
+      "order": 4,
+      "group": "week",
+      "description": "A dev sums up the merged work for the people who use your project. You get a draft in a ticket.",
+      "needs": [],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "c1d6d69e-cb48-5911-8160-a1dc5afa1b78",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Release notes\nA draft for you to read. Nothing is published.\nIn the request, say who reads your notes and in which language.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "d7294d42-9e29-54c5-9503-0d2de81eb9b0",
+      "name": "Every Friday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                5
+              ],
+              "triggerAtHour": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "bcee7f63-d2fb-57bc-8101-444d23923b09",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5d16d7a4-f4ab-56bf-9ccd-b5d22f075ce9",
+      "name": "Ask a dev to write them",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Draft the release notes"
+            },
+            {
+              "name": "task",
+              "value": "Draft the release notes of this project. Take the work merged since the last version tag, or in the last 7 days if there is no tag. Write for the people who use the project: what they can do now, what works better, what they must change. Leave out what they cannot see. Do not change any file: put the whole draft in the summary of your report, in fewer than 3,000 characters. If nothing was merged, say so."
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "cca5be8b-9a57-5a98-8094-72fe8e07551f",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "bd4cda27-cc2a-5e0f-9c65-b351de9f0f8f"
+    },
+    {
+      "id": "5a6519a1-e8fd-5cb2-9c9b-a33c560f7d57",
+      "name": "Is it done?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "84801b25-7bde-51f2-83d2-891e1a36358f",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "be10e341-c576-5492-b297-3e25db88d815",
+      "name": "Give you the draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Release notes to read"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $json.body.summary }}"
+            },
+            {
+              "name": "assignee",
+              "value": "user"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-notes"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "fb95f9ef-e062-580a-bb3e-7ede2776d8de",
+      "name": "Tell the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "The release notes were not written"
+            },
+            {
+              "name": "detail",
+              "value": "=The dev stopped with: {{ $json.body.status }}\n{{ $json.body.summary }}\nIts ticket: {{ $json.body.ticket }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-no-notes"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every Friday": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to write them",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev to write them",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask a dev to write them": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it done?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it done?": {
+      "main": [
+        [
+          {
+            "node": "Give you the draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

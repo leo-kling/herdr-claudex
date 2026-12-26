@@ -1,0 +1,315 @@
+{
+  "name": "An error becomes a ticket",
+  "meta": {
+    "director": {
+      "order": 2,
+      "group": "tool",
+      "description": "Sentry, or your own code, sends an error. You say yes, and your lead gets a ticket.",
+      "needs": [
+        "A tool that can call this computer. From the internet, that takes a tunnel"
+      ],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "5d2ea579-33b7-51ec-a458-ab2d1ce33de4",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## An error becomes a ticket\nSend errors to the address of the first step: those of Sentry, or {\"title\": \"…\", \"detail\": \"…\", \"url\": \"…\"}.\nThe address is on this computer. A tool on the internet needs a tunnel to reach it.\nThe same error is asked about once.",
+        "width": 560,
+        "height": 190
+      }
+    },
+    {
+      "id": "ae955cf6-6ac1-501c-8a9b-3f8daa34b82e",
+      "name": "When an error arrives",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-error",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "fda13497-f5c9-5e09-8590-3cac7b093e92"
+    },
+    {
+      "id": "de918ac1-e446-501f-b26a-7e050fe026c6",
+      "name": "Read the error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const sent = $json.body || {}, data = sent.data || {}; // Sentry puts it in data\nconst about = data.issue || data.event || data.error || sent;\nconst title = String(about.title || about.message || 'An error without a title').slice(0, 200);\nconst detail = [about.web_url || about.permalink || about.url, about.culprit, about.detail].filter((v) => typeof v === 'string' && v).join('\\n').slice(0, 8000);\nreturn [{ json: { key: String(about.issue_id || about.id || title), title, detail } }];"
+      }
+    },
+    {
+      "id": "c09c161f-99aa-5b1a-b128-d6bd825ec947",
+      "name": "Only new ones",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.key }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "043b12a1-d216-5f47-8afb-cf4278bf4e4b",
+      "name": "Ask you",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "question",
+              "value": "=A new error: {{ $json.title }}. Make it a ticket?"
+            },
+            {
+              "name": "options",
+              "value": "Yes, No"
+            },
+            {
+              "name": "recommend",
+              "value": "Yes"
+            },
+            {
+              "name": "why",
+              "value": "={{ $json.detail || 'The tool sent no detail.' }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "d83cb44e-ea18-5e12-9cbf-9e071e97b073",
+      "name": "Wait for your answer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "65f41ac1-d01d-566c-956a-5c39260e051e"
+    },
+    {
+      "id": "51e3a1d1-ac5a-57a2-9816-551249ec2727",
+      "name": "Did you say yes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "984ad847-f239-520c-97bb-1b6f79028a39",
+              "leftValue": "={{ $json.body.answer }}",
+              "rightValue": "Yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "8cd17380-660d-5b52-ba2a-a989b8d77ff2",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "=Error: {{ $('Only new ones').item.json.title }}"
+            },
+            {
+              "name": "detail",
+              "value": "={{ $('Only new ones').item.json.detail }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-error"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "595c9689-e79b-51e7-8e0e-9430ad3e7692",
+      "name": "Leave it",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        200
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When an error arrives": {
+      "main": [
+        [
+          {
+            "node": "Read the error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the error": {
+      "main": [
+        [
+          {
+            "node": "Only new ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new ones": {
+      "main": [
+        [
+          {
+            "node": "Ask you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask you": {
+      "main": [
+        [
+          {
+            "node": "Wait for your answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for your answer": {
+      "main": [
+        [
+          {
+            "node": "Did you say yes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Did you say yes?": {
+      "main": [
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leave it",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

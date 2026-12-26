@@ -2,7 +2,9 @@
 """director-workflow: workflows that n8n runs and the team takes part in (see CONTRACT.md, "Workflows").
 
   director-workflow setup --local             start your own copy of n8n in Docker
+  director-workflow examples                 ready-made workflows, and what each one needs here
   director-workflow example nightly-tests --save
+  director-workflow pieces                   ready chains of steps, to build your own
   director-workflow show ID                   the steps, their settings and problems
   director-workflow run ID                    then run-show RUN to follow it
   director-workflow on ID                     let it run by itself
@@ -33,11 +35,10 @@ MOD = Path(__file__).resolve().parents[1]
 if not (MOD / "workflow/bridge.py").is_file():  # this is the copy in ~/.local/bin
     MOD = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app") / "mods/director"
 sys.path.insert(0, str(MOD))
-from workflow import bridge, graph, n8n, store  # noqa: E402  pylint: disable=wrong-import-position
+from workflow import bridge, graph, n8n, project, ready, store  # noqa: E402  pylint: disable=wrong-import-position
 
 log = logging.getLogger("director-workflow")
 
-EXAMPLES = MOD / "workflow/examples"
 FILE_BYTES = 5 * 1024 * 1024
 RECENT = 250
 CREDENTIAL = "httpHeaderAuth"
@@ -422,6 +423,23 @@ class Flows:
                 "missing": [m for n in body["nodes"] for m in graph.missing_credentials(n, held)],
                 "unknown": [{"node": n["name"], "type": n["type"]} for n in body["nodes"] if n["type"] in unknown], "dropped": dropped}
 
+    def example(self, name: str) -> dict:
+        """Add an example, turned off, with what this project already says written in it."""
+        flow, filled, left = graph.fill(ready.example(name), project.facts(Path(self.root)))
+        about = flow["meta"]["director"]
+        here = {"commands": True, "gh": "gh" not in about["needs"] or project.gh_ready()}
+        return {**self.save(json.dumps(flow), None, None), "filled": filled, "needs": ready.left_to_do(about, here, left),
+                "commands_off": "commands" in about["needs"] and not self.project.get("commands")}
+
+    def add_piece(self, name: str, workflow_id: str, after: str, out: int, revision: str | None) -> dict:
+        """Put a ready chain behind a step of a saved workflow."""
+        old = self.fetch(workflow_id, revision)
+        flow, steps = graph.insert(old, ready.piece(name), after, out)
+        body = graph.body_of(flow)
+        self.wire(body, self.api.credentials())
+        saved = self.replace(old, body)
+        return {"id": saved["id"], "name": saved["name"], "revision": saved.get("versionId"), "added": steps}
+
     def edit(self, workflow_id: str, text: str, revision: str) -> dict:
         try:
             ops = json.loads(text)
@@ -577,15 +595,25 @@ class Flows:
 # ---------------------------------------------------------------- examples
 
 
-def example_files() -> dict[str, dict]:
-    found = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in EXAMPLES.glob("*.json")}
-    return dict(sorted(found.items(), key=lambda kv: kv[1]["meta"]["director"]["order"]))
-
-
-def example_rows() -> list[dict]:
-    return [{"name": name, "title": flow["name"], "description": flow["meta"]["director"]["description"],
-             "needs": flow["meta"]["director"]["needs"], "trigger": graph.trigger_sentence(flow), "steps": len(graph.graph(flow)["nodes"])}
-            for name, flow in example_files().items()]
+def offline(args: argparse.Namespace) -> object:
+    """What needs neither n8n nor Director's data: the examples and the pieces that come with Director."""
+    if args.cmd == "pieces":
+        return ready.pieces()
+    if args.cmd == "piece":
+        return ready.piece(args.name)
+    if args.cmd == "example":
+        ready.example(args.name)  # an unknown name says so before anything else
+    api = store.ticket_api()
+    root = api.main_checkout(args.root or Path.cwd())
+    known = project.facts(root)
+    if args.cmd == "example":
+        return graph.fill(ready.example(args.name), known)[0]
+    try:
+        saved = store.Store((args.data or api.data_dir()).absolute()).read()["projects"]
+    except (OSError, ValueError, RuntimeError):  # the examples can be read without it
+        saved = {}
+    commands = bool((saved.get(store.project_key(os.path.realpath(root))) or {}).get("commands"))
+    return ready.examples(known, {"commands": commands, "gh": project.gh_ready()})
 
 
 # ---------------------------------------------------------------- the command line
@@ -634,11 +662,23 @@ def lines_of(cmd: str, out: object) -> str:
         return "\n".join(rows) or "No runs."
     if cmd == "save":
         rows = [f"Saved {out['name']} ({out['id']}), revision {out['revision']}"]
-        rows += [f"  {m['node']}: needs the credential {m['name'] or m['type']}. Add it in n8n" for m in out["missing"]]
-        rows += [f"  {u['node']}: this n8n does not have {u['type']}" for u in out["unknown"]]
-        return "\n".join(rows + [f"  Left out: {d}" for d in out["dropped"]])
+        rows += [f"  {m['node']}: needs the credential {m['name'] or m['type']}. Add it in n8n" for m in out.get("missing") or []]
+        rows += [f"  {u['node']}: this n8n does not have {u['type']}" for u in out.get("unknown") or []]
+        rows += [f"  Filled in: {f['label']}: {f['value']}" + (f" (step “{f['step']}”)" if f["step"] else "") for f in out.get("filled") or []]
+        rows += [f"  Needs: {n}" for n in [*([ready.NEEDS["commands"]] if out.get("commands_off") else []), *(out.get("needs") or [])]]
+        rows += [f"  Added: {name}" for name in out.get("added") or []]
+        return "\n".join(rows + [f"  Left out: {d}" for d in out.get("dropped") or []])
     if cmd == "examples":
-        return "\n".join(f"{e['name']}  {e['title']}  ({e['trigger']})\n    {e['description']}" + "".join(f"\n    Needs {x}" for x in e["needs"]) for e in out)
+        rows = []
+        for i, e in enumerate(out):
+            rows += [("\n" if i else "") + e["group"]] if not i or out[i - 1]["group"] != e["group"] else []
+            rows += [f"  {e['name']}  {e['title']}  ({e['trigger']})", f"      {e['description']}"]
+            rows += [f"      Needs: {x}" for x in e["needs"]] or ["      Ready to use"]
+        return "\n".join([*rows, "", "Add one, turned off: director-workflow example NAME --save", "Parts to build your own: director-workflow pieces"])
+    if cmd == "pieces":
+        rows = [f"{p['name']}  {p['title']}\n    {p['description']}\n    Steps: {' → '.join(p['steps'])}" for p in out]
+        return "\n".join([*rows, "", "Print one as n8n JSON: director-workflow piece NAME",
+                          "Add it to a saved workflow: director-workflow piece NAME --into ID --after \"STEP\""])
     if cmd == "open":
         return "Password copied" if out.get("copied") else out["url"]
     if "run" in out:
@@ -732,6 +772,7 @@ def parser() -> argparse.ArgumentParser:
             ("run", "run a workflow now"), ("runs", "past and current runs"), ("run-show", "one run, step by step"),
             ("cancel", "stop a run"), ("retry", "run a failed one again"), ("open", "open n8n in the browser"),
             ("examples", "ready-made workflows"), ("example", "print or add one of them"),
+            ("pieces", "ready chains of steps to build a workflow"), ("piece", "print one of them, or add it to a workflow"),
             ("commands", "whether workflows may run commands in this project"), ("bridge", "the server that lets a workflow ask the team")):
         p = sub.add_parser(cmd, help=about, description=about[0].upper() + about[1:] + ".")
         common(p, default=argparse.SUPPRESS)
@@ -771,6 +812,12 @@ def parser() -> argparse.ArgumentParser:
         if cmd == "example":
             p.add_argument("name", metavar="NAME")
             p.add_argument("--save", action="store_true", help="upload it, turned off")
+        if cmd == "piece":
+            p.add_argument("name", metavar="NAME")
+            p.add_argument("--into", metavar="ID", help="the workflow that gets it")
+            p.add_argument("--after", metavar="STEP", help="the name or id of the step it follows")
+            p.add_argument("--out", type=int, default=0, metavar="N", help="which output of that step: 0 is the first one, 1 the “false” of an If")
+            p.add_argument("--if-revision", metavar="R", help="refuse if it changed since")
         if cmd == "commands":
             p.add_argument("value", choices=("on", "off"))
         if cmd == "bridge":
@@ -784,14 +831,12 @@ def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.DEBUG if os.environ.get("DIRECTOR_DEBUG") else logging.WARNING, format="director-workflow: %(message)s")
     args = parser().parse_args(argv)
     try:
-        if args.cmd == "examples":
-            rows = example_rows()
-            print(json.dumps(rows, ensure_ascii=False) if args.json else lines_of("examples", rows))
-            return 0
-        if args.cmd == "example" and args.name not in example_files():
-            raise graph.Unknown(f"Unknown example: {graph.one_line(args.name, 40)}. See director-workflow examples.")
-        if args.cmd == "example" and not args.save:
-            print(json.dumps(example_files()[args.name], ensure_ascii=False, indent=2))
+        if args.cmd == "piece" and bool(args.into) != bool(args.after):
+            raise graph.Invalid("Give both --into and --after: the workflow, and the step this piece follows.")
+        if args.cmd in ("examples", "pieces") or (args.cmd == "example" and not args.save) or (args.cmd == "piece" and not args.into):
+            out = offline(args)
+            print(json.dumps(out, ensure_ascii=False) if args.json else lines_of(args.cmd, out) if args.cmd in ("examples", "pieces")
+                  else json.dumps(out, ensure_ascii=False, indent=2))
             return 0
         api = store.ticket_api()
         data = (args.data or api.data_dir()).absolute()
@@ -814,7 +859,9 @@ def main(argv: list[str]) -> int:
             print(json.dumps(graph.to_file(flows.fetch(args.id), flows.bridge_url), ensure_ascii=False, indent=2))
             return 0
         if args.cmd == "example":
-            args.cmd, out = "save", flows.save(json.dumps(example_files()[args.name]), None, None)
+            args.cmd, out = "save", flows.example(args.name)
+        elif args.cmd == "piece":
+            args.cmd, out = "save", flows.add_piece(args.name, args.into, args.after, args.out, args.if_revision)
         else:
             out = dispatch(flows, args)
         print(json.dumps(out, ensure_ascii=False) if args.json else lines_of(args.cmd, out))

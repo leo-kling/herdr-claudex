@@ -1,0 +1,133 @@
+{
+  "name": "Ask the lead and wait",
+  "meta": {
+    "director": {
+      "order": 2,
+      "description": "Your lead looks at something. Then: its closing comment in $json.body.summary."
+    }
+  },
+  "nodes": [
+    {
+      "id": "b49a71a7-1d09-545d-811b-934e6aaaad69",
+      "name": "Ask the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/lead",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "A title for its ticket"
+            },
+            {
+              "name": "task",
+              "value": "What the lead must look at. Ask it to close the ticket with a comment: that comment is the answer."
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "3345b5ae-5c6b-56ce-be67-c6cee8ce1e07",
+      "name": "Wait for the lead",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "c698bb65-045b-5e02-a36a-a243f337b2dc"
+    },
+    {
+      "id": "9904c5db-adb9-541d-ba50-80f414a19af1",
+      "name": "Did it answer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "427a894e-b9de-5967-9dfa-e79cc9a741d4",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Ask the lead": {
+      "main": [
+        [
+          {
+            "node": "Wait for the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the lead": {
+      "main": [
+        [
+          {
+            "node": "Did it answer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

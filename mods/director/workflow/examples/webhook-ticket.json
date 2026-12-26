@@ -2,9 +2,11 @@
   "name": "A ticket from any tool",
   "meta": {
     "director": {
-      "order": 5,
-      "description": "Gives you an address other tools can call. Each call adds a ticket, parked until you look at it.",
-      "needs": []
+      "order": 1,
+      "group": "tool",
+      "description": "Gives you an address that other tools can call. Each call adds a ticket, parked until you look at it.",
+      "needs": [],
+      "fill": []
     }
   },
   "nodes": [

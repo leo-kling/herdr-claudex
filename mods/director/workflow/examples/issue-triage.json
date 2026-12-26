@@ -3,10 +3,19 @@
   "meta": {
     "director": {
       "order": 3,
-      "description": "Reads new GitHub issues, has your lead look into each one, then asks you what to do.",
+      "group": "event",
+      "description": "Your lead looks into each new GitHub issue, then asks you what to do.",
       "needs": [
-        "Your repository in “Which repository”",
-        "A GitHub credential on “Read the issues” if it is private"
+        "A GitHub credential in n8n if the repository is private"
+      ],
+      "fill": [
+        {
+          "what": "repository",
+          "step": "Which repository",
+          "path": "assignments.assignments[0].value",
+          "label": "Repository",
+          "need": "Your repository in “Which repository”"
+        }
       ]
     }
   },

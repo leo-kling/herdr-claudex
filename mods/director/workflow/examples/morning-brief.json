@@ -1,0 +1,191 @@
+{
+  "name": "Morning brief",
+  "meta": {
+    "director": {
+      "order": 1,
+      "group": "day",
+      "description": "Before you start, your lead sums up what waits for you: questions, work to review, blocked tickets.",
+      "needs": [],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "0a0ab7cc-ab7a-539c-b513-474a69cc962f",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Morning brief\nYour lead tells you what waits for you, in its terminal, before you start.\nNothing is said on a day when nothing waits.\nChange the hour in the first step.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "442f2f06-a0ff-5a25-811a-14722fea1cd7",
+      "name": "Every weekday morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9bb01872-d5e6-5b03-be4f-d54d28799a65",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5e17fbb9-b75b-51d5-9eb3-fc2ba9358416",
+      "name": "List the tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "url": "http://director.bridge/v1/tickets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "61d11eec-9f67-569b-b08f-74f672843859",
+      "name": "Keep what waits for you",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const list = (name, rows) => (rows.length ? [`${name}:\\n${rows.map((t) => `- ${t.id} ${t.title}`).join('\\n')}`] : []);\nconst { tickets } = $json;\nconst text = [\n  ...list('Questions for you', tickets.filter((t) => t.questions)),\n  ...list('Work to review', tickets.filter((t) => t.status === 'review')),\n  ...list('Blocked', tickets.filter((t) => t.status === 'blocked')),\n  ...list('Yours to do', tickets.filter((t) => t.assignee === 'user' && t.status === 'todo' && !t.questions)),\n].join('\\n\\n');\nreturn text ? [{ json: { text } }] : []; // nothing waits: the run ends here"
+      }
+    },
+    {
+      "id": "7742ae29-1c46-5aa7-9b35-d6e44912727c",
+      "name": "Ask the lead to tell you",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/lead",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "Morning brief"
+            },
+            {
+              "name": "task",
+              "value": "=The user starts the day. Tell them in your terminal, in fewer than ten lines, what waits for them: what matters most first, and what you suggest for each. Read these tickets again before, they may have moved. Start no work and decide nothing in their place. Then close this ticket, with the same words as its comment.\n\n{{ $json.text }}"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-brief"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every weekday morning": {
+      "main": [
+        [
+          {
+            "node": "List the tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "List the tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List the tickets": {
+      "main": [
+        [
+          {
+            "node": "Keep what waits for you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep what waits for you": {
+      "main": [
+        [
+          {
+            "node": "Ask the lead to tell you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,505 @@
+{
+  "name": "CI failed on the main branch",
+  "meta": {
+    "director": {
+      "order": 1,
+      "group": "event",
+      "description": "When GitHub Actions fails on your main branch, a dev reads the log and looks for the cause.",
+      "needs": [
+        "commands",
+        "gh"
+      ],
+      "fill": [
+        {
+          "what": "branch",
+          "step": "List the last runs",
+          "path": "bodyParameters.parameters[0].value",
+          "as": "gh run list --branch {} --limit 20 --json databaseId,workflowName,status,conclusion,displayTitle,headSha,url",
+          "label": "Main branch"
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "0c68d04b-a118-5d1b-8001-7b4ac36133bc",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## CI failed on the main branch\nLooks at GitHub Actions with the gh command of this computer.\nA dev reads the log and works on a branch. Nothing is pushed.\nA workflow of GitHub that a dev already repairs is left alone.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "315770b1-a567-5630-86ae-76879151abce",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4b6761a1-c0c7-5d00-bf73-d4d31336a0a3",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2465be01-6957-5fc5-ac28-bf58d019e9ea",
+      "name": "List the last runs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/command",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "run",
+              "value": "gh run list --branch main --limit 20 --json databaseId,workflowName,status,conclusion,displayTitle,headSha,url"
+            },
+            {
+              "name": "timeout",
+              "value": "60"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "2e2044ff-941f-5a58-893a-7a766d24b206",
+      "name": "List the tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "url": "http://director.bridge/v1/tickets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "6ac7a42f-cbdd-5a7e-b7b0-fef24da07a29",
+      "name": "Find what just failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const answer = $('List the last runs').first().json;\nif (!answer.ok) throw new Error(answer.output || 'gh could not list the runs.');\nconst taken = $json.tickets.map((t) => t.title), seen = new Set(), failed = [];\nfor (const run of JSON.parse(answer.output)) { // the newest first\n  if (run.status !== 'completed' || ['cancelled', 'skipped'].includes(run.conclusion) || seen.has(run.workflowName)) continue;\n  seen.add(run.workflowName);\n  if (['failure', 'timed_out', 'startup_failure'].includes(run.conclusion) && !taken.includes(`Repair CI: ${run.workflowName}`)) failed.push({ json: run });\n}\nreturn failed;"
+      }
+    },
+    {
+      "id": "766406ab-69d7-5d12-bc7c-2f5f6c1739ef",
+      "name": "Only new ones",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.databaseId }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "5e6e181c-01ad-576b-8066-b6ce108bf5bf",
+      "name": "One at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "38d7a927-efae-5e33-8422-fc67c5dcc82b",
+      "name": "Read its log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/command",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "run",
+              "value": "=gh run view {{ $json.databaseId }} --log-failed"
+            },
+            {
+              "name": "timeout",
+              "value": "120"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "44c52a3a-e67e-5f3d-8ecf-b021d69741de",
+      "name": "Ask a dev",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/dev",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "=Repair CI: {{ $('One at a time').item.json.workflowName }}"
+            },
+            {
+              "name": "task",
+              "value": "=“{{ $('One at a time').item.json.workflowName }}” failed on the main branch, on the commit {{ $('One at a time').item.json.headSha }} ({{ $('One at a time').item.json.displayTitle }}).\n{{ $('One at a time').item.json.url }}\n\nFind the cause and repair it. If the cause is outside the code, such as a service that was down, change nothing and say so.\n\nThe end of the log:\n{{ $json.output.slice(-12000) }}"
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "a317717f-811a-5620-bac1-d39d6e72ef9a",
+      "name": "Wait for the dev",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        200
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "431b876b-10f9-5bc2-a702-d92bd0416b36"
+    },
+    {
+      "id": "e6937d96-c5da-5975-89b5-9ad318925620",
+      "name": "Is it done?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3acb8e5c-b0ed-51f5-8213-b092cf5d813f",
+              "leftValue": "={{ $json.body.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "b6b6bf80-f0d4-5082-8b03-a6cd7dd23472",
+      "name": "Tell the lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "=CI still fails: {{ $('One at a time').item.json.workflowName }}"
+            },
+            {
+              "name": "detail",
+              "value": "=The dev stopped with: {{ $json.body.status }}\n{{ $json.body.summary }}\nIts ticket: {{ $json.body.ticket }}\n{{ $('One at a time').item.json.url }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-{{ $('One at a time').item.json.databaseId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "List the last runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "List the last runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List the last runs": {
+      "main": [
+        [
+          {
+            "node": "List the tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List the tickets": {
+      "main": [
+        [
+          {
+            "node": "Find what just failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find what just failed": {
+      "main": [
+        [
+          {
+            "node": "Only new ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new ones": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Read its log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read its log": {
+      "main": [
+        [
+          {
+            "node": "Ask a dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask a dev": {
+      "main": [
+        [
+          {
+            "node": "Wait for the dev",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the dev": {
+      "main": [
+        [
+          {
+            "node": "Is it done?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it done?": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell the lead": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -2,11 +2,20 @@
   "name": "Nightly tests, fixed by a dev",
   "meta": {
     "director": {
-      "order": 1,
+      "order": 2,
+      "group": "day",
       "description": "Runs your tests every night. When they fail, a dev looks for the cause and fixes it on its own branch.",
       "needs": [
-        "Commands allowed for this project",
-        "Your test command in “Run the tests”"
+        "commands"
+      ],
+      "fill": [
+        {
+          "what": "test",
+          "step": "Run the tests",
+          "path": "bodyParameters.parameters[0].value",
+          "label": "Test command",
+          "need": "Your test command in “Run the tests”"
+        }
       ]
     }
   },

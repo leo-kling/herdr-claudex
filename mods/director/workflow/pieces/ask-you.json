@@ -1,0 +1,140 @@
+{
+  "name": "Ask you and wait",
+  "meta": {
+    "director": {
+      "order": 3,
+      "description": "A question in Decisions. Then: your choice in $json.body.answer."
+    }
+  },
+  "nodes": [
+    {
+      "id": "24892575-2d12-5f6a-aa22-ccc7b339321a",
+      "name": "Ask you",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "question",
+              "value": "Your question?"
+            },
+            {
+              "name": "options",
+              "value": "Yes, No"
+            },
+            {
+              "name": "recommend",
+              "value": "Yes"
+            },
+            {
+              "name": "why",
+              "value": "What you need to know to answer."
+            },
+            {
+              "name": "resume",
+              "value": "={{ $execution.resumeUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "996dae16-a206-57a1-a5fe-441da5878d16",
+      "name": "Wait for your answer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "options": {}
+      },
+      "webhookId": "326da840-7624-552c-b71a-2629fe1a7f8d"
+    },
+    {
+      "id": "61031509-35df-51d8-9a0f-32788f67ee22",
+      "name": "Did you say yes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "88128fa5-e01d-5707-981a-49ad91e73a95",
+              "leftValue": "={{ $json.body.answer }}",
+              "rightValue": "Yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Ask you": {
+      "main": [
+        [
+          {
+            "node": "Wait for your answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for your answer": {
+      "main": [
+        [
+          {
+            "node": "Did you say yes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

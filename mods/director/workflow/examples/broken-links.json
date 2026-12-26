@@ -1,0 +1,281 @@
+{
+  "name": "Dead links in your guides",
+  "meta": {
+    "director": {
+      "order": 5,
+      "group": "week",
+      "description": "Opens the web addresses in your Markdown files and puts the dead ones in a ticket for your lead.",
+      "needs": [
+        "commands"
+      ],
+      "fill": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "6b8a277b-25d8-501b-b5dd-714e940f435e",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -310
+      ],
+      "parameters": {
+        "content": "## Dead links\nReads the web addresses in your Markdown files and opens each one.\nOnly an address that says “not found”, or whose site is gone, is reported.\nA site can refuse robots: look at a page yourself before you change it.",
+        "width": 520,
+        "height": 190
+      }
+    },
+    {
+      "id": "6ae60700-3b9a-5a6a-be33-7fbce7493369",
+      "name": "Every Wednesday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                3
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d7671021-2756-55de-9ecb-facb94fff46d",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "df1cf54e-aa7f-5d36-801e-c7b876259509",
+      "name": "Find the addresses",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/command",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "run",
+              "value": "git grep -I -oE \"https?://[^[:space:]<>|]+\" -- \"*.md\" \"*.mdx\""
+            },
+            {
+              "name": "timeout",
+              "value": "60"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "31ea64ab-5440-5687-95a5-3cdff85a52c0",
+      "name": "List each one once",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// One line for each address: file:address\nif (!$json.ok && $json.output) throw new Error($json.output);\nconst pages = {};\nfor (const line of $json.output.split('\\n')) {\n  const cut = line.search(/:https?:\\/\\//);\n  if (cut < 0) continue;\n  let url = '', open = 0;\n  for (const c of line.slice(cut + 1)) { // a Markdown link ends at its bracket, an address can hold a pair of them\n    if (c === '(') open += 1;\n    if ((c === ')' && --open < 0) || '\"\\'`]\\\\'.includes(c)) break;\n    url += c;\n  }\n  url = url.replace(/[.,;:!?*_]+$/, '').replace(/#.*$/, '');\n  const host = url.split('/')[2].replace(/:\\d+$/, '');\n  if (/[{}$…]/.test(url) || !host.includes('.') || /^[\\d.]+$/.test(host) || /(^|\\.)(example\\.(com|org|net)|example|test|invalid|local)$/.test(host)) continue;\n  (pages[url] ||= new Set()).add(line.slice(0, cut));\n}\nreturn Object.entries(pages).slice(0, 300).map(([url, files]) => ({ json: { url, files: [...files].slice(0, 5).join(', ') } }));"
+      }
+    },
+    {
+      "id": "935ecc4a-c933-5332-8b27-237a116c8707",
+      "name": "Open each address",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "method": "HEAD",
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 1000
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a2092fa5-9449-5a25-858d-fb7b07e49334",
+      "name": "Keep the dead ones",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const links = $('List each one once').all();\nconst dead = $input.all().flatMap(({ json }, i) => {\n  const gone = [404, 410].includes(json.statusCode) ? `answers ${json.statusCode}` : /ENOTFOUND/.test(JSON.stringify(json.error || '')) ? 'its site is gone' : '';\n  return gone ? [`- ${links[i].json.url} (${gone}) in ${links[i].json.files}`] : [];\n});\nreturn dead.length ? [{ json: { count: dead.length, text: dead.join('\\n') } }] : [];"
+      }
+    },
+    {
+      "id": "9ef88d43-3a10-5cce-8866-55a02b8c0634",
+      "name": "Add a ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://director.bridge/v1/ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "=Dead links in the guides: {{ $json.count }}"
+            },
+            {
+              "name": "detail",
+              "value": "=Open each one before you change its page: a site can refuse robots.\n\n{{ $json.text }}"
+            },
+            {
+              "name": "status",
+              "value": "todo"
+            },
+            {
+              "name": "id",
+              "value": "={{ $execution.id }}-links"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "director-bridge",
+          "name": "Director bridge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every Wednesday": {
+      "main": [
+        [
+          {
+            "node": "Find the addresses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Find the addresses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the addresses": {
+      "main": [
+        [
+          {
+            "node": "List each one once",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List each one once": {
+      "main": [
+        [
+          {
+            "node": "Open each address",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open each address": {
+      "main": [
+        [
+          {
+            "node": "Keep the dead ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep the dead ones": {
+      "main": [
+        [
+          {
+            "node": "Add a ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
