@@ -10,6 +10,7 @@ do if you see something else.
 - [4. Ask for something small](#4-ask-for-something-small)
 - [5. Read the result](#5-read-the-result)
 - [Stop for the day](#stop-for-the-day)
+- [What to try next](#what-to-try-next)
 
 ## Before you start
 
@@ -25,7 +26,10 @@ claude --version     # or: codex --version
 
 - `herdr-app` and `hc` come with [Herdr](https://herdr.dev).
 - One of [Claude Code](https://claude.com/claude-code) and the [Codex CLI](https://github.com/openai/codex) is enough. Open it once by itself to check that you are signed in.
-- You need macOS or Linux. Herdr also runs on Windows, but Director does not. WSL may work: nobody has tested it.
+- You need macOS or Linux, with Bash. Herdr also runs on Windows, but Director does not. WSL may work: nobody has tested it.
+
+Director is free. The lead and each dev are separate sessions that use the plans you already have, so several devs reach a limit sooner than one
+agent. If you pay by use, with an API key for example, each session adds to your bill. [Usage limits](choosing-agents.md#usage-limits) says how to hold them back.
 
 Choose a project that is a Git repository, on this computer. Director does not work in Herdr's remote spaces.
 For a first try, take a project you know well, with your own work committed.
@@ -147,6 +151,13 @@ warns you when a dev's copy holds work that is not committed. Copies, branches, 
 
 To come back, open **New tab → Director** in the same project. If the bar shows **Start lead**, click it. The lead takes up the same
 conversation when it can.
+
+## What to try next
+
+- **Work that comes back by itself.** Open **Workflows** in the bar and pick a ready-made one, such as **Morning brief**. It runs in n8n, a separate
+  tool: [Workflows](workflows.md#your-first-workflow) says what you need and how to start.
+- **The right tools for each project.** If your project needs its own version of Node.js, Python or another tool, mise can keep it apart from the
+  rest of your computer. It is optional: see [One toolbox per project](mise.md).
 
 ## If something goes wrong
 

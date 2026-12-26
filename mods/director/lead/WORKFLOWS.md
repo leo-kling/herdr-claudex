@@ -9,7 +9,8 @@ workflows run commands in the project (`commands on`), or to delete n8n's data.
 ## Write one
 
 1. **Start from what exists.** `director-workflow examples` lists them, and `example NAME` prints one. `show ID` reads a workflow as steps,
-   and `export ID` gives its JSON.
+   and `export ID` gives its JSON. `example NAME --save` fills in the test command, repository, branch and time zone it finds.
+   `director-workflow pieces` lists short chains of steps. `piece NAME --into ID --after STEP` adds one to a saved workflow.
 2. **Write n8n's own JSON** (`nodes`, `connections`, `settings`). Name each step after what it does. Add a note for what the user must fill
    in, and a “Start by hand” step (`manualTrigger`) to try it at once.
 3. **`director-workflow save --file F`.** To replace one, add `--id ID --if-revision R`, with the revision that `show` printed. Exit 4 means

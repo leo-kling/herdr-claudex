@@ -87,6 +87,10 @@ able to take the ticket: see [Team](team.md).
 **"Engine review unavailable."**
 Your version of Claude Code or Codex does not offer it, or you start it through a script. Update the agent, or choose **Auto-approve** or **Ask first** in **Settings → Agents**.
 
+**A dev's tests fail for lack of a setting or a tool, but they pass in your folder.**
+The dev works in a copy, which has only what Git holds and [a few local files](mise.md#files-that-git-does-not-hold). List the others in `.worktreeinclude`.
+If the versions of the tools differ, [give the project its own](mise.md).
+
 ## The screen
 
 **A column is missing or has an odd size.**
@@ -113,7 +117,10 @@ Turn on **Wake on events** and **Follow GitHub CI** in **Settings → Automation
 [Updating](updating.md#if-the-update-does-not-go-through) lists each message.
 
 **n8n or a connection does not answer.**
-See [Workflows](workflows.md) and [Connections](connections.md).
+See [Workflows](workflows.md#if-something-goes-wrong) and [Connections](connections.md#if-something-goes-wrong).
+
+**A workflow says "mise: No such file or directory".**
+Write the full path of mise in that step. `command -v mise` shows it. See [One toolbox per project](mise.md#what-changes-with-director).
 
 ## Still stuck
 

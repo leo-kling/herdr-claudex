@@ -16,6 +16,9 @@ Go to **Settings → Connections**. What you add there works in every project.
 
 MCP is a common way for agents to use an outside tool. Each form except HTTP API has **Where to find these**, which says where to get the key.
 
+These connections are for your agents. A step of a workflow that reads Linear or Postgres itself uses a credential you add in n8n: the
+[ready-made examples](workflows.md#the-ready-made-examples) say which one.
+
 ## Your first connection, from start to end
 
 You want your agents to read the database of `acme-shop`.

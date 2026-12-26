@@ -53,6 +53,9 @@ What is only for you, such as a setting of your computer, goes in `mise.local.to
 A command typed without mise, such as `npm test`, can still use the computer's own version. Prefer tasks. You can also
 [activate mise in your terminal](https://mise.jdx.dev/getting-started.html#activate-mise).
 
+Director's own commands use the `python3` of the folder they run in, and need Python 3.9 or later. A project that pins an older version stops them. If
+the pinned version is not installed yet, mise's settings decide: it installs that version first, or the computer's own Python is used.
+
 ## Ask the lead to set it up
 
 Install mise, then write to the lead:

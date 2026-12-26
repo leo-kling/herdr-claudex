@@ -46,7 +46,8 @@ It reads the project and finds two pieces of work that do not touch the same fil
 
 ### 2. Each dev gets its own copy
 
-For each ticket, the lead creates a worktree in `.director/worktrees/` and a branch named `director/…`. It writes a **brief**: a short
+For each ticket, the lead creates a worktree in `.director/worktrees/` and a branch named `director/…`. The copy also receives
+[a few local files](mise.md#files-that-git-does-not-hold) that Git ignores, such as `.env`. The lead writes a **brief**: a short
 file with the goal, the files the dev may change and the checks that must pass. Then it starts the devs together.
 
 Your own files do not change. You can keep working in them.
@@ -82,6 +83,8 @@ Both tickets are good. The lead puts them together, runs the full checks on the 
 when the work started. A failed check stops the merge.
 
 *On screen:* the tickets become **Done** and leave the open tickets of the **Board**. The lead tells you what it merged and what it checked.
+
+The lead then removes each dev's copy and branch. The command it uses refuses while a dev still runs there, or when work would be lost.
 
 ### 7. The push
 

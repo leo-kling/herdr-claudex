@@ -32,6 +32,9 @@ On Codex, a dev asks more often when its project uses links to folders kept else
 **Each dev starts in its own copy** of the project, in `.director/worktrees/`, on its own `director/…` branch. So its work stays apart from
 your files until a merge. The merge adds the dev's commits to your branch. Ask the lead if you want them undone.
 
+**The copy also receives some files that Git ignores:** the `.env`, `.env.*` and `mise.local.toml` files at the root of the project, or those that
+`.worktreeinclude` lists. A dev can read the passwords they hold. [Choose which files are copied](mise.md#files-that-git-does-not-hold).
+
 **That copy is not a wall.** Without a sandbox, a dev could still write anywhere on your computer. The rules below are instructions. Agents
 are told to follow them, but nothing blocks one that does not:
 
