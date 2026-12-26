@@ -11,6 +11,8 @@ import { devEngine, devTerminalName, validDevSlug } from "../mods/director/direc
 import { moduleSource } from "./director-host.js";
 
 const bin = fileURLToPath(new URL("../mods/director/bin", import.meta.url));
+// Run by a lead or a dev, the tests must not speak for its terminal: director-ticket would add a warning about its playbook.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("HC_")));
 
 function project(t, ...tickets) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "director-changes-"))), root = join(home, "acme-shop"), app = join(home, "app");
@@ -18,13 +20,13 @@ function project(t, ...tickets) {
   mkdirSync(root);
   mkdirSync(join(app, "mods/director"), { recursive: true });
   cpSync(bin, join(app, "mods/director/bin"), { recursive: true });
-  const cli = (...args) => execFileSync("python3", [join(app, "mods/director/bin/director-ticket"), "--root", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const cli = (...args) => execFileSync("python3", [join(app, "mods/director/bin/director-ticket"), "--root", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
   const queue = join(app, "data/director/ticket-queue.json"), tasks = [], h = { root, cli, queue, sets: [], interrupts: [], terminals: [], told: [], asked: [], tasks };
   for (const args of tickets) cli("add", ...args);
   const run = (cmd, args) => new Promise(resolve => {
     if (cmd === "hc") { h.interrupts.push(args); return resolve({ code: 0, stdout: "", stderr: "" }); }
     if (args[1] === "set") { h.sets.push(args.slice(2)); h.beforeSet?.(args); }
-    execFile(cmd, args, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, stdout, stderr }));
+    execFile(cmd, args, { env }, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, stdout, stderr }));
   });
   const model = Function("exec", "appHome", "terminals", "createHash", "devEngine", "devTerminalName", "validDevSlug", "teammate", moduleSource("ticket-model")
     + "\nreturn { changeTickets, changed, canUndo, savedChanges, forgetChanges, savingKeys, shownTicket, changeRefused, saveArgs }")(

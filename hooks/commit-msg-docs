@@ -1,29 +1,10 @@
 #!/usr/bin/env bash
 # Director README hook
-# Let an existing hook reject the commit or edit the message before we check it.
+# Installed by ./install.sh --link. An existing hook runs first: it may refuse the commit or edit the message.
 set -eo pipefail
 if [ -x "$0.pre-director" ]; then
   "$0.pre-director" "$@"
 fi
-
-[ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0
-case "$(head -n 1 "$1")" in 'release: v'*) exit 0 ;; esac
-
-check_docs() {
-  local path first= docs=no
-  while IFS= read -r -d '' path; do
-    case "$path" in
-      README.md|CONTRIBUTING.md|docs/*) docs=yes ;;
-      install.sh|migration/*|hooks/*|mods/director/*|skill/*) [ -n "$first" ] || first="$path" ;;
-    esac
-  done
-  if [ "$docs" = yes ] || [ -z "$first" ]; then return 0; fi
-  if git interpret-trailers --parse < "$1" | grep -E '^Docs:[[:space:]]*[^[:space:]]' >/dev/null; then
-    return 0
-  fi
-  printf 'Director: %q changed. Update and stage README.md, CONTRIBUTING.md or docs/, or add a "Docs: <reason>" trailer.\n' "$first" >&2
-  return 1
-}
-
-# Include both sides of renames, even when a file moves out of a guarded directory.
-git diff --cached --no-renames --name-only -z -- README.md CONTRIBUTING.md docs/ install.sh migration/ hooks/ mods/director/ skill/ | check_docs "$1"
+[ -f scripts/check-docs ] || exit 0  # a branch from before this script
+command -v python3 >/dev/null || { echo "Director: python3 was not found, so the guides were not checked." >&2; exit 0; }
+exec python3 scripts/check-docs --staged --message "$1"

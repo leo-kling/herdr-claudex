@@ -168,74 +168,53 @@ def test_extra_claude_skills_on_install_and_lead_launch(clone, flags):
     assert not dest.is_symlink() and not issues.is_symlink() and (existing / "mine").read_text() == "keep"
 
 
-# Contributor README check
+# The hooks that check the guides. What they accept and refuse is in tests/test_docs.py.
 
-@pytest.mark.parametrize("path", ["install.sh", "mods/director/main.js", "mods/director/lead/LEAD.md",
-                                  "mods/director/bin/director-open", "skill/director/SKILL.md"])
-def test_docs_hook_requires_staged_readme_or_reason(clone, path):
-    c = clone
-    c.install("--link")
-    (c.repo / path).write_text("changed")
-    (c.repo / "README.md").write_text("updated")
-    c.git("add", path)
-    result = c.git("commit", "-qm", "Change behavior", check=False)
-    assert result.returncode and path in result.stderr
-    assert "README.md" in result.stderr and "Docs: <reason>" in result.stderr
-    c.git("add", "README.md")
-    c.git("commit", "-qm", "Change behavior")
+GUIDE_HOOKS = {"commit-msg": "commit-msg-docs", "pre-push": "pre-push"}
 
 
-@pytest.mark.parametrize("path", ["CONTRIBUTING.md", "docs/settings.md"])
-def test_docs_hook_accepts_a_guide(clone, path):
-    c = clone
-    c.install("--link")
-    (c.repo / "mods/director/main.js").write_text("changed")
-    (c.repo / path).parent.mkdir(exist_ok=True)
-    (c.repo / path).write_text("updated")
-    c.git("add", "mods")
-    result = c.git("commit", "-qm", "Change behavior", check=False)
-    assert result.returncode and "CONTRIBUTING.md or docs/" in result.stderr
-    c.git("add", path)
-    c.git("commit", "-qm", "Change behavior")
-
-
-def test_docs_hook_checks_git_trailers_and_renames(clone):
-    c = clone
-    c.install("--link")
-    c.git("mv", "skill/director/SKILL.md", "notes.md")
-    for msg in ("Docs: as subject", "Move skill\n\nDocs:  \t", "Move skill\n\nDocs: example\n\nMore prose"):
-        assert c.git("commit", "-qm", msg, check=False).returncode
-    c.git("commit", "-qm", "Move skill", "-m", "Docs: internal refactor\nAssisted-by: Claude-Code")
-
-
-def test_docs_hook_skips_merges_in_linked_worktree(clone):
+def test_link_installs_the_hooks_for_every_worktree(clone):
     c = clone
     sibling = c.home / "sibling"
     c.git("worktree", "add", "-q", "--detach", sibling, "main")
     c.install("--link", cwd=sibling)
-    assert os.access(hook_dir(c) / "commit-msg", os.X_OK)
-    c.git("merge", "--no-ff", "--no-commit", "next", cwd=sibling)
-    c.git("commit", "-qm", "Integrate changes", cwd=sibling)
-    c.git("merge", "--no-ff", "--no-edit", "next")
+    for name, source in GUIDE_HOOKS.items():
+        assert os.access(hook_dir(c) / name, os.X_OK) and (hook_dir(c) / name).read_bytes() == (ROOT / "hooks" / source).read_bytes()
+    # A checkout without the scripts they run, such as this one, commits and pushes as before.
+    (sibling / "mods/director/main.js").write_text("changed")
+    c.git("commit", "-qam", "Change behavior", cwd=sibling)
+    c.git("push", "-q", "origin", "HEAD:refs/heads/other", cwd=sibling)
     c.install("--uninstall", cwd=sibling)
-    assert not (hook_dir(c) / "commit-msg").exists()
+    assert not any((hook_dir(c) / name).exists() for name in GUIDE_HOOKS)
 
 
-def test_docs_hook_skips_tests_releases_and_no_verify(clone):
+def test_link_replaces_the_hook_of_an_earlier_version(clone):
     c = clone
+    old = subprocess.run(["git", "show", "2dfed9d721b9ecb568c37a68b5b8a75909da9231:hooks/commit-msg-docs"], cwd=ROOT, capture_output=True, check=True).stdout
+    c.git("rm", "-q", "hooks/commit-msg-docs")
+    (c.repo / "hooks").mkdir(exist_ok=True)
+    (c.repo / "hooks/commit-msg-docs").write_bytes(old)
+    c.git("add", "hooks")
+    c.git("commit", "-qm", "the hook as it was")
+    (hook_dir(c) / "commit-msg").write_bytes(old)
+    shutil.copy2(ROOT / "hooks/commit-msg-docs", c.repo / "hooks")
     c.install("--link")
-    for path in ("tests/check.py", "docs/demo.png", "scripts/demo", ".github/example", "CHANGELOG.md", "VERSION"):
-        (c.repo / path).parent.mkdir(exist_ok=True)
-        (c.repo / path).write_text("test")
-    c.git("add", "tests")
-    c.git("commit", "-qm", "Add tests")
-    c.git("add", ".")
-    c.git("commit", "-qm", "Update metadata and tooling")
-    (c.repo / "mods/director/main.js").write_text("release")
-    assert c.git("commit", "-qam", "Ordinary commit", check=False).returncode
-    c.git("commit", "-qam", "release: v1.2.3")
-    c.git("rm", "skill/director/SKILL.md")
-    c.git("commit", "--no-verify", "-qm", "Bypass")
+    assert (hook_dir(c) / "commit-msg").read_bytes() == (ROOT / "hooks/commit-msg-docs").read_bytes()
+    assert not (hook_dir(c) / "commit-msg.pre-director").exists()
+
+
+def test_link_chains_an_existing_push_hook(clone):
+    c = clone
+    hook = hook_dir(c) / "pre-push"
+    script(hook, 'cat >> "$HOME/pushed"\n[ ! -e "$HOME/stop" ]')
+    original = hook.read_bytes()
+    c.install("--link")
+    c.git("push", "-q", "origin", "main:refs/heads/one")
+    assert "refs/heads/one" in (c.home / "pushed").read_text()
+    (c.home / "stop").touch()
+    assert c.git("push", "-q", "origin", "main:refs/heads/two", check=False).returncode
+    c.install("--uninstall")
+    assert hook.read_bytes() == original and not hook.with_name("pre-push.pre-director").exists()
 
 
 def test_link_chains_commit_msg_once_and_restores_it(clone):
@@ -321,7 +300,7 @@ def test_default_install_adds_no_hooks(clone):
     c = clone
     result = c.install()
     assert "--hooks" in result.stdout
-    assert all(not (hook_dir(c) / name).exists() for name in (*HOOKS, "commit-msg"))
+    assert all(not (hook_dir(c) / name).exists() for name in (*HOOKS, *GUIDE_HOOKS))
     c.git("merge", "-q", "next")
     assert (c.app / "mods/director/main.js").read_text() != "// updated"
 
@@ -500,7 +479,7 @@ def test_custom_hooks_path(clone):
     result = c.install("--hooks", "--link")
     assert "core.hooksPath" in result.stderr
     assert not (c.repo / "custom").exists()
-    assert all(not (hook_dir(c) / name).exists() for name in (*HOOKS, "commit-msg"))
+    assert all(not (hook_dir(c) / name).exists() for name in (*HOOKS, *GUIDE_HOOKS))
     assert (c.app / "mods/director/main.js").is_file()
 
 
@@ -1459,7 +1438,7 @@ def test_python_files_in_the_current_folder_are_not_imported(clone):
     assert payload(c) == {}
 
 
-@pytest.mark.parametrize("flag, name", [("--hooks", "post-merge"), ("--link", "commit-msg")])
+@pytest.mark.parametrize("flag, name", [("--hooks", "post-merge"), ("--link", "commit-msg"), ("--link", "pre-push")])
 @pytest.mark.parametrize("next_step", ["install", "uninstall"])
 def test_hook_left_aside_by_an_interrupted_install_runs_again(clone, flag, name, next_step):
     c = clone
@@ -1474,6 +1453,7 @@ def test_hook_left_aside_by_an_interrupted_install_runs_again(clone, flag, name,
         assert hook.read_bytes() != original
         c.git("commit", "--allow-empty", "-qm", "release: v9.9.9")
         c.git("merge", "-q", "next", "-m", "release: v9.9.10")
+        c.git("push", "-q", "origin", "HEAD:refs/heads/other")
         assert "mine" in (c.home / "ran").read_text()
     c.install("--uninstall")
     assert hook.read_bytes() == original and not hook.with_name(name + ".pre-director").exists()

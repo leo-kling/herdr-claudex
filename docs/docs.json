@@ -1,0 +1,135 @@
+{
+  "sections": [
+    {"title": "Start", "pages": ["getting-started", "how-it-works"]},
+    {"title": "Every day", "pages": ["overview", "tickets", "decisions", "away"]},
+    {"title": "Your team", "pages": ["team", "choosing-agents"]},
+    {"title": "Going further", "pages": ["workflows", "connections", "mise", "settings"]},
+    {"title": "Stay in control", "pages": ["integration", "safety", "updating", "troubleshooting"]}
+  ],
+  "pages": {
+    "getting-started": {
+      "title": "Getting started",
+      "summary": "Install Director and finish a first ticket.",
+      "covers": ["install.sh", "mods/director/mod.json", "mods/director/bin/director-open", "mods/director/main.js", "mods/director/settings.js", "mods/director/dialogs.js"]
+    },
+    "how-it-works": {
+      "title": "How it works",
+      "summary": "What happens between your request and the merged code.",
+      "covers": ["mods/director/lead/*.md", "mods/director/bin/director-dev", "skill/director/**"]
+    },
+    "overview": {
+      "title": "Overview",
+      "summary": "The screen with the lead, the devs and the files they change.",
+      "covers": ["mods/director/overview.js", "mods/director/shell.js", "mods/director/commands.js", "mods/director/main.js", "mods/director/brief.*", "mods/director/files.js", "mods/director/editor.js", "mods/director/notes.js", "mods/director/terms.js", "mods/director/activity.py", "mods/director/bin/director-status"]
+    },
+    "tickets": {
+      "title": "Tickets",
+      "summary": "Follow the work on the Board, leave a note, read what agents say to each other.",
+      "covers": ["mods/director/tickets.js", "mods/director/ticket-*.js", "mods/director/new-ticket.js", "mods/director/notes.js", "mods/director/chat.js", "mods/director/bin/director-ticket", "mods/director/bin/director-chat", "mods/director/bin/director-github", "mods/director/bin/director-watch", "mods/director/lead/ISSUES.md", "skill/director-issues/**", "mods/director/lead/CI.md", "mods/director/lead/INVESTIGATIONS.md"]
+    },
+    "decisions": {
+      "title": "Decisions",
+      "summary": "Answer the lead, and choose what it decides alone.",
+      "covers": ["mods/director/decisions.js", "mods/director/settings.js", "mods/director/bin/director-ticket", "mods/director/bin/director-dev", "mods/director/lead/LEAD.md"]
+    },
+    "away": {
+      "title": "I'm away",
+      "summary": "Let the work go on while you are out.",
+      "covers": ["mods/director/dialogs.js", "mods/director/bin/director-dev", "mods/director/lead/LEAD.md", "mods/director/lead/AWAY.md"]
+    },
+    "team": {
+      "title": "Team",
+      "summary": "Give your devs a name, a role and a way of working.",
+      "covers": ["mods/director/team.js", "mods/director/bin/director-team", "mods/director/lead/LEAD.md", "mods/director/lead/TEAM.md", "mods/director/lead/DEVS.md"]
+    },
+    "choosing-agents": {
+      "title": "Agents",
+      "summary": "Which agents can work for you, their models, permissions and usage limits.",
+      "covers": ["mods/director/agents.js", "mods/director/settings.js", "mods/director/terms.js", "mods/director/bin/director-accounts", "mods/director/bin/director-acp", "mods/director/bin/director-agents", "mods/director/bin/director-dev", "mods/director/bin/director-status", "mods/director/bin/director-restart-lead"]
+    },
+    "workflows": {
+      "title": "Workflows",
+      "summary": "Work that runs every night, or on each new issue.",
+      "covers": ["mods/director/workflows.js", "mods/director/canvas.js", "mods/director/flow.js", "mods/director/workflow/**", "mods/director/bin/director-workflow", "mods/director/lead/WORKFLOWS.md"]
+    },
+    "connections": {
+      "title": "Connections",
+      "summary": "Let Director use a database, Linear or another tool.",
+      "covers": ["mods/director/connections.js", "mods/director/connect/**", "mods/director/bin/director-connect"]
+    },
+    "mise": {
+      "title": "One toolbox per project",
+      "summary": "Give each project its own tools and commands with mise.",
+      "covers": ["mods/director/bin/director-dev"]
+    },
+    "settings": {
+      "title": "Settings",
+      "summary": "Every setting and its default.",
+      "covers": ["mods/director/settings.js", "mods/director/commands.js", "mods/director/accent.js", "mods/director/layout.*", "mods/director/bin/director-dev", "mods/director/bin/director-issue", "mods/director/bin/director-watch"]
+    },
+    "integration": {
+      "title": "Integration",
+      "summary": "When work is merged, pushed or sent as a pull request.",
+      "covers": ["mods/director/settings.js", "mods/director/bin/director-dev", "mods/director/lead/LEAD.md", "mods/director/lead/BRANCHES.md"]
+    },
+    "safety": {
+      "title": "Safety",
+      "summary": "What agents may do, what Director reads and what leaves your computer.",
+      "covers": ["mods/director/settings.js", "mods/director/bin/director-issue", "mods/director/bin/director-status", "mods/director/bin/director-dev", "mods/director/lead/LEAD.md"]
+    },
+    "updating": {
+      "title": "Updating",
+      "summary": "Update, go back, uninstall.",
+      "covers": ["install.sh", "hooks/auto-update", "mods/director/main.js", "mods/director/settings.js", "mods/director/bin/director-update", "skill/**"]
+    },
+    "troubleshooting": {
+      "title": "Troubleshooting",
+      "summary": "A message you do not understand, and what to do.",
+      "covers": ["mods/director/main.js", "mods/director/shell.js", "mods/director/bin/director-restart-lead", "mods/director/bin/director-statusline"]
+    }
+  },
+  "unlisted": [],
+  "internal": ["BRAND", "DESIGN", "MIGRATION", "README", "UPGRADING"],
+  "names": {
+    "pages of the bar": ["docs/overview.md"],
+    "sections of Settings": ["docs/settings.md"],
+    "shortcuts": ["docs/settings.md"],
+    "Herdr palette": ["docs/getting-started.md"],
+    "command menu": ["docs/*.md"],
+    "commands": ["CONTRACT.md"],
+    "workflow examples": ["docs/workflows.md"]
+  },
+  "pictures": {
+    "preview.png": ["mods/director/overview.js", "mods/director/shell.js", "mods/director/files.js"],
+    "docs/screenshots/overview.png": ["mods/director/overview.js", "mods/director/shell.js", "mods/director/files.js"],
+    "docs/screenshots/board.png": ["mods/director/ticket-board.js", "mods/director/ticket-toolbar.js"],
+    "docs/screenshots/list.png": ["mods/director/ticket-board.js", "mods/director/ticket-toolbar.js", "mods/director/ticket-page.js"],
+    "docs/screenshots/chat.png": ["mods/director/chat.js"],
+    "docs/screenshots/decision.png": ["mods/director/decisions.js"],
+    "docs/screenshots/team.png": ["mods/director/team.js"],
+    "docs/screenshots/workflows.png": ["mods/director/workflows.js", "mods/director/canvas.js"],
+    "docs/screenshots/away.png": ["mods/director/dialogs.js"],
+    "docs/screenshots/settings.png": ["mods/director/settings.js"],
+    "docs/screenshots/autonomy.png": ["mods/director/settings.js"]
+  },
+  "code_without_a_page": {
+    "mods/director/director.js": "Colors, sizes and fonts: docs/DESIGN.md",
+    "mods/director/theme.js": "Colors, sizes and fonts: docs/DESIGN.md",
+    "mods/director/components.js": "Parts every screen is made of: docs/DESIGN.md",
+    "mods/director/controls.js": "Parts every screen is made of: docs/DESIGN.md",
+    "mods/director/icons.js": "Parts every screen is made of: docs/DESIGN.md",
+    "mods/director/menu.js": "Parts every screen is made of: docs/DESIGN.md",
+    "mods/director/picker.js": "Parts every screen is made of: docs/DESIGN.md",
+    "mods/director/rows.js": "Parts every screen is made of: docs/DESIGN.md",
+    "mods/director/keys.js": "How a key reaches a page: docs/DESIGN.md. The shortcuts themselves are in settings.js",
+    "mods/director/brand/**": "Artwork: docs/BRAND.md",
+    "mods/director/common.js": "Helpers the screens share",
+    "mods/director/gitstat.js": "Reads what Git prints",
+    "mods/director/cached.py": "Starts the commands faster",
+    "mods/director/net.py": "HTTPS for the commands: CONTRACT.md",
+    "mods/director/jsconfig.json": "For code editors",
+    "hooks/commit-msg-docs": "For contributors: CONTRIBUTING.md",
+    "hooks/pre-push": "For contributors: CONTRIBUTING.md",
+    "migration/**": "The upgrade from the earlier name, used once: docs/UPGRADING.md and docs/MIGRATION.md"
+  }
+}

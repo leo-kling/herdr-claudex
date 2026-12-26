@@ -24,13 +24,14 @@ def main():
     # Commands added after the migration baseline.
     commands.update("mods/director/bin/director-" + name for name in ("issue", "github", "team", "agents", "acp", "chat", "connect", "workflow"))
     require({p for p in index if p.startswith("mods/director/bin/")} == commands, "unexpected tool inventory")
-    for path in commands | {"install.sh", "scripts/ui-sandbox", "scripts/release", "scripts/check-release"}:
+    for path in commands | {"install.sh", "scripts/ui-sandbox", "scripts/release", "scripts/check-release", "scripts/check-docs", "scripts/check-push",
+                            "hooks/auto-update", "hooks/commit-msg-docs", "hooks/pre-push"}:
         require(index.get(path) == "100755", f"missing regular executable {path}")
     for path in ("skill/director/SKILL.md", "skill/director-issues/SKILL.md",
                  *(f"mods/director/lead/{name}.md" for name in ("LEAD", "AWAY", "BRANCHES", "CI", "DEVS", "INVESTIGATIONS", "ISSUES",
                                                                  "TEAM", "WORKFLOWS")), "mods/director/net.py",
-                 "mods/director/connect/postgres.py", "mods/director/connect/mcp.py", "migration/guide.py",
-                 *(f"mods/director/workflow/{name}.py" for name in ("graph", "n8n", "store", "bridge")),
+                 "mods/director/connect/postgres.py", "mods/director/connect/mcp.py", "migration/guide.py", "docs/docs.json",
+                 *(f"mods/director/workflow/{name}.py" for name in ("graph", "n8n", "store", "bridge", "project", "ready")),
                  "migration/upgrade.py", "migration/runtime.py", "migration/switch.py",
                  "mods/director/brand/shield.svg", "mods/director/brand/merge.svg", "mods/director/brand/push.svg"):
         require(index.get(path) in ("100644", "100755"), f"missing regular file {path}")
@@ -52,7 +53,7 @@ def main():
     for path in index:
         require(previous not in path.lower(), f"previous mod ID in path {path}")
     guide = Path("docs/UPGRADING.md").read_text().splitlines()
-    heading = "### Upgrading from " + previous.title()
+    heading = "## Upgrading from " + previous.title()
     require(guide.count(heading) == 1, "expected one upgrade section")
     first = guide.index(heading) + 1
     end = next((i for i, line in enumerate(guide, 1) if i > first and line.startswith("#")), len(guide) + 1)

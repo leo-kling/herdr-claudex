@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Claude Code runs this before each Bash command. Before `git push` and `gh pr create` it runs scripts/check-push, so the
+agent reads which guides are missing before anything leaves, even in a clone without the Git hooks."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+START = r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*"  # where a command can begin
+PUSH = re.compile(START + r"(?:git(?P<options>(?:\s+-[cC]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w=./-]+)*)\s+push\b|gh\s+pr\s+create\b)")
+
+
+def folder(command, found, cwd):
+    """Where the push runs: after a `cd`, or with `git -C`."""
+    before = re.findall(START + r"cd\s+(\"[^\"]*\"|'[^']*'|[^\s;&|]+)", command[:found.start() + 1])
+    inside = re.findall(r"-C\s+(\"[^\"]*\"|'[^']*'|\S+)", found["options"] or "")
+    for step in [*before, *inside]:
+        cwd = Path(cwd, os.path.expanduser(step.strip("\"'")))
+    return cwd
+
+
+def main():
+    try:
+        call = json.load(sys.stdin)
+        command, cwd = call["tool_input"]["command"], Path(call.get("cwd") or os.getcwd())
+    except (ValueError, KeyError, TypeError):
+        return 0
+    found = PUSH.search(command)
+    if not found:
+        return 0
+    where = folder(command, found, cwd)
+    if not where.is_dir():
+        where = cwd
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=where, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+    script = Path(top.stdout.rstrip("\n") or "/", "scripts/check-push")
+    if top.returncode or not script.is_file() or not script.with_name("check-docs").is_file():
+        return 0  # another repository, or a branch from before this script
+    done = subprocess.run([sys.executable, str(script)], cwd=where, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False)
+    if done.returncode == 0:
+        return 0
+    print(done.stderr + "\nNothing was sent. Correct this first, then run the command again.", file=sys.stderr)
+    return 2  # Claude Code stops the command and gives this text to the agent
+
+
+if __name__ == "__main__":
+    sys.exit(main())

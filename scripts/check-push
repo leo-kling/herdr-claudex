@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Check what is about to leave this clone: its guides (check-docs) and the files of a release (check-release).
+
+  scripts/check-push         the current branch, as before a push or a pull request
+  scripts/check-push REMOTE  what `git push` sends, read from its input (hooks/pre-push)
+
+Only commits count, not the changes that are not committed yet.
+"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+
+
+def git(*args, **env):
+    """What Git prints, or nothing when it fails."""
+    out = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, **env}, check=False)
+    return "" if out.returncode else out.stdout.decode().strip()
+
+
+def release_files(sha):
+    """check-release on a copy of the commit, so the files on disk do not matter."""
+    if not git("cat-file", "-t", f"{sha}:scripts/check-release"):
+        return True
+    with tempfile.TemporaryDirectory(prefix="director-push-") as folder:
+        work = Path(folder).resolve() / "files"
+        work.mkdir()
+        env = dict(GIT_DIR=git("rev-parse", "--absolute-git-dir"), GIT_WORK_TREE=str(work), GIT_INDEX_FILE=str(work.parent / "index"))
+        for args in (["read-tree", sha], ["checkout-index", "-a"]):
+            subprocess.run(["git", *args], cwd=work, env={**os.environ, **env}, check=True)
+        done = subprocess.run([sys.executable, "scripts/check-release"], cwd=work, env={**os.environ, **env}, stdout=subprocess.PIPE, check=False)
+    return done.returncode == 0
+
+
+def check(sha, known):
+    mains = git("for-each-ref", "--format=%(refname)", "refs/remotes/*/main", "refs/remotes/*/HEAD").split("\n")
+    since = [f"--since={ref}" for ref in [*known, *mains] if ref and git("rev-parse", "-q", "--verify", ref + "^{commit}")]
+    if since and not git("rev-list", "-n1", sha, "--not", *[ref[8:] for ref in since], "--"):
+        return True  # nothing new
+    guides = subprocess.run([sys.executable, str(HERE / "check-docs"), "--tip", sha, *(since or ["--since="])], stdout=subprocess.DEVNULL, check=False)
+    return release_files(sha) and guides.returncode == 0
+
+
+def main():
+    os.chdir(git("rev-parse", "--show-toplevel") or ".")
+    if len(sys.argv) > 1 and sys.argv[1].startswith("-"):
+        print(__doc__.strip())
+        return 0 if sys.argv[1] in ("-h", "--help") else 2
+    if len(sys.argv) == 1:
+        return 0 if check(git("rev-parse", "HEAD"), []) else 1
+    good = True
+    for line in sys.stdin:
+        _, sha, target, old = line.split()
+        if set(sha) == {"0"} or target.startswith("refs/tags/"):
+            continue
+        good = check(sha, [] if set(old) == {"0"} else [old]) and good
+    return 0 if good else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Director push hook
+# Installed by ./install.sh --link. An existing hook runs first. Both read what Git sends, one line for each branch.
+set -eo pipefail
+refs="$(cat)"
+if [ -x "$0.pre-director" ]; then
+  "$0.pre-director" "$@" <<<"$refs"
+fi
+[ -n "$refs" ] && [ -f scripts/check-push ] || exit 0  # nothing to send, or a branch from before this script
+command -v python3 >/dev/null || { echo "Director: python3 was not found, so the guides were not checked." >&2; exit 0; }
+exec python3 scripts/check-push "$1" <<<"$refs"

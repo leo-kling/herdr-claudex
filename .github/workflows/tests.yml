@@ -4,6 +4,8 @@ name: Tests
   workflow_call:
   push:
     branches: ['ci/**']
+  # Also from a fork: such a run can only read, and it gets no secret. Never use pull_request_target here.
+  pull_request:
 
 permissions:
   contents: read
@@ -40,6 +42,11 @@ jobs:
               --ignore=tests/migration --ignore=tests/test_update.py --ignore=tests/test_workflow.py
           - part: Node
             run: node --test --test-concurrency=2 tests/*.mjs
+          # Each commit of the pull request, or since the last release. A release waits for this part like for the others.
+          - part: Guides and release files
+            run: >-
+              scripts/check-release &&
+              scripts/check-docs --since "${BASE:-$(git describe --tags --match 'v*' --abbrev=0)}"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -49,6 +56,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
+          version: '0.14'
           python-version: '3.12'
           enable-cache: false
 
@@ -63,4 +71,6 @@ jobs:
           git config --global user.email "tests@example.org"
 
       - name: Tests
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: ${{ matrix.run }}

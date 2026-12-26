@@ -1,7 +1,9 @@
 # Contributing
 
-How to run Director from your clone, test it, look at it without touching your own Herdr window, and send a change.
+How to change Director and send your change. An agent that works here starts with [AGENTS.md](AGENTS.md).
 
+- [Your first change](#your-first-change)
+- [Where things are](#where-things-are)
 - [Run it from your clone](#run-it-from-your-clone)
 - [Test](#test)
 - [UI sandbox](#ui-sandbox)
@@ -10,15 +12,31 @@ How to run Director from your clone, test it, look at it without touching your o
 - [Send a change](#send-a-change)
 - [Versioning](#versioning)
 
+## Your first change
+
+You need [Herdr](https://herdr.dev) and what [Getting started](docs/getting-started.md#before-you-start) lists. Then:
+
+1. **Clone.** Fork the repository on GitHub, then `git clone` your fork. Take the whole history: some tests need it.
+2. **Link.** `mise run link`. Herdr now runs Director from your clone, and Git checks the guides when you commit and push.
+3. **Look.** `mise run sandbox` opens a second Herdr window with a sample project. Your own window, settings and accounts are not touched.
+4. **Change** something on a branch, with a test, and correct the guide that describes it in the same commit. `mise run docs` says which one.
+5. **Check.** `mise run ready` runs everything GitHub will run.
+6. **Send.** Push your branch and open a pull request.
+
+[mise](https://mise.jdx.dev) installs the versions of Python, Node.js and uv this repository uses, only for this folder, and gives each command a short name:
+`mise tasks` lists them. If it says that the folder is not trusted, read `mise.toml`, then run `mise trust`.
+It is optional: each task runs plain commands, and this page has them all.
+
 ## Where things are
 
 | Folder | What it holds |
 | --- | --- |
 | `mods/director/` | The mod: the screens (`*.js`), the commands (`bin/`) and the lead's playbook (`lead/`) |
-| `skill/` | The two skills for Claude Code |
+| `docs/` | The guides. `docs/docs.json` says which code each one describes |
+| `skill/` | The two skills for Claude Code that Director installs. Those in `.claude/skills/` are for work on this repository |
 | `migration/` | The upgrade from the project's earlier name |
-| `hooks/` | Two optional Git hooks |
-| `scripts/` | The release scripts and the UI sandbox |
+| `hooks/` | Three optional Git hooks |
+| `scripts/` | The checks, the release and the UI sandbox |
 | `tests/` | Python and Node.js tests |
 
 [CONTRACT.md](CONTRACT.md) describes the commands and file formats. [RECIPE.md](RECIPE.md) describes the screens, and
@@ -27,35 +45,40 @@ How to run Director from your clone, test it, look at it without touching your o
 ## Run it from your clone
 
 ```bash
-./install.sh --link
+./install.sh --link    # mise run link
 ```
 
 Herdr then runs Director from your clone. Run the command again after an edit to reload the tab. To go back to a normal copy, run `./install.sh`.
 
-`--link` also adds a Git `commit-msg` hook to the clone: see [Documentation](#documentation). It skips it if you set `core.hooksPath`.
+`--link` also adds two Git hooks to the clone, `commit-msg` and `pre-push`: see [Documentation](#documentation). A hook you already have keeps running first.
+If you set `core.hooksPath`, nothing is added. Call `python3 scripts/check-docs --staged --message "$1"` from your own `commit-msg`, and
+`python3 scripts/check-push "$1"` from your `pre-push`.
 
 ## Test
 
-You need Node.js and [uv](https://docs.astral.sh/uv/), or Node.js and Python with `pytest` and `pytest-xdist`. The suites do not depend on each other, so run them at the same time.
+`mise run ready` runs all of this at the same time. Without mise, you need Node.js and [uv](https://docs.astral.sh/uv/):
 
 ```bash
-./install.sh --check
 uv run --no-project --with pytest --with pytest-xdist --with pyyaml python -m pytest -q -n auto tests
 node --test tests/*.mjs
+./install.sh --check
+scripts/check-release
+scripts/check-docs
+scripts/check-push
 ```
 
-With pytest already installed, use `python3 -m pytest -q -n auto tests`. Without network, leave out what uv does not have yet, and `-n auto` with
-`pytest-xdist`. Some tests install earlier versions from the Git history, so a shallow clone is not enough.
+With `pytest` and `pytest-xdist` already installed, use `python3 -m pytest -q -n auto tests`. Without network, leave out what uv does not have yet, and `-n auto`
+with `pytest-xdist`. While you work, run only the files you touch: `python3 -m pytest -q tests/test_ticket.py`.
 
-GitHub runs the suites in four parts at once ([tests.yml](.github/workflows/tests.yml)). A new test file joins one by itself. `tests/test_release.py` checks
-that each file runs in exactly one part. Without PyYAML, it skips that check.
+GitHub runs the same commands in five parts at once ([tests.yml](.github/workflows/tests.yml)), for each pull request too. A new test file joins one by itself.
+`tests/test_release.py` checks that each file runs in exactly one part, and that GitHub and `mise.toml` use the same versions.
 
 ## UI sandbox
 
 The sandbox is a second Herdr window with a sample project. Use it to look at Director without touching your own window, accounts or settings.
 
 ```bash
-scripts/ui-sandbox start
+scripts/ui-sandbox start           # mise run sandbox
 scripts/ui-sandbox page board      # overview, decisions, board, chat, team or workflows
 scripts/ui-sandbox open settings   # a view that needs a click
 scripts/ui-sandbox size narrow     # or: wide, demo
@@ -73,9 +96,9 @@ devs. The agents are stand-ins: they call no model and cost nothing.
 
 ## Pictures
 
-The guides use the pictures in `docs/screenshots/`. To take them again:
+The guides use the pictures in `docs/screenshots/`. `scripts/check-docs` lists those whose code changed since. Look at them: many are still right. To take one again:
 
-1. Start with a neutral folder name, because it shows in the pictures:
+1. Start with a neutral folder name, because it shows in the pictures. `mise run pictures` does both lines:
 
    ```bash
    export DIRECTOR_UI_SANDBOX=/tmp/acme
@@ -102,23 +125,38 @@ The guides use the pictures in `docs/screenshots/`. To take them again:
 
 ## Documentation
 
-When you change what people see or type, change the guide that describes it in the same commit. [docs/README.md](docs/README.md) lists the guides.
-[docs/BRAND.md](docs/BRAND.md) has the words, colors and artwork to use.
+When you change what people see or type, change the guide that describes it in the same commit. [docs/docs.json](docs/docs.json) is the list:
 
-The `commit-msg` hook reminds you. If a commit changes `mods/director/`, `install.sh`, `hooks/`, `migration/` or `skill/`, it must also change `README.md`,
-`CONTRIBUTING.md` or `docs/`. If there is nothing to document, say why in the last lines of the message:
+- `pages` gives each guide its title, its summary and the code it `covers`. `sections` is the order of the menu.
+- `pictures` gives the code that each picture shows, and `names` the pages that must name what people meet: the pages of the bar, the sections of Settings,
+  the shortcuts, the commands and the ready-made workflows.
+- `code_without_a_page` lists the code no guide describes, with the reason. `unlisted` pages are published without a place in the menu, `internal` ones are not published.
+
+`scripts/check-docs` compares all of it with the code. It also checks the links, the titles they point to and the pictures. It runs by itself:
+
+| When | What happens |
+| --- | --- |
+| You commit | The commit is refused if it changes code and none of the pages that describe it |
+| You push, or Claude Code is about to | The same for each commit that leaves, and `scripts/check-release` |
+| You open a pull request, and before a release | The same, on GitHub |
+
+If nothing changes for the people who read the guides, say why on a line of the message:
 
 ```text
 Docs: internal change, nothing visible
 ```
 
-Merges and release commits are exempt.
+Merges are exempt, and a revert needs nothing more. If a commit without its guide is already on `main`, add one whose message has `Docs: <its SHA> <reason>`.
+To save unfinished work on your own branch, `git push --no-verify` skips the check. The pull request still runs it.
+
+The guides are published at <https://leok.dev/director/docs/>. `scripts/check-docs --site` says if that copy is older than your clone.
+[docs/README.md](docs/README.md) is the same list for people who read on GitHub, and [docs/BRAND.md](docs/BRAND.md) has the words, colors and artwork to use.
 
 ## Send a change
 
 1. For anything large, [open an issue](https://github.com/leo-kling/herdr-director/issues/new) first, to agree on what it should do.
 2. Work on a branch, with a test for each fault you fix.
-3. Run the tests above and `scripts/check-release`. It checks that the files of a release are all there.
+3. Run `mise run ready`, or the commands under [Test](#test).
 4. Open a pull request. Say what changes for the user and how you checked it.
 
 This repository is public. Keep real names, emails, companies and paths out of code, tests, pictures and messages. Examples use `acme-shop` and `you@example.com`.

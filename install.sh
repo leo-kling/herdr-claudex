@@ -10,7 +10,7 @@ Usage: ./install.sh [--link] [--no-bin] [--hooks | --no-hooks] [--backup]
        ./install.sh --check | --rollback | --uninstall | --help
 
   (no option)   copy the mod, director-* tools, the Claude skills and playbooks
-  --link        symlink for development and install the clone's README commit-msg hook
+  --link        symlink for development and install the clone's hooks that check the guides
   --no-bin      skip the copies of the tools in ~/.local/bin (Director calls them from the mod folder;
                 they are only a convenience for your own shell)
   --hooks       opt in to auto-update: Git pull/merge/checkout/rebase in this checkout reinstall Director
@@ -992,10 +992,11 @@ if previous and (changes or action == "uninstall"):
 print(f"  {manifest}")
 PY
 
-# Git shares hooks across worktrees. The README check applies to the whole clone, auto-update per checkout.
+# Git shares hooks across worktrees. The guide checks apply to the whole clone, auto-update per checkout.
 [ "$action" != rollback ] || exit 0
 update_hooks=(hooks/auto-update '# Director auto-update hook' post-merge post-checkout post-rewrite)
 docs_hook=(hooks/commit-msg-docs '# Director README hook' commit-msg)
+push_hook=(hooks/pre-push '# Director push hook' pre-push)
 hooks_ctx() { # sets gitdir, common, dir, state; fails outside a Git checkout
   [ -e "$here/.git" ] && command -v git >/dev/null 2>&1 || return 1
   gitdir="$(git -C "$here" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
@@ -1079,11 +1080,13 @@ enable_hooks() (
 
 if [[ $action = uninstall || $mode = --link ]] && hooks_ctx; then
   if git -C "$here" config --get core.hooksPath >/dev/null; then
-    echo "  core.hooksPath is set; skipping Director README hook." >&2
+    echo "  core.hooksPath is set; skipping the hooks that check the guides." >&2
   elif [ "$action" = uninstall ]; then
     restore_wrappers "${docs_hook[@]}"
+    restore_wrappers "${push_hook[@]}"
   else
     install_wrappers "${docs_hook[@]}"
+    install_wrappers "${push_hook[@]}"
   fi
 fi
 

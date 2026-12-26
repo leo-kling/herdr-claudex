@@ -2,7 +2,7 @@
 
 You need this page only if your version is older than 0.1.52, when the project had another name. For any other version, see [Updating](updating.md).
 
-### Upgrading from Claudex
+## Upgrading from Claudex
 
 Do this **before you pull**. The upgrade renames the installation, so no agent may run while it does.
 

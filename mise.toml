@@ -1,0 +1,49 @@
+# The tools and commands of this repository. mise (https://mise.jdx.dev) is optional: each task runs a plain command that
+# works without it, and CONTRIBUTING.md lists them. tests/test_release.py checks that GitHub uses the same versions and commands.
+
+[tools]
+python = "3.12"
+node = "24"
+uv = "0.14"
+
+[tasks.ready]
+description = "Everything to run before a push or a pull request"
+depends = ["test", "check", "docs", "push-check"]
+
+[tasks.test]
+description = "All the tests, Python and Node.js at the same time"
+depends = ["test:python", "test:node"]
+
+[tasks."test:python"]
+description = "The Python tests"
+run = "uv run --no-project --with pytest --with pytest-xdist --with pyyaml python -m pytest -q -n auto tests"
+
+[tasks."test:node"]
+description = "The Node.js tests"
+run = "node --test tests/*.mjs"
+
+[tasks.check]
+description = "The mod and the files of a release are complete"
+run = ["./install.sh --check", "scripts/check-release"]
+
+[tasks.docs]
+description = "The guides, pictures and contract match the code"
+run = "scripts/check-docs"
+
+[tasks.push-check]
+description = "Each commit that is not on main yet has its guide"
+hide = true
+run = "scripts/check-push"
+
+[tasks.sandbox]
+description = "Open a separate Herdr window with a sample project"
+run = "scripts/ui-sandbox start"
+
+[tasks.pictures]
+description = "Say which pictures are old, then open the sandbox that takes them"
+env = { DIRECTOR_UI_SANDBOX = "/tmp/acme" }
+run = ["scripts/check-docs", "scripts/ui-sandbox start --demo --up-to-date"]
+
+[tasks.link]
+description = "Run Director from this clone, with the hooks that check the guides"
+run = "./install.sh --link"

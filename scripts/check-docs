@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""Say which guides, pictures or contract entries a change makes stale. docs/docs.json says which page describes which code.
+
+  scripts/check-docs                          the files as they are now
+  scripts/check-docs --staged --message FILE  the commit being made (hooks/commit-msg-docs)
+  scripts/check-docs --since REF [--tip REV]  each commit after REF, up to HEAD or REV
+  scripts/check-docs --site                   compare the published guides with VERSION
+
+A commit that changes code changes one of its pages too, or says why not in its message: Docs: <reason>
+"""
+import argparse
+import ast
+from functools import lru_cache
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+import subprocess
+import sys
+
+LIST = "docs/docs.json"
+SITE = "https://leok.dev/director/docs/"
+CODE = ("install.sh", "mods/director/", "migration/", "hooks/", "skill/")
+SETTINGS, MENU = "mods/director/settings.js", "mods/director/commands.js"
+SHOWN = 12  # problems, so the answer fits on one screen
+
+
+def git(*args, stdin=None, check=True):
+    """A Git command at the root of the checkout. A hook runs there, with GIT_INDEX_FILE set by a partial commit."""
+    out = subprocess.run(["git", "-c", "core.quotePath=off", *args], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if out.returncode and check:
+        sys.exit(f"check-docs: git {args[0]} failed: {out.stderr.decode(errors='replace').strip()}")
+    return b"" if out.returncode else out.stdout
+
+
+def blobs(names):
+    """The contents of Git objects such as HEAD:docs/docs.json, with None for one that does not exist."""
+    names, found, at = list(names), {}, 0
+    raw = git("cat-file", "--batch", stdin="".join(name + "\n" for name in names).encode()) if names else b""
+    for name in names:
+        end = raw.index(b"\n", at)
+        head = raw[at:end].split()
+        at = end + 1
+        if head[-1] == b"missing" or head[-2] != b"blob":
+            if head[-1] != b"missing":
+                at += int(head[-1]) + 1
+            found[name] = None
+            continue
+        size = int(head[-1])
+        found[name] = raw[at:at + size]
+        at += size + 1
+    return found
+
+
+class Tree:
+    """The files of the folder (""), of the index (":") or of a commit ("SHA:")."""
+    def __init__(self, where=""):
+        self.where = where
+        if where in ("", ":"):
+            args = ["ls-files", "-z"] + ([] if where else ["-co", "--exclude-standard"])
+        else:
+            args = ["ls-tree", "-rz", "--name-only", where[:-1]]
+        self.files = sorted({name for name in git(*args).decode().split("\0") if name and (where or os.path.lexists(name))})
+        self.names, self.kept = set(self.files), {}
+
+    def load(self, paths):
+        """Read several files at once: one process for all of them."""
+        paths = [path for path in paths if path in self.names and path not in self.kept]
+        if self.where:
+            read = blobs(self.where + path for path in paths)
+            self.kept.update({path: read[self.where + path] or b"" for path in paths})
+        else:
+            self.kept.update({path: Path(path).read_bytes() if Path(path).is_file() else b"" for path in paths})
+
+    def text(self, path):
+        self.load([path])
+        return self.kept.get(path, b"").decode(errors="replace")
+
+    def match(self, globs):
+        return [path for path in self.files if covers(globs, path)]
+
+
+@lru_cache(maxsize=None)
+def pattern(glob):
+    """`*` stays in one folder and `**` does not."""
+    return re.compile("".join(".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
+                              for part in re.split(r"(\*\*|\*)", glob)) + r"\Z")
+
+
+def covers(globs, path):
+    return any(pattern(glob).match(path) for glob in globs)
+
+
+def is_code(path):
+    return path == "install.sh" or path.startswith(CODE[1:])
+
+
+# ---------------------------------------------------------------- the list itself
+
+def listed(value, kind, where, say):
+    if isinstance(value, kind):
+        return value
+    say(f"{LIST}: {where} must be a {'list' if kind is list else 'group { }'}.")
+    return kind()
+
+
+def check_list(tree, docs, say):
+    """Every guide and every file of the code has its place."""
+    pages, sections = docs["pages"], docs["sections"]
+    groups = {"pages": list(pages), "unlisted": docs["unlisted"], "internal": docs["internal"]}
+    places = [name for names in groups.values() for name in names]
+    exist = {path[5:-3] for path in tree.files if re.fullmatch(r"docs/[^/]+\.md", path)}
+    for name in sorted(exist - set(places)):
+        say(f"docs/{name}.md is not in {LIST}. Add it to pages, with its title, summary and covers, and to a section. Or to unlisted or internal.")
+    for name in sorted(set(places) - exist):
+        say(f"{LIST} names {name}, but docs/{name}.md does not exist.")
+    for name in sorted({name for name in places if places.count(name) > 1}):
+        say(f"{LIST}: {name} must be in one of pages, unlisted and internal, once.")
+    menu = [name for section in sections for name in section.get("pages", [])]
+    for name in pages:
+        if menu.count(name) != 1:
+            say(f"{LIST}: put {name} in one section. It is in {menu.count(name)}.")
+    for name in sorted(set(menu) - set(pages)):
+        say(f"{LIST}: a section names {name}, which is not in pages.")
+    guides = tree.text("docs/README.md")
+    for name, page in pages.items():
+        for key in ("title", "summary"):
+            if not isinstance(page.get(key), str) or not page[key].strip():
+                say(f"{LIST}: {name} needs a {key}.")
+        if name in exist and f"({name}.md)" not in guides:
+            say(f"docs/README.md lists the guides, but not {name}.md. Add it.")
+    for name in sorted(exist):
+        titles = [line for line in prose(tree.text(f"docs/{name}.md")).splitlines() if line.startswith("# ")]
+        if len(titles) != 1:
+            say(f"docs/{name}.md needs one title, a line that starts with a single #. It has {len(titles)}.")
+
+    where = [(f"{name}.covers", page.get("covers", [])) for name, page in pages.items()]
+    where += [("code_without_a_page", list(docs["code_without_a_page"]))]
+    where += [(f"pictures, {name}", globs) for name, globs in docs["pictures"].items()]
+    for title, globs in where:
+        for glob in globs:
+            if not tree.match([glob]):
+                say(f"{LIST}: {title} has {glob}, which matches no file. Correct or remove it.")
+    described = [glob for page in pages.values() for glob in page.get("covers", [])]
+    for path in filter(is_code, tree.files):
+        page, inside = covers(described, path), covers(docs["code_without_a_page"], path)
+        if not page and not inside:
+            say(f"{path} is described nowhere. In {LIST}, add it to covers of the page that describes it, or to code_without_a_page with the reason.")
+        elif page and inside:
+            say(f"{LIST}: {path} is in covers of a page and in code_without_a_page. Keep one.")
+    for glob, reason in docs["code_without_a_page"].items():
+        if not isinstance(reason, str) or not reason.strip():
+            say(f"{LIST}: say why {glob} needs no page.")
+
+
+# ---------------------------------------------------------------- links and pictures
+
+def prose(text):
+    """Markdown without its blocks of code and comments. The lines stay."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    return re.sub(r"^( *)(`{3,}|~{3,}).*?^ *\2[`~]* *$", "", text, flags=re.S | re.M)
+
+
+def anchors(text):
+    """The anchors GitHub gives to the titles of a page."""
+    found, seen = set(re.findall(r"""<a\s+(?:id|name)=["']([^"']+)""", text)), {}
+    for title in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*$", prose(text), flags=re.M):
+        title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title)
+        slug = re.sub(r"[^\w\- ]", "", re.sub(r"[*`]|<[^>]+>", "", title).strip().lower()).replace(" ", "-")
+        found.add(f"{slug}-{seen[slug]}" if slug in seen else slug)
+        seen[slug] = seen.get(slug, 0) + 1
+    return found
+
+
+def check_links(tree, docs, say):
+    texts = [path for path in tree.files if path.endswith(".md") and not path.startswith("tests/") and path != "CHANGELOG.md"]
+    tree.load(texts)
+    folders = {parent for path in tree.files for parent in parents(path)}
+    used, known = set(), {}
+    for path in texts:
+        text = re.sub(r"`[^`\n]*`", "`code`", prose(tree.text(path)))
+        for alt, target in re.findall(r"!\[([^\]]*)\]\(([^)\s]+)", text):
+            if not alt.strip():
+                say(f"{path}: say what the picture {target} shows, between the brackets.")
+        targets = re.findall(r"\]\(<?([^)\s>]+)", text) + re.findall(r"""(?:src|href)=["']([^"']+)""", text) + re.findall(r"^ {0,3}\[[^\]]+\]: +(\S+)", text, flags=re.M)
+        for target in targets:
+            if target.startswith(SITE):
+                page = target[len(SITE):].partition("#")[0].split("/")[0]
+                if page and page not in docs["pages"] and page not in docs["unlisted"] and "." not in page:
+                    say(f"{path} links to {target}, but there is no guide {page}.")
+                continue
+            if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//", target):
+                continue
+            name, _, anchor = target.partition("#")
+            goal = posixpath.normpath(posixpath.join(posixpath.dirname(path), name)) if name else path
+            if goal not in tree.names and goal not in folders:
+                say(f"{path} links to {target}, which does not exist.")
+                continue
+            used.add(goal)
+            if anchor and goal.endswith(".md"):
+                if goal not in known:
+                    known[goal] = anchors(tree.text(goal))
+                if anchor not in known[goal]:
+                    say(f"{path} links to {target}, but {goal} has no title for #{anchor}.")
+    shots = {path for path in tree.files if path.startswith("docs/screenshots/")}
+    for path in sorted(shots - used):
+        say(f"{path} is in no guide. Show it in one, or delete it.")
+    for path in sorted((shots | {"preview.png"}) - set(docs["pictures"])):
+        say(f"{LIST}: add {path} to pictures, with the code it shows.")
+    for path in sorted(set(docs["pictures"]) - tree.names):
+        say(f"{LIST}: pictures has {path}, which does not exist.")
+
+
+def parents(path):
+    while path := posixpath.dirname(path):
+        yield path
+
+
+# ---------------------------------------------------------------- what people meet, read from the code
+
+class Unreadable(Exception):
+    """The code changed shape, so this script can no longer read it."""
+
+
+KEYS = {"escape": "Esc", "enter": "Enter", "up": "↑", "down": "↓", "left": "←", "right": "→", "space": "Space",
+        "home": "Home", "end": "End", "delete": "Delete"}
+
+
+def keycaps(chord):
+    """"g o" as `G` then `O`, and "mod-shift-z" as Shift ⌘Z, the way the guides write them."""
+    def one(step):
+        mods, key = re.fullmatch(r"((?:mod-|shift-)*)(.+)", step).groups()
+        return ("Shift " if "shift" in mods else "") + ("⌘" if "mod" in mods else "") + KEYS.get(key, key.upper())
+    return " then ".join(map(one, chord.split(" ")))
+
+
+def block(text, start, end, name):
+    found = re.search(re.escape(start) + r"(.*?)" + end, text, flags=re.S)
+    if not found:
+        raise Unreadable(f"{name}: scripts/check-docs no longer finds `{start}`. Make it read the new code.")
+    return found[1]
+
+
+def settings_sections(tree):
+    return [label for _, label in re.findall(r'\["(\w+)", "([^"]+)"\]', block(tree.text(SETTINGS), "export const SECTIONS = [", r"\n\];", SETTINGS))]
+
+
+def bar_pages(tree):
+    return re.findall(r'\{ id: "\w+", label: "([^"]+)"', block(tree.text(MENU), "export const appPages = [", r"\n\]", MENU))
+
+
+def shortcuts(tree):
+    """(place, keys, what they do), in the order of Settings → Keyboard."""
+    body, rows = block(tree.text(SETTINGS), "const SHORTCUTS = [", r"\n\];", SETTINGS), []
+    for place, keys in re.findall(r'^  \["([^"]+)", \[(\[.*?\])\]\]', body, flags=re.S | re.M):
+        for chord, label, other in re.findall(r'\["([^"]+)", "([^"]+)"(?:, "([^"]+)")?\]', keys):
+            rows.append((place, keycaps(chord) + (" or " + keycaps(other) if other else ""), label))
+    return rows
+
+
+def menu_commands(tree):
+    """The actions of the command menu with a fixed name. The pages and the sections are read above."""
+    return re.findall(r'\{ id: "[\w-]+", label: "([^"]+)", icon', tree.text(MENU).partition("];")[2])
+
+
+def subcommands(source, path):
+    """["start", "away show", …] from the add_parser() calls. The script is read, never run."""
+    try:
+        module = ast.parse(source)
+    except SyntaxError as exc:
+        raise Unreadable(f"{path}: line {exc.lineno} is not valid Python.") from None
+    # Only the functions that declare a command line: walking the rest takes ten times longer.
+    lines = source.splitlines()
+    module.body = [part for part in module.body if re.search(r"add_(?:sub)?parsers?\(|\"cmd\"", "\n".join(lines[part.lineno - 1:part.end_lineno]))]
+    nodes = list(ast.walk(module))
+    around, found, groups = {}, [], {}
+    for node in nodes:
+        for child in ast.iter_child_nodes(node):
+            around[child] = node
+
+    def values(node):
+        """What the first argument can be: a text, or the variable of a loop over texts written there."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        up = node
+        while isinstance(node, ast.Name) and up in around:
+            up = around[up]
+            if isinstance(up, ast.For):
+                names = [up.target] if isinstance(up.target, ast.Name) else getattr(up.target, "elts", [])
+                spot = next((i for i, name in enumerate(names) if getattr(name, "id", None) == node.id), None)
+                if spot is not None and isinstance(up.iter, (ast.Tuple, ast.List)):
+                    items = [item if isinstance(up.target, ast.Name) else item.elts[spot] for item in up.iter.elts]
+                    if all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in items):
+                        return [item.value for item in items]
+            if isinstance(up, ast.FunctionDef) and node.id in [arg.arg for arg in up.args.args]:
+                spot = [arg.arg for arg in up.args.args].index(node.id)
+                calls = [call for call in nodes if isinstance(call, ast.Call) and getattr(call.func, "id", None) == up.name]
+                return [text for call in calls if len(call.args) > spot for text in values(call.args[spot])]
+        raise Unreadable(f"{path}, line {node.lineno}: scripts/check-docs cannot read the name of this subcommand. Write it as a text, or loop over texts.")
+
+    def called(node, name):
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == name
+
+    calls = sorted((node for node in nodes if called(node, "add_parser") or called(node, "add_subparsers")), key=lambda node: (node.lineno, node.col_offset))
+    parsers = {}
+    for node in calls:
+        owner, kept = node.func.value, around.get(node)
+        while called(kept, "add_argument") or isinstance(kept, ast.Attribute):
+            kept = around.get(kept)
+        name = kept.targets[0].id if isinstance(kept, ast.Assign) and isinstance(kept.targets[0], ast.Name) else None
+        if node.func.attr == "add_subparsers":
+            prefix = values(owner.args[0])[0] + " " if called(owner, "add_parser") else parsers.get(getattr(owner, "id", None), "")
+            groups[name] = prefix
+            continue
+        texts = [groups.get(getattr(owner, "id", None), "") + text for text in values(node.args[0])]
+        found += texts
+        if name and len(texts) == 1:
+            parsers[name] = texts[0] + " "
+    if not calls:  # director-watch has choices, and director-status reads its first word itself
+        found = [text for node in nodes if called(node, "add_argument") and node.args and getattr(node.args[0], "value", None) == "cmd"
+                 for key in node.keywords if key.arg == "choices" for text in ast.literal_eval(key.value)]
+    parts = {text.rpartition(" ")[0] for text in found}
+    return [text for text in dict.fromkeys(found) if text not in parts and not text.startswith("_")]
+
+
+def contract_words(text, command):
+    """The first words of each `code` about this command, as "word" and "word word". Two sets: those written after the command
+    or in a section that has it in its title, then those of every section that mentions it."""
+    text, about, named = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M), [], []
+    titles = [(found.start(), len(found[1])) for found in re.finditer(r"^(#+) ", text, flags=re.M)]
+    for i, (start, level) in enumerate(titles):
+        end = titles[i + 1][0] if i + 1 < len(titles) else len(text)
+        if re.search(re.escape(command) + r"(?![\w-])", text[start:end]):
+            # With the parts under it, except for the whole document.
+            last = next((at for at, other in titles[i + 1:] if other <= level), len(text)) if level > 1 else end
+            about.append(text[start:last])
+            if command in text[start:end].partition("\n")[0] or re.search(re.escape(command) + r"(?![\w-])[^`]*COMMAND", text[start:end]):
+                named.append(text[start:last])
+    name = r"[a-z][\w-]*(?:\\?\|[a-z][\w-]*)*"
+
+    def words(parts, start):
+        for span in re.findall(r"`([^`]+)`", "\n".join(parts)):
+            found = re.match(rf"\s*{start}(?:\[[^\]]*\]\s+)*({name})(?:\s+({name}))?", span)
+            for one in re.split(r"\\?\|", found[1]) if found else []:
+                yield one
+                yield from (f"{one} {two}" for two in re.split(r"\\?\|", found[2] or "") if two)
+    after = rf"{re.escape(command)}\s+"
+    return {*words(about, after), *words(named, f"(?:{after})?")}, {*words(about, f"(?:{after})?")}
+
+
+def check_names(tree, docs, touched, say):
+    """What people meet in Director has a name, and the page that docs.json gives has it too.
+
+    touched: the files of the commit being made, to read only what it can change. None reads everything."""
+    bins = tree.match(["mods/director/bin/*"])
+    examples = tree.match(["mods/director/workflow/examples/*.json"])
+
+    def texts(kind):
+        pages = tree.match(docs["names"].get(kind, []))
+        if not pages:
+            say(f'{LIST}: names needs "{kind}", with the pages that list them.')
+        return ", ".join(docs["names"].get(kind, [])), "\n".join(tree.text(page) for page in pages)
+
+    def every(kind, sources, read, missing):
+        if touched is not None and not {LIST, "scripts/check-docs"}.intersection(touched) and not any(
+                covers([*sources, *docs["names"].get(kind, [])], path) for path in touched):
+            return
+        tree.load(tree.match(sources))
+        pages, text = texts(kind)
+        try:
+            found = read()
+        except Unreadable as exc:
+            say(str(exc))
+            return
+        if not found:
+            say(f"scripts/check-docs finds no {kind} in the code. Make it read the new code.")
+        for item in found if text else []:
+            words = missing(item, text)
+            if words:
+                say(words.replace("PAGE", pages))
+
+    def word(kind):
+        return lambda label, text: None if re.search(rf"(?<!\w){re.escape(label)}(?!\w)", text) else f"PAGE does not mention {label} ({kind}). Describe it there."
+
+    every("pages of the bar", [MENU], lambda: bar_pages(tree), word("a page of the bar"))
+    every("sections of Settings", [SETTINGS], lambda: settings_sections(tree),
+          lambda label, text: None if f"**{label}**" in text else f"PAGE does not mention the section **{label}** of Settings. Describe it there.")
+    every("Herdr palette", ["mods/director/mod.json"], lambda: [entry["title"] for entry in json.loads(tree.text("mods/director/mod.json"))["palette"]],
+          lambda label, text: None if f"**New tab → {label}**" in text else f"PAGE does not mention **New tab → {label}**, an entry of Herdr's palette. Describe it there.")
+    every("command menu", [MENU], lambda: menu_commands(tree), word("an action of the command menu"))
+    every("workflow examples", ["mods/director/workflow/examples/*"], lambda: [json.loads(tree.text(path))["name"] for path in examples], word("a ready-made workflow"))
+
+    def shortcut(row, text):
+        lines = {"|".join(cell.strip() for cell in line.replace("`", "").strip().strip("|").split("|")) for line in text.splitlines() if line.startswith("|")}
+        return None if "|".join(row) in lines else "PAGE: add this line to the table of shortcuts:  | " + " | ".join(row) + " |"
+    every("shortcuts", [SETTINGS], lambda: shortcuts(tree), shortcut)
+
+    def commands():
+        return [(path.rpartition("/")[2], name) for path in bins for name in ["", *subcommands(tree.text(path), path)]]
+
+    known = {}
+
+    def command(item, text):
+        name, sub = item
+        if name not in known:
+            known[name] = contract_words(text, name)
+        sure, near = known[name]
+        # "away start" can stand as `start` where `director-dev away` is described.
+        if sub in sure or " " in sub and (sub in near or sub.split()[0] in sure and sub.split()[1] in near) if sub else re.search(re.escape(name) + r"(?![\w-])", text):
+            return None
+        return f"PAGE does not describe `{' '.join(filter(None, item))}`. Add it."
+    every("commands", ["mods/director/bin/*"], commands, command)
+
+
+# ---------------------------------------------------------------- the commits
+
+def readable(raw, where, say):
+    """docs.json with every group present, or None."""
+    try:
+        docs = json.loads(raw)
+    except ValueError as exc:
+        say(f"{where} is not valid JSON: {exc}.")
+        return None
+    docs = listed(docs, dict, "the file", say)
+    docs = {**docs, **{key: listed(docs.get(key, kind()), kind, key, say) for key, kind in
+                       dict(sections=list, pages=dict, unlisted=list, internal=list, names=dict, pictures=dict, code_without_a_page=dict).items()}}
+    docs["sections"] = [listed(section, dict, "each section", say) for section in docs["sections"]]
+    docs["pages"] = {name: listed(page, dict, name, say) for name, page in docs["pages"].items()}
+    for group in (*docs["pages"].values(), docs["names"], docs["pictures"]):
+        group.update({key: listed(value, list, key, say) for key, value in group.items() if key not in ("title", "summary")})
+    return docs
+
+
+class Lists:
+    """docs.json as it was at each commit. Most commits share the same one."""
+    def __init__(self):
+        self.read = {}
+
+    def load(self, revisions):
+        wanted = [f"{rev}:{LIST}" for rev in revisions if rev not in self.read]
+        for name, raw in blobs(dict.fromkeys(wanted)).items():
+            self.read[name[:-len(LIST) - 1]] = raw and readable(raw, name, lambda _: None)
+
+    def __getitem__(self, rev):
+        self.load([rev])
+        return self.read[rev]
+
+
+def reason(message):
+    """What follows Docs: at the start of a line of the message, after its subject."""
+    body = [line for line in message.splitlines() if not line.startswith("#")]
+    while body and not body[0].strip():
+        body.pop(0)
+    return next((found[1] for line in body[1:] for found in [re.match(r"Docs:[ \t]*(\S.*)", line)] if found), "")
+
+
+def subject(message):
+    return next((line for line in message.splitlines() if line.strip() and not line.startswith("#")), "(no message)")
+
+
+def owed(files, *lists):
+    """The code of a commit that a page describes, with those pages. Nothing once one of them is in the commit."""
+    debt = {}
+    for path in files:
+        pages = [f"docs/{name}.md" for docs in lists if docs for name, page in docs["pages"].items() if covers(page.get("covers", []), path)]
+        if pages:
+            debt[path] = list(dict.fromkeys(pages))
+    return None if any(set(pages) & set(files) for pages in debt.values()) else debt
+
+
+def shown_in(files, docs):
+    return [name for name, globs in docs["pictures"].items() if name not in files and any(covers(globs, path) for path in files)]
+
+
+def undone(message, seen=()):
+    """Whether this message reverts a commit that owed nothing: what it said is taken back with it."""
+    found = re.search(r"^This reverts commit ([0-9a-f]{7,64})", message, flags=re.M)
+    if not found or found[1] in seen:
+        return False
+    old = git("show", "-s", "--format=%B", found[1], "--", check=False).decode(errors="replace")
+    return bool(reason(old)) or undone(old, (*seen, found[1]))
+
+
+def few(items, most):
+    items = list(items)
+    return ", ".join(items[:most]) + (f" and {len(items) - most} more" if len(items) > most else "")
+
+
+def ask(title, debt, files, docs):
+    """What to open for a commit that owes a page."""
+    lines = [title, *(f"    {path} is described in {few(pages, 5)}" for path, pages in list(debt.items())[:4])]
+    if len(debt) > 4:
+        lines.append(f"    and {len(debt) - 4} more files")
+    pictures = shown_in(files, docs)
+    if pictures:
+        lines.append(f"    Look at the pictures too: {few(pictures, 5)}")
+    return "\n".join(lines)
+
+
+def staged(message, docs):
+    """What the commit being made owes. An amended commit is read as a whole."""
+    def files(base):
+        return git("diff", "--cached", "--no-renames", "--name-only", "-z", *base).decode().strip("\0").split("\0")
+
+    mine, before = files([]), Lists()
+    if git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False):
+        return [], mine
+    debt = owed(mine, docs, before["HEAD"])
+    if not debt or reason(message) or undone(message) or re.match(r"(fixup|squash|amend)! ", subject(message)):
+        return [], mine
+    old = git("log", "-1", "--format=%P%x00@%ad%x00%s", "--date=raw", check=False).decode().strip("\n").split("\0")
+    # Git does not tell a hook that it amends, but it keeps the date of the author or the subject.
+    if len(old) == 3 and (os.environ.get("GIT_AUTHOR_DATE") == old[1] or subject(message) == old[2]):
+        if len(old[0].split()) > 1 or (old[0] and not owed(files([old[0]]), docs, before[old[0]])):
+            return [], mine
+    return [ask("This commit changes code, and none of its guides:", debt, mine, docs)], mine
+
+
+def pushed(since, tip, docs):
+    """What each commit owes, merges aside. A later commit can settle one: Docs: <its SHA> <reason>."""
+    raw = git("log", "--no-merges", "--no-renames", "--name-only", "--format=%x01%H%x02%P%x02%B%x03", tip, "--not", *filter(None, since), "--").decode(errors="replace")
+    commits = []
+    for part in raw.split("\x01")[1:]:
+        head, _, names = part.partition("\x03")
+        sha, parents_, message = head.split("\x02", 2)
+        commits.append((sha, parents_.split(), message, [name for name in names.split("\n") if name]))
+    lists, late, answers, touched = Lists(), set(), [], []
+    lists.load([rev for sha, up, _, _ in commits for rev in (sha, *up[:1])])
+    settled = [found[1] for _, _, message, _ in commits for found in re.finditer(r"^Docs:[ \t]*([0-9a-f]{7,40})[ \t]+\S", message, flags=re.M)]
+    for sha, up, message, files in commits:
+        mine = lists[sha]
+        touched += files
+        if not mine:
+            continue  # from before the list, or without it
+        debt = owed(files, mine, lists[up[0]] if up else None)
+        if debt and not reason(message) and not undone(message) and not any(sha.startswith(short) for short in settled):
+            late.add(sha)
+            answers.append(ask(f"{sha[:9]} {subject(message)[:90]}", debt, files, docs))
+    return answers, touched
+
+
+def old_pictures(docs, tip, only):
+    """Pictures whose code changed after they were taken, newest commit first."""
+    waiting, old, seen = dict(docs["pictures"]), [], set()
+    paths = list(waiting) + ["mods/director"]
+    for part in git("log", "--no-merges", "--no-renames", "--name-only", "--format=%x01", tip, "--", *paths, check=False).decode().split("\x01")[1:]:
+        files = set(part.split("\n"))
+        for name in [name for name in waiting if name in files]:
+            if any(covers(waiting[name], path) for path in seen):
+                old.append(name)
+            del waiting[name]
+        seen |= files
+        if not waiting:
+            break
+    return [name for name in docs["pictures"] if name in old and (only is None or name in only)]
+
+
+# ---------------------------------------------------------------- the site
+
+def site():
+    """Information only: no network and no answer are fine."""
+    from urllib.request import Request, urlopen  # slow to import, and only used here
+    try:
+        with urlopen(Request(SITE + "version.json", headers={"User-Agent": "check-docs"}), timeout=4) as answer:
+            found = json.loads(answer.read(10_000))
+        version, commit = str(found["version"]), str(found["commit"])
+    except Exception:  # pylint: disable=broad-except
+        return
+    here = Path("VERSION").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[\w.+-]{1,40}", version) or not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        return
+    if version == here:
+        print(f"The site has the guides of v{version}, like this clone.")
+        return
+    print(f"The site has the guides of v{version}. This clone is at v{here}.")
+    changed = git("diff", "--name-only", commit, "HEAD", "--", "docs/", check=False).decode().split("\n")[:-1]
+    if changed:
+        print("Changed since: " + few(changed, 10))
+
+
+# ---------------------------------------------------------------- the command
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--staged", action="store_true", help="check the commit being made")
+    parser.add_argument("--message", type=Path, metavar="FILE", help="its message, with --staged")
+    parser.add_argument("--since", action="append", metavar="REF", help="check the commits after REF. Repeat it to leave out more, or leave REF empty for all")
+    parser.add_argument("--tip", default="HEAD", metavar="REV", help="the last commit, with --since")
+    parser.add_argument("--site", action="store_true", help="compare the published guides with VERSION")
+    parser.add_argument("--all", action="store_true", help="show every problem, however many")
+    args = parser.parse_args()
+    if args.staged and args.since or args.message and not args.staged or args.tip != "HEAD" and not args.since:
+        parser.error("choose --staged (with --message) or --since (with --tip)")
+    message = args.message.read_text(encoding="utf-8", errors="replace") if args.message else ""
+    os.chdir(git("rev-parse", "--show-toplevel").decode().rstrip("\n") or ".")
+    if args.site:
+        site()
+        return 0
+
+    tip = git("rev-parse", "--verify", args.tip + "^{commit}").decode().strip() if args.since else "HEAD"
+    tree, problems = Tree(tip + ":" if args.since else ":" if args.staged else ""), []
+    say = problems.append
+    if LIST not in tree.names:
+        if args.staged or args.since:
+            return 0  # a branch from before the list
+        sys.exit(f"check-docs: {LIST} is missing.")
+    docs = readable(tree.text(LIST), LIST, say)
+    owes, touched = [], None
+    if docs:
+        if args.staged:
+            owes, touched = staged(message, docs)
+        elif args.since:
+            owes, touched = pushed(args.since, tip, docs)
+        # A commit that changes neither the code nor a page has nothing to compare.
+        if not args.staged or any(is_code(path) or path.endswith((".md", ".png")) or path in (LIST, "scripts/check-docs") for path in touched):
+            check_list(tree, docs, say)
+            check_links(tree, docs, say)
+            check_names(tree, docs, touched if args.staged else None, say)
+
+    out, shown = sys.stderr if problems or owes else sys.stdout, None if args.all else SHOWN
+    problems = list(dict.fromkeys(problems))
+    if problems:
+        print("check-docs: these guides do not match the code.\n" if not owes else "check-docs:\n", file=out)
+        print("\n".join(f"  - {problem}" for problem in problems[:shown]), file=out)
+        if shown and len(problems) > shown:
+            print(f"  … and {len(problems) - shown} more: scripts/check-docs --all", file=out)
+        print(file=out)
+    if owes:
+        print("check-docs: a guide is missing.\n\n  " + "\n\n  ".join(owes[:6]), file=out)
+        if len(owes) > 6:
+            print(f"\n  … and {len(owes) - 6} more commits.", file=out)
+        print("\nOpen the guide that describes what you changed and correct it in the same commit. If nothing changes for\n"
+              "the people who read it, say why on a line of the commit message:\n\n  Docs: <reason>\n", file=out)
+        if args.since:
+            print("To correct the last commit: git commit --amend. If it is already on main, add a commit whose message says\n"
+                  "  Docs: <SHA of the commit> <reason>\n", file=out)
+    if docs and not (args.staged and not problems and not owes):
+        old = old_pictures(docs, tip, None if touched is None else shown_in(touched, docs))
+        if old:
+            print("Look again, the code changed after these pictures: " + few(old, 12), file=out)
+    if problems or owes:
+        return 1
+    if not args.staged:
+        print("The guides match the code.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

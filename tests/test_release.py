@@ -1,5 +1,6 @@
 """Exercise scripts/release in temporary repositories without a remote."""
 import os
+import re
 import shlex
 import subprocess
 from datetime import date
@@ -204,6 +205,8 @@ def test_each_test_file_runs_in_exactly_one_part_on_github():
         """Whether that command runs the file: named, or in a folder it is given, and not ignored."""
         if words[0] == "node":
             return any(path.match(word) and path.parent == Path(word).parent for word in words if word.endswith(".mjs"))
+        if words[0] == "scripts/check-release":
+            return False  # the part that checks the guides
         ignored = [Path(word.partition("=")[2]) for word in words if word.startswith("--ignore=")]
         given = [Path(word) for word in words if word.split("/")[0] == "tests"]
         assert given and all((root / name).exists() for name in given + ignored), words
@@ -228,3 +231,46 @@ def test_a_release_waits_for_every_part_and_the_parts_for_nothing():
     assert "${{ matrix.part }}" in job["concurrency"]["group"] and job["concurrency"]["cancel-in-progress"] is True
     assert job["steps"][-1]["run"] == "${{ matrix.run }}" and "workflow_call" in tests["on"]
     assert needs == "tests" and release_["jobs"]["tests"]["uses"] == "./.github/workflows/tests.yml"
+
+
+def test_a_release_and_a_pull_request_need_their_guides():
+    tests = workflow("tests.yml")
+    (job,) = tests["jobs"].values()
+    (guides,) = [row["run"] for row in job["strategy"]["matrix"]["include"] if "check-docs" in row["run"]]
+    assert guides.startswith("scripts/check-release && scripts/check-docs --since ")
+    # The commits of the pull request, or those after the last release. A value of the event never becomes part of a command.
+    assert job["steps"][-1]["env"] == {"BASE": "${{ github.event.pull_request.base.sha }}"} and "${BASE:-$(git describe " in guides
+    assert "pull_request" in tests["on"] and "pull_request_target" not in tests["on"]
+    assert tests["permissions"] == {"contents": "read"}
+    checkout = job["steps"][0]["with"]
+    assert checkout["fetch-depth"] == 0 and checkout["persist-credentials"] is False
+
+
+def test_github_mise_and_the_contributing_guide_use_the_same_tools_and_commands():
+    tomllib = pytest.importorskip("tomllib", reason="needs Python 3.11")
+    root = RELEASE.parents[1]
+    mise = tomllib.loads((root / "mise.toml").read_text())
+    (job,) = workflow("tests.yml")["jobs"].values()
+    setup = {step["uses"].split("@")[0]: step.get("with", {}) for step in job["steps"] if "uses" in step}
+    uv = setup["astral-sh/setup-uv"]
+    assert mise["tools"] == {"python": uv["python-version"], "uv": uv["version"], "node": setup["actions/setup-node"]["node-version"]}
+
+    tasks, guide = mise["tasks"], (root / "CONTRIBUTING.md").read_text()
+    commands = {name: [task["run"]] if isinstance(task["run"], str) else task["run"] for name, task in tasks.items() if "run" in task}
+    for name, lines in commands.items():
+        assert tasks[name]["description"] and all(line in guide for line in lines), name
+    assert {"test", "test:node", "test:python", "check", "docs", "sandbox", "pictures", "link", "ready"} <= set(tasks)
+    ready, todo = set(), ["ready"]
+    while todo:
+        name = todo.pop()
+        ready.add(name)
+        todo += tasks[name].get("depends", [])
+
+    parts = [row["run"] for row in job["strategy"]["matrix"]["include"]]
+    flags = {word for part in parts if part.startswith("uv ") for word in re.findall(r"--with (\S+)", part)}
+    (python,), (node,) = commands["test:python"], commands["test:node"]
+    assert set(re.findall(r"--with (\S+)", python)) == flags and python.endswith(" tests")
+    assert [part.replace(" --test-concurrency=2", "") for part in parts if part.startswith("node ")] == [node]
+    # `mise run ready` has everything GitHub runs.
+    everything = " ".join(line for name in ready for line in commands.get(name, []))
+    assert all(script in everything for script in ("check-release", "check-docs", "check-push", python, node))

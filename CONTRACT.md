@@ -877,12 +877,20 @@ does not already describe it. Edited, foreign and since removed paths stay as th
 ownership rules. So do the `bin/` paths of an attempt older than a manifest with `options.bin: false`.
 Then delete the attempt and its `.stage-…` folders, only if everything in them is a recorded copy. The checkout and Git hook baseline remain at the pulled revision.
 
-**README check**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` for the clone and all its
-worktrees. It skips installation when `core.hooksPath` is set. An existing hook moves to
-`commit-msg.pre-director` and runs first with its arguments and stdin. A failure stops the commit.
-Staged changes to `install.sh` or under `mods/director/`, `migration/`, `hooks/` or `skill/` require a staged change to `README.md`, `CONTRIBUTING.md` or `docs/`,
-or a non-empty `Docs:` trailer, except for merges (`MERGE_HEAD`) and subjects starting with `release: v`.
-`--no-hooks` controls auto-update only. `--uninstall` removes the unchanged wrapper and restores the original.
+**Guide checks**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` and `hooks/pre-push` as `pre-push`, for the clone
+and all its worktrees. It skips them when `core.hooksPath` is set. An existing hook moves to `<name>.pre-director` and runs first with
+its arguments and stdin. A failure stops the commit or the push. Each hook runs the script of the worktree it is in, and does nothing
+in one that has no such script. Without `python3` it says that nothing was checked and lets Git go on.
+
+- `commit-msg` runs `scripts/check-docs --staged --message FILE`. It reads the index, not the files on disk. `docs/docs.json` gives, for
+  each page, the code it `covers`. A commit that touches covered code needs a change to one of its pages, or a line `Docs: <reason>` in
+  the body of its message. Merges are exempt, a revert takes back what the reverted commit said, an amended commit is read as a whole,
+  and `fixup!`, `squash!` and `amend!` commits wait for the push.
+- `pre-push` runs `scripts/check-push REMOTE` with Git's list of what leaves. For each branch it runs `check-docs` on the commits that
+  no main branch of a remote has, and `check-release` on the files of the last one. Deleted branches and tags are skipped.
+
+The files as a whole are checked each time too: links, pictures, and the names that `names` in `docs/docs.json` places in a page.
+`--no-hooks` controls auto-update only. `--uninstall` removes the unchanged wrappers and restores the originals.
 
 **Auto-update** is opt-in per checkout: `--hooks` installs `hooks/auto-update` as `post-merge`, `post-checkout`
 and `post-rewrite` (an existing hook is kept as `<name>.pre-director`, run first with its arguments and stdin; its
@@ -1379,7 +1387,7 @@ identify only the program and failed hc commands report only the operation and a
 A dev runs in a herdr-core terminal **without a pane** named `dr-<slug>` (≤ 32 characters).
 Use the exact slug for tickets and devs. It must contain 1–29 lowercase ASCII letters, digits,
 underscores or hyphens, with no leading or trailing hyphen. A raw `dr-x` slug maps to `dr-dr-x`.
-Reject aliases instead of normalizing or truncating them.
+Reject aliases instead of normalizing or truncating them. `director-dev name SLUG` prints the terminal name of a slug.
 
 | Label | Value |
 |---|---|

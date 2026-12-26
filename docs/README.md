@@ -23,14 +23,15 @@ New here? Read the first two in order. Then open the others when you need them.
 
 9. [Workflows](workflows.md): work that runs every night, or on each new issue.
 10. [Connections](connections.md): let Director use a database, Linear or another tool.
-11. [Settings](settings.md): every setting and its default.
+11. [One toolbox per project](mise.md): give each project its own tools and commands with mise.
+12. [Settings](settings.md): every setting and its default.
 
 **Stay in control**
 
-12. [Integration](integration.md): when work is merged, pushed or sent as a pull request.
-13. [Safety](safety.md): what agents may do, what Director reads and what leaves your computer.
-14. [Updating](updating.md): update, go back, uninstall.
-15. [Troubleshooting](troubleshooting.md): a message you do not understand, and what to do.
+13. [Integration](integration.md): when work is merged, pushed or sent as a pull request.
+14. [Safety](safety.md): what agents may do, what Director reads and what leaves your computer.
+15. [Updating](updating.md): update, go back, uninstall.
+16. [Troubleshooting](troubleshooting.md): a message you do not understand, and what to do.
 
 **To change Director itself**, start with [CONTRIBUTING.md](../CONTRIBUTING.md). [CONTRACT.md](../CONTRACT.md) describes the
 commands and file formats, [RECIPE.md](../RECIPE.md) the screens, [DESIGN.md](DESIGN.md) the design rules and components, and
