@@ -1,31 +1,24 @@
 // Menus, popovers and the command menu. At most one menu is open in a view, over at most one popover.
-// Their state is on the view (directorMenu, directorPopover): the place that opens one never holds it.
+// Their state is on the view (directorMenu, directorPopover), with the handles that initControls made: the place that opens one never holds it.
 import { focused, panes, run } from "herdr";
 import { div } from "gpui-kit";
-import { v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
+import { v_flex, Input, Popup } from "gpui-base";
 import { buttonSize, lineHeight, radius, size, type } from "./director.js";
 import { uiIcon } from "./icons.js";
-import { button, keycap, line, own, smallButton, text, typing, viewport } from "./controls.js";
+import { button, keycap, line, menuState, smallButton, text, typing, viewport } from "./controls.js";
 
 const LONG = 7;       // more items than this get a search field
 const SHOWN = 100;    // a longer list is narrowed by typing
 const DIVIDER = 9, HEADING = 28, MAX_HEIGHT = 360, COMMANDS = "director-commands";
 
-const states = (view, name) => view[name] ??= { open: null, at: null, path: [], wants: new Map() };
+const states = (view, name) => view[name] ??= menuState();
 const menus = view => states(view, "directorMenu"), popovers = view => states(view, "directorPopover");
 export const menuOpen = view => view.directorMenu?.open || null;
 export const popoverOpen = view => view.directorPopover?.open || null;
 
 function show(view, state, id, cx, back, beside) {
-  state.list ??= own(view, cx.focus_handle());
   Object.assign(state, { open: id, at: null, path: [], back: back || view.directorFocus?.get(id) });
   if (state === view.directorMenu) {
-    state.scroll ??= own(view, ScrollHandle.new());
-    if (!state.input) {
-      state.input = own(view, InputState.new({ placeholder: "", value: "" }));
-      state.input.on("change", (_, cx) => { state.at = null; state.scroll.scroll_to_item(0); cx.notify(); });
-      state.input.on("submit", (_, cx) => state.enter?.(cx));
-    }
     state.input.set_value("");
     state.scroll.scroll_to_item(0);
   }

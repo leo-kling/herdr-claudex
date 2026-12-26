@@ -124,9 +124,10 @@ export function host() {
     owns.set(el, own);
     return el;
   }
-  // A field of the shared components: what it holds, and the events a user causes.
+  // A field of the shared components: what it holds, the events a user causes, and the view whose event made it. Measured in a real
+  // window: Herdr frees the field with that view, whoever draws it.
   const Field = { new: ({ placeholder, value = "" } = {}) => ({
-    placeholder, value: () => value,
+    madeBy: scope.view(), placeholder, value: () => value,
     on(event, handler) { this[["change", "submit"].includes(event) ? event : "on_" + event] = scope.bind(handler); },
     set_value(text) { value = text; this.change?.({}, cx); }, type(text) { this.set_value(text); },
     focus() { this.on_focus?.({}, cx); }, blur() { this.on_blur?.({}, cx); }, set_selected_range() {}, selected_range: () => ({ start: value.length, end: value.length }),

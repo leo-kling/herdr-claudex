@@ -33,7 +33,8 @@ def main():
                  "mods/director/connect/postgres.py", "mods/director/connect/mcp.py", "migration/guide.py", "docs/docs.json",
                  *(f"mods/director/workflow/{name}.py" for name in ("graph", "n8n", "store", "bridge", "project", "ready")),
                  "migration/upgrade.py", "migration/runtime.py", "migration/switch.py",
-                 "mods/director/brand/shield.svg", "mods/director/brand/merge.svg", "mods/director/brand/push.svg"):
+                 *(f"mods/director/brand/{name}.svg" for name in ("shield", "merge", "push", "laptop", "ask", "auto-push", "hand", "box", "free",
+                                                                  "checklist"))):
         require(index.get(path) in ("100644", "100755"), f"missing regular file {path}")
     manifest = json.loads(Path("mods/director/mod.json").read_bytes())
     require(manifest["id"] == "director" and manifest["title"] == "Director" and

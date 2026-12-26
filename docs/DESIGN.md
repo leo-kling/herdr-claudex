@@ -112,6 +112,12 @@ the view that owns its focus and hover, and an ID unique in that view. Callbacks
 A view that uses them does four things. Focus handles, fields, lists and the router are made in `init` or in an event, because
 Herdr refuses to make them during a render. `syncControls` gives a handle to each control just drawn. `releaseControls` frees all.
 
+Herdr gives a handle or a field to the view whose event makes it, and frees it when that view closes, whoever draws it. The other view then
+says "this input state has been released" and never draws again. So a view makes what it draws in its own events and timers. A dialog
+that needs something from the bar goes through `goTo` or `openItem`, which leave the work to the bar's own timer. A task woken by a
+promise that another view settles works for that other view too. The handles of menus and popovers are made by `initControls`, so any
+view may open one.
+
 ```js
 init(cx) {
   initControls(this, cx, [], true);

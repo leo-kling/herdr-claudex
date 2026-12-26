@@ -1,7 +1,7 @@
 // Controls and the focus behind them. Every control takes (t, view, id, ...): the view holds its focus handle and its hover.
 import { settings, window as hostWindow } from "herdr";
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, Switch, Textarea, TextareaState } from "gpui-base";
+import { h_flex, v_flex, Input, InputState, ScrollHandle, Switch, Textarea, TextareaState } from "gpui-base";
 import { buttonSize, lineHeight, motionMs, radius, size, type } from "./director.js";
 import { uiIcon } from "./icons.js";
 
@@ -20,18 +20,31 @@ export function transition(t, el, property, timing) {
 
 // Create handles once in init, never during render. Do not steal focus from terminals.
 // A view whose controls depend on its data passes dynamic and ends each render with syncControls.
+// Herdr gives each handle, field and scroll to the view whose event is running, and frees it when that view closes, whoever draws it.
+// So call this, and createInput, from the view that draws them. Its menus get theirs here: another view may be the first to open one.
 export function initControls(view, cx, ids, dynamic = false) {
   view.directorFocus = new Map(ids.map(id => [id, cx.focus_handle()]));
   view.directorFixed = new Set(ids);
   view.directorDrawn = dynamic ? new Set() : null;
+  initMenus(view, cx);
 }
-// Also frees what menus, inputs and the key router of the view made (directorOwned).
+// The state of the menus and popovers of a view, see menu.js. list holds the keyboard when there is no search field.
+export const menuState = () => ({ open: null, at: null, path: [], wants: new Map() });
+function initMenus(view, cx) {
+  const state = view.directorMenu = Object.assign(menuState(), { list: own(view, cx.focus_handle()), scroll: own(view, ScrollHandle.new()),
+    input: own(view, InputState.new({ placeholder: "", value: "" })) });
+  state.input.on("change", (_, cx) => { state.at = null; state.scroll.scroll_to_item(0); cx.notify(); });
+  state.input.on("submit", (_, cx) => state.enter?.(cx));
+  view.directorPopover = Object.assign(menuState(), { list: own(view, cx.focus_handle()) });
+}
+// Also frees what menus, inputs and the key router of the view made (directorOwned), and forgets it: a freed field cannot be drawn.
 export function releaseControls(view) {
   for (const handle of view.directorFocus.values()) handle.release();
   view.directorFocus.clear();
   view.directorDrawn = null;
   for (const item of view.directorOwned || []) item.release();
-  view.directorOwned = null;
+  view.directorOwned = view.directorMenu = view.directorPopover = view.directorTyping = null;
+  view.directorInputs?.clear();
 }
 export function own(view, item) {
   (view.directorOwned ??= new Set()).add(item);

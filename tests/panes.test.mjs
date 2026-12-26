@@ -1207,6 +1207,30 @@ test("leaving the Team page releases its menus, also one that was opened", async
   assert.equal(tab.teamRules, null);
 });
 
+// Herdr frees a field when the view whose event made it closes, even if another view draws it. That view then shows
+// "This view could not be re-rendered: this input state has been released", for good.
+test("the bar and its pages own every field they draw, also when a dialog opened it", async () => {
+  const h = host(), { view } = await h.main(), parts = () => [view, view.board, view.decisions, view.chat, view.team, view.workflows].filter(Boolean);
+  h.git = () => noGit;
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [{ id: "T-1", title: "Export", status: "todo", assignee: "dev", created_at: "2026-01-01T00:00:00Z" }] }) } : undefined;
+  const turn = () => view.scoped(async () => { for (let i = 0; i < 2; i++) { await h.drain(); h.now += 500; view.followPage(h.cx); view.syncPage(h.cx); } await h.drain(); });
+  const fields = () => parts().flatMap(part => [part.directorMenu?.input, ...(part.directorInputs?.values() ?? [])]).filter(Boolean);
+  for (const page of ["board", "decisions", "chat", "team", "workflows"]) {
+    view.scoped(() => view.goTo(page, h.cx));
+    await turn();
+  }
+  view.openSettings("autonomy");
+  const dialog = h.init(h.overlay.props);
+  await h.drain();
+  // What a dialog can ask of the bar behind it: a ticket, a page, and the command menu, never opened before.
+  dialog.scoped(() => { dialog.openItem({ id: "T-1", folder: "/project" }); h.globalKeys(view)["mod-k"](h.cx); });
+  await turn();
+  assert.equal(view.board.current?.id, "T-1");
+  assert.equal(view.directorMenu.open, "director-commands");
+  assert.ok(fields().length > 12);
+  for (const field of fields()) assert.ok(field.madeBy === view, `"${field.placeholder}" is freed with ${field.madeBy?.part ?? "nothing"}`);
+});
+
 test("every control a Director view draws has a focus handle, a tab stop and a name", async () => {
   const h = host();
   h.files[state] = JSON.stringify({ projects: { "/project": {} } });

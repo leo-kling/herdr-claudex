@@ -10,8 +10,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { accentKey } from "./accent.js";
 import { directorTheme } from "./theme.js";
 import { radius, size, type } from "./director.js";
-import { avatar, badge, button, card, cell, checkbox, commandMenu, createInput, createList, data, emptyState, gaugeIcon, iconButton, initControls, input, keycap, keyRouter, labelChip, line, menu, openCommands, openMenu, openPopover, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, syncControls, text, textarea, titleLines, toastLayer, toggle, uiIcon } from "./components.js";
+import { avatar, badge, button, card, cell, checkbox, commandMenu, createInput, createList, data, emptyState, gaugeIcon, iconButton, initControls, input, keycap, keyRouter, labelChip, line, menu, modeIcon, openCommands, openMenu, openPopover, popover, priorityIcon, priorityName, progressBar, propertyRow, releaseControls, row, rowList, rowText, rowTitle, segmented, select, settingGroup, settingRow, showToast, smallButton, statusIcon, statusName, syncControls, text, textarea, titleLines, toastLayer, toggle, uiIcon } from "./components.js";
 import { appKeys } from "./commands.js";
+import { DECISION_PRESETS, INTEGRATIONS, decisionLevel } from "./common.js";
 import Director from "./director-main.js";
 import { WorkflowsPart, cli, workflowCommand } from "./workflows.js";
 
@@ -390,6 +391,7 @@ class Gallery {
       .child(this.part(t, "Sessions", this.wrap(...["working", "starting", "waiting", "external", "review", "idle", "queued", "stopped", "disconnected", "error", "quota", "warning"].map(id => named(statusIcon(t, id), statusName(id))))))
       .child(this.part(t, "Gauge", this.wrap(...[3, 12, 34, 50, 75, 90, 100].map(pct => line(4).w(56).child(gaugeIcon(t, pct)).child(text(t, pct + "%", "small", t.muted))))))
       .child(this.part(t, "Priority", this.wrap(...["now", "high", "medium", "low", null].map(id => named(priorityIcon(t, id), priorityName(id))))))
+      .child(this.part(t, "Modes of Autonomy", this.wrap(...[...INTEGRATIONS, ...DECISION_PRESETS, decisionLevel({ decisions: { conflicts: true } })].map(mode => named(modeIcon(t, mode), mode.label)))))
       .child(this.part(t, "Large", this.wrap(...["decision", "backlog", "todo", "doing", "blocked", "review", "done", "canceled", "disconnected", "error"].map(big)),
         this.wrap(...["now", "high", "medium", "low", null].map(id => priorityIcon(t, id, 32)))))
       .child(this.part(t, "Interface", this.wrap(...["overview", "board", "list", "chat", "team", "workflow", "settings", "search", "filter", "display", "comment", "invite", "link", "chevron-right", "chevron-down",

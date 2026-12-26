@@ -207,6 +207,23 @@ test("a long menu is searched, a second level goes back, and several can be chec
   assert.equal(w.menuOpen(w.view), null);
 });
 
+test("a view closed, then started again, never uses a field it has released", async () => {
+  const w = world(), items = Array.from({ length: 9 }, (_, i) => ({ id: "i" + i, label: "Item " + i }));
+  const draw = () => w.draw(() => w.line().child(w.input(w.t, w.view, "name", { label: "Name" })).child(w.menu(w.t, w.view, "m", { label: "Status", items, onPick() {} })));
+  const start = () => { w.initControls(w.view, w.cx, [], true); return w.createInput(w.view, "name"); };
+  const name = start();
+  await draw(); w.openMenu(w.view, "m", w.cx); await draw();
+  const { input } = w.view.directorMenu;
+  w.releaseControls(w.view);
+  assert.ok(name.released && input.released);
+  assert.ok(!w.view.directorInputs.size && !w.menuOpen(w.view), "nothing is left to draw");
+  start();
+  await draw(); w.openMenu(w.view, "m", w.cx); await draw();
+  assert.equal(w.focused, w.view.directorMenu.input);
+  const drawn = nodes(w.tree).map(({ el }) => el.attrs.track_focus).filter(state => state?.value);
+  assert.ok(drawn.length === 2 && drawn.every(state => !state.released), "the field of the page and the one of the menu");
+});
+
 test("a menu beside a field leaves it the keyboard and takes its arrows, Enter and Esc", async () => {
   const w = world(), ran = [], field = { focus() { w.focused = field; } };
   const items = ["Mia", "Noa", "Sam"].map(label => ({ id: label, label, run: () => ran.push(label) }));

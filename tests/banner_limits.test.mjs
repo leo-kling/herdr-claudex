@@ -48,6 +48,7 @@ function render(slot, width, { theme: t = theme, zoom = 1, opened = false, statu
   const view = Object.assign(new Director(), { ready: true, spaceId: "s", shownDev: () => opened ? "t2" : null,
     roles: () => ({ lead, dev: { engine: "codex", account: "default", mode: "yolo", multi_account: { enabled: multi }, engines,
       agents: { claude: { account: "/claude-b", mode: "safe" }, codex: { account: "default", mode: "yolo" } }, ...devRole } }) });
+  h.initControls(view, { focus_handle: () => ({ focus() {}, release() {}, is_focused: () => false }) }, [], true);
   const header = tree(view.renderHead(t)).find(el => el.attrs.id === "director-head-" + slot);
   header.attrs.on_size_change({ width: width * zoom, height: 36 * zoom }, { notify() {} });
   const nodes = tree(view.renderHead(t));
@@ -216,7 +217,7 @@ const agentMenu = (options = {}) => {
   const feed = render("feed", 337, { engines: ["agy", "pi", "claude", "codex"], agents: catalog,
     profiles: { codex: { profile: codexProfile, account: "default" }, claude: { profile: claudeProfile, account: "" } }, ...options });
   const trigger = feed("director-head-feed").find(el => el.attrs.id === "director-team-filter" && el.attrs.on_click);
-  trigger.attrs.on_click({}, { notify() {}, focus_handle: () => ({ focus() {}, release() {}, is_focused: () => false }), spawn() {}, stop_propagation() {}, timer: { after() {} } });
+  trigger.attrs.on_click({}, { notify() {}, spawn() {}, stop_propagation() {}, timer: { after() {} } });
   const rows = tree(feed.view.renderHead(theme)).filter(el => el.attrs.role === "menu_item" || el.attrs.role === "menu_item_checkbox" || el.attrs.role === "menu_item_radio");
   return { feed, rows, row: name => rows.find(el => labels(tree(el)).includes(name)) };
 };

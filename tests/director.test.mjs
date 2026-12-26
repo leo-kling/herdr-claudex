@@ -222,11 +222,11 @@ test("a view closed before its handles exist creates none and leaves none behind
   releaseControls(view);
   await drain();
   assert.equal(view.directorFocus.size, 0);
-  assert.equal(handles.length, 1, "only the one made in init");
-  assert.ok(handles[0].released);
+  assert.equal(handles.length, 3, "only those made in init: its own, the menus' and the popovers'");
+  assert.ok(handles.every(handle => handle.released));
   draw("fixed", "a"); // a last render of the closed view
   await drain();
-  assert.equal(handles.length, 1);
+  assert.equal(handles.length, 3);
 });
 
 test("compact buttons, tabs and popover triggers share desktop sizes and focus rings", () => {
@@ -275,8 +275,8 @@ test("activity and hover use native timing only while enabled, focus stays immed
     }
     const view = {};
     let clicks = 0, releases = 0;
-    const handle = { release: () => releases++ };
-    initControls(view, { focus_handle: () => handle }, ["go"]);
+    const handle = { release: () => releases++ }, others = { release() {} };
+    initControls(view, { focus_handle: () => view.directorFocus ? others : handle }, ["go"]);
     button(t, view, "go", "Go", () => clicks++, "primary");
     assert.ok(calls.some(([m]) => m === "focus"));
     assert.ok(calls.some(([m, h]) => m === "track_focus" && h === handle));
