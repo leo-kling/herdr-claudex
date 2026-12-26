@@ -42,25 +42,28 @@ export async function projectWorktrees(folder) {
 export const ROLE = "director.role", TASK = "director.task", PROJECT = "director.project", ENGINE = "director.engine";
 export const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 export const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
-// In order of autonomy: the index is the permission rank.
+// In order of autonomy: the index is the permission rank. icon: a drawing in brand/, never the shield, which says that a
+// session runs commands without asking. alone: the lead acts without the user, so modeIcon draws it in amber.
+// said: the end of a sentence that starts with the label.
 export const INTEGRATIONS = [
-  { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request.",
+  { value: "merge", label: "Local", icon: "laptop", said: "the lead pushes only when you ask", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request.",
     branchTip: "The lead keeps reviewed work on a local feature branch per ticket. It never prompts for a push and pushes only on request.",
     prTip: "When you ask for a push, it also opens the PR/MR." },
-  { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges reviewed work locally when checks pass, then asks before pushing.",
+  { value: "ask", label: "Ask", icon: "ask", said: "the lead asks you before it pushes", tip: "The lead merges reviewed work locally when checks pass, then asks before pushing.",
     branchTip: "The lead puts each ticket's reviewed work on a feature branch and asks before pushing it.",
     prTip: "With the push, it opens the PR/MR." },
-  { value: "push", label: "Auto push", icon: "push", color: "attention", tip: "The lead merges reviewed work and pushes the branch when checks pass.",
+  { value: "push", label: "Auto push", icon: "auto-push", alone: true, said: "reviewed work is pushed when checks pass", tip: "The lead merges reviewed work and pushes the branch when checks pass.",
     branchTip: "The lead puts each ticket's reviewed work on a feature branch and pushes it when checks pass.",
     prTip: "It also opens the PR/MR." },
 ];
+export const integrationOf = lead => INTEGRATIONS.find(level => level.value === lead.integration) || INTEGRATIONS[1];
 export const integrationTip = (level, lead) => !lead.branches ? level.tip
   : lead.merge_requests ? `${level.branchTip} ${level.prTip}` : level.branchTip;
 export const integrationName = (level, lead) => level.label + (!lead.branches ? "" : lead.merge_requests ? " + PR" : " + Branches");
 export const DECISION_PRESETS = [
-  { label: "Cautious", tip: "Turn off every decision.", enabled: () => false },
-  { label: "Product", tip: "Delegate product choices only.", enabled: key => key === "product" },
-  { label: "Free", tip: "Enable all decisions, including sensitive actions.", enabled: () => true },
+  { label: "Cautious", icon: "hand", hint: "The lead asks you before it decides anything on its list.", enabled: () => false },
+  { label: "Product", icon: "box", hint: "The lead makes the product choices and asks you about the rest.", enabled: key => key === "product" },
+  { label: "Free", icon: "free", alone: true, hint: "The lead decides everything, sensitive actions included.", enabled: () => true },
 ];
 export const LEAD_DECISIONS = [
   { key: "product", label: "Product choices", tip: "Choose visible behavior and scope within your request and record the choice in Decisions for you to revert." },
@@ -79,6 +82,18 @@ export const LEAD_DECISIONS = [
   { key: "public", sensitive: true, label: "Public actions", tip: "Publish, deploy to production, post or open issues and pull requests on other repos." },
 ];
 export const decisionEnabled = (lead, key) => object(lead.decisions) && lead.decisions[key] === true;
+// The preset that the switches make, else Custom, which goes alone once it allows a sensitive decision.
+export function decisionLevel(lead) {
+  const on = LEAD_DECISIONS.filter(d => decisionEnabled(lead, d.key)), alone = on.some(d => d.sensitive);
+  return DECISION_PRESETS.find(preset => LEAD_DECISIONS.every(d => preset.enabled(d.key) === on.includes(d)))
+    || { label: "Custom", icon: "checklist", alone, hint: `${on.length} of ${LEAD_DECISIONS.length} decisions${alone ? ", some of them sensitive" : ""}, without asking you.` };
+}
+// Both modes of the bar, one sentence a line.
+export function autonomyTip(lead) {
+  const push = integrationOf(lead), { label, hint } = decisionLevel(lead);
+  const branch = lead.branches ? `, on a branch for each ticket${lead.merge_requests ? " with its PR/MR" : ""}` : "";
+  return `${push.label}: ${push.said}${branch}\n${label}: ${hint[0].toLowerCase()}${hint.slice(1).replace(/\.$/, "")}`;
+}
 
 export const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
 export const validText = (value) => typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");

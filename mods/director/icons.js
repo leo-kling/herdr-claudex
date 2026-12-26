@@ -8,6 +8,10 @@ export const uiIcon = (t, name, size = buttonSize.icon, color = t.secondary) =>
 // The older order of the same arguments.
 export const directorIcon = (t, name, color = t.secondary, size = buttonSize.icon) => uiIcon(t, name, size, color);
 
+// One mode of Autonomy, from integrationOf() or decisionLevel(). Its shape says which one. Amber says that the lead acts without the user.
+export const modeInk = (t, mode, calm = t.secondary) => mode.alone ? t.attention : calm;
+export const modeIcon = (t, mode, size = buttonSize.icon) => uiIcon(t, mode.icon, size, modeInk(t, mode));
+
 // A pen over a square grid. A hole is drawn the other way round.
 function pen(grid) {
   const path = PathBuilder.fill(), at = value => value / grid * 100 + "%", middle = grid / 2;

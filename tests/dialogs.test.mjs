@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { host, noGit, ui, space, engine, shell, editor, state, deliverEvent, watchHost, turnPage } from "./helpers/panes.mjs";
+import { palette } from "../mods/director/director.js";
 
 test("Exit says in one line what stops and what stays, and folds the list", async () => {
   const h = host(), { view } = await h.main();
@@ -345,6 +346,7 @@ test("I'm away shows Push for legacy settings and opens Autonomy", async () => {
   await h.drain();
   dialog.render();
   assert.ok(h.labels.includes("Integration · Auto push"));
+  assert.equal(h.controls["mods/director/brand/auto-push.svg"].text_color, palette("dark").attention, "the drawing of the bar");
   h.clicks["away-autonomy"]({}, h.cx);
   assert.deepEqual([h.overlay.props.part, h.overlay.props.section], ["settings", "autonomy"]);
   assert.ok(!h.labels.includes("Full auto"));

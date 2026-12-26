@@ -44,7 +44,10 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    **Check for updates** runs a fresh check (`director-update check --max-age 0`) and shows **Checking for updates…**, then
    **Director is up to date** or **Check failed** with the reason for 5 s. A known release shows **Update to vX** with its notes.
    A bare shell offers **Start lead** or **Start anyway**, the only filled button of the bar.
-   The shield opens **Autonomy** (`autonomyFields` in `settings.js`): the integration level, both branch options, the preset (**Cautious**, **Product**,
+   **Two marks say the modes**: what happens to reviewed work (**Local**, **Ask**, **Auto push**), then what the lead decides (**Cautious**,
+   **Product**, **Free**, **Custom**). `integrationOf` and `decisionLevel` give each one an icon and a word, `modeIcon` its ink: gray, or
+   amber when the lead goes ahead without asking. `autonomyTip` says both in a sentence. The room of the widest words is reserved. The shield is
+   never used here: it means a session that never asks. The marks open **Autonomy** (`autonomyFields` in `settings.js`): the integration level, both branch options, the preset (**Cautious**, **Product**,
    **Free** or a custom mix) and, under **Customize**, every choice. It reads the current project only, shows **Ask** and **Cautious**
    when nothing is saved, and saves at once to `projects[<root>].lead` in `state.json` without restarting the lead.
    Choices stay within your request and the lead records each on the Board or in a `Flagged:` ticket comment.
@@ -303,7 +306,7 @@ status bar with `Find  ⌘F`, `Line  ⌘G`, `Wrap`, the language name, and **Sav
 - **I'm away** and **Exit** (`dialogs.js`) share `dialogFrame`: a 44 px title, a body as tall as its content up to most of the window, and a
   52 px foot with one line and the buttons. They are 480 and 440 px wide: open them without a `height`, so Herdr fits the dialog to them.
   Settings and these two open with `frame: "none"` and draw their own through `dialogBox`: Herdr's frame is less round, and the corners of the page stuck out of it.
-  Away has the end time, the ready tickets as 32 px check rows with **Select all**, **Devs at once**, a note, and the integration level with
+  Away has the end time, the ready tickets as 32 px check rows with **Select all**, **Devs at once**, a note, and the integration level with its icon and
   a way to Settings → Autonomy. A running mandate lists its tickets, the back page the return summary. An error stays above the foot and keeps the form.
 - **Settings**: a change never restarts the lead. **Restart lead** restarts it once it has been idle for 1.5 s, resuming its
   conversation (`claude --resume` / `codex resume`) when the engine and account folder are unchanged, else starting a new one.

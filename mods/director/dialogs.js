@@ -3,13 +3,12 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { exec, hc, appHome, readTextFile, terminals, run, props, openOverlay, closeOverlay, notify } from "herdr";
-import { button, checkMark, createInput, data, directorMarkPath, iconButton, input, keyRouter, keyText, line, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
+import { button, checkMark, createInput, data, directorMarkPath, iconButton, input, keyRouter, keyText, line, modeIcon, row, segmented, settingRow, smallButton, statusIcon, text, uiIcon, viewport } from "./components.js";
 import { buttonSize, devTerminalName, radius, validDevSlug } from "./director.js";
 import { READ } from "./gitstat.js";
-import { INTEGRATIONS, MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, devNumber, devSlug, engineIn, integrationName, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit, once } from "./common.js";
+import { MOD, PROJECT, ROLE, TASK, awayActive, awayLimit, base, clock, devNumber, devSlug, engineIn, integrationName, integrationOf, integrationTip, isFiles, isHead, live, localTerminal, numberedTitle, projectWorktrees, settingsDir, stateOf, tool, toolPath, validDevLimit, once } from "./common.js";
 import { dateTime } from "./terms.js";
 
-const DEFAULT_INTEGRATION = INTEGRATIONS.find(i => i.value === "ask");
 export const awayTime = seconds => {
   const ms = seconds * 1000;
   return new Date(ms).toDateString() === new Date(Date.now()).toDateString() ? clock(ms) : dateTime(ms);
@@ -226,8 +225,8 @@ export function renderAway(view, t) {
   const blocked = awayBlock(view);
   const act = (key, label, variant, tip) => button(t, view, "away-" + key, label, key === "start" && blocked ? null
     : (_, cx) => changeAway(view, key, m, cx), variant, null, { loading: Boolean(view.awaySaving), tip });
-  const { lead, dev } = view.roles(), integration = INTEGRATIONS.find(i => i.value === lead.integration) || DEFAULT_INTEGRATION;
-  const policy = block(settingRow(t, { label: `Integration · ${integrationName(integration, lead)}`,
+  const { lead, dev } = view.roles(), integration = integrationOf(lead);
+  const policy = block(settingRow(t, { icon: modeIcon(t, integration), label: `Integration · ${integrationName(integration, lead)}`,
     hint: integrationTip(integration, lead),
     control: smallButton(t, view, "away-autonomy", "Autonomy", () => view.openSettings("autonomy"), "secondary", null, { tip: "Change what the lead pushes and decides alone, in Settings" }) }),
   lead.watch === false && line(8).items_start().child(line(0).h(18).flex_none().child(statusIcon(t, "warning")))

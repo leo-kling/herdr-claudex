@@ -376,6 +376,7 @@ test("a preset sets every decision, one switch makes it Custom, and Open PR/MR n
   for (const label of Object.values(decisionLabels)) assert.ok(s.h.labels.includes(label), label);
   assert.equal(s.chosen("autonomy-preset"), "Cautious");
   assert.deepEqual(s.options("autonomy-preset"), ["Cautious", "Product", "Free"]);
+  for (const icon of ["laptop", "ask", "auto-push", "hand", "box", "free"]) assert.ok(s.h.controls[`mods/director/brand/${icon}.svg`], icon + " is learned here");
   s.pick("autonomy-preset", "Free");
   assert.deepEqual((await s.done()).lead.decisions, Object.fromEntries(all.map(key => [key, true])));
   s.set("autonomy-secrets", false);

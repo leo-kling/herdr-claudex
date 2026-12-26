@@ -4,14 +4,14 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { engineReview, modelPicker, dateTime } from "./terms.js";
 import { props, settings, shared, setShared, closeOverlay } from "herdr";
-import { acpAgents, button, createInput, data, engineIcon, focusKey, groupHeader, iconButton, input, keycap, keyRouter, line, popover, row, rowText, rowTitle, segmented, select, settingGroup, settingRow, smallButton, text, toggle, typing, uiIcon, viewport } from "./components.js";
+import { acpAgents, button, createInput, data, engineIcon, focusKey, groupHeader, iconButton, input, keycap, keyRouter, line, modeInk, popover, row, rowText, rowTitle, segmented, select, settingGroup, settingRow, smallButton, text, toggle, typing, uiIcon, viewport } from "./components.js";
 import { buttonSize, radius } from "./director.js";
 import { dialogBox } from "./dialogs.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
 import { layoutAction } from "./layout.js";
 import { acpCatalog } from "./agents.js";
-import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, concrete, decisionEnabled, defaultChoice, fullEngine, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTag, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
+import { BASIC_MODES, CHANGELOG_LINKS, DECISION_PRESETS, INTEGRATIONS, LEAD_DECISIONS, LEAD_ENGINES, accountDefaults, acpEngine, base, catalogKey, concrete, decisionEnabled, decisionLevel, defaultChoice, fullEngine, integrationOf, integrationTip, issuePrefs, issueTool, launcherWarning, leadEngine, live, loadChangelog, modelNote, programs, projectTag, projectTags, tilde, updates, validDevLimit, validText } from "./common.js";
 
 let nextIssueCheck = 0;
 const SAVED_MS = 1500;        // how long "Saved" stays
@@ -37,39 +37,33 @@ const releaseDate = words => {
 
 // ── Autonomy: how much the lead does alone. The bar's popover and Settings → Autonomy draw the same controls ──
 // lead holds the saved values. change(cx, edit) saves a part of them: { integration } or { decisions: { product: true } }.
-const presetOf = lead => DECISION_PRESETS.find(preset => LEAD_DECISIONS.every(d => preset.enabled(d.key) === decisionEnabled(lead, d.key)));
 const BRANCH_OPTIONS = [
   { key: "branches", id: "branches", label: "Branches",
     tip: "Reviewed work goes to a feature branch per ticket. The lead never commits to, merges into or pushes the base branch." },
   { key: "merge_requests", id: "merge-requests", label: "Open PR/MR", needs: "branches",
     tip: "When the branch is pushed, also open its pull or merge request. The lead never merges it on its own." },
 ];
+// The drawings of the bar, beside the words, so that people learn them here.
+const modeOption = (t, mode) => ({ label: mode.label, icon: mode.icon, color: modeInk(t, mode, t.text) });
 const integrationChoice = (t, view, lead, change) => segmented(t, view, "autonomy-integration", { label: "Integration", value: lead.integration,
-  options: INTEGRATIONS.map(({ value, label }) => ({ value, label })), onChange: (integration, cx) => change(cx, { integration }) });
-const integrationHint = lead => integrationTip(INTEGRATIONS.find(level => level.value === lead.integration) || INTEGRATIONS[1], lead);
+  options: INTEGRATIONS.map(level => ({ value: level.value, ...modeOption(t, level) })), onChange: (integration, cx) => change(cx, { integration }) });
+const integrationHint = lead => integrationTip(integrationOf(lead), lead);
 const branchToggle = (t, lead, { key, id, label, needs }, change) => toggle(t, "autonomy-" + id, label, lead[key] === true && (!needs || lead[needs] === true),
   (on, cx) => change(cx, { [key]: on || undefined }), Boolean(needs) && !lead[needs], true);
 const branchHint = (lead, { tip, needs }) => needs && !lead[needs] ? "Turn on Branches first." : tip;
 // Custom only shows when it is what the switches make.
-const presetChoice = (t, view, lead, change) => segmented(t, view, "autonomy-preset", { label: "The lead decides", value: presetOf(lead)?.label || "Custom",
-  options: [...DECISION_PRESETS.map(({ label }) => ({ value: label, label })), ...presetOf(lead) ? [] : [{ value: "Custom", label: "Custom" }]],
+const presetChoice = (t, view, lead, change) => segmented(t, view, "autonomy-preset", { label: "The lead decides", value: decisionLevel(lead).label,
+  options: [...new Set([...DECISION_PRESETS, decisionLevel(lead)])].map(level => ({ value: level.label, ...modeOption(t, level) })),
   onChange: (name, cx) => {
     const preset = DECISION_PRESETS.find(p => p.label === name);
     if (preset) change(cx, { decisions: Object.fromEntries(LEAD_DECISIONS.map(d => [d.key, preset.enabled(d.key)])) });
   } });
-const PRESET_HINTS = { Cautious: "The lead asks you about all of these.", Product: "The lead makes the product choices and asks you about the rest.",
-  Free: "The lead decides everything, sensitive actions included." };
-const presetHint = lead => {
-  const on = LEAD_DECISIONS.filter(d => decisionEnabled(lead, d.key));
-  return PRESET_HINTS[presetOf(lead)?.label] || `${on.length} of ${LEAD_DECISIONS.length} decisions${on.some(d => d.sensitive) ? ", some of them sensitive" : ""}, without asking you.`;
-};
 const decisionToggle = (t, lead, d, change) => toggle(t, "autonomy-" + d.key, d.label, decisionEnabled(lead, d.key),
   (on, cx) => change(cx, { decisions: { [d.key]: on } }), false, true);
-const sensitiveOn = lead => LEAD_DECISIONS.some(d => d.sensitive && decisionEnabled(lead, d.key));
 // Herdr draws a tooltip on one line per line of text.
-const wrapTip = (words, columns = 48) => words.replace(new RegExp(`(.{1,${columns}})(?:\\s+|$)`, "gu"), "$1\n").trim();
+export const wrapTip = (words, columns = 48) => words.replace(new RegExp(`(.{1,${columns}})(?:\\s+|$)`, "gu"), "$1\n").trim();
 
-// Everything in one narrow column, for a popover of 320 px. The state of Customize is on the view.
+// Everything in one narrow column, for a popover of 360 px. The state of Customize is on the view.
 export function autonomyFields(t, view, { lead, change }) {
   const title = words => text(t, words, "control", t.text).font_medium();
   const note = (words, caution) => text(t, words, "small", caution ? t.attention : t.muted).whitespace_normal();
@@ -88,7 +82,7 @@ export function autonomyFields(t, view, { lead, change }) {
         choice(option.id, option.label, branchHint(lead, option), branchToggle(t, lead, option, change))))))
     .child(div().w_full().h(1).flex_none().bg(t.divider))
     .child(v_flex().w_full().gap(8).child(title("The lead decides")).child(line(0).child(presetChoice(t, view, lead, change)))
-      .child(note(presetHint(lead), sensitiveOn(lead)))
+      .child(note(decisionLevel(lead).hint, decisionLevel(lead).alone))
       .child(line(0).child(smallButton(t, view, "autonomy-customize", "Customize", (_, cx) => { view.autonomyOpen = !open; cx.notify(); }, "ghost")
         .ml(-8).accessibility_label(`Customize, ${open ? "open" : "closed"}`).child(uiIcon(t, open ? "chevron-down" : "chevron-right", 12, t.muted))))
       .when(open, el => el.child(list)));
@@ -475,14 +469,14 @@ function techLead(view, t, cx) {
 function autonomy(view, t) {
   const { lead } = view.draft, save = id => (cx, edit) => saveLeadField(view, cx, id, edit);
   const decision = d => field(view, t, "autonomy-" + d.key, d.label, d.tip, decisionToggle(t, lead, d, save("autonomy-" + d.key)));
-  const push = lead.integration === "push", bold = sensitiveOn(lead);
+  const push = lead.integration === "push", { hint, alone } = decisionLevel(lead);
   return { about: "What the lead does without asking you. The commands it may run are set in Tech lead.", parts: [
     group(t, "Integration", [
       field(view, t, "autonomy-integration", "When work is reviewed", push ? "" : integrationHint(lead), integrationChoice(t, view, lead, save("autonomy-integration")), push && caution(t, integrationHint(lead))),
       ...BRANCH_OPTIONS.map(option => field(view, t, "autonomy-" + option.id, option.label, branchHint(lead, option), branchToggle(t, lead, option, save("autonomy-" + option.id)))),
     ]),
     group(t, "The lead decides", [
-      field(view, t, "autonomy-preset", "Start from", bold ? "" : presetHint(lead), presetChoice(t, view, lead, save("autonomy-preset")), bold && caution(t, presetHint(lead))),
+      field(view, t, "autonomy-preset", "Start from", alone ? "" : hint, presetChoice(t, view, lead, save("autonomy-preset")), alone && caution(t, hint)),
       ...LEAD_DECISIONS.filter(d => !d.sensitive).map(decision),
     ]),
     group(t, "Sensitive", LEAD_DECISIONS.filter(d => d.sensitive).map(decision), { color: t.attention }),

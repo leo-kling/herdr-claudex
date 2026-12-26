@@ -735,7 +735,7 @@ test("the bar gives way in steps, the same for the same width on every page, at 
   };
   draw(1400);
   // Width, the pages in the bar, the words of the right side, then what the menu says on Overview and on Team.
-  for (const [width, out, word, calm, team] of [[1400, 6, true], [940, 6, false], [880, 4, false, "More", "Team"], [800, 3, false, "More", "Team"], [720, 2, false, "More", "Team"], [470, 0, false, "Overview", "Team"]]) {
+  for (const [width, out, word, calm, team] of [[1400, 6, true], [960, 6, false], [900, 4, false, "More", "Team"], [830, 3, false, "More", "Team"], [720, 2, false, "More", "Team"], [470, 0, false, "Overview", "Team"]]) {
     const names = said => [...PAGE_NAMES.slice(0, out), ...(said ? [said] : [])];
     const check = (drawn, said) => assert.deepEqual([drawn.out, drawn.labels.includes("Ask"), drawn.menu, drawn.labels.filter(label => [...PAGE_NAMES, "More"].includes(label))],
       [PAGE_NAMES.slice(0, out), word, out < 6, names(said)], String(width));
@@ -752,9 +752,9 @@ test("the bar gives way in steps, the same for the same width on every page, at 
   draw(470);
   assert.equal(h.tips["director-pages"], "Overview\nDecisions · 2 decisions need you");
   view.live.chatWaits = 1;
-  draw(700);
+  draw(730);
   assert.equal(h.tips["director-pages"], "More pages\nChat · A conversation waits for you");
-  assert.deepEqual(draw(700, "director-pages").names.sort(), [...PAGE_NAMES].sort());
+  assert.deepEqual(draw(730, "director-pages").names.sort(), [...PAGE_NAMES].sort());
   assert.ok(h.labels.includes("Waits for you"));
   assert.deepEqual(draw(470, "director-pages").names.sort(), ["Overview", ...PAGE_NAMES].sort());
   assert.ok(!draw(300).labels.includes("project"), "the project is only its mark");
@@ -797,7 +797,7 @@ test("the bar is one row, and the project menu holds the version, Settings, Rest
   const { view } = await h.main();
   view.reviewState().count = 12;
   const render = () => [...drawBar(h, view)];
-  const bar = ["project", "Overview", "Decisions", "Board", "12", "Chat", "Team", "Workflows", "Ask"];
+  const bar = ["project", "Overview", "Decisions", "Board", "12", "Chat", "Team", "Workflows", "Ask", "Cautious"];
   assert.deepEqual(render(), bar);
   assert.equal(h.controls["director-bar"].h, 44);
   assert.equal(h.tips["director-board"], "Board · 12 open tickets");
@@ -862,7 +862,7 @@ test("the bar draws when it has nothing to say, and when it says it without an i
   const h = host();
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
   const { view } = await h.main();
-  assert.deepEqual(drawBar(h, view, null), ["project", "Overview", "Decisions", "Board", "Chat", "Team", "Workflows", "Ask"]);
+  assert.deepEqual(drawBar(h, view, null), ["project", "Overview", "Decisions", "Board", "Chat", "Team", "Workflows", "Ask", "Cautious"]);
   assert.equal(h.controls["director-notice"], undefined, "nothing to say");
   h.updatesStore.checking = true;
   assert.ok(drawBar(h, view, null).includes("Checking for updates…"));
@@ -903,12 +903,12 @@ test("a long notice keeps whole words beside Start lead, and its full tooltip", 
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
   const { view, pane } = await h.main();
   pane.program = shell;
-  const notice = view.notice = "Long notice ".repeat(100).trim(), said = () => drawBar(h, view, null).slice(-3)[0];
+  const notice = view.notice = "Long notice ".repeat(100).trim(), said = () => drawBar(h, view, null).slice(-4)[0];
   assert.match(said(), /^Long notice (Long notice )+Long( notice)?…$/, "whole words only");
   assert.equal(h.tips["director-notice"], notice);
   assert.equal(h.controls["director-start"].flex_none, true);
   assert.equal(h.controls["director-start"].bg, ui.primary);
-  view.barWidth = 790;
+  view.barWidth = 820;
   assert.ok(!drawBar(h, view, null).some(label => label.startsWith("Long")), "its icon stays");
   assert.equal(h.tips["director-notice"], notice);
   view.barWidth = 1440;
@@ -1052,6 +1052,46 @@ test("Autonomy saves only this project's level and refreshes open dialogs withou
     assert.ok(h.labels.includes("Integration · " + levels[value]));
     assert.equal(away.awayFields.note.value(), "Keep this note");
   }
+});
+
+test("each mode has its own drawing, never the shield, and amber when the lead acts without you", async () => {
+  const h = host(), { view } = await h.main(), all = Object.keys(decisionLabels), file = icon => `mods/director/brand/${icon}.svg`;
+  const every = Object.fromEntries(all.map(key => [key, true])), pushes = [["merge", "Local", "laptop"], ["ask", "Ask", "ask"], ["push", "Auto push", "auto-push", true]];
+  const levels = [["Cautious", "hand", {}], ["Product", "box", { product: true }], ["Free", "free", every, true], ["Custom", "checklist", { conflicts: true }], ["Custom", "checklist", { money: true }, true]];
+  const icons = [...pushes.map(([, , icon]) => icon), ...levels.map(([, icon]) => icon)].map(file), project = view.stateFile.projects;
+  assert.equal(new Set(icons).size, 7);
+  for (const path of icons) assert.match(readFileSync(new URL("../" + path, import.meta.url), "utf8"), /viewBox="0 0 24 24"/);
+  for (const width of [1440, 300]) for (const [integration, word, pushIcon, unasked] of pushes) {
+    for (const [label, icon, decisions, alone] of levels) {
+      view.stateFile = { projects: { ...project, [view.stateKey]: { lead: { integration, decisions } } } };
+      view.barWidth = width;
+      for (const path of [...icons, file("shield")]) delete h.controls[path];
+      const labels = [...drawBar(h, view, null)], ink = name => h.controls[file(name)]?.text_color, said = `${width} ${word} ${label}`;
+      assert.deepEqual([ink(pushIcon), ink(icon)], [unasked ? ui.attention : ui.secondary, alone ? ui.attention : ui.secondary], said);
+      assert.equal(new Set(icons.filter(path => h.controls[path])).size, 2, said);
+      assert.ok(!h.controls[file("shield")], "the shield says that the lead runs commands without asking");
+      assert.deepEqual([labels.includes(word), labels.includes(label)], [width === 1440, width === 1440], said);
+      assert.match(h.tips["director-autonomy"], new RegExp(`^${word}: [^\\n]+\\n${label}: [^\\n]+[^.]$`));
+    }
+  }
+});
+
+test("another mode changes no width around it, and the tooltip says both modes", async () => {
+  const h = host(), { view } = await h.main(), project = view.stateFile.projects, rooms = new Set();
+  const tip = lead => { view.stateFile = { projects: { ...project, [view.stateKey]: { lead } } }; drawBar(h, view, null); rooms.add(h.barStep(1440, { name: "acme-shop" }).spare); return h.tips["director-autonomy"]; };
+  const free = Object.fromEntries(Object.keys(decisionLabels).map(key => [key, true]));
+  assert.equal(tip({ integration: "push", decisions: free }), "Auto push: reviewed work is pushed when checks pass\nFree: the lead decides everything, sensitive actions included");
+  assert.equal(tip({}), "Ask: the lead asks you before it pushes\nCautious: the lead asks you before it decides anything on its list");
+  assert.equal(tip({ integration: "push", branches: true, merge_requests: true }).split("\nCautious")[0], "Auto push: reviewed work is pushed when checks pass, on a branch for\neach ticket with its PR/MR");
+  assert.equal(tip({ integration: "merge", branches: true, decisions: { conflicts: true } }), "Local: the lead pushes only when you ask, on a branch for each ticket\nCustom: 1 of 14 decisions, without asking you");
+  assert.equal(rooms.size, 1);
+  const item = () => h.commands(view).find(item => item.id === "autonomy");
+  assert.equal(item().hint, "Local · Custom");
+  assert.equal(typeof item().icon, "function");
+  view.settingsError = "Cannot read state.json";
+  drawBar(h, view, null);
+  assert.equal(h.tips["director-autonomy"], "Autonomy · How much the lead does alone", "no mode is claimed when none is known");
+  assert.equal(item().icon, "minus");
 });
 
 test("Autonomy works the same from a page", async () => {

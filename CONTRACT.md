@@ -142,7 +142,8 @@ once and alone: it merges that field into the current project, keeps unknown key
   pushes unless the user requests it. **Ask** (`ask`, the default) asks before pushing.
   **Auto push** (`push`) pushes the tested branch. Decisions apply independently at every level.
   The bar saves immediately through the same guarded write as **Settings → Autonomy → Integration**.
-  Both use the same **Autonomy** form, on every page.
+  Both use the same **Autonomy** form, on every page. The bar shows the level and the decision preset as two marks,
+  and the command menu shows both beside **Autonomy**.
   The lead reads `director-dev integration` before each integration without restarting.
   A missing, invalid or unreadable level means `ask`. When `state.json` is unreadable, `director-dev
   integration` also warns on stderr and the lead merges and pushes nothing.

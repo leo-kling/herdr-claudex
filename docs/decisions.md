@@ -54,17 +54,20 @@ You can revert a choice of the lead even after **OK**. You cannot revert your ow
 
 ## Choose what the lead decides alone
 
-Click the shield in the bar, or go to **Settings → Autonomy**. Under **The lead decides**, choose a level:
+Click the two marks at the right of the bar, such as **Ask** and **Cautious**, or go to **Settings → Autonomy**. Under **The lead decides**, choose a level:
 
-| Level | What happens |
-| --- | --- |
-| **Cautious** (default) | The lead asks you about everything in the list below |
-| **Product** | It settles ordinary product choices alone and asks about the rest |
-| **Free** | It decides everything, sensitive actions included |
+| Level | Its icon | What happens |
+| --- | --- | --- |
+| **Cautious** (default) | Hand | The lead asks you about everything in the list below |
+| **Product** | Box | It settles ordinary product choices alone and asks about the rest |
+| **Free** | Lightning bolt, always amber | It decides everything, sensitive actions included |
+
+**Custom**, a checklist, takes the place of the level when you change a switch yourself. It is amber when a sensitive decision is on.
+The second mark in the bar always shows the level.
 
 ![Settings, Autonomy: the level Cautious, and under it the switches of the list](screenshots/autonomy.png)
 
-Each line of the list has its own switch. Settings shows them all. Under the shield, press **Customize** to see them.
+Each line of the list has its own switch. Settings shows them all. In the menu of the bar, press **Customize** to see them.
 
 - **Everyday work:** product choices that are not sensitive, merge conflicts, checks that cannot run, turning an investigation into a change, canceled or closed work, canceled dependencies, unclear scope, changes to files, CI, migrations and dependencies, and its own follow-up work.
 - **Sensitive:** secrets and credentials, spending, data outside the repository, Git history, and public actions.

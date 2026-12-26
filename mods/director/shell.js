@@ -3,12 +3,12 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { focused, layout, settings, theme, window } from "herdr";
-import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, popover, popoverOpen, pressable, smallButton, statusIcon, text, toastLayer, transition, uiIcon } from "./components.js";
+import { commandMenu, directorMark, hover, iconButton, keyText, line, menu, modeIcon, popover, popoverOpen, pressable, smallButton, statusIcon, text, toastLayer, transition, uiIcon } from "./components.js";
 import { AUTONOMY, appPages, awayState, commands, leadRoles, newTicket, openAway, openSearch, pageState, pickCommands, releaseNotes, updateQuestion, updateResult } from "./commands.js";
 import { radius, size, type } from "./director.js";
-import { INTEGRATIONS, base, changedPlaybookCopy, engineIn, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
+import { DECISION_PRESETS, INTEGRATIONS, autonomyTip, base, changedPlaybookCopy, decisionLevel, engineIn, integrationOf, outsideGit, redraw, toolPath, unverified, updates } from "./common.js";
 import { awayTime } from "./dialogs.js";
-import { autonomyFields } from "./settings.js";
+import { autonomyFields, wrapTip } from "./settings.js";
 import { dateTime } from "./terms.js";
 
 // How Herdr draws the panes of a tab: gap, the space between them, and veil, how much it fades those without the keyboard.
@@ -36,11 +36,11 @@ function projectMenu(t, view, trigger, ids = PROJECT_MENU) {
   return menu(t, view, "director-project", { label: "Project", search: false, width: 260, trigger, items, quiet: true });
 }
 
-// How much the lead does alone, and how many devs work now.
-const integrationWord = roles => INTEGRATIONS.find(level => level.value === roles?.lead.integration)?.label;
+// The two marks of the bar: what happens to reviewed work, then what the lead decides. null while the settings are read.
+const autonomyModes = roles => roles && [integrationOf(roles.lead), decisionLevel(roles.lead)];
 function autonomyPopover(t, view, trigger, anchor) {
   const roles = leadRoles(view);
-  return popover(t, view, AUTONOMY, { trigger, width: 320, anchor, label: "Autonomy", quiet: true, content: () => roles
+  return popover(t, view, AUTONOMY, { trigger, width: 360, anchor, label: "Autonomy", quiet: true, content: () => roles
     ? autonomyFields(t, view, { lead: roles.lead, change: (cx, edit) => saveLead(view, cx, roles, edit) })
     : text(t, view.settingsError || "Loading settings…", "control", t.muted).whitespace_normal() });
 }
@@ -69,6 +69,9 @@ const GAP = 4, PAD = 10, COUNT = 20, COUNTED = ["decisions", "board"];
 const room = words => Math.ceil(words.length * 7.2);
 const nameRoom = () => Math.max(...appPages.map(page => room(page.label)));
 const pageRoom = page => 38 + room(page.label) + (COUNTED.includes(page.id) ? 6 + COUNT : 0);
+// The two marks of Autonomy with the widest words, so that another mode moves nothing around them. Without words: the icons alone.
+const widest = modes => Math.max(...modes.map(mode => room(mode.label)));
+const autonomyRoom = words => words ? 12 + 22 + widest(INTEGRATIONS) + 14 + 22 + widest(DECISION_PRESETS) + 18 : 12 + 16 + 8 + 16;
 const total = rooms => rooms.reduce((sum, wide) => sum + wide + GAP, 0);
 
 /* How the bar gives way: the words of Autonomy and Away first (right), then the last pages, which go in the "More" menu
@@ -78,14 +81,14 @@ const STEPS = [{ right: true }, {}, { shown: 4 }, { shown: 3 }, { shown: 2 }, { 
 function needed(step, { name, away, extra }) {
   const project = step.bare ? 50 : Math.min(200, 58 + room(name));
   const pages = total([...(step.single ? [] : appPages.slice(0, step.shown).map(pageRoom)), ...(step.single || step.shown ? [56 + nameRoom()] : [])]);
-  // The widest word of Autonomy, so that another choice moves nothing. A notice always has room for its icon.
-  const right = [50, ...extra.map(words => 24 + room(words)), step.right ? 52 + room("Auto push") : 28, step.right && away ? 38 + room("Summary") : 28, 28, 28];
+  // A notice always has room for its icon.
+  const right = [50, ...extra.map(words => 24 + room(words)), autonomyRoom(step.right), step.right && away ? 38 + room("Summary") : 28, 28, 28];
   return 2 * PAD + project + GAP + 13 + GAP + pages + total(right);
 }
 // The same step for the same width, whatever the page. spare: what is left for the words of a notice.
-export function barStep(width, { name = "", away = false, extra = [], word = "" } = {}) {
+export function barStep(width, { name = "", away = false, extra = [] } = {}) {
   const facts = { name, away, extra }, step = STEPS.find(step => needed(step, facts) <= width) || STEPS.at(-1);
-  return { ...step, spare: Math.max(0, width - needed(step, facts) + (step.right ? room("Auto push") - room(word || "Auto push") : 0)) };
+  return { ...step, spare: Math.max(0, width - needed(step, facts)) };
 }
 
 // The highlight fades from one page to the other. Its place never changes.
@@ -217,9 +220,10 @@ export function renderShell(view, t, cx) {
   if (!open && !view.building && !view.builtAt && !lead && !view.legacyIssue && window()?.visible === false) return view.renderLoader(t);
   const roles = leadRoles(view), name = base(view.folder()), state = awayState(view), guarded = view.needsConsent() && lead?.program?.shell;
   const start = lead?.program?.shell && (guarded ? "Start anyway" : "Start lead");
-  const step = barStep(barSpace(view), { name, away: Boolean(state), word: integrationWord(roles), extra: start ? [start] : [] });
+  const step = barStep(barSpace(view), { name, away: Boolean(state), extra: start ? [start] : [] });
   if (lead) view.barSeen = true;
-  const busy = view.building && !view.paged && step.spare >= room(SETTING_UP) + 40;
+  // What the bar has to say goes before the words of a layout on its way.
+  const found = barNotices(view, roles, lead), busy = view.building && !view.paged && step.spare >= room(SETTING_UP) + 16 + (found.length ? Math.min(180, room(found[0].label)) : 24);
   const project = projectMenu(t, view, (toggle, open) => {
     const el = line(8).id("director-project").min_w(0).max_w(200).h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
       .tooltip(`${name} · Project, version and Exit`);
@@ -227,13 +231,14 @@ export function renderShell(view, t, cx) {
     return pressable(t, view, el, "director-project", toggle, `Project ${name}`).child(directorMark(t, { size: 18 }))
       .when(!step.bare, el => el.child(text(t, name, "control", t.text).font_medium().min_w(0).truncate())).child(uiIcon(t, "chevron-down", 12, t.muted));
   });
-  const word = integrationWord(roles), away = view.live?.away;
+  const modes = autonomyModes(roles), away = view.live?.away;
   const autonomy = () => autonomyPopover(t, view, (toggle, open) => {
-    const el = line(6).id(AUTONOMY).flex_none().h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
-      .tooltip(`Autonomy${word ? " · " + word : ""} · How much the lead does alone`);
+    const el = line(step.right ? 14 : 8).id(AUTONOMY).flex_none().h(size.barItem).px(6).rounded(radius.action).when(open, el => el.bg(t.selected))
+      .tooltip(modes ? wrapTip(autonomyTip(roles.lead), 72) : "Autonomy · How much the lead does alone");
     if (!open) hover(t, el, view, AUTONOMY);
-    return pressable(t, view, el, AUTONOMY, toggle, `Autonomy, ${word || "loading"}`).child(uiIcon(t, "shield"))
-      .when(step.right && word, el => el.child(text(t, word, "control", t.secondary)).child(uiIcon(t, "chevron-down", 12, t.muted)));
+    return pressable(t, view, el, AUTONOMY, toggle, `Autonomy, ${modes ? modes.map(mode => mode.label).join(", ") : "loading"}`)
+      .children(modes ? modes.map((mode, i) => line(6).flex_none().child(modeIcon(t, mode)).when(step.right, el => el.child(text(t, mode.label, "control", t.secondary).flex_none())
+        .when(i === 1, el => el.child(uiIcon(t, "chevron-down", 12, t.muted))))) : [0, 1].map(() => uiIcon(t, "minus", 16, t.muted)));
   }, "right");
   const until = state === "away" && `Away until ${awayTime(away.until)} · ${away.tickets.length} ticket${away.tickets.length === 1 ? "" : "s"}`;
   const awayTip = until ? `${until} · Review or stop` : state === "back" ? "Return summary · What happened while you were away" : "I'm away · Let the lead go on alone for a while";
@@ -243,13 +248,13 @@ export function renderShell(view, t, cx) {
     .child(div().min_w(0).child(project)).child(div().flex_none().w(1).h(16).mx(6).bg(t.divider))
     .when(!step.single, el => el.children(appPages.slice(0, step.shown).map(page => barItem(t, view, page))))
     .when(step.shown || step.single, el => el.child(pagesMenu(t, view, step.single ? appPages : appPages.slice(step.shown), step.single)))
-    .child(line(0).flex_1().min_w(0).justify_end().children([noticesPopover(view, t, barNotices(view, roles, lead), step.spare - (busy ? room(SETTING_UP) + 16 : 0))].filter(Boolean)))
+    .child(line(0).flex_1().min_w(0).justify_end().children([noticesPopover(view, t, found, step.spare - (busy ? room(SETTING_UP) + 16 : 0))].filter(Boolean)))
     .when(busy, el => el.child(text(t, SETTING_UP, "control", t.secondary).flex_none().px(6)))
     .when(start, el => el.child(smallButton(t, view, "director-start", start, (_, cx) => {
       if (guarded) view.notice = null;
       view.startLead(cx, guarded ? view.folder() : null);
     }, "primary", null, { quiet: true, tip: guarded ? `Start the lead in ${view.folder()}` : roles ? view.leadSummary(roles.lead, cx) : "Reload settings and try again" })))
-    .child(autonomy())
+    .child(line(0).flex_none().min_w(autonomyRoom(step.right)).justify_end().child(autonomy()))
     .child(state && step.right ? smallButton(t, view, "director-away", state === "away" ? "Away" : "Summary", (_, cx) => openAway(view, cx), "ghost", uiIcon(t, "moon", 16, t.secondary), { quiet: true, tip: awayTip })
       : iconButton(t, view, "director-away", uiIcon(t, "moon"), awayTip, () => openAway(view), { quiet: true }))
     .child(iconButton(t, view, "director-new-ticket", uiIcon(t, "plus"), `New ticket (${keyText("c")})`, (_, cx) => newTicket(view, cx), { quiet: true }))

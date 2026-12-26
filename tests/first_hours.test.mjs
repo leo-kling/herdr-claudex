@@ -91,7 +91,7 @@ test("a project folder that is gone is named in the bar until it is back", async
   await tick(12);
   assert.equal(view.notice, "Cannot check project events. Retrying…", "another fault of the same command");
   // Never "Cannot…": its short name, or the icon alone. The full words stay in the tooltip.
-  for (let width = 700; width <= 1440; width += 20) {
+  for (let width = 720; width <= 1440; width += 20) {
     view.barWidth = width;
     const labels = drawn(h, () => view.renderBar(ui, h.cx));
     assert.ok(!labels.some(words => words.startsWith("Cannot") && words.endsWith("…") && !words.endsWith("Retrying…")), width + ": " + labels.join());

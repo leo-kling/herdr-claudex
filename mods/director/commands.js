@@ -1,11 +1,11 @@
 // The pages of the app, and everything it can do by name: one list for the command menu, the project menu, the
 // shortcuts and their tooltips. view is the main class's instance, the copy that draws the bar. Never import main.js.
 import { v_flex } from "gpui-base";
-import { button, closePopover, keyRouter, line, openCommands, openPopover, popover, statusIcon, terminalBack, text } from "./components.js";
-import { boardPages } from "./director.js";
+import { button, closePopover, keyRouter, line, modeIcon, openCommands, openPopover, popover, statusIcon, terminalBack, text } from "./components.js";
+import { boardPages, buttonSize } from "./director.js";
 import { ticketProgress } from "./ticket-model.js";
 import { awayDialog, newTicketDialog } from "./dialogs.js";
-import { awayActive, base, decisionCount, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
+import { awayActive, base, decisionCount, decisionLevel, integrationOf, leadEngine, openCount, projectTag, projectTags, tilde, updates } from "./common.js";
 
 // A page is one line here, its name in boardPages (director.js) and its content in renderPage() (main.js). A page that is
 // not in boardPages does not exist yet, and is listed nowhere.
@@ -73,7 +73,8 @@ function leadCommands(view) {
   return [
     { id: "lead-brief", label: "Show the brief", icon: "note", section, run: show(true) },
     { id: "lead-terminal", label: "Show the lead's terminal", icon: "lead", section, run: show(false) },
-    { id: "autonomy", label: "Autonomy", icon: "shield", section, keywords: "integration push permissions decides", disabled: !roles,
+    { id: "autonomy", label: "Autonomy", icon: roles ? t => modeIcon(t, integrationOf(roles.lead), buttonSize.smallIcon) : "minus", section, disabled: !roles,
+      hint: roles && `${integrationOf(roles.lead).label} · ${decisionLevel(roles.lead).label}`, keywords: "integration push permissions decides",
       run: cx => openPopover(view, AUTONOMY, cx) },
     { id: "away", label: away === "away" ? "Away, review or stop" : away === "back" ? "Read the return summary" : "I'm away", icon: "moon", section, run: () => openAway(view) },
     { id: "restart-lead", label: "Restart lead", icon: "play", section, hint: "When it is idle", run: cx => {

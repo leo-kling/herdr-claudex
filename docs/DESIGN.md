@@ -135,12 +135,13 @@ close() { releaseControls(this); }
 | A status | `statusIcon`, `statusName` | `statusIcon(t, "doing", { pct: 60 })` |
 | A priority | `priorityIcon`, `priorityName` | `priorityIcon(t, "high")` |
 | A measured share | `gaugeIcon` | `gaugeIcon(t, 34)` beside `34%` |
+| A mode of Autonomy | `modeIcon`, `modeInk` | `modeIcon(t, integrationOf(lead))`, `modeIcon(t, decisionLevel(lead))` |
 | Any other icon | `uiIcon` | `uiIcon(t, "filter", 14, t.muted)` |
 | Text of the scale | `text` | `text(t, "Saved", "small", t.muted)` |
 | Children on one line | `line` | `line(6).child(icon).child(words)` |
 | A button | `button`, `smallButton` | `button(t, this, "save", "Save", click, "primary", icon, { loading })` |
 | An icon button | `iconButton` | `iconButton(t, this, "more", uiIcon(t, "more"), "More", click)` |
-| 2 or 3 choices | `segmented` | `segmented(t, this, "layout", { label: "Layout", value, options: [{ value, label, icon }], onChange })` |
+| 2 or 3 choices | `segmented` | `segmented(t, this, "layout", { label: "Layout", value, options: [{ value, label, icon, color }], onChange })` |
 | More choices | `select` | `select(t, this, "model", { label: "Model", value, items, onPick })` |
 | On or off | `toggle`, `checkbox` | `toggle(t, "wake", "Wake on events", on, change)`, `checkbox(t, this, "all", { label, checked, onChange })` |
 | A field | `createInput`, `input`, `textarea` | `input(t, this, "title", { label: "Title", icon: "search", error })` |
@@ -223,6 +224,11 @@ The rest is smaller:
   and `duration(minutes)` every length (`42 min`, `1 h 46 min`). A shortcut in a tooltip is in brackets: `Search (/)`.
 - `avatar(t, { id, name, avatar }, size)` draws a teammate's picture, a shipped character or their initials.
   `image()` cannot crop, so the Team page cuts a photo to a square in `data/director/team-drafts/` before saving it.
+- A mode of Autonomy has one drawing everywhere: the bar, its menu, Settings, I'm away and the command menu. The icon and the word are in
+  `INTEGRATIONS` and `DECISION_PRESETS` (`common.js`). Local is a laptop, Ask a question in a bubble, Auto push an arrow in a full circle.
+  Cautious is a hand, Product a box, Free a lightning bolt, Custom a checklist. A mode that goes ahead without asking (`alone`) is `attention`, and its
+  drawing is full, except Custom, which is amber only with a sensitive decision. Branches and Open PR/MR change no icon: the tooltip and the menu
+  say them. The shield has one meaning: a session that runs commands without asking.
 - Use `engineIcon(t, engine, size, tint)` in compact rows, with `t.secondary` as the tint in a list or a header. Claude Code uses the coral asterisk, Codex the
   blue slashes, Antigravity the amber sparkle and other or unknown engines the purple grid. An added agent takes
   Herdr's own icon when it has one, else a gray grid.

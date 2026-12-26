@@ -5,15 +5,15 @@ Director on a project with pull requests.
 
 ## Choose when work is pushed
 
-Click the shield in the bar to open **Autonomy**. **Integration** has three levels:
+Click the two marks at the right of the bar, such as **Ask** and **Cautious**, to open **Autonomy**. **Integration** has three levels:
 
-| Level | Merge on your computer | Push |
-| --- | --- | --- |
-| **Local** | Without asking | Only when you ask for it. The lead tells you what is not pushed, and never brings it up as a question. |
-| **Ask** (the default) | Without asking | The lead asks you first, once for a group of tickets. |
-| **Auto push** | Without asking | As soon as the checks pass. |
+| Level | Its icon | Merge on your computer | Push |
+| --- | --- | --- | --- |
+| **Local** | Laptop | Without asking | Only when you ask for it. The lead tells you what is not pushed, and never brings it up as a question. |
+| **Ask** (the default) | Question in a bubble | Without asking | The lead asks you first, once for a group of tickets. |
+| **Auto push** | Arrow in a full circle, amber | Without asking | As soon as the checks pass. |
 
-The setting belongs to the project, and it applies at once. It is also in **Settings → Autonomy**.
+The first mark in the bar shows the level. The setting belongs to the project, and it applies at once. It is also in **Settings → Autonomy**.
 
 ![Settings, Autonomy: Integration set to Ask, with Branches and Open PR/MR off, above the list of what the lead decides](screenshots/autonomy.png)
 
@@ -38,6 +38,7 @@ Some projects never push to their main branch. In **Autonomy**, turn on:
 - **Open PR/MR**: when it pushes the branch, the lead also opens the pull request (GitHub) or the merge request (GitLab). It needs **Branches**.
 
 The level still decides the push: **Local** keeps the branch on your computer, **Ask** asks before pushing it, and **Auto push** pushes it.
+The icon in the bar stays the same with these two options. Point at it to read whether they are on.
 
 To open the request, the lead uses `gh` for GitHub or `glab` for GitLab. Install the one you need and sign in yourself. Without it, the lead gives you the link to
 create the request.
@@ -58,7 +59,7 @@ To follow the checks of a pushed commit, turn on [Follow GitHub CI](tickets.md#f
 ## If something goes wrong
 
 - **The lead merged something you wanted to read first.** Nothing has left your computer unless you use **Auto push**. Ask the lead to undo the merge.
-- **The lead does not push.** Click the shield in the bar to see the level: **Local** never pushes by itself. With **Ask**, the question is in **Decisions**.
+- **The lead does not push.** Look at the first mark in the bar, or point at it: **Local** never pushes by itself. With **Ask**, the question is in **Decisions**.
 - **You are not sure which level is on.** Run `director-dev integration` in your project. It prints `merge` for **Local**, `ask` or `push`, then `+branches` and `+pr` when they are on.
 
 Next: [Safety](safety.md)

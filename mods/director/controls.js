@@ -173,6 +173,7 @@ export function keycap(t, chord) {
 }
 
 // One of a few. options: { value, label, icon, tip, disabled }. Arrow keys choose, like radio buttons.
+// options: { value, label, icon, color, tip, disabled }. color: the ink of the icon while it is the choice.
 export function segmented(t, view, id, { label, value, options, onChange, disabled = false }) {
   const usable = options.filter(option => !option.disabled), at = usable.findIndex(option => option.value === value);
   const choose = (option, cx) => { if (option && option.value !== value) { onChange(option.value, cx); cx.notify(); } };
@@ -186,7 +187,7 @@ export function segmented(t, view, id, { label, value, options, onChange, disabl
       .when(option.disabled && !disabled, el => el.opacity(0.6))
       .when(option.tip, el => el.tooltip(option.tip)).when(!dead, el => el.on_click((_, cx) => choose(option, cx)))
       .role("radio_button").aria_selected(on).accessibility_label(option.label)
-      .when(option.icon, el => el.child(uiIcon(t, option.icon, buttonSize.smallIcon, on ? t.text : t.secondary)))
+      .when(option.icon, el => el.child(uiIcon(t, option.icon, buttonSize.smallIcon, on ? option.color || t.text : t.secondary)))
       .child(text(t, option.label, "control", on ? t.text : t.secondary).font_medium()));
   });
   if (disabled) return el;
@@ -276,9 +277,10 @@ export function textarea(t, view, id, { label, step = "body", ...look }) {
   return frame(t, view, id, label, { step, ...look }, Textarea.new(view.directorInputs.get(id))).when(!look.bare, el => el.py(6));
 }
 
-// A line of settings. control: a toggle (bare), a segmented, a select or an input. narrow (under 560 px) puts it below.
-export function settingRow(t, { label, hint, control: right, narrow = false, error, saved }) {
-  const words = v_flex().flex_1().min_w(0).gap(2).child(text(t, label, "control", t.text).font_medium())
+// A line of settings. icon: an element before the label. control: a toggle (bare), a segmented, a select or an input. narrow (under 560 px) puts it below.
+export function settingRow(t, { label, icon, hint, control: right, narrow = false, error, saved }) {
+  const name = text(t, label, "control", t.text).font_medium();
+  const words = v_flex().flex_1().min_w(0).gap(2).child(icon ? line(6).child(icon).child(name) : name)
     .when(hint, el => el.child(text(t, hint, "small", t.muted).max_w(480).whitespace_normal()))
     .when(error, el => el.child(typeof error === "string" ? text(t, error, "small", t.danger).whitespace_normal() : error));
   const side = line(12).flex_none().when(saved, el => el.child(text(t, "Saved", "small", t.muted).role("status"))).when(right, el => el.child(right));

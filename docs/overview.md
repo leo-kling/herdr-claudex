@@ -54,17 +54,38 @@ The cross hides the Inspector. To bring it back, click **Show the Inspector**, t
 
 The project's name, at the far left, opens a menu with the search, Settings, the changelog, updates, **Restart lead**, **Reset the layout** and **Exit Director**. Then come the pages: Overview, Decisions, Board, Chat, Team and Workflows.
 
-**In a narrow window, the last pages are under More.** The shield then has no word beside it: click it to see the level.
+**In a narrow window, the last pages are under More.** The two marks of Autonomy then lose their words and keep their icons. Point at them to read both modes.
 
 On the right:
 
 | On screen | What it does |
 | --- | --- |
 | A short message | Something to know, such as an update. Click it for the details and what to do |
-| Shield | [Autonomy](decisions.md#choose-what-the-lead-decides-alone): what the lead decides, and whether it may push |
+| Two marks, such as **Ask** and **Cautious** | Autonomy: whether the lead may push, then how much it decides alone. Click them to change either one |
 | Moon | [I'm away](away.md): let chosen tickets go on without you |
 | **+** | A new ticket |
 | Sliders | [Settings](settings.md) |
+
+### The two marks of Autonomy
+
+The first mark says when finished work is pushed. The second says how much the lead decides alone. Each mode has its own icon:
+
+| Mark | Mode | What it means |
+| --- | --- | --- |
+| First: push | Laptop, **Local** | The lead pushes only when you ask |
+| | Question in a bubble, **Ask** | The lead asks you before it pushes |
+| | Arrow in a full circle, **Auto push** | Reviewed work is pushed when checks pass |
+| Second: decisions | Hand, **Cautious** | The lead asks you before it decides anything on its list |
+| | Box, **Product** | The lead makes the product choices and asks you about the rest |
+| | Lightning bolt, **Free** | The lead decides everything, sensitive actions included |
+| | Checklist, **Custom** | You chose the decisions one by one |
+
+**Amber means that the lead goes ahead without asking you**: it pushes, or it may take a sensitive decision. The other marks are gray.
+The same icons are in the menu of the marks and in **Settings → Autonomy**. More about each: [push](integration.md), [decisions](decisions.md#choose-what-the-lead-decides-alone).
+
+The shield at the top of **Tech lead** is something else: it is about the commands the lead runs, not about what it pushes or decides.
+
+### Search and shortcuts
 
 ⌘K (Ctrl K outside macOS) searches pages, tickets, settings and actions, such as **Show the brief** or **Show the lead's terminal**. **?** lists every shortcut. While you type in a terminal, every key goes to that terminal: click outside it first.
 
