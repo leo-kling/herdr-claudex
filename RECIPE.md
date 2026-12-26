@@ -1,7 +1,7 @@
 # Director
 
-Director gives you a team of coding agents: you talk to one, the lead, and it hands the work to the others, reviews it and merges it. Fifteen
-ready-made workflows start work by themselves in your own n8n, with a dev or the lead inside them, and each project can keep its own tools and
+Director gives you a team of coding agents: you talk to one, the lead, and it hands the work to the others, reviews it and merges it. Ready-made
+workflows start work by themselves in your own n8n, with a dev or the lead inside them, and each project can keep its own tools and
 commands with mise, which is optional. The guides are at <https://leok.dev/director/docs/>, and <https://leok.dev/director/llms.txt> is for agents.
 
 A Herdr tab where one coding agent leads and others work for it. The lead (Claude Code or Codex) runs in the left

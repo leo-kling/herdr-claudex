@@ -14,7 +14,7 @@
 - **One conversation, several devs at work.** The lead answers their technical questions and brings you the choices that are yours.
 - **Your files stay apart.** Each dev works in its own copy of the project, on its own Git branch.
 - **A review before each merge.** The lead reads the changes and runs the checks again itself.
-- **[Work that comes back by itself](https://leok.dev/director/docs/workflows/).** Fifteen ready-made workflows run in your own n8n, a tool for automation. Tests
+- **[Work that comes back by itself](https://leok.dev/director/docs/workflows/).** Ready-made workflows run in your own n8n, a tool for automation. Tests
   fail at night: a dev looks for the cause. A GitHub issue arrives: the lead gives its opinion.
 - **[One toolbox per project](https://leok.dev/director/docs/mise/).** With mise, which is optional, each project has its own tools and commands. Agents do not need to install them
   for the whole computer.

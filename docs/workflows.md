@@ -1,6 +1,6 @@
 # Workflows: work that runs by itself
 
-The tests failed at 02:00. When you sit down, a dev has found the cause, and the fix waits on its own branch. A workflow did that. It is a chain of steps that starts at a time, on a button or on a message from another tool. Its steps can ask your lead (the agent you talk to), a dev (an agent that does a ticket) or you. Fifteen are ready to pick.
+The tests failed at 02:00. When you sit down, a dev has found the cause, and the fix waits on its own branch. A workflow did that. It is a chain of steps that starts at a time, on a button or on a message from another tool. Its steps can ask your lead (the agent you talk to), a dev (an agent that does a ticket) or you. Several are ready to pick.
 
 Workflows run in [n8n](https://n8n.io), a separate tool for automation. You need one of these:
 
