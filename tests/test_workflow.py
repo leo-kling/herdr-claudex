@@ -463,9 +463,22 @@ def test_an_example_waits_for_answers_and_changes_nothing_outside(name):
 def test_a_strangers_words_reach_a_dev_only_after_a_yes():
     """A pull request from a fork: the way to the dev goes through the question."""
     links = {(a, out): b for a, out, b, _, _ in graph.links(EXAMPLES["pr-review"])}
-    assert links["From a stranger?", 0] == "Ask you" and links["Did you say yes?", 0] == "Ask a dev" and links["Did you say yes?", 1] == "One at a time"
+    assert links["From a stranger?", 0] == "Ask you" and links["Did you say yes?", 0] == "Ask a dev" and links["Did you say yes?", 1] == "Fewer than three?"
     for name in ("webhook-ticket", "error-ticket", "issue-triage", "linear-issues"):
         assert not any(graph.bridge_call(n) == "dev" for n in EXAMPLES[name]["nodes"]), name
+
+
+@pytest.mark.parametrize(("name", "last"), [("pr-review", {"Give you the review", "Did you say yes?"}), ("issue-triage", {"Add the ticket", "Do it?"})])
+def test_a_run_takes_three_and_leaves_the_others_new(name, last):
+    """What is listed is remembered only when its turn comes, so the next run finds what this one did not reach."""
+    steps = {n["name"]: n for n in EXAMPLES[name]["nodes"]}
+    links = {(a, out): b for a, out, b, _, _ in graph.links(EXAMPLES[name])}
+    assert links["One at a time", 1] == "Only new ones" and links["Only new ones", 0] == "Is it new?"
+    assert steps["Only new ones"]["alwaysOutputData"], "without it, one already seen would end the run"
+    assert links["Is it new?", 1] == "One at a time" and {a for (a, _), b in links.items() if b == "Fewer than three?"} == last
+    count = steps["Fewer than three?"]["parameters"]["conditions"]["conditions"][0]
+    assert (count["leftValue"], count["operator"]["operation"], count["rightValue"]) == ("={{ $runIndex + 1 }}", "lt", 3)
+    assert links["Fewer than three?", 0] == "One at a time" and ("Fewer than three?", 1) not in links
 
 
 # ---------------------------------------------------------------- what a project says about itself

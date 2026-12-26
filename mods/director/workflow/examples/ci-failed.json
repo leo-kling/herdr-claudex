@@ -14,7 +14,7 @@
           "what": "branch",
           "step": "List the last runs",
           "path": "bodyParameters.parameters[0].value",
-          "as": "gh run list --branch {} --limit 20 --json databaseId,workflowName,status,conclusion,displayTitle,headSha,url",
+          "as": "gh run list --branch {} --limit 50 --json databaseId,workflowName,status,conclusion,displayTitle,headSha,url",
           "label": "Main branch"
         }
       ]
@@ -87,7 +87,7 @@
           "parameters": [
             {
               "name": "run",
-              "value": "gh run list --branch main --limit 20 --json databaseId,workflowName,status,conclusion,displayTitle,headSha,url"
+              "value": "gh run list --branch main --limit 50 --json databaseId,workflowName,status,conclusion,displayTitle,headSha,url"
             },
             {
               "name": "timeout",

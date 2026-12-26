@@ -78,7 +78,7 @@
           "parameters": [
             {
               "name": "query",
-              "value": "{ viewer { assignedIssues(first: 20, filter: { state: { type: { in: [\"unstarted\", \"started\"] } } }) { nodes { id identifier title description url } } } }"
+              "value": "{ viewer { assignedIssues(first: 100, filter: { state: { type: { in: [\"unstarted\", \"started\"] } } }) { nodes { id identifier title description url } } } }"
             }
           ]
         },

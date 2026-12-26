@@ -16,13 +16,15 @@ n8n is free for your own use and inside your company, with [limits](https://docs
 3. A line shows what Director filled in, such as your test command. To change it, click **Run the tests**, then save with ⌘S.
 4. This workflow runs commands in your project. Press **Allow commands** if you agree.
 5. Press **Run** to try it now. If the tests fail, a ticket appears on the [Board](tickets.md) and a dev starts.
-6. If you like the result, turn on the switch at the top right.
+6. If you like the result, turn on the switch at the top right. It then runs every night at 02:00. To change the hour, click **Every night**.
 
 [![A workflow open in Director, its steps linked from left to right. In a run, a test fails, a dev fixes it, and the last question waits for you](screenshots/workflows.png)](https://leok.dev/director/media/workflows.mp4)
 
 *One run of a similar workflow: a test fails, a dev fixes it, and you decide on the merge. [Watch the video](https://leok.dev/director/media/workflows.mp4), 8 seconds, no sound.*
 
 It runs only while your computer is awake, with Docker and n8n started. After a restart, open Director once: until then, it cannot run commands or ask your team. A dev started at night uses your plan.
+
+You can close Herdr: commands and devs go on, and a question waits for you in **Decisions**. A step that asks the lead needs Herdr and the Director tab open, and so does a dev that has a question for the lead.
 
 ## The ready-made examples
 
@@ -42,11 +44,11 @@ It runs only while your computer is awake, with Docker and n8n started. After a 
 | Dead links in your guides | A ticket with the dead links | Commands |
 | **When something happens** | | |
 | CI failed on the main branch | A dev on the cause | Commands, gh |
-| New pull requests, reviewed for you | A review in a ticket. From a fork, you are asked first | Commands, gh |
-| New GitHub issues, triaged with you | The lead's opinion, then you choose | For a private repository, a GitHub credential in n8n |
+| New pull requests, reviewed for you | A review in a ticket. Every 30 minutes, it looks at the 20 newest open ones and takes three at most, the oldest first. From a fork, you are asked first | Commands, gh |
+| New GitHub issues, triaged with you | The lead's opinion, then you choose. Every 30 minutes, it takes three at most, the oldest first | For a private repository, a GitHub credential in n8n |
 | **From another tool** | | |
-| A ticket from any tool | An address that adds tickets | Nothing |
-| An error becomes a ticket | A ticket, if you say yes | Nothing |
+| A ticket from any tool | An address that adds tickets | A tool that can reach this computer |
+| An error becomes a ticket | A ticket, if you say yes | A tool that can reach this computer |
 | Your Linear issues become tickets | Your issues in **Backlog** | A Linear credential in n8n |
 | Weekly database report | The result of a query in a ticket | A Postgres credential in n8n |
 
@@ -57,6 +59,7 @@ A tool on the internet cannot reach the n8n that Director installs.
 ## Make your own
 
 - **Ask for it.** Finish the sentence **Create a workflow that** and press **Ask the lead**. It comes back turned off.
+- **Add a ready-made one from a terminal**, in your project. `director-workflow examples` lists them, and `director-workflow example pr-review --save` adds one, turned off.
 - **Upload** an n8n workflow file, or draw one with **Open in n8n**.
 - **Start from pieces.** A piece is a short chain of steps: ask a dev, the lead or you, run a command, or add a ticket only once. All but the last wait for the answer.
 

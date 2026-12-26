@@ -20,12 +20,12 @@
       "typeVersion": 1,
       "position": [
         -40,
-        -310
+        -350
       ],
       "parameters": {
-        "content": "## Review of new pull requests\nThe review goes in a ticket for you. Nothing is posted on GitHub.\nA pull request from a fork is written by a stranger: you say yes before a dev reads it.\nEach pull request is reviewed once.",
+        "content": "## Review of new pull requests\nThe review goes in a ticket for you. Nothing is posted on GitHub.\nA pull request from a fork is written by a stranger: you say yes before a dev reads it.\nEach one is reviewed once. A run looks at the 20 newest open ones and takes three at most, the oldest first. The next run takes the others.",
         "width": 520,
-        "height": 190
+        "height": 230
       }
     },
     {
@@ -79,7 +79,7 @@
           "parameters": [
             {
               "name": "run",
-              "value": "gh pr list --limit 3 --json number,title,url,isDraft,isCrossRepository"
+              "value": "gh pr list --limit 20 --json number,title,url,isDraft,isCrossRepository"
             },
             {
               "name": "timeout",
@@ -109,22 +109,7 @@
         100
       ],
       "parameters": {
-        "jsCode": "if (!$json.ok) throw new Error($json.output || 'gh could not list the pull requests.');\nreturn JSON.parse($json.output).filter((pr) => !pr.isDraft).map((json) => ({ json }));"
-      }
-    },
-    {
-      "id": "1d4352b6-2f4f-5c09-9fae-7cf3ca75bee7",
-      "name": "Only new ones",
-      "type": "n8n-nodes-base.removeDuplicates",
-      "typeVersion": 2,
-      "position": [
-        660,
-        100
-      ],
-      "parameters": {
-        "operation": "removeItemsSeenInPreviousExecutions",
-        "dedupeValue": "={{ $json.number }}",
-        "options": {}
+        "jsCode": "if (!$json.ok) throw new Error($json.output || 'gh could not list the pull requests.');\nreturn JSON.parse($json.output).filter((pr) => !pr.isDraft).sort((a, b) => a.number - b.number).map((json) => ({ json }));"
       }
     },
     {
@@ -133,10 +118,61 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        880,
+        660,
         100
       ],
       "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "1d4352b6-2f4f-5c09-9fae-7cf3ca75bee7",
+      "name": "Only new ones",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.number }}",
+        "options": {}
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "88732885-2618-591f-a81c-9fb85e9ef6f2",
+      "name": "Is it new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "426d7148-348c-52eb-b58b-06b12941247c",
+              "leftValue": "={{ $json.number }}",
+              "rightValue": "",
+              "operator": {
+                "type": "number",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
         "options": {}
       }
     },
@@ -146,7 +182,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1100,
+        1320,
         200
       ],
       "parameters": {
@@ -181,7 +217,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1320,
+        1540,
         100
       ],
       "parameters": {
@@ -233,7 +269,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        1540,
+        1760,
         100
       ],
       "parameters": {
@@ -249,7 +285,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1760,
+        1980,
         100
       ],
       "parameters": {
@@ -283,7 +319,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1980,
+        2200,
         200
       ],
       "parameters": {
@@ -327,7 +363,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        2200,
+        2420,
         200
       ],
       "parameters": {
@@ -343,7 +379,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2420,
+        2640,
         200
       ],
       "parameters": {
@@ -388,6 +424,40 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
+    },
+    {
+      "id": "5a5c8ab7-34eb-591a-b2d2-f326c2d2d7de",
+      "name": "Fewer than three?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2860,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3f851c5c-8fce-5fc7-9921-2b091c5d84e5",
+              "leftValue": "={{ $runIndex + 1 }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
     }
   ],
   "connections": {
@@ -428,7 +498,7 @@
       "main": [
         [
           {
-            "node": "Only new ones",
+            "node": "One at a time",
             "type": "main",
             "index": 0
           }
@@ -439,7 +509,7 @@
       "main": [
         [
           {
-            "node": "One at a time",
+            "node": "Is it new?",
             "type": "main",
             "index": 0
           }
@@ -451,7 +521,7 @@
         [],
         [
           {
-            "node": "From a stranger?",
+            "node": "Only new ones",
             "type": "main",
             "index": 0
           }
@@ -509,7 +579,7 @@
         ],
         [
           {
-            "node": "One at a time",
+            "node": "Fewer than three?",
             "type": "main",
             "index": 0
           }
@@ -542,11 +612,41 @@
       "main": [
         [
           {
+            "node": "Fewer than three?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it new?": {
+      "main": [
+        [
+          {
+            "node": "From a stranger?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "One at a time",
             "type": "main",
             "index": 0
           }
         ]
+      ]
+    },
+    "Fewer than three?": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   },

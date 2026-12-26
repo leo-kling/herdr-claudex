@@ -39,10 +39,15 @@ test("only the newest finished run of each CI workflow counts, and one in repair
   assert.throws(() => go({ ok: false, output: "please run: gh auth login" }), /gh auth login/);
 });
 
-test("pull requests that are not drafts are read, and a refusal of gh is said", () => {
-  const output = JSON.stringify([{ number: 1, isDraft: true }, { number: 2, isDraft: false }]);
-  assert.deepEqual(run("pr-review", "Read the list", [{ ok: true, output }]).map(pr => pr.number), [2]);
+test("pull requests that are not drafts are read, the oldest first, and a refusal of gh is said", () => {
+  const output = JSON.stringify([{ number: 10, isDraft: false }, { number: 9, isDraft: true }, { number: 2, isDraft: false }]);
+  assert.deepEqual(run("pr-review", "Read the list", [{ ok: true, output }]).map(pr => pr.number), [2, 10]);
   assert.throws(() => run("pr-review", "Read the list", [{ ok: false, output: "no remote" }]), /no remote/);
+});
+
+test("issues are read the oldest first, without the pull requests GitHub lists with them", () => {
+  assert.deepEqual(run("issue-triage", "Only issues", [{ id: 3, number: 10 }, { id: 2, number: 9, pull_request: {} }, { id: 1, number: 2 }]).map(issue => issue.number), [2, 10]);
+  assert.deepEqual(run("issue-triage", "Only issues", [{}]), []); // a repository without an open issue
 });
 
 test("the addresses of Markdown files are read whole, once, without the ones made up", () => {
