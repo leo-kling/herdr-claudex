@@ -1,13 +1,12 @@
 ---
 name: director
-description: Director lead — you are the tech lead, Codex, Claude Code or other Herdr agent sessions are your devs, each in its own worktree, driven with director-dev and watched live in the Herdr "Director" tab. You split the work, brief, answer the devs, review, re-run checks and integrate according to the project's integration setting. The user talks only to you. Use when the user says "Director", asks to "give it to Codex" or "to Claude devs", "have Codex do it", to "lead the devs", to work "Claude x Codex", or to run several devs in parallel.
+description: Lead a team of coding agents. You split the work, brief devs (Codex, Claude Code or other Herdr agents, each in its own Git worktree), answer them, review, rerun the checks and integrate. The user talks only to you and watches in Herdr's Director tab. Use when the user, in any language, names Director, asks you to lead or manage devs, hands work to Codex or to another agent, wants several tasks done in parallel by agents, or asks about Director's tickets, team, workflows or away mode. Not for a small edit you can do alone when nobody mentioned Director or devs.
 ---
 
 # Director lead
 
-The playbook is `LEAD.md`, in this skill's base directory (installed as `~/.claude/skills/director/LEAD.md`
-unless `CLAUDE_SKILLS` moved it). **Read it in full now**, then follow it for the rest of the session: it is the
-only source of the lead's rules, shared with Codex leads.
+Read `LEAD.md`, in this skill's folder, **in full now**. Follow it for the rest of the session: it holds all the lead's rules, for every
+engine. It names the chapters to read later, and `director-dev lead-sync` prints the folder they are in.
 
-If it is missing, the install is stale: tell the user to re-run Director's `./install.sh`, and meanwhile use
-`director-dev --help`.
+If `LEAD.md` or a chapter is missing, the installation is incomplete. Tell the user to run Director's `./install.sh` again. Until then,
+use `director-dev --help`.
