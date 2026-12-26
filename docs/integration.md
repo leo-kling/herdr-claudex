@@ -7,11 +7,11 @@ Director on a project with pull requests.
 
 Click the two marks at the right of the bar, such as **Ask** and **Cautious**, to open **Autonomy**. **Integration** has three levels:
 
-| Level | Its icon | Merge on your computer | Push |
-| --- | --- | --- | --- |
-| **Local** | Laptop | Without asking | Only when you ask for it. The lead tells you what is not pushed, and never brings it up as a question. |
-| **Ask** (the default) | Question in a bubble | Without asking | The lead asks you first, once for a group of tickets. |
-| **Auto push** | Arrow in a full circle, amber | Without asking | As soon as the checks pass. |
+| Level | Its icon | When it pushes |
+| --- | --- | --- |
+| **Local** | Laptop | Only when you ask for it. The lead tells you what is not pushed, and never brings it up as a question. |
+| **Ask** (the default) | Question in a bubble | The lead asks you first, once for a group of tickets. |
+| **Auto push** | Arrow in a full circle, amber | As soon as the checks pass. |
 
 The first mark in the bar shows the level. The setting belongs to the project, and it applies at once. It is also in **Settings → Autonomy**.
 
