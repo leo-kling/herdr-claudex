@@ -2,6 +2,8 @@
 
 You asked for three things this morning and want to know which are done, which wait, and what to do first. Each one is a ticket, and all of them are on the **Board** page.
 
+Your tickets are stored in your project, in `.director/tickets.json`. The lead keeps that folder out of your commits.
+
 You rarely need to create tickets yourself. Tell the lead (the agent you talk to) what you want, and it writes them. It gives them to devs, the agents that do the work.
 
 ![The Board: tickets as cards, in one column for each status](screenshots/board.png)

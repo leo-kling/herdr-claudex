@@ -59,7 +59,9 @@ In the clone:
 ```
 
 This puts back the version that was installed before the last update. Your settings, tickets and projects do not change. It stops if the installed files were edited since.
-It works for a normal install, not with `--link`.
+It works for a normal install, not with `--link`, and goes back one version only.
+
+Then click the project's name in the bar and choose **Restart lead**. The bar offers the newer version again: leave it until a later one corrects your problem.
 
 ## What is installed
 

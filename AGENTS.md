@@ -15,7 +15,7 @@ You do not change this repository. Use these sources, not your memory:
 
 1. Check what is there: `herdr-app --version`, `hc --version`, `git --version` (2.31 or later), `python3 --version` (3.9 or later), and `claude --version` or `codex --version`.
    macOS or Linux only. If something is missing, say so and let the user install it.
-2. Run:
+2. Run this. Skip the first two lines if you are already in the clone:
 
    ```bash
    git clone https://github.com/leo-kling/herdr-director.git
@@ -45,9 +45,13 @@ If you are a Director lead or dev, follow your playbook or your brief first. Thi
 [CONTRIBUTING.md](CONTRIBUTING.md) has the details. In short:
 
 - **Before you say it is done:** `mise run ready`. Without mise, run the commands listed under [Test](CONTRIBUTING.md#test).
-- **Code and guide move together, in the same commit.** `scripts/check-docs` says which page, picture or contract entry is missing. The commit, the push
-  and the pull request are refused without it. If nothing changes for the people who read the guides, end the message with `Docs: <reason>`.
+- **Code and guide move together, in the same commit.** `scripts/check-docs` says which page, picture or contract entry is missing. The pull request
+  is refused without it. If nothing changes for the people who read the guides, end the message with `Docs: <reason>`.
   Do not go around it with `--no-verify`.
+- **Without `./install.sh --link`, no Git hook checks your commits.** Run `scripts/check-docs --staged` before each one and `scripts/check-push` after.
+- **Do not run `mise run link` or `./install.sh`** (`--check` is fine) unless the user asks: they replace the Director the user
+  works with. Look at your change in `scripts/ui-sandbox`.
+- **For a typo,** follow [the short path](CONTRIBUTING.md#a-typo-or-one-wrong-word).
 - **Never push, open a pull request or publish unless the user asked for it.** A push to `main` is a release: a workflow tests it, raises `VERSION`,
   writes `CHANGELOG.md` from the commit subjects and adds the tag. So write each subject for a user, in plain English.
 - **This repository is public.** No real name, email, company, account or home path in code, tests, pictures or messages. Use `acme-shop` and `you@example.com`.

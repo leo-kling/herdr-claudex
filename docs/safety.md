@@ -35,7 +35,7 @@ your files until a merge. The merge adds the dev's commits to your branch. Ask t
 **The copy also receives some files that Git ignores:** the `.env`, `.env.*` and `mise.local.toml` files at the root of the project, or those that
 `.worktreeinclude` lists. A dev can read the passwords they hold. [Choose which files are copied](mise.md#files-that-git-does-not-hold).
 
-**That copy is not a wall.** Without a sandbox, a dev could still write anywhere on your computer. The rules below are instructions. Agents
+**That copy is not a wall.** Without a sandbox, a dev could still write anywhere on your computer. That includes your other projects. The rules below are instructions. Agents
 are told to follow them, but nothing blocks one that does not:
 
 - A dev changes files and commits only in its own copy, and never pushes.
@@ -48,7 +48,7 @@ keys off the computer where agents run.
 
 ## What the lead asks first
 
-All of these are off at the start, so the lead asks you. Click the shield in the bar, then **Customize**, to allow one.
+All of these are off at the start, so the lead asks you. Click the two marks at the right of the bar, then **Customize**, to allow one.
 
 - Delete files of the project or your data, change migrations, CI or dependencies.
 - Use or create passwords, keys and accounts.

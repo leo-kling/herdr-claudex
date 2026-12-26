@@ -17,6 +17,8 @@ The first mark in the bar shows the level. The setting belongs to the project, a
 
 ![Settings, Autonomy: Integration set to Ask, with Branches and Open PR/MR off, above the list of what the lead decides](screenshots/autonomy.png)
 
+**To stop the lead from pushing,** choose **Local**.
+
 **No level asks before a local merge.** To read some work before it is merged, say so in your request:
 
 > Don't merge the export until I've read it.
@@ -61,5 +63,6 @@ To follow the checks of a pushed commit, turn on [Follow GitHub CI](tickets.md#f
 - **The lead merged something you wanted to read first.** Nothing has left your computer unless you use **Auto push**. Ask the lead to undo the merge.
 - **The lead does not push.** Look at the first mark in the bar, or point at it: **Local** never pushes by itself. With **Ask**, the question is in **Decisions**.
 - **You are not sure which level is on.** Run `director-dev integration` in your project. It prints `merge` for **Local**, `ask` or `push`, then `+branches` and `+pr` when they are on.
+- **Nothing is pushed with Auto push.** A check failed, or Git refused the push: ask the lead. With **Branches** on, look for a branch: your main branch is never pushed.
 
 Next: [Safety](safety.md)

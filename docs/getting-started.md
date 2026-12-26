@@ -24,7 +24,7 @@ python3 --version    # 3.9 or later
 claude --version     # or: codex --version
 ```
 
-- `herdr-app` and `hc` come with [Herdr](https://herdr.dev).
+- `herdr-app` and `hc` come with Herdr. If one is not found, install Herdr from [its download page](https://herdr.dev/download/), then open a new terminal.
 - One of [Claude Code](https://claude.com/claude-code) and the [Codex CLI](https://github.com/openai/codex) is enough. Open it once by itself to check that you are signed in.
 - You need macOS or Linux, with Bash. Herdr also runs on Windows, but Director does not. WSL may work: nobody has tested it.
 
@@ -33,6 +33,11 @@ agent. If you pay by use, with an API key for example, each session adds to your
 
 Choose a project that is a Git repository, on this computer. Director does not work in Herdr's remote spaces.
 For a first try, take a project you know well, with your own work committed.
+
+> [!IMPORTANT]
+> **By default, agents run commands without asking and without a sandbox.** The lead, the agent you talk to, starts that way as soon as you open the
+> Director tab in step 2. You can only change it once the tab is open. Until your first request, the lead only reads its own instructions, so
+> [choose to be asked first](#to-be-asked-first) before you type one.
 
 ## 1. Install
 
@@ -57,12 +62,16 @@ Keep the `herdr-director` folder. Updates and the uninstall go through it.
 | `Nothing was changed. Missing:` | Install or update the tools it lists, then run `./install.sh` again. |
 | `these paths exist and were not installed by Director` | Look at the files it names. To move them to a backup folder and go on, run `./install.sh --backup`. |
 | `Optional: add … to your PATH` | Nothing to do. You need it only to run the `director-…` commands in your own terminal. |
+| `Auto-update is off` | Nothing to do. The bar tells you when there is a new version. |
 | `Codex CLI not found` or `Claude Code not found` | One of them is enough. You choose it in [step 3](#3-choose-your-agents). |
 
 ## 2. Open Director
 
-1. In Herdr, open a space on your project's folder.
-2. Choose **New tab → Director**.
+A space is Herdr's place for one project: it keeps a folder, its terminals and its agents together.
+
+1. In Herdr, click **+** beside **Spaces**, at the top left. A terminal opens. Type `cd` and the path of your project, such as `cd ~/code/acme-shop`, and press Enter.
+   The space takes the name of the folder.
+2. Click **+** at the end of the tabs and choose **Director**. This guide calls it **New tab → Director**.
 3. Keep the tab on screen while it says **Setting up Director…**. It creates its panes only while you can see it.
 
 **You should see** three columns under a bar:
@@ -78,7 +87,7 @@ The lead then reads its instructions and greets you in one line.
 
 | What you see | What to do |
 | --- | --- |
-| **Start anyway** in the bar | The folder is not a Git repository. Open a space on your project's folder instead. **Start anyway** runs the lead there without Git. |
+| **Start anyway** in the bar | The folder is not a Git repository. Close the tab, go to your project's folder in the terminal and open Director again. **Start anyway** runs the lead there without Git. |
 | **Start lead** in the bar | The lead is not running. **If you have only Codex, this is expected: go to [step 3](#3-choose-your-agents).** Otherwise click it. If it stops again, read the message in the left terminal: the agent may be missing or signed out. |
 | No **Director** in **New tab** | Search for `Director` in Herdr's command palette. |
 
@@ -137,7 +146,9 @@ or
 > Make it half as long, then show me again.
 
 **You should see** the ticket leave the open tickets of the **Board** once the work is merged. The merge is on your computer only.
-The lead asks before it pushes, unless you change [Integration](integration.md).
+
+If your project is also on GitHub or another server, **Decisions** in the bar then shows a number: the lead asks if it may push. You can say no, and the work stays on your computer.
+[Integration](integration.md) changes when it asks.
 
 That is a whole ticket. Next time, ask for two or three things in one message: the lead gives them to several devs at once.
 

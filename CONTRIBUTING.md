@@ -10,6 +10,7 @@ How to change Director and send your change. An agent that works here starts wit
 - [Pictures](#pictures)
 - [Documentation](#documentation)
 - [Send a change](#send-a-change)
+- [A typo, or one wrong word](#a-typo-or-one-wrong-word)
 - [Versioning](#versioning)
 
 ## Your first change
@@ -17,7 +18,7 @@ How to change Director and send your change. An agent that works here starts wit
 You need [Herdr](https://herdr.dev) and what [Getting started](docs/getting-started.md#before-you-start) lists. Then:
 
 1. **Clone.** Fork the repository on GitHub, then `git clone` your fork. Take the whole history: some tests need it.
-2. **Link.** `mise run link`. Herdr now runs Director from your clone, and Git checks the guides when you commit and push.
+2. **Link.** `mise run link`. Herdr now runs Director from your clone, in place of the one you installed: keep the clone. Git checks the guides when you commit and push.
 3. **Look.** `mise run sandbox` opens a second Herdr window with a sample project. Your own window, settings and accounts are not touched.
 4. **Change** something on a branch, with a test, and correct the guide that describes it in the same commit. `mise run docs` says which one.
 5. **Check.** `mise run ready` runs everything GitHub will run.
@@ -70,7 +71,7 @@ scripts/check-push
 With `pytest` and `pytest-xdist` already installed, use `python3 -m pytest -q -n auto tests`. Without network, leave out what uv does not have yet, and `-n auto`
 with `pytest-xdist`. While you work, run only the files you touch: `python3 -m pytest -q tests/test_ticket.py`.
 
-GitHub runs the same commands in five parts at once ([tests.yml](.github/workflows/tests.yml)), for each pull request too. A new test file joins one by itself.
+GitHub runs the same commands, except `./install.sh --check`, which needs Herdr. It runs them in five parts at once ([tests.yml](.github/workflows/tests.yml)), for each pull request too. A new test file joins one by itself.
 `tests/test_release.py` checks that each file runs in exactly one part, and that GitHub and `mise.toml` use the same versions.
 
 ## UI sandbox
@@ -114,7 +115,8 @@ The guides use the pictures in `docs/screenshots/`. `scripts/check-docs` lists t
    `t2` is the lead in a new sandbox. `scripts/ui-sandbox hc ls` shows it.
 3. Open each page with `scripts/ui-sandbox page …`, then run `scripts/ui-sandbox shot FILE.png`. Some pictures need more:
    - `list.png`: on the Board, choose **List** in the display menu and press Space on T-11.
-   - `workflows.png`: `scripts/ui-sandbox open workflows --n8n ready --flow wNightly --step n5`.
+   - `workflows.png`: `python3 scripts/ui-sandbox-lib/fake-workflow --data /tmp/acme/home/data/director example nightly-tests` adds the ready-made
+     workflow and prints its `id`. Then `scripts/ui-sandbox open workflows --n8n ready --flow ID --step 832c8fa4-8e86-5aec-873d-8ae0e79dea59`, which is **Ask a dev to fix them**.
    - `away.png`: `scripts/ui-sandbox open away`.
    - `autonomy.png`: `scripts/ui-sandbox open settings --section autonomy`.
    - `settings.png`: set `"appearance": "light"` in the sandbox's `home/settings.json`, then `scripts/ui-sandbox open settings --section lead`.
@@ -132,12 +134,12 @@ When you change what people see or type, change the guide that describes it in t
   the shortcuts, the commands and the ready-made workflows.
 - `code_without_a_page` lists the code no guide describes, with the reason. `unlisted` pages are published without a place in the menu, `internal` ones are not published.
 
-`scripts/check-docs` compares all of it with the code. It also checks the links, the titles they point to and the pictures. It runs by itself:
+`scripts/check-docs` compares all of it with the code. It also checks the links, the titles they point to and the pictures. It runs by itself, on your computer only after `./install.sh --link`:
 
 | When | What happens |
 | --- | --- |
 | You commit | The commit is refused if it changes code and none of the pages that describe it |
-| You push, or Claude Code is about to | The same for each commit that leaves, and `scripts/check-release` |
+| You push. With Claude Code, also without `--link` | The same for each commit that leaves, and `scripts/check-release` |
 | You open a pull request, and before a release | The same, on GitHub |
 
 If nothing changes for the people who read the guides, say why on a line of the message:
@@ -160,6 +162,15 @@ The guides are published at <https://leok.dev/director/docs/>. `scripts/check-do
 4. Open a pull request. Say what changes for the user and how you checked it.
 
 This repository is public. Keep real names, emails, companies and paths out of code, tests, pictures and messages. Examples use `acme-shop` and `you@example.com`.
+
+### A typo, or one wrong word
+
+You need no issue, no new test, no `--link` and no Herdr.
+
+1. Correct it, and search `docs/` and `tests/` for the old words.
+2. Run `scripts/check-docs` and the test files that have those words.
+3. If you changed code and no guide shows the word, end the commit message with `Docs: <reason>`.
+4. In the pull request, say what you did not run, and name the picture that still shows the old word, if there is one. GitHub runs the tests.
 
 ## Versioning
 

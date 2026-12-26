@@ -68,6 +68,9 @@ Look for a warning in **Settings → Tech lead** or **Dev team**. If you start t
 Director tells the lead once it is idle, and only while the Director tab is on screen. Open the tab and let the lead finish. While Herdr is closed, nothing
 reaches the lead: agents finish what they are doing, and new work waits.
 
+**The lead does not push.**
+It depends on the level you chose. [Integration](integration.md#if-something-goes-wrong) gives the cause for each one.
+
 ## The devs
 
 **Needs lead.**

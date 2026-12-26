@@ -59,7 +59,7 @@ You can also choose a teammate as the **Owner** of a [ticket](tickets.md).
 
 - **Remove…** takes a teammate off the team. Old tickets keep the name.
 - The team belongs to one project. **Import** copies teammates from your other projects.
-- It is stored on your computer, outside the repository. Nobody who clones the project sees it.
+- The team is stored on your computer, outside the repository. Nobody who clones the project sees it.
 - The lead has a row too. You can change its name and picture there. Its agent and model are in **Settings → Tech lead**.
 
 ## If something goes wrong

@@ -14,7 +14,7 @@ Go to **Settings → Connections**. What you add there works in every project.
 | **MCP server** | Its address and a token, or a command to run on this computer |
 | **HTTP API** | Its address, and the header it expects |
 
-MCP is a common way for agents to use an outside tool. Each form except HTTP API has **Where to find these**, which says where to get the key.
+MCP is a common way for agents to use an outside tool. Each form except HTTP API has **Where to find these**, a link to the tool's own site. For Postgres and an MCP server, ask whoever runs it for the password or the token.
 
 These connections are for your agents. A step of a workflow that reads Linear or Postgres itself uses a credential you add in n8n: the
 [ready-made examples](workflows.md#the-ready-made-examples) say which one.
